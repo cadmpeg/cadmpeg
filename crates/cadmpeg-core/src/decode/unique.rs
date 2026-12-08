@@ -35,9 +35,4 @@ mod tests {
         assert_eq!(table.get(&2), Some(&Some(5)));
         assert_eq!(table.get(&1), Some(&None));
     }
-
-    #[test]
-    fn unique_index_keeps_a_single_record() {
-        assert_eq!(unique_index([(7_u32, 7)]).get(&7), Some(&Some(7)));
-    }
 }

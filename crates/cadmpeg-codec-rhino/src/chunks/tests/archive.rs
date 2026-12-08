@@ -123,11 +123,9 @@ fn complete_point_and_bounded_line_archive_decodes_semantics_and_links() {
         .iter()
         .any(|link| link.as_str() == result.ir().geometry.curves[0].id.as_str()));
     assert!(result.report().geometry_transferred());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -166,12 +164,9 @@ fn future_and_semantically_invalid_objects_are_atomic_and_later_point_recovers()
             .losses
             .iter()
             .any(|loss| loss.severity != Severity::Info));
-        assert!(cadmpeg_ir::validate::validate_neutral(
-            result.ir(),
-            result.report().losses.clone()
-        )
-        .expect("validate the neutral model")
-        .is_ok());
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 }
 
@@ -314,12 +309,9 @@ fn subd_complete_object_commits_across_supported_archive_bands() {
             .expect("required invariant")[0]
             .links
             .is_empty());
-        assert!(cadmpeg_ir::validate::validate_neutral(
-            result.ir(),
-            result.report().losses.clone()
-        )
-        .expect("validate the neutral model")
-        .is_ok());
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 }
 
@@ -562,11 +554,9 @@ fn complete_simple_geometry_archive_preserves_coordinates_knots_and_compound_ord
         .expect("required invariant")
         .iter()
         .all(|record| !record.links.is_empty()));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -599,27 +589,24 @@ fn serialized_mesh_major_and_minor_matrix_reaches_object_dispatch() {
             assert!(mesh
                 .channels()
                 .iter()
-                .any(|channel| channel.kind() == 0x5248_0001));
+                .any(|channel| channel.kind() == "rhino:uv"));
             assert!(mesh
                 .channels()
                 .iter()
-                .any(|channel| channel.kind() == 0x5248_0002));
+                .any(|channel| channel.kind() == "rhino:color"));
             if major == 3 && minor >= 3 {
                 assert!(mesh
                     .channels()
                     .iter()
-                    .any(|channel| channel.kind() == 0x5248_0003));
+                    .any(|channel| channel.kind() == "rhino:surface-parameters"));
             }
             assert_eq!(
                 mesh.vertices()[2],
                 cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0)
             );
-            assert!(cadmpeg_ir::validate::validate_neutral(
-                result.ir(),
-                result.report().losses.clone()
-            )
-            .expect("validate the neutral model")
-            .is_ok());
+            assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+                .expect("validate the neutral model")
+                .is_ok());
         }
     }
 }
@@ -643,25 +630,28 @@ fn required_mesh_channel_failure_is_atomic_and_optional_crc_is_recoverable() {
         .expect("required invariant")[1]
         .links
         .is_empty());
-    let failure = result
+    let failures = result
         .report()
         .losses
         .iter()
-        .find(|loss| loss.severity == Severity::Error)
-        .expect("mesh failure loss");
+        .filter(|loss| {
+            loss.message
+                .contains("4ed7d4e4-e947-11d3-bfe5-0010830122f0")
+        })
+        .collect::<Vec<_>>();
+    let [failure] = failures.as_slice() else {
+        panic!("one loss of the mesh record: {failures:?}");
+    };
     assert_eq!(
         failure.code,
-        crate::loss::RhinoLossCode::ObjectFramingUndecodable.kind()
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
     );
-    assert!(failure.message.contains(
-        "1 framed object record(s) for class 4ed7d4e4-e947-11d3-bfe5-0010830122f0 could not be decoded"
-    ));
+    assert!(failure
+        .message
+        .contains("of class 4ed7d4e4-e947-11d3-bfe5-0010830122f0: mesh failed: "));
     let provenance = failure.provenance.as_ref().expect("failure provenance");
     assert_eq!(wire::field::<String>(&provenance, "format"), "rhino");
-    assert!(provenance
-        .tag
-        .as_deref()
-        .is_some_and(|tag| tag.starts_with("OBJECT_RECORD/class=4ed7d4e4")));
+    assert_eq!(provenance.tag.as_deref(), Some("object-record"));
 
     let mut optional_crc = mesh_payload(3, 5, false, false);
     let vertex_buffer = 1 + 8 + 64 + 16 + 64 + 4 + 5 + 4 + 8;
@@ -717,10 +707,10 @@ fn strict_decode_refuses_an_undecodable_framed_object_record() {
         .any(|token| token == "rhino:object:record#000000"));
 }
 
-/// A framed object record the decoder gives up also charges
-/// `record.unreadable` naming its retained source record: a pinned decode
-/// refuses with that charge in its report, and a default decode admits the
-/// document and reports both the codec's loss and the charge.
+/// A framed object record the decoder gives up charges `record.unreadable`
+/// naming its retained source record: a pinned decode refuses with that
+/// charge in its report, and a default decode admits the document and reports
+/// the charge as the one loss of the record.
 #[test]
 fn a_given_up_framed_object_record_is_charged_as_unreadable() {
     let bad_mesh = object_record(0x20, MESH_CLASS, &mesh_payload(3, 5, true, false));
@@ -749,12 +739,20 @@ fn a_given_up_framed_object_record_is_charged_as_unreadable() {
 
     let result = decode(&bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::RhinoLossCode::ObjectFramingUndecodable.kind()));
     assert!(charged(&result.report().losses));
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss
+                .message
+                .contains("4ed7d4e4-e947-11d3-bfe5-0010830122f0"))
+            .count(),
+        1,
+        "{:?}",
+        result.report().losses
+    );
 }
 
 #[test]
@@ -785,12 +783,9 @@ fn serialized_extrusion_versions_caps_holes_and_cache_dispatch_atomically() {
             .expect("required invariant")[0]
             .links
             .is_empty());
-        assert!(cadmpeg_ir::validate::validate_neutral(
-            result.ir(),
-            result.report().losses.clone()
-        )
-        .expect("validate the neutral model")
-        .is_ok());
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 
     let payload = crate::extrusion::tests::archive_payload(2, [true, true], true, false);
@@ -799,11 +794,9 @@ fn serialized_extrusion_versions_caps_holes_and_cache_dispatch_atomically() {
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(result.ir().geometry.loops.len(), 4);
     assert_eq!(result.ir().geometry.pcurves.len(), 4);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -839,11 +832,9 @@ fn invalid_extrusion_profile_is_one_unknown_surface_and_later_point_recovers() {
         1
     );
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -931,11 +922,9 @@ fn serialized_brep_l3_commits_connected_topology_pcurves_and_scaled_tolerances()
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 1/1 Rhino object records")));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -957,11 +946,9 @@ fn serialized_singular_seam_ring_uses_directed_trim_vertices() {
         geometry.coedges[3].sense,
         cadmpeg_ir::topology::Sense::Reversed
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(valid.ir(), valid.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(valid.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 
     let malformed = decode(&archive(&[object_record(
         0x10,
@@ -976,12 +963,9 @@ fn serialized_singular_seam_ring_uses_directed_trim_vertices() {
             && loss.message.contains("Brep topology fallback")
             && loss.message.contains("loop ring is discontinuous")
     }));
-    assert!(cadmpeg_ir::validate::validate_neutral(
-        malformed.ir(),
-        malformed.report().losses.clone()
-    )
-    .expect("validate the neutral model")
-    .is_ok());
+    assert!(cadmpeg_ir::validate::validate_neutral(malformed.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1019,11 +1003,9 @@ fn semantic_invalid_brep_keeps_only_free_c3_surface_and_later_point() {
         "{:?}",
         result.report()
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1094,12 +1076,9 @@ fn archive_failure_recovery_matrix_preserves_exact_unknown_records() {
             .losses
             .iter()
             .any(|loss| loss.severity >= Severity::Warning));
-        assert!(cadmpeg_ir::validate::validate_neutral(
-            result.ir(),
-            result.report().losses.clone()
-        )
-        .expect("validate the neutral model")
-        .is_ok());
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 }
 
@@ -1125,11 +1104,9 @@ fn nested_brep_crc_warns_without_blocking_object_or_later_point() {
             && loss.message.contains("Brep anonymous CRC mismatch")
             && loss.provenance.is_none()
     }));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

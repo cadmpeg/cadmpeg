@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, PositiveReal};
-use cadmpeg_ir::unknown::part::{record_given_up, GivenUpPart};
+use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
@@ -24,6 +24,8 @@ use crate::instances::hex;
 use crate::objects::parse_userdata;
 use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, Plane, UnitBinding};
 use crate::wire::{flag_i32, scaled_coordinate, uuid};
+
+pub(crate) mod layouts;
 
 const SETTINGS: u32 = 0x1000_0015;
 const NAMED_CPLANES: u32 = 0x2000_8035;
@@ -60,6 +62,7 @@ struct ViewChild {
 enum ViewListKind {
     Named,
     Active,
+    Detail,
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +76,7 @@ impl ViewListKind {
         match self {
             Self::Named => "named",
             Self::Active => "active",
+            Self::Detail => "detail",
         }
     }
 }
@@ -84,7 +88,7 @@ impl Serialize for ViewListKind {
 }
 
 #[derive(Debug, Serialize)]
-struct ViewRecord {
+pub(crate) struct ViewRecord {
     id: String,
     source_offset: u64,
     list_kind: ViewListKind,
@@ -311,8 +315,12 @@ fn scaled3_coordinate(
     scale: MillimeterScale,
     offset: usize,
 ) -> Result<FiniteReal, FramingError> {
-    scaled_coordinate(value, scale)
-        .ok_or_else(|| FramingError::structural(offset, "scaled view coordinate is invalid"))
+    scaled_coordinate(value, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            offset,
+            "scaled view coordinate is invalid",
+        ))
+    })
 }
 
 fn scaled_plane(
@@ -323,8 +331,12 @@ fn scaled_plane(
     value.origin = crate::settings::CoordinateLane::Admitted(
         scaled3(value.origin.get(), scale, offset)?.into(),
     );
-    let constant = scaled_coordinate(value.equation[3], scale)
-        .ok_or_else(|| FramingError::structural(offset, "scaled plane equation is invalid"))?;
+    let constant = scaled_coordinate(value.equation[3], scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            offset,
+            "scaled plane equation is invalid",
+        ))
+    })?;
     value.equation = value.equation.with_fourth(constant);
     Ok(value)
 }
@@ -361,16 +373,23 @@ fn parse_trace_image(
     let packed = reader.u8()?;
     let minor = packed & 0x0f;
     if packed >> 4 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body.start,
             "trace-image version is unsupported",
         ));
     }
     let legacy_file_path = utf16_deferred(&mut reader)?;
-    let width_mm = scaled_coordinate(reader.f64()?, scale)
-        .ok_or_else(|| FramingError::structural(reader.position() - 8, "trace width is invalid"))?;
-    let height_mm = scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-        FramingError::structural(reader.position() - 8, "trace height is invalid")
+    let width_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            reader.position() - 8,
+            "trace width is invalid",
+        ))
+    })?;
+    let height_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            reader.position() - 8,
+            "trace height is invalid",
+        ))
     })?;
     let plane = scaled_plane(plane(&mut reader)?, scale, body.start)?;
     let grayscale = minor < 1 || reader.bool()?;
@@ -421,7 +440,7 @@ fn parse_wallpaper(
     let packed = reader.u8()?;
     let minor = packed & 0x0f;
     if packed >> 4 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body.start,
             "wallpaper version is unsupported",
         ));
@@ -479,19 +498,6 @@ fn append_file_reference_diagnostics(
     }
 }
 
-fn located_presentation_loss(
-    offset: usize,
-    tag: impl Into<String>,
-    message: impl Into<String>,
-) -> LossNote {
-    crate::loss::RhinoLossCode::PresentationRecordDropped
-        .note(message.into())
-        .with_provenance(
-            SourceProvenance::root("rhino", cadmpeg_core::decode::u64_from_index(offset))
-                .with_tag(tag),
-        )
-}
-
 fn list_loss(offset: usize, tag: &'static str, message: std::fmt::Arguments<'_>) -> LossNote {
     crate::loss::RhinoLossCode::PresentationRecordDropped
         .note(message)
@@ -506,37 +512,48 @@ fn view_record_id(kind: ViewListKind, index: usize) -> String {
     format!("rhino:document:view#{}-{index:04}", kind.as_str())
 }
 
-/// Gives up the view list `record` for the codec loss with `message`.
+/// Gives up the view list `record` for `cause` with `message`.
 fn give_up_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     record: &Record,
-    tag: &'static str,
+    cause: Cause,
     message: std::fmt::Arguments<'_>,
-) -> Result<(LossNote, GivenUpPart), CodecError> {
-    let loss = list_loss(record.range.start, tag, message);
-    let part = give_up_retained(
+) -> Result<GivenUpPart, CodecError> {
+    give_up_retained(
         ctx,
         data,
         TABLE_RECORD_PART,
         record.range.clone(),
         None,
-        &loss,
-    )?;
-    Ok((loss, part))
+        cause,
+        format_args!(
+            "{}: {message}",
+            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
+        ),
+    )
 }
 
-/// Gives up the view record `view` of a view list for the codec loss with
-/// `message`.
+/// Gives up the view record `view` of a view list for `cause` with `message`.
 fn give_up_view(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     view: &crate::chunks::Chunk,
+    cause: Cause,
     message: std::fmt::Arguments<'_>,
-) -> Result<(LossNote, GivenUpPart), CodecError> {
-    let loss = list_loss(view.header_start, "VIEW/RECORD", message);
-    let part = give_up_retained(ctx, data, VIEW_RECORD_PART, view.range(), None, &loss)?;
-    Ok((loss, part))
+) -> Result<GivenUpPart, CodecError> {
+    give_up_retained(
+        ctx,
+        data,
+        VIEW_RECORD_PART,
+        view.range(),
+        None,
+        cause,
+        format_args!(
+            "{}: {message}",
+            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
+        ),
+    )
 }
 
 fn push_view_loss(
@@ -578,17 +595,23 @@ fn parse_cplane(
     let mut reader = BoundedReader::new(data, body.start, body.end)?;
     let packed = reader.u8()?;
     if packed >> 4 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body.start,
             "construction-plane version is unsupported",
         ));
     }
     let value = scaled_plane(plane(&mut reader)?, scale, body.start)?;
-    let grid_spacing_mm = scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-        FramingError::structural(reader.position() - 8, "grid spacing is invalid")
+    let grid_spacing_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            reader.position() - 8,
+            "grid spacing is invalid",
+        ))
     })?;
-    let snap_spacing_mm = scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-        FramingError::structural(reader.position() - 8, "snap spacing is invalid")
+    let snap_spacing_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            reader.position() - 8,
+            "snap spacing is invalid",
+        ))
     })?;
     let grid_line_count = reader.i32()?;
     let thick_line_frequency = reader.i32()?;
@@ -619,7 +642,7 @@ fn parse_viewport(
     let packed = reader.u8()?;
     let version = [packed >> 4, packed & 0x0f];
     if version[0] != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body.start,
             "viewport version is unsupported",
         ));
@@ -647,8 +670,11 @@ fn parse_viewport(
     let camera_z_axis = vector(&mut reader)?;
     let mut frustum = [FiniteReal::ZERO; 6];
     for coordinate in &mut frustum {
-        *coordinate = scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-            FramingError::structural(reader.position() - 8, "viewport frustum is invalid")
+        *coordinate = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                reader.position() - 8,
+                "viewport frustum is invalid",
+            ))
         })?;
     }
     let mut port = [0; 6];
@@ -824,7 +850,7 @@ fn parse_attributes(
     let packed = reader.u8()?;
     let version = [packed >> 4, packed & 0x0f];
     if version[0] != 1 || version[1] < 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body.start,
             "view-attributes version is unsupported",
         ));
@@ -883,7 +909,7 @@ fn parse_attributes(
         let mut page = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
         let page_version = (page.i32()?, page.i32()?);
         if page_version.0 != 1 || page_version.1 < 0 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 page.position(),
                 "page-settings version is unsupported",
             ));
@@ -939,7 +965,7 @@ fn parse_attributes(
             let mut plane = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
             let (major, minor) = (plane.i32()?, plane.i32()?);
             if major != 1 || minor < 0 {
-                return Err(FramingError::structural(
+                return Err(FramingError::unsupported(
                     plane.position(),
                     "clipping-plane version is unsupported",
                 ));
@@ -951,8 +977,11 @@ fn parse_attributes(
                     "clipping equation is invalid",
                 ));
             };
-            let d = scaled_coordinate(source_d.get(), scale).ok_or_else(|| {
-                FramingError::structural(plane.position() - 8, "clipping equation is invalid")
+            let d = scaled_coordinate(source_d.get(), scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(
+                    plane.position() - 8,
+                    "clipping equation is invalid",
+                ))
             })?;
             let equation = [a, b, c, d];
             let id = uuid(&mut plane)?;
@@ -965,8 +994,11 @@ fn parse_attributes(
                     (raw_depth, false)
                 };
                 (
-                    Some(scaled_coordinate(raw_depth, scale).ok_or_else(|| {
-                        FramingError::structural(plane.position() - 8, "clipping depth is invalid")
+                    Some(scaled_coordinate(raw_depth, scale).map_err(|unscaled| {
+                        unscaled.charge(FramingError::structural(
+                            plane.position() - 8,
+                            "clipping depth is invalid",
+                        ))
                     })?),
                     enabled,
                 )
@@ -1000,8 +1032,11 @@ fn parse_attributes(
     }
     if version[1] >= 7 {
         result.focal_blur_distance_mm =
-            Some(scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-                FramingError::structural(reader.position() - 8, "focal distance is invalid")
+            Some(scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(
+                    reader.position() - 8,
+                    "focal distance is invalid",
+                ))
             })?);
         result.focal_blur_aperture = Some(reader.f64()?);
         result.focal_blur_jitter = Some(reader.f64()?);
@@ -1141,11 +1176,52 @@ fn parse_view(
     slot: ViewListSlot,
     losses: &mut Vec<LossNote>,
 ) -> Result<ViewRecord, FramingError> {
+    let mut children = Vec::new();
+    let view = parse_view_children(
+        ctx,
+        data,
+        (record.body(), record.header_start),
+        archive,
+        scale,
+        slot,
+        (losses, &mut children),
+    )?;
+    let direct = direct_checksum_ranges(&record.body(), &children)?;
+    let checksum_warning = match verify_checksum_ranges(data, record, &direct)? {
+        ChecksumStatus::Mismatch { expected, actual } => Some(format!(
+            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
+            record.header_start, record.typecode
+        )),
+        _ => None,
+    };
+    if let Some(warning) = checksum_warning {
+        push_view_loss(
+            losses,
+            crate::loss::RhinoLossCode::IntegrityFailure,
+            record.header_start,
+            "VIEW/RECORD",
+            format_args!("{warning}"),
+        );
+    }
+    Ok(view)
+}
+
+/// Parses the children of a view record: those of a view list, or of a
+/// detail object. Adds the range of each child to `checksum_children`.
+fn parse_view_children(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    (body, source_start): (std::ops::Range<usize>, usize),
+    archive: ArchiveVersion,
+    scale: MillimeterScale,
+    slot: ViewListSlot,
+    (losses, checksum_children): (&mut Vec<LossNote>, &mut Vec<std::ops::Range<usize>>),
+) -> Result<ViewRecord, FramingError> {
     let ViewListSlot {
         kind: list_kind,
         index: list_index,
     } = slot;
-    let mut offset = record.body().start;
+    let mut offset = body.start;
     let mut name = String::new();
     let mut target = None;
     let mut window_position = None;
@@ -1159,11 +1235,10 @@ fn parse_view(
     let mut trace_image = None;
     let mut wallpaper = None;
     let mut children = Vec::new();
-    let mut checksum_children = Vec::new();
     let mut parse_warnings = Vec::new();
     let mut terminated = false;
-    while offset < record.body().end {
-        let child = chunk_at(data, offset, record.body().end, archive, false)?;
+    while offset < body.end {
+        let child = chunk_at(data, offset, body.end, archive, false)?;
 
         checksum_children.push(child.range());
         if matches!(
@@ -1259,11 +1334,11 @@ fn parse_view(
                 let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
                 let mut point = [FiniteReal::ZERO; 3];
                 for (coordinate, value) in point.iter_mut().zip(raw_point) {
-                    *coordinate = scaled_coordinate(value, scale).ok_or_else(|| {
-                        FramingError::structural(
+                    *coordinate = scaled_coordinate(value, scale).map_err(|unscaled| {
+                        unscaled.charge(FramingError::structural(
                             reader.position() - 24,
                             "scaled view target is invalid",
-                        )
+                        ))
                     })?;
                 }
                 reader.skip_remaining()?;
@@ -1381,30 +1456,13 @@ fn parse_view(
     }
     if !terminated {
         return Err(FramingError::structural(
-            record.body().end,
+            body.end,
             "view is missing its end marker",
         ));
     }
-    let direct = direct_checksum_ranges(&record.body(), &checksum_children)?;
-    let checksum_warning = match verify_checksum_ranges(data, record, &direct)? {
-        ChecksumStatus::Mismatch { expected, actual } => Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            record.header_start, record.typecode
-        )),
-        _ => None,
-    };
-    if let Some(warning) = checksum_warning {
-        push_view_loss(
-            losses,
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            record.header_start,
-            "VIEW/RECORD",
-            format_args!("{warning}"),
-        );
-    }
     Ok(ViewRecord {
         id: view_record_id(list_kind, list_index),
-        source_offset: cadmpeg_core::decode::u64_from_index(record.header_start),
+        source_offset: cadmpeg_core::decode::u64_from_index(source_start),
         list_kind,
         list_index,
         name,
@@ -1438,69 +1496,65 @@ fn parse_list(
     list_kind: ViewListKind,
 ) -> Result<ParsedList, CodecError> {
     let kind = list_kind.as_str();
-    let list_tag = match list_kind {
-        ViewListKind::Named => "VIEW/NAMED_VIEWS",
-        ViewListKind::Active => "VIEW/ACTIVE_VIEWS",
-    };
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
     let mut reader = match BoundedReader::new(data, record.body().start, record.body().end) {
         Ok(reader) => reader,
         Err(error) => {
-            let (loss, part) = give_up_list(
+            let part = give_up_list(
                 ctx,
                 data,
                 record,
-                list_tag,
+                error.cause(),
                 format_args!(
                     "{kind} view list at offset {} could not be framed: {error}",
                     record.body().start
                 ),
             )?;
-            return Ok((Vec::new(), vec![loss], vec![part]));
+            return Ok((Vec::new(), Vec::new(), vec![part]));
         }
     };
     let signed_count = match reader.i32() {
         Ok(value) => value,
         Err(error) => {
-            let (loss, part) = give_up_list(
+            let part = give_up_list(
                 ctx,
                 data,
                 record,
-                list_tag,
+                error.cause(),
                 format_args!(
                     "{kind} view list at offset {} has no readable count: {error}",
                     record.body().start
                 ),
             )?;
-            return Ok((Vec::new(), vec![loss], vec![part]));
+            return Ok((Vec::new(), Vec::new(), vec![part]));
         }
     };
     let Ok(count) = usize::try_from(signed_count) else {
-        let (loss, part) = give_up_list(
+        let part = give_up_list(
             ctx,
             data,
             record,
-            list_tag,
+            Cause::Unreadable,
             format_args!(
                 "{kind} view list at offset {} has a negative count {signed_count}",
                 record.body().start
             ),
         )?;
-        return Ok((Vec::new(), vec![loss], vec![part]));
+        return Ok((Vec::new(), Vec::new(), vec![part]));
     };
     if count > 1 << 16 {
-        let (loss, part) = give_up_list(
+        let part = give_up_list(
             ctx,
             data,
             record,
-            list_tag,
+            Cause::Undecoded,
             format_args!(
                 "{kind} view list at offset {} exceeds the 65536-entry bound",
                 record.body().start
             ),
         )?;
-        return Ok((Vec::new(), vec![loss], vec![part]));
+        return Ok((Vec::new(), Vec::new(), vec![part]));
     }
     let mut views = Vec::new();
     for index in 0..count {
@@ -1515,40 +1569,42 @@ fn parse_list(
                         "{kind} view record at offset {child_offset} could not be framed: {error}"
                     ),
                 );
-                losses.extend(record_given_up(
+                losses.push(record_given_up(
                     cadmpeg_ir::ids::Identity::new(view_record_id(list_kind, index))?,
-                    loss,
+                    error.cause(),
+                    &loss,
                 ));
                 break;
             }
         };
         if view.typecode != VIEW_RECORD || view.short() {
-            let (loss, part) = give_up_view(
+            let part = give_up_view(
                 ctx,
                 data,
                 &view,
+                Cause::Unreadable,
                 format_args!(
                     "{kind} view list child at offset {child_offset} has unexpected typecode {:#010x}",
                     view.typecode
                 ),
             )?;
-            losses.push(loss);
             given_up.push(part);
             break;
         }
         if let Err(error) = reader.skip(view.next_offset() - child_offset) {
-            let (loss, part) = give_up_view(
+            let part = give_up_view(
                 ctx,
                 data,
                 &view,
+                error.cause(),
                 format_args!(
                     "{kind} view record at offset {child_offset} could not advance to its bounded end: {error}"
                 ),
             )?;
-            losses.push(loss);
             given_up.push(part);
             break;
         }
+        let mut view_losses = Vec::new();
         match parse_view(
             ctx,
             data,
@@ -1559,20 +1615,23 @@ fn parse_list(
                 kind: list_kind,
                 index,
             },
-            &mut losses,
+            &mut view_losses,
         ) {
-            Ok(value) => views.push(value),
+            Ok(value) => {
+                losses.append(&mut view_losses);
+                views.push(value);
+            }
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
             Err(error) => {
-                let (loss, part) = give_up_view(
+                let part = give_up_view(
                     ctx,
                     data,
                     &view,
+                    error.cause(),
                     format_args!(
                         "{kind} view record at offset {child_offset} was omitted after child parsing failed: {error}"
                     ),
                 )?;
-                losses.push(loss);
                 given_up.push(part);
             }
         }
@@ -1589,12 +1648,15 @@ fn parse_named_cplanes(
 ) -> Result<Vec<NamedConstructionPlane>, FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let count_offset = reader.position();
-    let count = usize::try_from(reader.i32()?)
-        .ok()
-        .filter(|count| *count <= 1 << 16)
-        .ok_or_else(|| {
-            FramingError::structural(count_offset, "named construction-plane count is invalid")
-        })?;
+    let count = usize::try_from(reader.i32()?).map_err(|_| {
+        FramingError::structural(count_offset, "named construction-plane count is invalid")
+    })?;
+    if count > 1 << 16 {
+        return Err(FramingError::unsupported(
+            count_offset,
+            "named construction-plane count is invalid",
+        ));
+    }
     let mut values = Vec::new();
     for index in 0..count {
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
@@ -1617,29 +1679,27 @@ fn parse_named_cplanes(
     Ok(values)
 }
 
-/// The codec loss of the settings record `record` of `kind`, which the
-/// decoder retains because the document has no physical unit `binding`.
-fn unbound_view_loss(record: &Record, binding: UnitBinding, kind: &str) -> LossNote {
-    let message = format!("{kind} record at offset {} was retained as complete source because the document has no physical millimetre binding ({})",
-    record.range.start,
-    binding.label());
-    located_presentation_loss(record.range.start, format!("VIEW/{kind}"), message)
-}
-
 /// Gives up the settings record `record` of the table `table_typecode` for
-/// the codec loss `loss`, and keeps it as a retained opaque record.
+/// `cause` with `message`, and keeps it as a retained opaque record.
 fn give_up_settings_record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     installed: &mut NativeInstall,
     table_typecode: u32,
     record: &Record,
-    loss: LossNote,
+    cause: Cause,
+    message: std::fmt::Arguments<'_>,
 ) -> Result<(), CodecError> {
-    installed
-        .given_up
-        .push(give_up_table_record(ctx, data, record, &loss)?);
-    installed.losses.push(loss);
+    installed.given_up.push(give_up_table_record(
+        ctx,
+        data,
+        record,
+        cause,
+        format_args!(
+            "{}: {message}",
+            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
+        ),
+    )?);
     installed.opaque_records.push(OpaqueRecord {
         table_typecode,
         record: record.clone(),
@@ -1648,11 +1708,66 @@ fn give_up_settings_record(
 }
 
 /// Installs saved and active view records with complete child accounting.
-pub(crate) fn install(
+/// The view records of a file, and what reading them cost.
+pub(crate) struct ViewTables {
+    views: Vec<ViewRecord>,
+    cplanes: Vec<NamedConstructionPlane>,
+    pub(crate) installed: NativeInstall,
+}
+
+impl ViewTables {
+    /// Stores the records in their native arenas.
+    pub(crate) fn store(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        ir: &mut CadIr,
+    ) -> Result<(), CodecError> {
+        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+        namespace.set_arena(ctx, "views", &self.views)?;
+        namespace.set_arena(ctx, "construction_planes", &self.cplanes)?;
+        Ok(())
+    }
+
+    pub(crate) fn record(&self, index: usize) -> &ViewRecord {
+        &self.views[index]
+    }
+
+    /// Reads the view state of the detail object at `source_order`, and keeps
+    /// it with the views of the file. Returns the index of its record.
+    pub(crate) fn read_detail(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        data: &[u8],
+        body: std::ops::Range<usize>,
+        archive: ArchiveVersion,
+        scale: MillimeterScale,
+        source_order: usize,
+    ) -> Result<usize, FramingError> {
+        let start = body.start;
+        let mut losses = Vec::new();
+        let view = parse_view_children(
+            ctx,
+            data,
+            (body, start),
+            archive,
+            scale,
+            ViewListSlot {
+                kind: ViewListKind::Detail,
+                index: source_order,
+            },
+            (&mut losses, &mut Vec::new()),
+        )?;
+        self.installed.losses.append(&mut losses);
+        self.views.push(view);
+        Ok(self.views.len() - 1)
+    }
+}
+
+/// Reads the named and active views and the named construction planes.
+pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &Scan<'_>,
-    ir: &mut CadIr,
-) -> Result<NativeInstall, CodecError> {
+) -> Result<ViewTables, CodecError> {
     let binding = UnitBinding::from_units(scan.metadata.settings.units.as_ref());
     let mut views = Vec::new();
     let mut cplanes = Vec::new();
@@ -1669,14 +1784,18 @@ pub(crate) fn install(
             let list = match record.typecode {
                 NAMED_CPLANES => {
                     let Some(scale) = binding.neutral_scale() else {
-                        let loss = unbound_view_loss(record, binding, "named construction-plane");
                         give_up_settings_record(
                             ctx,
                             scan.data,
                             &mut installed,
                             table.typecode,
                             record,
-                            loss,
+                            Cause::Undecoded,
+                            format_args!(
+                                "named construction-plane record at offset {} was retained as complete source because the document has no physical millimetre binding ({})",
+                                record.range.start,
+                                binding.label()
+                            ),
                         )?;
                         continue;
                     };
@@ -1686,21 +1805,17 @@ pub(crate) fn install(
                             return Err(CodecError::ResourceLimit(limit));
                         }
                         Err(error) => {
-                            let loss = crate::loss::RhinoLossCode::PresentationRecordDropped.note(format_args!("named construction-plane list at offset {} was omitted after parsing failed: {error}", record.range.start));
-                            let loss = loss.with_provenance(
-                                SourceProvenance::root(
-                                    "rhino",
-                                    cadmpeg_core::decode::u64_from_index(record.range.start),
-                                )
-                                .with_tag("VIEW/NAMED_CPLANES"),
-                            );
                             give_up_settings_record(
                                 ctx,
                                 scan.data,
                                 &mut installed,
                                 table.typecode,
                                 record,
-                                loss,
+                                error.cause(),
+                                format_args!(
+                                    "named construction-plane list at offset {} was omitted after parsing failed: {error}",
+                                    record.range.start
+                                ),
                             )?;
                         }
                     }
@@ -1712,14 +1827,18 @@ pub(crate) fn install(
             };
             let (list_kind, kind) = list;
             let Some(scale) = binding.neutral_scale() else {
-                let loss = unbound_view_loss(record, binding, kind);
                 give_up_settings_record(
                     ctx,
                     scan.data,
                     &mut installed,
                     table.typecode,
                     record,
-                    loss,
+                    Cause::Undecoded,
+                    format_args!(
+                        "{kind} record at offset {} was retained as complete source because the document has no physical millimetre binding ({})",
+                        record.range.start,
+                        binding.label()
+                    ),
                 )?;
                 continue;
             };
@@ -1737,10 +1856,11 @@ pub(crate) fn install(
             }
         }
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
-    namespace.set_arena(ctx, "views", &views)?;
-    namespace.set_arena(ctx, "construction_planes", &cplanes)?;
-    Ok(installed)
+    Ok(ViewTables {
+        views,
+        cplanes,
+        installed,
+    })
 }
 
 #[cfg(test)]
@@ -1840,28 +1960,25 @@ mod tests {
     }
 
     fn install_views(scan: &crate::container::Scan<'_>) -> crate::container::NativeInstall {
-        super::install(
+        super::read(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
         )
-        .expect("install the views")
+        .expect("read the views")
+        .installed
     }
 
-    /// `losses` holds one codec loss and `given_up` one part of `kind` at
-    /// `offset`, whose stub links to no document record and keeps only the
-    /// digest of the part's bytes.
+    /// `losses` is empty and `given_up` holds one part of `kind` at `offset`,
+    /// given up for `cause`, whose stub links to no document record and keeps
+    /// only the digest of the part's bytes. Returns the charge of the part.
     fn assert_given_up(
         losses: &[cadmpeg_ir::report::loss::LossNote],
         given_up: &[cadmpeg_ir::unknown::part::GivenUpPart],
         kind: &str,
         offset: usize,
-    ) {
-        assert_eq!(losses.len(), 1, "{losses:?}");
-        assert_eq!(
-            losses[0].code,
-            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
-        );
+        cause: cadmpeg_ir::unknown::part::Cause,
+    ) -> cadmpeg_ir::report::loss::LossNote {
+        assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(given_up.len(), 1);
         let part = given_up[0].clone();
         let stub = part.id().as_str().to_owned();
@@ -1875,10 +1992,7 @@ mod tests {
                 &mut fidelity,
             )
             .expect("commit the part");
-        assert_eq!(
-            charge.code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind()
-        );
+        assert_eq!(charge.code, cause.kind());
         assert!(
             charge
                 .message
@@ -1897,6 +2011,7 @@ mod tests {
         assert_eq!(unknowns[0].field("links"), Some(cadmpeg_core::json!([])));
         let retained = fidelity.retained_record(&stub).expect("retained digest");
         assert!(retained.data().is_none());
+        charge
     }
 
     #[test]
@@ -1904,15 +2019,14 @@ mod tests {
         let scan = view_scan(super::NAMED_VIEWS, false);
         let installed = install_views(&scan);
         assert_eq!(installed.opaque_records.len(), 1);
-        assert_given_up(
+        let charge = assert_given_up(
             &installed.losses,
             &installed.given_up,
             "table-record",
             installed.opaque_records[0].record.range.start,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
         );
-        assert!(installed.losses[0]
-            .message
-            .contains("no physical millimetre binding"));
+        assert!(charge.message.contains("no physical millimetre binding"));
     }
 
     #[test]
@@ -1925,6 +2039,7 @@ mod tests {
             &installed.given_up,
             "table-record",
             installed.opaque_records[0].record.range.start,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
     }
 
@@ -1942,7 +2057,13 @@ mod tests {
         )
         .expect("parse list");
         assert!(views.is_empty());
-        assert_given_up(&losses, &given_up, "table-record", 0);
+        assert_given_up(
+            &losses,
+            &given_up,
+            "table-record",
+            0,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+        );
     }
 
     #[test]
@@ -1955,18 +2076,14 @@ mod tests {
             &installed.given_up,
             "table-record",
             installed.opaque_records[0].record.range.start,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
     }
 
     #[test]
     fn malformed_active_view_install_retains_the_list() {
         let scan = view_scan(super::ACTIVE_VIEWS, true);
-        let installed = super::install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-        )
-        .expect("install the views");
+        let installed = install_views(&scan);
         assert_eq!(installed.opaque_records.len(), 1);
     }
 
@@ -2354,21 +2471,17 @@ mod tests {
         .expect("view list");
         assert!(views.is_empty());
         assert!(given_up.is_empty());
-        assert_eq!(losses.len(), 2, "{losses:?}");
+        assert_eq!(losses.len(), 1, "{losses:?}");
         assert_eq!(
             losses[0].code,
-            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
-        );
-        assert_eq!(
-            losses[1].code,
             cadmpeg_ir::unknown::part::record_unreadable_kind()
         );
         assert!(
-            losses[1].message.starts_with(
+            losses[0].message.starts_with(
                 "record rhino:document:view#named-0000 stream=\"\" offset=4 given up: "
             ),
             "{}",
-            losses[1].message
+            losses[0].message
         );
     }
 
@@ -2389,8 +2502,14 @@ mod tests {
         )
         .expect("view list");
         assert!(views.is_empty());
-        assert_given_up(&losses, &given_up, "view-record", 4);
-        assert!(losses[0].message.contains("unexpected typecode"));
+        let charge = assert_given_up(
+            &losses,
+            &given_up,
+            "view-record",
+            4,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+        );
+        assert!(charge.message.contains("unexpected typecode"));
     }
 
     #[test]
@@ -2410,8 +2529,14 @@ mod tests {
         )
         .expect("view list");
         assert!(views.is_empty());
-        assert_given_up(&losses, &given_up, "view-record", 4);
-        assert!(!losses[0].message.contains("rhino:document:view#"));
+        let charge = assert_given_up(
+            &losses,
+            &given_up,
+            "view-record",
+            4,
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+        );
+        assert!(!charge.message.contains("rhino:document:view#"));
     }
 
     #[test]

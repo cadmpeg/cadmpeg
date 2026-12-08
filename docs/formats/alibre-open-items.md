@@ -1,0 +1,119 @@
+# Alibre Design part and assembly: Open Items
+
+This document lists the parts of the Alibre Design `.AD_PRT` and `.AD_ASM` formats that we do not know. The specification `alibre.md` gives the parts that we know.
+
+Each item has these parts:
+
+- **Question** — what we must find.
+- **Known** — what the specification gives now.
+- **Need** — why we must find the answer.
+- **Conflict** — a disagreement between two documents, or between a document and the decoder. An item with this part needs a decision.
+- **Note** — a defect in the item or in the specification.
+
+When an item is resolved, delete it in the same change that writes the answer into the specification. Do not keep a Resolved part.
+
+Each item has an identifier. Use the identifier in commit messages and in code comments.
+
+This document uses ASD-STE100 Simplified Technical English.
+
+## 1. Geometry
+
+### ALB-01. Skinning surface construction
+
+**Question.** What are the fields of the `skinsur` construction of a lofted solid?
+
+**Known.** The subtype stores an integer, two flags, an integer 2, four doubles of `-1`, and a double 0. The two section curves follow; each stores a curve, a support surface, a double 0, a law name, and a pcurve slot, and four doubles of `-1` with a section parameter precede the second curve. The solved `nubs` block and its fit tolerance close the subtype, followed by six zero counts. The decoder reads the solved block and its fit tolerance as the face carrier and keeps the construction as an unknown procedural surface with that tolerance (`alibre/geometry.procedural-surface-untyped`). The edges between a loft face and a planar cap have `intcurve` curves with `exppc` pcurves, and the decoder emits no pcurve for any of the loft's coedges (`alibre/geometry.pcurve-undecoded`).
+
+**Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the construction fields compared against the controls.
+
+## 2. Feature history
+
+### ALB-02. Feature families without a decoded record
+
+**Question.** Which entities and attributes store a pattern, mirror, chamfer, shell, thread, sweep, draft, and rib?
+
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, hole, loft, offset plane, and sketch. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+
+**Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list.
+
+### ALB-06. Logicals and integers of the operation entities
+
+**Question.** What do the logical and integer attributes of the operation and end-condition entities state?
+
+**Known.** `BLINDENDCONDITION` attribute 2 is a logical that is false for an extrusion on the sketch normal. `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` stores the integer 0 at attribute 1 and the integer 2 at attribute 7, and a logical at attribute 9. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
+
+**Need.** One save of each operation with a single control changed (reversed extrusion direction, symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch), with the changed attribute compared.
+
+### ALB-07. Edge and face selection
+
+**Question.** Which edges of a fillet and which face of a sketch does a `TOPOLOGYSIGNATURE` select, in a part with more than one choice?
+
+**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs.
+
+**Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names.
+
+### ALB-08. Loft settings and sketch constraint kinds
+
+**Question.** What do the loft attributes after the section list state, and which kinds of `CONSTRAINTPAIRUV` besides 2, 4, and 6 exist?
+
+**Known.** `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
+
+**Need.** A loft with tangent end conditions and a changed section count, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
+
+### ALB-03. Other streams
+
+**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `DESIGN_PARAMETER_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+
+**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+
+**Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+
+## 3. Documents other than parts
+
+### ALB-04. Sheet metal
+
+**Question.** How do sheet-metal parts store their geometry and their flat pattern?
+
+**Known.** `alibre.md` §2 and §4 describe a solid part. A sheet-metal part stores the same streams as a part, and its settings are parameters (`alibre.md` §4.4.1). The sheet-metal features that a flange or a bend adds are not read; a part with one flange would show their entities.
+
+**Need.** A part with one flange, with its `SAB_DATA` records and its `STEP_DATA` entities compared against a plain extrusion.
+
+### ALB-05. Entity base integers
+
+**Question.** What do the extra integer of the entity base and the extra integer of the `body` record mean?
+
+**Known.** The extra base integer takes the value `-1`, and the `body` integer the value `0`. The decoder removes both before it reads the class fields, and it reports the removal as `alibre/source.record-extensions-unprojected`.
+
+**Need.** A save of a part with several bodies, with the `body` integers compared.
+
+### ALB-09. Assembly constraints
+
+**Question.** What do the logicals of a mate operation state, and what does a signature of an edge name?
+
+**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `Coincident` for a coincident or a distance mate of two planar faces (with the signed separation as the offset for a distance), `Concentric` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and the logicals as `alibre/assembly.constraint-field-unmapped`. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
+
+**Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
+
+### ALB-10. Component references and document streams of an assembly
+
+**Question.** How are the records of `CONSTITUENTS` framed, and what do the integers after the document GUID mean?
+
+**Known.** `alibre.md` §5.3 gives the text of a record. Each record follows a byte `01` and one more byte, and the text repeats the reference, the second time after `:?/`. The two integers after the document GUID are 1 and 1 for a part and 2 and 1 for a subassembly; the `REPOSITORYVERSIONREFERENCE` states them at attributes 6 and 7. `PROP_DATA`, `VERSION`, and the two cache streams of an assembly are not read.
+
+**Need.** An assembly that places a part from another drive and a part that is a new version of a stored part, with the framing bytes and the integers compared.
+
+### ALB-11. Assembly configurations
+
+**Question.** How do the configurations of an assembly differ in the state they give to each occurrence, and what does the configuration name of an inclusion select?
+
+**Known.** `alibre.md` §5.2 gives the suppressed and hidden lists of the `DESIGNASSEMBLYCONFIGURATION`. A new assembly holds one configuration, `Config<1>`, and an inclusion names the component configuration `Config<1>`. The specimen `M05a` holds a second configuration, `Alt`, whose attributes differ from `Config<1>` only in attribute 1 (1 instead of 0); its lists are empty. The decoder states the state of the active configuration on the occurrences, states every other configuration as a design configuration that overrides the occurrences whose suppressed or visible state differs, and reports `alibre/assembly.configuration-unmapped` when an inclusion names a configuration other than `Config<1>`.
+
+**Need.** An assembly with a second configuration that suppresses and moves one occurrence, with the lists and the placement compared; a component with a second configuration that an inclusion selects.
+
+### ALB-12. Flexible subassemblies and the state of nested occurrences
+
+**Question.** How does an inclusion of a subassembly state the hidden, suppressed, and placed state of the components below it, and which attribute makes a subassembly flexible?
+
+**Known.** An inclusion of a subassembly lists `DESIGNMEMBER` entities whose attribute 6 names a member of the subassembly. A visible nested member stores false at attribute 3. The decoder reports a hidden nested member as `alibre/assembly.nested-member-state-unread`. An inclusion of a subassembly lists no member of its own, so the decoder reads no hidden state for the occurrence itself. Attribute 10 of the inclusion holds false and may state flexibility.
+
+**Need.** A subassembly with one hidden component and one suppressed component, and a flexible subassembly with a moved component, with the members and the attribute 10 compared.

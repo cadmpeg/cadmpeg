@@ -5,6 +5,7 @@ use super::exact_component_insert_construction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::lp_utf16;
 
+mod compact_legacy_insert;
 mod partial_placement;
 mod typed_insert;
 
@@ -1234,7 +1235,7 @@ fn identity_insert_scopes_join_relation_and_external_carrier() {
     for (class, frame) in [("357", 272), ("357", 276), ("360", 276), ("362", 276)] {
         let delta = usize::from(frame == 276) * 4;
         let mut bytes =
-            crate::test_support::component_insert_test::identity_insert_carrier(role, 10);
+            crate::test_support::component_insert_fixture::identity_insert_carrier(role, 10);
         let relation_at = bytes.len();
         let header = |bytes: &mut Vec<u8>, class: &str, record: u32| {
             bytes.extend_from_slice(&3_u32.to_le_bytes());
@@ -1319,6 +1320,7 @@ fn localized_insert_scopes_join_an_attributed_placement_carrier() {
         (272, 0, false, 37, false),
         (276, 4, false, 41, false),
         (400, 0, true, 37, false),
+        (400, 0, true, 37, true),
         (404, 4, true, 41, false),
         (404, 4, true, 41, true),
     ] {
@@ -1417,6 +1419,7 @@ fn localized_insert_scopes_join_an_attributed_placement_carrier() {
         assert_eq!(construction.neutron_role, role);
         assert_eq!(construction.occurrence_identity, Some(19));
         assert_eq!(construction.carrier_record_index, 10);
+        assert!(!construction.carrier_moved());
         let key = construction
             .occurrence_key
             .as_ref()
@@ -1429,6 +1432,7 @@ fn localized_insert_scopes_join_an_attributed_placement_carrier() {
                 .ok()
                 .as_deref()
         );
+        let carrier_matrix = construction.carrier_transform_offset();
         assert_eq!(
             construction
                 .placement
@@ -1439,7 +1443,26 @@ fn localized_insert_scopes_join_an_attributed_placement_carrier() {
         scope.source_kind = None;
         assert!(tested_component_insert_construction(&bytes, &records, &scope).is_none());
         scope.source_kind = Some(localized.to_owned());
-        if with_matrix {
+        if frame == 400 {
+            // The occurrence moves after its insertion: the carrier's own matrix
+            // changes and the scope keeps the insertion matrix.
+            let at = usize::try_from(carrier_matrix.expect("carrier matrix")).unwrap() + 8 * 3;
+            bytes[at..at + 8].copy_from_slice(&3.5_f64.to_le_bytes());
+            let moved = tested_component_insert_construction(&bytes, &records, &scope);
+            if leading {
+                // The carrier stores the insertion matrix ahead of the current
+                // one, and the relation names the carrier and the scope both
+                // ways: the carrier's matrix is the current pose.
+                let moved = moved.expect("400-byte insert with a moved carrier");
+                assert!(moved.carrier_moved());
+                assert_eq!(moved.carrier_record_index, 10);
+                assert_eq!(moved.carrier_transform_offset(), None);
+            } else {
+                // Without the insertion matrix in the carrier a different matrix
+                // is no evidence of a move.
+                assert!(moved.is_none());
+            }
+        } else if with_matrix {
             let at = start + 50 + delta + 8 * 3;
             bytes[at..at + 8].copy_from_slice(&3.5_f64.to_le_bytes());
             assert!(tested_component_insert_construction(&bytes, &records, &scope).is_none());

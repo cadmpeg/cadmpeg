@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::disallowed_methods)]
 
 use cadmpeg_core::serde_erase::json;
@@ -654,7 +653,7 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
         ["sldprt:test:configuration#0"]
     );
     crate::examples::add_document_root(&mut right);
-    let report = validate_neutral(&right, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&right).expect("validate the neutral model");
     assert_eq!(report.entity_counts["native.f3d.act_guids"], 1);
     assert_eq!(report.entity_counts["native.sldprt.configurations"], 1);
     assert!(report.is_ok(), "{:?}", report.findings);
@@ -670,7 +669,7 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
     )
     .expect("valid native identity");
     right.native.finalize();
-    assert!(validate_neutral(&right, Vec::new())
+    assert!(validate_neutral(&right)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -1093,7 +1092,6 @@ fn native_field_copy_and_typed_rewrite_refuse_at_the_depth_limit() {
         name: Some("test:model:body#one".into()),
         color: None,
         visible: None,
-        native_ref: None,
     })
     .unwrap();
     for rewrite in [false, true] {

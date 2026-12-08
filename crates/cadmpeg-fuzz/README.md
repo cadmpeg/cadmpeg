@@ -72,8 +72,8 @@ Container and end-to-end codec paths call format detection, inspection, and
 decoding:
 
 - `f3d_container`
-- `fcstd_container`, `fcstd_decode`, `fcstd_write`
-- `sldprt_container`
+- `fcstd_container`, `fcstd_decode`, `fcstd_write`, `fcstd_support`
+- `sldprt_container`, `sldprt_pmi`
 - `catia_container`
 - `creo_container`
 - `nx_container`
@@ -81,7 +81,8 @@ decoding:
 - `iges_container`
 - `sat_container`
 - `pvz_container`
-- `usd_container`
+- `usd_container`, `usd_crate`, `usd_package`
+- `solidedge_codec`, `ironcad_codec`
 
 Native writing and replay:
 
@@ -90,7 +91,7 @@ Native writing and replay:
 - `f3d_roundtrip` decodes an archive, replays it through the native writer, and
   decodes the result.
 - `iges_writer` selects IGES 5.1, 5.2, or 5.3 from its control byte; exercises
-  source-less planning, topology synthesis, unsupported-native rejection,
+  source-less planning, topology synthesis, unknown-stub omission,
   inspection, semantic re-decode, validation, and byte-exact replay.
 - `usd_roundtrip` decodes a USDA layer, writes it as USDA 1.0, and decodes the
   result.
@@ -122,6 +123,9 @@ Focused parser coverage. Focused codec parser targets import `::fuzz` only.
   `fcstd_auxiliary`
 - IGES: `iges_cards`, `iges_global`, `iges_directory`, `iges_parameters` go
   through `cadmpeg_codec_iges::fuzz`
+- Alibre: `alibre_sab` goes through `cadmpeg_codec_alibre::fuzz` over raw `SAB_DATA` bytes;
+  `alibre_codec` runs detection, inspect and full decode through `AlibreCodec`. The
+  `alibre_codec` seed is the committed CC0 specimen `corpus/alibre/cylinder.AD_PRT`.
 - Creo View: `pvz_package` and `pvz_exact` go through `cadmpeg_codec_pvz::fuzz`
 - eDrawings: `edrawings_package`, `edrawings_stream`, and `edrawings_model` go through
   `cadmpeg_codec_edrawings::fuzz`
@@ -197,7 +201,7 @@ Running the sequence again writes the same bytes. `generate_fcstd_seeds`
 rewrites those seven directories from the donated fixture and writes nothing
 else.
 
-The focused STEP, IGES, SAT, Creo View, `f3d_writer`, `fcstd_write` and
+The focused STEP, IGES, SAT, Creo View, `fcstd_write` and
 `decode_pipeline_mutated` seeds are hand-authored: they were written or reduced
 by hand and committed, and no generator writes them. The Creo View seeds are
 the bytes of packages, members, and exact streams that the

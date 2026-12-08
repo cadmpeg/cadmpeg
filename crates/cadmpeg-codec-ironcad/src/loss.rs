@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable `IronCAD` transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("ironcad");
 
+cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IronCadLossCode {
     ContainerNoncanonical,
     FrameUnreadable,
-    RecordTreeUnreadable,
+    FrameTrailingBytes,
     RecordHeaderUnrecognized,
     KernelUnrecognized,
     KernelPrologueUnreadable,
-    KernelUnverified,
-    BodyUnreadable,
+    KernelDialectUnverified,
+    DialectLayerCollision,
     ParasolidBodyPartial,
     BodyRecordsRetained,
     BodyExtensionsRetained,
@@ -22,14 +24,20 @@ pub(crate) enum IronCadLossCode {
     FeatureShapeRetained,
     FaceBoundaryUnstated,
     SurfaceUntyped,
+    HelixAxisAssumed,
     PlacementBoundByOrder,
+    PlacementBoundByIdentity,
     PlacementUnbound,
+    PlacementMatrixSearched,
+    PlacementRecordVersionUnrecognized,
+    PlacementCopyPathUnmatched,
     AssemblyFlattened,
     AssemblyBoundByOrder,
     PropertyUnread,
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
+}
 }
 
 impl IronCadLossCode {
@@ -40,10 +48,7 @@ impl IronCadLossCode {
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
             Self::FrameUnreadable => ("frame.unreadable", LossTaxonomy::MissingGeometryStream),
-            Self::RecordTreeUnreadable => (
-                "record-tree.unreadable",
-                LossTaxonomy::GeometryNotTransferred,
-            ),
+            Self::FrameTrailingBytes => ("frame.trailing-bytes", LossTaxonomy::DecodeDiagnostic),
             Self::RecordHeaderUnrecognized => {
                 ("record.header-unrecognized", LossTaxonomy::DecodeDiagnostic)
             }
@@ -55,12 +60,18 @@ impl IronCadLossCode {
                 "record.prologue-unreadable",
                 LossTaxonomy::SourceDialectUnverified,
             ),
-            Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelDialectUnverified => (
+                "source.kernel-dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
+            Self::DialectLayerCollision => (
+                "source.dialect-layer-collision",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::ParasolidBodyPartial => (
                 "body.parasolid-partial",
                 LossTaxonomy::GeometryNotTransferred,
             ),
-            Self::BodyUnreadable => ("body.unreadable", LossTaxonomy::GeometryNotTransferred),
             Self::BodyRecordsRetained => ("body.records-retained", LossTaxonomy::RecordNotTyped),
             Self::BodyExtensionsRetained => (
                 "body.extensions-retained",
@@ -79,12 +90,31 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::HelixAxisAssumed => (
+                "geometry.helix-axis-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::PlacementBoundByIdentity => (
+                "placement.bound-by-identity",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::PlacementUnbound => (
                 "placement.unbound",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::PlacementMatrixSearched => {
+                ("placement.matrix-searched", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::PlacementRecordVersionUnrecognized => (
+                "placement.record-version-unrecognized",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::PlacementCopyPathUnmatched => (
+                "placement.copy-path-unmatched",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyFlattened => (
                 "assembly.flattened",
@@ -101,6 +131,19 @@ impl IronCadLossCode {
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
         };
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        LossNote::new(
+            NamespacedLossKind::new(NAMESPACE, code, taxonomy)
+                .with_strict_floor(self.strict_floor()),
+            message,
+        )
+    }
+
+    /// The strict floor `ironcad.md` (Strict floors) states: a compound-file
+    /// deviation that the reader recovers from pins Warning.
+    const fn strict_floor(self) -> Option<Severity> {
+        match self {
+            Self::ContainerNoncanonical => Some(Severity::Warning),
+            _ => None,
+        }
     }
 }

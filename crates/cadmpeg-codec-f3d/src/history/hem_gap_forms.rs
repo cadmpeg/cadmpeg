@@ -6,19 +6,14 @@ use super::edge_operand_history::historical_edge_axis;
 use super::history_states::{effective_scope_previous_history_state_id, unique_history_state_pair};
 use super::{EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7, EPS_HISTORY_PARALLEL_DIRECTIONS_E7};
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HemGapLengthForm {
-    Flat,
-    Open,
-}
+use crate::records::feature::sheet_metal::DesignHemGapForm;
 
 /// Distinguish Flat and Open Hem forms from the inserted coaxial bend carriers.
-pub(crate) fn hem_gap_length_form_for_scope(
+pub(super) fn hem_gap_length_form_for_scope(
     scope: &crate::records::feature::scope::DesignParameterScope,
     edge_slot: i64,
     histories: &[AsmHistory],
-) -> Option<HemGapLengthForm> {
+) -> Option<DesignHemGapForm> {
     let (Some(state_id), Some(previous_state_id)) = (
         scope.history_state_id(),
         effective_scope_previous_history_state_id(scope, histories),
@@ -59,7 +54,7 @@ pub(crate) fn hem_gap_length_form_for_scope(
 
 pub(super) fn hem_gap_length_form<'a>(
     mut cylinders: impl Iterator<Item = &'a AsmHistoricalCylinder>,
-) -> Option<HemGapLengthForm> {
+) -> Option<DesignHemGapForm> {
     let first = cylinders.next()?;
     let second = cylinders.next()?;
     if cylinders.next().is_some() {
@@ -79,9 +74,9 @@ pub(super) fn hem_gap_length_form<'a>(
     let thickness = outer - inner;
     let tolerance = EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7 * (1.0 + outer.abs() + inner.abs());
     if (2.0 * inner - thickness).abs() <= tolerance {
-        Some(HemGapLengthForm::Open)
+        Some(DesignHemGapForm::Open)
     } else if 2.0 * inner < thickness - tolerance {
-        Some(HemGapLengthForm::Flat)
+        Some(DesignHemGapForm::Flat)
     } else {
         None
     }

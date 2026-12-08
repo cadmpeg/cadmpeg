@@ -28,22 +28,22 @@ use cadmpeg_test_support::roundtrip::{
 };
 
 use super::F3dCodec;
-use crate::test_support::native_test::TestEncode;
-use crate::test_support::smbh_bf4_test::{
+use crate::test_support::native_fixture::TestEncode;
+use crate::test_support::smbh_bf4_fixture::{
     synthetic_geometry_bf4_nurbs_smbh, synthetic_geometry_bf4_smbh,
 };
-use crate::test_support::smbh_blends_test::{
+use crate::test_support::smbh_blends_fixture::{
     synthetic_full_rolling_ball_smbh, synthetic_g2_blend_spl_sur_smbh,
     synthetic_variable_blend_smbh, synthetic_vertex_blend_smbh,
 };
-use crate::test_support::smbh_curves_test::{
+use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_compound_curve_smbh, synthetic_geometry_with_exact_curve_smbh,
     synthetic_geometry_with_helix_curve_smbh, synthetic_geometry_with_law_curve_smbh,
     synthetic_geometry_with_projection_smbh, synthetic_geometry_with_silhouette_smbh,
     synthetic_geometry_with_spring_smbh, synthetic_geometry_with_subset_curve_smbh,
     synthetic_geometry_with_surface_intersection_smbh, synthetic_geometry_with_surface_offset_smbh,
 };
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_free_vertex_body_smbh, synthetic_geometry_smbh,
     synthetic_geometry_with_attribute_smbh, synthetic_geometry_with_body_color_smbh,
     synthetic_geometry_with_degenerate_curve_smbh, synthetic_geometry_with_face_color_smbh,
@@ -51,12 +51,12 @@ use crate::test_support::smbh_geometry_test::{
     synthetic_geometry_with_sketch_link_smbh, synthetic_geometry_with_transform_smbh,
     synthetic_mixed_face_wire_body_smbh, synthetic_wire_body_smbh, SketchLinkForm,
 };
-use crate::test_support::smbh_header_test::synthetic_smbh;
-use crate::test_support::smbh_pcurves_test::{
+use crate::test_support::smbh_header_fixture::synthetic_smbh;
+use crate::test_support::smbh_pcurves_fixture::{
     synthetic_geometry_with_pcurve_smbh, synthetic_geometry_with_rational_pcurve_smbh,
     synthetic_geometry_with_ref_pcurve_smbh, with_pcurve_uv_offset,
 };
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::smbh_surfaces_fixture::{
     synthetic_comp_spl_sur_smbh, synthetic_cyl_spl_sur_smbh, synthetic_exact_spl_sur_smbh,
     synthetic_helix_surface_smbh, synthetic_law_spl_sur_smbh, synthetic_loft_spl_sur_smbh,
     synthetic_minimal_deformable_surface_smbh, synthetic_net_spl_sur_smbh,
@@ -65,7 +65,7 @@ use crate::test_support::smbh_surfaces_test::{
     synthetic_sub_spl_sur_smbh, synthetic_sum_spl_sur_smbh, synthetic_t_spl_sur_smbh,
     synthetic_taper_spl_sur_smbh,
 };
-use crate::test_support::zip_test::{
+use crate::test_support::zip_fixture::{
     f3d_with_configuration, f3d_with_smbh, f3d_with_smbh_and_protein,
     f3d_with_smbh_and_protein_with_generated_base_feature,
     f3d_with_smbh_and_protein_with_generated_base_flange,
@@ -532,7 +532,7 @@ fn patch_outcome(bytes: &[u8]) -> Option<Result<Vec<u8>, String>> {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -883,17 +883,7 @@ fn fixtures_replay_verbatim() {
             marked.push(name);
         }
     }
-    assert_eq!(
-        marked,
-        [
-            "design_remove_body",
-            "design_surface_stitch",
-            "design_copy_paste",
-            "design_copy_paste_bodies",
-            "design_form",
-            "container_metadata_only"
-        ]
-    );
+    assert_eq!(marked, ["container_metadata_only"]);
 }
 
 /// A document its sidecar reads as edited is patched from the retained
@@ -1025,9 +1015,11 @@ fn an_edit_survives_the_patch_writer() {
                 };
                 let moved = point.position().get();
                 point.set_position(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        cadmpeg_ir::math::Point3::new(moved.x + MUTATION_MM, moved.y, moved.z),
-                    )
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        moved.x + MUTATION_MM,
+                        moved.y,
+                        moved.z,
+                    ))
                     .expect("a finite position is a point"),
                 );
                 true
@@ -1120,11 +1112,10 @@ fn golden_fixtures_match_builders() {
 /// Every key the wire-shape cut deleted is now refused where it used to sit.
 ///
 /// The skin construction is exercised on the document route through the
-/// synthetic `skin_surface` fixture; the other three sites are refused
+/// synthetic `skin_surface` fixture; the vector offset roles are refused
 /// by the type that owns them.
 #[test]
 fn the_deleted_wire_keys_are_refused_at_the_level_they_were_deleted_from() {
-    use cadmpeg_ir::features::FeatureDefinition;
     use cadmpeg_ir::geometry::procedural_curves::VectorOffsetRoles;
 
     let decoded = F3dCodec
@@ -1154,36 +1145,6 @@ fn the_deleted_wire_keys_are_refused_at_the_level_they_were_deleted_from() {
         .expect_err("inner_count lives only on the compact layout that owns it")
         .to_string();
     assert!(error.contains("inner_count"), "{error}");
-
-    let face_maker_object = cadmpeg_core::json!({"kind": "extrude", "value": {
-        "direction": {"kind": "explicit", "source": {"kind": "custom"},
-                      "vector": {"x": 0.0, "y": 0.0, "z": 1.0}},
-        "extent": {"kind": "symmetric",
-                   "side": {"termination": {"kind": "blind", "length": 12.0}}},
-        "face_maker": {"class": "Part::FaceMakerBullseye", "mode": "bullseye"},
-        "inner_wire_taper": "inverted",
-        "op": "new_body",
-        "profile": {"kind": "native", "value": "fcstd:native:property#X:Base"},
-        "solid": true,
-        "start": {"kind": "profile_plane"},
-    }});
-    assert!(json::from_value::<FeatureDefinition>(face_maker_object.clone()).is_err());
-    let error = json::from_value::<cadmpeg_ir::features::FeatureOperation>(face_maker_object)
-        .expect_err("the face maker is its class")
-        .to_string();
-    assert!(error.contains("invalid type: map"), "{error}");
-
-    let solver_scalar_object = cadmpeg_core::json!({
-        "kind": "angle_difference",
-        "first": {"variable_type": 4, "key": 1},
-        "second": 2,
-    });
-    let error = json::from_value::<cadmpeg_ir::sketches::SketchConstraintDefinitionInput>(
-        solver_scalar_object,
-    )
-    .expect_err("a solver scalar slot is its key")
-    .to_string();
-    assert!(error.contains("invalid type: map"), "{error}");
 
     let labelled = cadmpeg_core::json!({
         "source": 7,

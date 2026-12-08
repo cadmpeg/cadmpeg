@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing)]
 
 use super::*;
 use crate::records::xref::{XrefOperationPose, XrefPlacementSource};
@@ -156,6 +156,7 @@ fn reference() -> XrefReference {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
     }
 }
 
@@ -239,10 +240,11 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
+            excluded_from_bom: None,
             representation: None,
             overrides: Vec::new(),
             name: None,
-            native_ref: Some(key.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(key.clone()),
         });
     }
     let body = frame(6, true);
@@ -488,10 +490,10 @@ fn operation_pose_reads_typed_local_tables_without_a_redirections_entry() {
     for version in [0, 3, 4] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, options);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         let mut body = frame(2, true);
         body[4..7].copy_from_slice(if version == 0 { b"256" } else { b"bad" });
-        let meta = crate::test_support::streams_test::design_metastream_with_records(
+        let meta = crate::test_support::streams_fixture::design_metastream_with_records(
             &[(TYPE_GUID, "", version, "Fusion", &[20])],
             &[(20, 0)],
         );
@@ -606,7 +608,7 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     let mut sibling = ir.model.occurrences[0].clone();
     sibling.id = "f3d:model:occurrence#sibling".try_into().unwrap();
     let key = "f3d:xref:reference#1-occurrence-0".to_owned();
-    sibling.native_ref = Some(key.clone());
+    sibling.native_ref = cadmpeg_ir::native::native_record_id(key.clone());
     ir.model.occurrences.push(sibling);
     let pose = poses.values().next().unwrap().clone();
     poses.insert(key.clone(), pose);
@@ -620,7 +622,7 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     let mut reference = refs[0].clone();
     reference.id = key;
     refs.push(reference);
-    crate::test_support::native_test::update_f3d_native(&mut ir, |native| {
+    crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
         native.xref_references = refs;
     });
     let protected = BTreeSet::from([ir.model.occurrences[0].id.clone()]);
@@ -638,4 +640,52 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::OperationPoseDisagrees.kind()));
+}
+
+#[test]
+fn inline_types_preserve_direct_table_fields() {
+    for prefix in [2, 6] {
+        for explicit in [false, true] {
+            let plain = frame(prefix, explicit);
+            let mut typed = plain.clone();
+            let path_at = header::LEN + 4 + prefix + 8;
+            let root_at = path_at + 11;
+            let operation_at = root_at + 11 + 8 + 2;
+            for (at, guid) in [
+                (operation_at, TYPE_GUID),
+                (root_at, ROOT_COMPONENT_TYPE_GUID),
+                (path_at, super::super::OCCURRENCE_PLACEMENT_TYPE_GUID),
+            ] {
+                let mut inline = 36_u32.to_le_bytes().to_vec();
+                inline.extend(guid.as_bytes());
+                typed.splice(at + 9..at + 9, inline);
+            }
+            assert_eq!(parse(&typed), parse(&plain));
+            assert!(parse(&typed).is_some());
+        }
+    }
+}
+
+#[test]
+fn direct_table_targets_follow_the_zero_run_of_each_version() {
+    let two = frame(2, true);
+    let six = frame(6, false);
+    assert_eq!(
+        direct_table_targets([(0, two.as_slice())]),
+        std::collections::HashSet::from([10])
+    );
+    for version in 1..=3 {
+        assert_eq!(
+            direct_table_targets([(version, six.as_slice())]),
+            std::collections::HashSet::from([10])
+        );
+        assert!(direct_table_targets([(version, two.as_slice())]).is_empty());
+    }
+    let four = path_ordinal_frame(&[10], 1, &[1]);
+    assert_eq!(
+        direct_table_targets([(4, four.as_slice())]),
+        std::collections::HashSet::from([10])
+    );
+    assert!(direct_table_targets([(4, six.as_slice()), (3, four.as_slice())]).is_empty());
+    assert!(direct_table_targets([(0, six.as_slice()), (5, six.as_slice())]).is_empty());
 }

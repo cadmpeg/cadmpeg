@@ -5,7 +5,7 @@ const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
-const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
+pub(crate) const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
 
 const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
@@ -69,6 +69,8 @@ pub(crate) mod assembly;
 
 pub(crate) mod axes;
 
+pub(crate) mod base_flanges;
+
 pub(crate) mod bindings;
 
 pub(crate) mod classes;
@@ -79,21 +81,31 @@ pub(crate) mod component_paths;
 
 pub(crate) mod curves;
 
+pub(crate) mod datums;
+
 pub(crate) mod dimensions;
 
 pub(crate) mod extrusion_start;
 
 pub(crate) mod direct_edits;
+pub(crate) mod wrap;
 
-mod drafts;
+pub(crate) mod drafts;
+
+pub(crate) mod edge_flanges;
 
 mod endpoints;
 
-pub(crate) mod hashes;
+pub(crate) mod helix;
 
-mod helix;
-
+pub(crate) mod hole_profile;
 pub(crate) mod holes;
+
+pub(crate) mod hops;
+
+pub(crate) mod lane_cache;
+
+pub(crate) mod lofts;
 
 pub(crate) mod markers;
 
@@ -107,7 +119,7 @@ pub(crate) mod parameter_classes;
 
 pub(crate) mod parameters;
 
-pub(crate) mod profile_data;
+pub(crate) mod patterns;
 pub(crate) mod profiles;
 
 pub(crate) mod projections;
@@ -140,7 +152,9 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
-mod sketch_write;
+pub(crate) mod sketch_write;
+
+pub(crate) mod template_dimensions;
 
 pub(crate) mod terminations;
 
@@ -149,7 +163,7 @@ pub(crate) mod walked_patterns;
 pub(crate) mod sweeps;
 
 mod grid;
-mod transforms;
+pub(crate) mod transforms;
 
 pub(crate) mod turn_sense;
 
@@ -157,6 +171,8 @@ pub(crate) mod typed_relations;
 
 pub(crate) mod validate;
 
-pub(crate) mod write_generate;
-
 pub(crate) mod write_prepare;
+
+pub(crate) mod split_body;
+
+pub(crate) mod walked_profiles;

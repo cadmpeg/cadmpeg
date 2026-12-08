@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::native_test::f3d_native_mut;
+use crate::test_support::native_fixture::f3d_native_mut;
 
 #[test]
 fn validation_accepts_transformed_insert_frames_with_other_paired_tags() {
@@ -180,6 +180,7 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0".into(),
             ordinal: 0,
             occurrence_ordinal: 0,

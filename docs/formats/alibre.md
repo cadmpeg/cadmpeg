@@ -1,0 +1,303 @@
+# Alibre Design part (`.AD_PRT`, `.AD_SMP`): Format Specification
+
+> **License:** This document is released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Attribute to the cadmpeg project.
+
+---
+
+An Alibre Design part file is a Microsoft Compound File (CFB). A sheet-metal part (`.AD_SMP`) has the same streams as a part (`.AD_PRT`); the decoder detects both by the streams and not by the file extension. The part body is an ACIS binary stream in the stream `SAB_DATA`. The decoder reads the part geometry from that stream through the shared ASM/ACIS decoders described in [`asm.md`](asm.md). Unknown fields are in [`alibre-open-items.md`](alibre-open-items.md).
+
+## 1. Container
+
+The file is a CFB version 3 file with the signature `D0 CF 11 E0 A1 B1 1A E1`. The directory has a flat root: every entry is a stream, and no storage entry exists below the root. The streams carry no OLE property set.
+
+| Stream | Content |
+| --- | --- |
+| `SAB_DATA` | The part body as an ACIS binary stream (§2). |
+| `STEP_DATA` | The Alibre feature model as STEP Part 21 text (§4). |
+| `PROP_DATA` | Document properties. |
+| `VERSION` | An XML element with the repository identity, followed by a path and identifiers. |
+| `AUTOGRAPH_DATA` | Length-prefixed text records that name the faces of the body and the topology signatures of the history (§4.7). |
+| `DESIGN_PARAMETER_DATA` | A short binary record. |
+| `HOLE_OPERATIONS_DATA` | A short binary record. |
+| `EXTERNAL_THREAD_OPERATIONS_DATA` | A short binary record. |
+| `CUSTOM_ITEM_PROP_DATA` | A short binary record. |
+| `STANDARD_DESIGN_PROP_DATA` | A short binary record. |
+| `GLOBAL_PARAMETER_DATA_CACHE` | A short binary record. |
+| `LIGHT_CONFIGURATION_DATA` | A short binary record. |
+
+A part holds the streams `SAB_DATA` and `STEP_DATA`. An assembly file holds `STEP_DATA` and a `CONSTITUENTS` stream and holds no `SAB_DATA` stream. The decoder detects a part from the two stream names and reads `SAB_DATA` for the body and `STEP_DATA` for the feature history.
+
+## 2. The `SAB_DATA` stream
+
+The stream is an ACIS binary stream as [`asm.md`](asm.md) §1 defines for the `ACIS BinaryFile` magic. The four header words are the save-format version (`3300` for ACIS 33.0), the record count, the entity count, and the flags. The three header strings are the product family, the product version string, and the save date. The three header doubles are `scale`, `resabs`, and `resnor`.
+
+### 2.1 Length unit
+
+The model unit is the centimetre: the header `scale` is `10.0` millimetres per unit, and a part's STEP export states the same unit as `SI_UNIT(.CENTI.,.METRE.)`. The shared ACIS binary reader reads every model-space length as centimetres and multiplies it by 10 to obtain millimetres; the decoder does not take the factor from the header. A header that states any other scale is charged as `alibre/header.scale-unverified` (blocking), because the lengths would then be off by the ratio. The resolved tolerance `resabs` is multiplied by 10 in the same way.
+
+### 2.2 Key string
+
+A true flag (`0x0a`) and one short string (`0x07`, one length byte, the bytes) follow the three header doubles. The string is an opaque key. The record stream starts after it.
+
+### 2.3 Identifier table
+
+An identifier in a record name chain or in a payload carries a table suffix. The first use of a name is `name%<u32>`: the name, the byte `0x25`, and a little-endian `u32` that is the table index. A later use is `%<u32>` with an empty name and the index of the first use. The suffix is part of the identifier length byte. The four index bytes can have any value, and they need not be valid UTF-8 (the index 128 is the bytes `80 00 00 00`). Only the name before the `%` must be UTF-8. The decoder resolves every identifier to its name before it frames the record.
+
+A payload string can end with `%<digits>` as ASCII text. The decoder keeps such a string unchanged.
+
+### 2.4 Entity base
+
+Every topology and geometry record starts with four fields: the attribute reference, the entity id integer, one further integer, and the pattern reference. The decoder removes the further integer, which gives the three-field base of [`asm.md`](asm.md) §5.1 and §5.2, and reads the class fields that follow at the offsets of that section. A `body` record stores one integer between the pattern reference and the first-lump reference, and the decoder removes that integer too. The decoder does not change an attribute record, which is a record whose name ends in `attrib` (`name_attrib-gen-attrib`, `TimeStamp-Alibre-attrib`, `StateID-Alibre-attrib`, `Autograph-Alibre-attrib`, `tag-sys-attrib`); it keeps its stored form. The decoder does not interpret the further integer and the `body` integer. When it removes either one, it reports `alibre/source.record-extensions-unprojected` once for the stream, with the number of records it changed.
+
+The `coedge` record stores no integer between the loop reference and the pcurve reference, and the `vertex` record stores no endpoint-index integer. These two forms are the forms of [`asm.md`](asm.md) §7.4, which the decoders of `coedge_pcurve_ref` and `vertex_point_ref` accept.
+
+### 2.5 Records
+
+The stream holds the records `body`, `lump`, `shell`, `face`, `loop`, `coedge`, `edge`, `vertex`, `point`, and the surface and curve classes `plane`, `cone`, `torus`, `straight`, `ellipse`, `intcurve`, `pcurve`, and `spline` with its subtypes. Attribute records of the classes `name_attrib`, `TimeStamp`, `StateID`, `Autograph`, and `tag-sys` hang from entities through the attribute reference. The name chains of these records are `name_attrib-gen-attrib`, `TimeStamp-Alibre-attrib`, `StateID-Alibre-attrib`, `Autograph-Alibre-attrib`, and `tag-sys-attrib`. The `name_attrib-gen-attrib` record of the body holds the string `alibrePartClosedBody%5`. This string is a payload string and not an identifier, so it keeps its `%5` ending (§2.3).
+
+An `edge` record stores the continuity string `unknown` or `tangent`. A side face of a lofted solid rests on a `spline` surface whose subtype is `skinsur`; the record ends with a solved `nubs` surface block and its fit tolerance, which the decoder reads as the face carrier. The two cap faces of the loft rest on `plane` surfaces. A seam edge between two lofted faces has an `intcurve` curve whose subtype `parcur` is in the summary form of [`asm.md`](asm.md) §6.3 and whose first parameter curve is a straight `exppc` pcurve across the support domain. The curve is the isoline of the support at that pcurve. The edges between a lofted face and a cap face also have `intcurve` curves, and the coedges of a lofted solid reference `pcurve` records. The decoder reads none of these as a pcurve entity and reports `alibre/geometry.pcurve-undecoded` with the count (ALB-01). For a `helix_int_cur` record that stores the zero vector as its axis, the decoder states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports `alibre/geometry.helix-axis-assumed` with the count.
+
+## 3. Decode
+
+The decoder reports the primary dialect `alibre:cfb-acis-binary` and the kernel dialect `acis:save-format-binary-other`. The save format 33 is outside the verified Spatial ACIS bands, so the kernel layer is unverified and decode reports `alibre/source.kernel-dialect-unverified`. Every stream other than `SAB_DATA` and `STEP_DATA` is reported by `alibre/source.streams-undecoded`.
+
+A `SAB_DATA` stream without the ACIS binary magic or without a record-stream boundary classifies as `alibre:unknown`, and decode refuses it as an unsupported dialect.
+
+## 4. The `STEP_DATA` stream
+
+The stream is STEP Part 21 text with the schema names `ALIBRE_SCHEMA` and `CONFIG_CONTROL_DESIGN`. It describes the feature model and holds no faces. The `DATA` section holds simple entity instances `#n=NAME(arguments);`. A parameter is `$` (null), `*` (omitted), an integer, a real, a quoted string, an enumeration or logical `.X.`, a reference `#n`, a parenthesized list, or a typed parameter `NAME(arguments)`. Attribute positions below count from 0. The model unit is the centimetre, and an angle is in radians.
+
+The entity families are:
+
+- Product structure: `PRODUCT`, `PRODUCT_DEFINITION`, `DESIGNPARTCONFIGURATION`, `DESIGNWORKSPACE`, `DESIGNPART`.
+- Feature history: `DESIGNSTATE`, `DESIGNPARTSTATECONTEXT`, the operation entities of §4.2, and the end-condition entities of §4.5.
+- Sketches: `DESIGNSKETCH`, `BLOCKDEFINITION`, `BLOCKPRIMITIVE`, `LINE`, `CIRCLE`, `NODEUV`, `REFERENCEPOINTUV`, `REFERENCEAXISUV`, `REFERENCECIRCLEUV`, `REFERENCEDEPENDENTUV`, `CONSTRAINTPAIRUV`, `CONSTRAINTCONTEXTUV`.
+- Parameters and dimensions: `DOUBLEPARAMETER`, `INTEGERPARAMETER`, `ANGLEPARAMETER`, `ANGLEUV`, `PARAMETERTABLE`, `MEASUREMENT`, `LINEARDIMENSION`, `DESIGNDIMENSION`, `DIMENSIONANNOTATION`.
+- Document profile: `PROFILE` with `INTEGERVALUEPAIR`, `REALVALUEPAIR`, `STRINGVALUEPAIR`, `BOOLEANVALUEPAIR`, `MEASUREMENTFORMATPAIR`, `FONTDESCRIPTIONPAIR`, and `HATCHPATTERNPAIR` entities.
+
+### 4.1 Geometry entities
+
+| Entity | Attributes |
+|---|---|
+| `CARTESIAN_POINT` | 1: list of 2 or 3 coordinates. |
+| `DIRECTION` | 1: list of 2 or 3 components. |
+| `VECTOR` | 1: `DIRECTION`; 2: length. |
+| `AXIS1_PLACEMENT` | 1: `CARTESIAN_POINT` origin; 2: `DIRECTION` axis. |
+| `AXIS2_PLACEMENT_3D` | 1: origin; 2: `DIRECTION` of the z axis; 3: `DIRECTION` of the x axis. |
+| `AXIS2_PLACEMENT_2D` | 1: 2D origin. |
+| `PLANE` | 1: `AXIS2_PLACEMENT_3D`. |
+| `LINE` | 1: 2D start point; 2: `VECTOR` whose direction is a 2D unit direction. |
+| `CIRCLE` | 1: `AXIS2_PLACEMENT_2D` of the centre; 2: radius. |
+| `NODEUV` | 1: 2D point of a free sketch point. |
+
+The y axis of a placement is the cross product of the z axis and the x axis. A `LINE` ends at its start point plus the direction scaled by the vector length. Sketch coordinates are in the frame of the sketch plane.
+
+### 4.2 States and operations
+
+`DESIGNPARTSTATECONTEXT` attribute 0 lists the `DESIGNSTATE` entities in feature order, and attribute 1 references the last state. A `DESIGNSTATE` holds nine attributes: the name (0), the index (1), the operation entity (2), a logical (3), and attributes 4 to 8, whose meaning ALB-06 records as unknown. The decoder reads the name (0), the index (1), and the operation (2). The index is 0 for the states of the origin, the principal axes, the principal planes, and sketches. A state of a modeling feature or a user datum holds its 1-based position among such states. The decoder checks the index against that rule, counting the states of modeling features and user datums in list order, and reports `alibre/history.state-index-mismatch` for each state that disagrees. The feature order is the order of the state list in every case; the index does not reorder it.
+
+| Operation entity | Attributes |
+|---|---|
+| `DESIGNPOINTOPERATION` | 1: `DESIGNPRIMARYPOINT` (name 1, `CARTESIAN_POINT` 2). |
+| `DESIGNAXISOPERATION` | 1: `DESIGNPRIMARYAXIS` (name 1, `AXIS1_PLACEMENT` 2). |
+| `DESIGNPLANEOPERATION` | 1: `DESIGNPRIMARYPLANE` (name 1, `PLANE` 2) or `DESIGNASSOCIATEDPLANE` (name 1, `PLANE` 2, `OFFSETPLANEPRODUCER` 3). |
+| `DEFINESKETCHOPERATION` | 1: `DESIGNSKETCH`. |
+| `EXTRUDESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `BLINDENDCONDITION`. |
+| `REVOLVESKETCHOPERATION` | 0: list of `DESIGNDIMENSION`; 2: `DESIGNSKETCH`; 3: `OPERATIONTARGETPROXY` of a `DESIGNPRIMARYAXIS`; 7: `AXIS1_PLACEMENT` of the revolution axis; 8: `BLINDANGLEENDCONDITION`. |
+| `FILLETOPERATION` | 1: list of `OPERATIONTARGETPROXY`; 2: radius `DOUBLEPARAMETER`. |
+| `HOLEOPERATION` | 2: `DESIGNSKETCH` whose point primitives are the hole centres; 3: `SIMPLEHOLE`. |
+| `LOFTOPERATION` | 2: ordered list of the `DESIGNSKETCH` entities of the sections. |
+
+`OFFSETPLANEPRODUCER` holds an `OPERATIONTARGETPROXY` of the base plane (0) and the offset `DOUBLEPARAMETER` (1). The plane of an associated plane lies at the offset along the normal of the base plane. `OPERATIONTARGETPROXY` attribute 1 references the target: a `DESIGNPRIMARYPLANE`, a `DESIGNASSOCIATEDPLANE`, a `DESIGNPRIMARYAXIS`, or a `TOPOLOGYSIGNATURE`.
+
+### 4.3 Sketches
+
+`DESIGNSKETCH` holds the name (0), the `OPERATIONTARGETPROXY` of the support (1), the `BLOCKDEFINITION` (2), and the `PLANE` of the sketch frame (3). A support that references a plane datum places the sketch on that plane. A support that references a `TOPOLOGYSIGNATURE` places the sketch on a face of the body.
+
+`BLOCKDEFINITION` holds the `BLOCKPRIMITIVE` list (1), the `CONSTRAINTCONTEXTUV` (8), the x axis reference (9), and the y axis reference (10), each a `REFERENCEAXISUV` with the first logical true. `BLOCKPRIMITIVE` holds the list of reference entities of the primitive (0), the geometry entity (1), and the ordinal (3). The decoder does not read the ordinal: the sketch entities follow the order of the `BLOCKPRIMITIVE` list (ALB-06).
+
+The reference entities of a primitive are:
+
+- `REFERENCEPOINTUV`: logical (0) true for the sketch origin; point (2); list of `REFERENCEDEPENDENTUV` (3).
+- `REFERENCEAXISUV`: logical (0) true for a sketch axis; point (2); `VECTOR` (3). A sketch axis starts at the unit point of the axis and ends at the origin.
+- `REFERENCECIRCLEUV`: logical (0); `CIRCLE` (2); list of `REFERENCEDEPENDENTUV` (3).
+
+`REFERENCEDEPENDENTUV` holds a geometry entity (0) and an index (1). Index 0 of a `LINE` is its start point, index 1 is its end point, and index 0 of a `CIRCLE` is its centre. A `REFERENCEPOINTUV` that depends on a `LINE` or `CIRCLE` bounds that primitive with the role of the index.
+
+`CONSTRAINTPAIRUV` holds a pair of reference entities (0), the context (1), and a kind (2). The kinds are:
+
+| Kind | Pair | Meaning |
+|---|---|---|
+| 6 | two `REFERENCEPOINTUV` | The two points coincide. |
+| 6 | `REFERENCEAXISUV` of a line, `REFERENCEPOINTUV` of an end point of that line | The point is an end point of the line. |
+| 2 | `REFERENCECIRCLEUV`, `REFERENCEPOINTUV` of its centre | The point is the centre of the circle. |
+| 4 | sketch axis, `REFERENCEAXISUV` of a line | The line is parallel to the sketch axis. |
+
+### 4.4 Parameters
+
+`DOUBLEPARAMETER` holds the name (0), the equation text or the empty string (1), a GUID or null (2), the unit code (5), and the value (11). The unit code is 0 for a length, and the value is in centimetres; the unit code 3 is a unitless real, and its value is unscaled. `INTEGERPARAMETER` holds the same attributes, with the unit code 2 and an integer value (11). `ANGLEPARAMETER` holds the name (0), a GUID or null (2), and the `ANGLEUV` of the value (11), whose attribute 0 is the angle in radians. `PARAMETERTABLE` attribute 0 lists the parameters of the part. A parameter name starts with `D` for a distance, `R` for a radius, and `A` for an angle.
+
+An equation is the name of another parameter, optionally followed by `/` or `*` and a positive number, for example `AD_Thickness/2`. The value (11) is the evaluated equation.
+
+### 4.4.1 Sheet-metal parameters
+
+A sheet-metal part (`.AD_SMP`) holds its sheet-metal settings as parameters of the `PARAMETERTABLE`, in the part's own `STEP_DATA`:
+
+| Parameter | Entity | Meaning |
+|---|---|---|
+| `AD_Thickness` | `DOUBLEPARAMETER` | The sheet thickness. |
+| `AD_GlobalBendRadius` | `DOUBLEPARAMETER` | The default bend radius; the equation is `AD_Thickness/2` by default. A radius of 0 is a sharp bend. |
+| `AD_MinimumBendRadius` | `DOUBLEPARAMETER` | The least bend radius; the equation is `AD_Thickness/2` by default. |
+| `AD_BendReliefDepth` | `DOUBLEPARAMETER` | The bend relief depth; the equation is `AD_Thickness` by default. |
+| `AD_BendReliefWidth` | `DOUBLEPARAMETER` | The bend relief width; the equation is `AD_Thickness/2` by default. |
+| `AD_MINIMUM_RIP_WIDTH` | `DOUBLEPARAMETER` | The least rip width. |
+| `AD_KFactor` | `DOUBLEPARAMETER` with unit code 3 | The unitless K-factor of the bend allowance. |
+| `AD_BendReliefType` | `INTEGERPARAMETER` | The bend relief type code. |
+
+A part with a parameter named `AD_Thickness` is a sheet-metal part, and a part without one is not.
+
+### 4.5 End conditions and holes
+
+| Entity | Attributes |
+|---|---|
+| `BLINDENDCONDITION` | 2: logical, false for the direction of the sketch normal; 3: depth `DOUBLEPARAMETER`. |
+| `BLINDANGLEENDCONDITION` | 1: angle `ANGLEPARAMETER`. |
+| `THROUGHALLENDCONDITION` | The hole continues through the body. |
+| `SIMPLEHOLE` | 1: list with the diameter `DOUBLEPARAMETER`; 2: end condition. |
+
+An extrusion starts on the sketch plane and ends at the depth along the sketch normal. A revolution turns the sketch about the revolution axis through the angle. A loft joins its sections in list order. A fillet applies the radius to the edges that its targets name.
+
+### 4.6 Decode
+
+The decoder reads one feature for each state in state order and maps it to the design layer of the IR: the origin, axes, and planes to datums, an associated plane to an offset plane, a sketch to a placed sketch with its line, circle, and point entities, and the extrusion, revolution, fillet, hole, and loft to their operations. A parameter is a design parameter in millimetres, radians, or unitless, or an integer parameter, and an operation refers to it by dimension. A parameter whose equation is a parameter name, optionally scaled by `/` or `*` and a positive number, has that neutral expression, with a reference to the named parameter; the value is the cached value. Any other equation is reported by `alibre/history.parameter-equation-unmapped`, and the parameter keeps its value. The decoder converts centimetres to millimetres. A hole takes every point primitive of its sketch as a centre, and a hole whose sketch has no point is reported by `alibre/history.hole-position-unresolved` with the feature name. A parameter GUID is the source setting `alibre:guid` of the design parameter. A part with an `AD_Thickness` parameter has one sheet-metal rule in its design: the rule's scope is the root product definition, its id is `alibre:step:sheet-metal-rule#` and the record number of `AD_Thickness`, and its thickness, bend radius (`AD_GlobalBendRadius`), relief width and depth, and K-factor allowance are bound to the design parameters of those names. The minimum bend radius, the minimum rip width, and the relief type are the native options `alibre:minimum-bend-radius`, `alibre:minimum-rip-width`, and `alibre:bend-relief-type` of the rule, bound to their parameters. The relief type code has no mapped relief shape, and `alibre/history.sheet-metal-settings-unmapped` reports it; the same code reports a sheet-metal parameter that is not of its expected kind: a length that is no positive length, an `AD_KFactor` that is not unitless, an `AD_BendReliefType` that is no integer, or a minimum bend radius or rip width that is no length. Such a setting is not projected. A part without an `AD_Thickness` parameter has no rule. The decode reports `alibre/history.edge-selection-unresolved` for a fillet whose topology signatures do not all resolve to an edge between two named faces (§4.7), `alibre/history.face-selection-unresolved` for a sketch on a face whose signature does not resolve to a face of the body in the plane of the sketch, `alibre/history.dimension-annotation-unmapped` for the dimension list of an extrusion or revolution, `alibre/history.direction-flag-assumed` for the logical of a blind end condition, and the other `alibre/history.*` codes for records that no feature maps. The remaining entities of the document profile are in `alibre/history.presentation-unmapped`. A state that does not read is reported by one `alibre/history.state-unread` with the count and the first examples, and the features that read are kept; the features that depend on an unread state are unread too. A `STEP_DATA` stream that does not read as Part 21, whose state list does not read, or whose history does not project, leaves the body intact and reports `alibre/history.stream-unread`; a resource limit still refuses the decode.
+
+### 4.7 Topology signatures
+
+An `OPERATIONTARGETPROXY` of a fillet or of a sketch on a face references a `TOPOLOGYSIGNATURE` whose attribute 0 is a text `#<n>`. The number is the number of a signature record of the `AUTOGRAPH_DATA` stream.
+
+The stream is a sequence of records, each a 32-bit little-endian length followed by that many bytes of text, with no header. A record is a face record `#<n>{512,0,<s>,0,<k>,<code>[,<d>...]}`, a fillet-face record `#<n>{512,<i>,<s>,0,7,F[{513,0,0[#<a>][#<b>]}]}`, a piece record `#<p>{512,0,<s>,0,1[#<w>]}`, or a signature record `#<n>[<target>]`. The face, fillet-face, and piece records number their records together, and the signature records number theirs separately. In a face record, `s` is the state of the feature that made the face, `k` is the kind of that feature (a face record of a constraint, §5.2.1, is compared with `k` as stated), and `code` is `LF`, `FF`, or `BF`; each number `d` that follows is the source's discriminator among the faces of equal code. The kind `k` is 3 for an extrusion, a cut, and a hole, 5 for a revolution, 7 for a fillet, 9 for a loft, and 1 for a piece record. An extrusion's `FF` record names the cap on the plane of the sketch and its `BF` record the cap at the far end of its span, whichever way the extrusion runs: a reversed extrusion stores its `FF` record on the sketch plane and its `BF` record on the far side of that plane. An extrusion that starts on a face of the body stores no `FF` record, because its first cap joins that face. In a fillet-face record, `i` is the position of the edge among the edges of the fillet, counted from 0, and a fillet of several edges stores one fillet-face record and one signature record for each edge. The target of a signature record is a face record `#<f>`, or an edge `{513,0,0[#<a>][#<b>]}` between the face records `a` and `b`.
+
+A face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib` attribute, whose last value is the text `[#<n>]`, and holds its state in the last value of its `StateID-Alibre-attrib` attribute. The state is the index that the `DESIGNSTATE` of the feature stores (§4.2). An extrusion stores `LF` records for the faces swept from the sketch, and the `FF` and `BF` records; a hole adds `LF` records of its own state.
+
+A face record resolves to a face of the body where exactly one face carries it, the state of the record equals the state of that face, the state is the index of a feature of the history, the record holds at most one discriminator, and no later feature split the face (below). The face has the name `Generated` of that feature, with the discriminator as its index. The role is `Start` for the `FF` record, `End` for the `BF` record, and `Side` for an `LF` record of an extrusion (a record of kind 3 whose feature is an extrusion), and `alibre:LF`, `alibre:FF`, or `alibre:BF` for the records of any other feature. The name table of the design states the name of the face with the record as its native name. Two records that state one name name no face. A face that a later feature only trims is still one face with its record, and resolves.
+
+A face that a later feature splits into several faces stores `[#<n>#<p>]` as its `Autograph-Alibre-attrib`: the face record it was split from, then the piece record of the split. The face keeps its state. The piece record `#<p>{512,0,<s>,0,1[#<w>]}` has the state `s` of the feature that split the face, and `w` is the face record of that feature which bounds the piece, whose state is also `s`. A face split twice stores both piece records in order. The name of a piece is `Split` of the name of the record it was split from, by the feature of the piece record's state, with the discriminator of the face record `w` as the piece, and the name table states it with the records as its native name. A face record that has pieces names no single face, and a signature whose target is that record does not resolve, whether it selects the face of a sketch or a side of a fillet edge.
+
+A signature whose target is a face resolves a sketch on a face. The pick is the name of the face, which the name table of the design gives to the face of the body, and the sketch placement lies on that face: the face must be planar, hold the origin of the sketch, and have the normal of the sketch along its own. A hole whose sketch lies on a face starts at the same face.
+
+A signature whose target is an edge resolves a fillet edge. The fillet replaces the edge it rounds with its own face, so the edge is not an edge of the finished body. The pick is the name of an edge `Bounded` by the names of the two faces beside it, and it names no entity of the body. A fillet face record states the same edge.
+
+A signature that does not resolve keeps its text as the native selection of an unread selection, and the decode reports `alibre/history.edge-selection-unresolved` or `alibre/history.face-selection-unresolved` for that selection alone; for a sketch on a face that a later feature split, the report states the number of faces the face was split into.
+
+## 5. Assemblies (`.AD_ASM`)
+
+An Alibre assembly is a compound file of the same kind as a part. It holds no `SAB_DATA` stream and no geometry: it places component files, each a part or another assembly, and the components hold the bodies.
+
+### 5.1 Streams
+
+| Stream | Content |
+| --- | --- |
+| `STEP_DATA` | The assembly as STEP Part 21 text in the Alibre schema (§5.2). |
+| `CONSTITUENTS` | The component references as framed text records (§5.3). |
+| `PROP_DATA` | Document properties. |
+| `VERSION` | An XML element with the repository identity, followed by a path and identifiers. |
+| `GLOBAL_PARAMETER_DATA_CACHE` | 20 bytes of zero. |
+| `LIGHT_CONFIGURATION_DATA` | 48 bytes. |
+
+The decoder detects an assembly from the streams `CONSTITUENTS` and `STEP_DATA` and the absence of `SAB_DATA`, and reports the dialect `alibre:cfb-assembly`, admitted, with no kernel layer.
+
+### 5.2 Assembly entities in `STEP_DATA`
+
+The stream follows §4. Lengths are in centimetres, the API unit of Alibre; the decoder multiplies them by 10 and states millimetres. Attribute positions count from 0.
+
+| Entity | Attributes |
+| --- | --- |
+| `DESIGNASSEMBLY` | 1: the origin datums; 18: `PRODUCT`; 20: the list of `DESIGNINCLUSION`, one for each placed occurrence, in placement order; 21: the list of `DESIGNMATING`, one for each constraint (§5.2.1); 22 and 23: lists that no specimen fills; 25: the list of `DESIGNASSEMBLYCONFIGURATION`; 26: the active configuration. |
+| `PRODUCT` | 1: the product name. |
+| `DESIGNINCLUSION` | 1: the list of `DESIGNMEMBER`; 2: the component path with forward slashes and no extension; 3: `REPOSITORYVERSIONREFERENCE`; 5: `CARTESIAN_TRANSFORMATION_OPERATOR_3D`; 7: a logical that is true for an anchored occurrence; 9: the occurrence GUID, distinct for every inclusion; 11: a `PROFILE` that lists nothing; 14: the name of the component configuration that the occurrence uses. Attribute 0 holds the empty list; attributes 4, 6, 8, and 13 hold null; attribute 10 holds false; attribute 12 holds 0. |
+| `REPOSITORYVERSIONREFERENCE` | 1: the drive letter; 2: the path without extension; 3: the GUID of the component document. |
+| `DESIGNMEMBER` | 3: a logical that is true for a hidden member; 5: the member GUID; 6: the GUID of the member of the subassembly that this member names, or null for a member of the inclusion itself. |
+| `CARTESIAN_TRANSFORMATION_OPERATOR_3D` | 3: `DIRECTION` of the image of the x axis; 4: `DIRECTION` of the image of the y axis; 5: `CARTESIAN_POINT` of the local origin; 6: the scale; 7: `DIRECTION` of the image of the z axis. Attributes 0 to 2 are null. |
+| `DESIGNASSEMBLYCONFIGURATION` | 0: the configuration name; 1: the position of the configuration in the list at attribute 25 of `DESIGNASSEMBLY`, from 0; 8: the list of suppressed `DESIGNINCLUSION`; 9: the list of hidden `DESIGNMEMBER`. |
+
+The operator maps a point `p` of the component to `origin + p.x * a1 + p.y * a2 + p.z * a3`, where `a1` is attribute 3 (the image of the local x axis), `a2` is attribute 4 (the image of the local y axis), and `a3` is attribute 7 (the image of the local z axis). The three images are the columns of the rotation that acts on a column vector. The row-major matrix that the Alibre API returns from `WorldTransform.Array()` acts on a row vector (`point' = point * M`) and holds the translation in its last row, so its row `i` is the image of local axis `i`. A +90 degree turn about +Z at (40, 0, 0) mm stores `a1` = (0, 1, 0), `a2` = (-1, 0, 0), and `a3` = (0, 0, 1): the local x axis goes to world +y. A +90 degree turn about +Y stores `a1` = (0, 0, -1) and `a3` = (1, 0, 0): the local z axis goes to world +x. A +30 degree turn about +X stores `a2` = (0, 0.866025, 0.5) and `a3` = (0, -0.5, 0.866025). A unit-length image carries a rounding error of about 1e-16, as in `6.12303176911189E-17` for cos 90 degrees.
+
+The decoder states a placement only when the operator is a rigid motion: the scale is 1, the three images have length 1 and are orthogonal, and `a3` is the cross product of `a1` and `a2`, all to 1e-6. A scaled, sheared, or mirrored operator, or a value that is not finite, gives an occurrence with no transform and the loss `assembly.placement-unreadable`. The occurrence name that Alibre shows, `<component><n>`, follows from the component name and the order of the inclusions of that component.
+
+The configuration name `Config<1>` of an inclusion names a configuration of the component, not of the assembly.
+
+The assembly and each of its parts list their origin datums at attribute 1 of `DESIGNASSEMBLY` or `DESIGNPART`, and the GUID of each datum at the same position of the list at attribute 2. A datum is a `DESIGNPRIMARYAXIS` (attribute 2: `AXIS1_PLACEMENT`, whose attributes 1 and 2 are the `CARTESIAN_POINT` and the `DIRECTION` of the axis), a `DESIGNPRIMARYPLANE` (attribute 2: `PLANE`, whose attribute 1 is an `AXIS2_PLACEMENT_3D` with the point at attribute 1, the normal at attribute 2, and the reference direction at attribute 3), or a `DESIGNPRIMARYPOINT` (attribute 2: `CARTESIAN_POINT`). A part lists seven: the origin, the X, Y, and Z axes, and the XY, YZ, and ZX planes, in an order that differs between files. In the specimens `P03a` and `P16a`, the fifth GUID names the Z axis, `AXIS1_PLACEMENT` at the origin with direction (0, 0, 1).
+
+#### 5.2.1 Constraints
+
+The list at attribute 21 of `DESIGNASSEMBLY` holds one `DESIGNMATING` for each constraint, in list order.
+
+| Entity | Attributes |
+| --- | --- |
+| `DESIGNMATING` | 0: the name of the constraint, as the author gave it (`Mate`, `AxisAlign`, `Angle`, `InsertMate`, `InsertAxis` in the specimens); 1: the mate operation. |
+| `COINCIDENTMATEOPERATION` | 1: the first `OPERATIONTARGETPROXY`; 2: a list of one `OPERATIONTARGETPROXY`; 3 to 6 and 8: logicals; 7: the integer 1. Attribute 0 holds the empty list. |
+| `CONCENTRICMATEOPERATION` | The attributes of `COINCIDENTMATEOPERATION`, with the integer 4 at attribute 7. |
+| `DISTANCEMATEOPERATION` | The attributes of `COINCIDENTMATEOPERATION`, with the integer 2 at attribute 7, and 9: a `DOUBLEPARAMETER` whose attribute 11 is the distance in centimetres; 10: a logical; 11: the integer 2; 12: a second `DOUBLEPARAMETER`, named `D2`, whose attribute 11 is 0. |
+| `ANGLEMATEOPERATION` | The attributes of `COINCIDENTMATEOPERATION`, with the integer 8 at attribute 7, and 9: an `ANGLEPARAMETER` whose attribute 11 is an `ANGLEUV`, the angle in radians; 10: a `VECTOR` of length 1 along the x axis; 11: the integer 2; 12: null. |
+| `OPERATIONTARGETPROXY` | 0: the `DESIGNMEMBER` of the inclusion whose component holds the referenced element; 1: a `TOPOLOGYSIGNATURE`; 2 to 5: the integers 0, 0, 3, and 0. |
+| `TOPOLOGYSIGNATURE` | 0: a string that names the element. |
+
+The logicals at attributes 3 to 6 and 8 are `F, T, F, F, F` in a coincident and a distance mate, `T, T, T, F, T` in a concentric mate, and `T, T, F, F, F` in an angle mate, in every specimen. The specimens hold no aligned coincident mate, so the decoder reads no meaning into them.
+
+A `TOPOLOGYSIGNATURE` is one of two forms. A string of a GUID names an origin datum of the component of the member: the GUID is in the datum list of the component file (§5.2). A string in square brackets, `[{512,0,<s>,0,<k>,<code>[,<d>...]}]`, names a face of the component of the member. The text between the brackets is a face record of the `AUTOGRAPH_DATA` stream of the component file, written as the stream writes it (§4.7): `s` is the state of the feature that made the face, `code` is `LF`, `FF`, or `BF`, and each number `d` is the discriminator among the faces of equal code. For an extrusion of a sketch on the XY plane, `FF` is the face on the sketch plane and `BF` the face at the end, and `LF,<d>` a face swept from the sketch; a hole adds `LF` records of its own state, such as `LF,65537` for the wall of a round hole.
+
+An operand resolves to a face where one face record of the component file equals the text of the signature in `s`, `k`, `code`, and the discriminators, and the part names the face of that record (§4.7). The signature is compared as text and carries no position in the stream. A signature of another form, a fillet-face record included, names no face.
+
+The connector that a resolved face offers follows its surface. A planar face offers the plane through its origin whose normal is the outward normal of the face: the normal of the surface, reversed where the sense of the face is reversed. For an extrusion of the XY plane along +z, `FF` is the plane at z = 0 with outward normal (0, 0, -1) and `BF` the plane at the extent with outward normal (0, 0, 1). A cylindrical face offers its axis, the origin of the surface and its axis direction; the sense of the face does not matter. A face of another surface offers no connector.
+
+The operands of an Insert are two constraints in the list, not one: a coincident mate named `InsertMate` between two face records (`FF` of the inserted part, `BF` of the receiving part), and a concentric mate named `InsertAxis` between two face records with `LF` tails (the lateral face of the inserted part, the wall of the hole). The names are chosen by the author, so the decoder does not tell the two as an Insert.
+
+A distance of 7.5 mm (`M03a`) stores 0.75 and one of 20 mm (`M03b`) stores 2. An angle of 30 degrees (`M04a`) stores 0.523598775598299 and one of 60 degrees (`M04b`) stores 1.0471975511966.
+
+### 5.3 The `CONSTITUENTS` stream
+
+The stream holds one record for each distinct component. A record carries the repository element `<Repository Guid="…" Name="C" V3Name="" Type="File"/>`, a colon, the component path without extension, a bar, the component document GUID, and integers separated by bars, and then a second copy of the same reference. The records repeat what the `REPOSITORYVERSIONREFERENCE` entities state. The decoder does not read the stream. The framing bytes before each record are not decoded (ALB-10).
+
+### 5.4 Decode
+
+The decoder reads one occurrence for each `DESIGNINCLUSION`, in list order:
+
+- The occurrence places the product definition of the component. Within one assembly, the inclusions of one component file and one document GUID place one definition, and the decoder reads the file once for that assembly. A file that an assembly places at two nesting levels is decoded once for each level.
+- The transform is the rotation and translation of the operator, in millimetres (§5.2).
+- The occurrence is suppressed when the active configuration lists its inclusion. It is not visible when one of its own members is hidden by the member flag or by the active configuration. An inclusion with no member of its own gives the occurrence no visibility value.
+- An anchored inclusion grounds the occurrence: the design scope of the root definition states `grounded` on its occurrence. The bodies of the definitions that the scope spans are its unproduced bodies. A subassembly keeps the grounding of its own inclusions in its own design, which the merge into the assembly leaves out and reports as `assembly.member-design-unmerged`.
+- A constraint becomes a `Joint` feature of the root scope when both operands name an element that the decode reads, and the elements have the kind that the mate needs. The joint features are the members of one unordered group, the root container of the scope, and each has the number of the `DESIGNMATING` in its id and its name. An operand is an origin datum of its component by GUID, or a face of its component by face record (§5.2.1). A concentric mate between two axes (a datum axis or a cylindrical face) is a `Concentric` joint. A coincident mate between two planes (a datum plane or a planar face) is a `Coincident` joint, a distance mate between two planes is a `Coincident` joint with an offset, and an angle mate between two planes is an `Angle` joint. An operand that is a datum is a connector built on a pick of its GUID in the occurrence (the native name is the GUID), an axis or a plane by the kind of the datum, whose resolved value is the datum in the frame of the component: the origin, the z axis (the normal of a plane) and, for a plane, the reference direction as the x axis, or, where it states none, the world x axis projected onto the plane normal to z (the world y axis where z has an x component of 0.9 or more in magnitude). An operand that is a face is an entity connector: a pick of the name that the part states for the face (§4.7), with the face record as the native name. Each pick has the occurrence as its context. The alignment of a coincident joint is the sign of the dot product of the two world z axes (`aligned` for 1, `opposed` for -1), and its offset the signed separation `(origin1 - origin0) . z0` of the two world frames, with the placements of the file. A distance mate states an offset only when the magnitude of the separation is the stated distance to 1e-6 mm, and a coincident mate only when the separation is 0 to 1e-6 mm. An angle mate states the angle between the two world z axes, which is the angle of the mate to 1e-6 rad; the placements of the file are the check, and a mate whose placements hold another angle states no joint. A concentric mate states a joint only when the two axes coincide in the placements of the file. A mate of two faces that touch places the face of one occurrence on the face of the other with opposed normals.
+- The design scope of the root definition states the active configuration where the assembly has more than one configuration and an active one, and the group of the joint features where a constraint states a joint. An assembly with more than one configuration and an active one has a design configuration for each configuration, named as the configuration and positioned by its attribute 1; a configuration whose attribute 1 is no non-negative integer has no position. The occurrences carry the state of the active configuration. Each other configuration holds, for each inclusion whose suppressed state, or whose visible state, differs from the active configuration, an occurrence override with the differing state. A configuration that differs in nothing holds no override. The unproduced bodies of the scope are the bodies of the definitions that the root definition spans. An assembly with one configuration, no anchored inclusion, and no joint has no design scope.
+- The decoder reads the `Default Units` string of the workspace (`DESIGNWORKSPACE` attribute 0, a `PROFILE` of `STRINGVALUEPAIR` entities; the decoder accepts `cm`) and the origin datums (`DESIGNASSEMBLY` attribute 1): each point that they reach must be the origin. Occurrences are placed in the frame of the assembly, whose datums are that origin.
+- The decoder merges a component with the tolerances of the assembly. A component part states its own header tolerance in millimetres, and the assembly keeps the default 1e-6 mm; the decoder reports a difference.
+- The `inclusions` arena of the `alibre` native namespace stores one record for each inclusion with a GUID (attribute 9). Its `guid` field stores the GUID. The occurrence references this record through its native reference, `alibre:model:inclusion#<GUID>` (`alibre:<key>@model:inclusion#<GUID>` in a subassembly whose file has the definition key `<key>`). An inclusion that states none, an attribute 11 that is not a `PROFILE` or is a `PROFILE` with content, and every other attribute that the occurrence does not carry are `assembly.inclusion-field-unmapped`. The GUIDs of a member are not carried: its own (`DESIGNMEMBER` attribute 5) and, for a member that names a member of a subassembly, the GUID of the member it names (attribute 6). `assembly.member-guid-unmapped` says so once for the assembly. A member whose attribute 6 is neither null nor a GUID is unreadable.
+- The occurrence name is the file name of the path, an index starting at 1 for each component, in angle brackets.
+
+The decoder resolves a component by the file name of its path, in the directory of the assembly, through the companion file source of the decode context. It tries the extensions `AD_PRT`, `AD_ASM`, `ad_prt`, and `ad_asm`, in that order. The drive and the directories of the stored path are not read. The file name must be a bare name: a name that is empty, `.` or `..`, longer than 255 octets, or that holds `%`, `:`, a control character, or a separator, is not looked up, because a companion file source can read `%XX` as an escape and a drive or a separator as a path that leaves the directory of the assembly. The inclusion is then external with `assembly.member-unavailable`. When no extension opens, the loss gives the reason of the attempt that says most (a refusal before a plain not-found), and names the extensions tried. The decoder compares the document GUID of the inclusion (§5.2) with the GUID that follows the first bar in the `VERSION` stream of the file it opened. A file of another document stays unmerged: the inclusion is external with `assembly.member-document-mismatch`. The decoder keeps one definition for each file name and document GUID, so two inclusions of one name that reference two documents place two definitions. A file that holds the same bytes as the assembly being decoded is a cycle. A part decodes as §3 states, and a subassembly decodes by this section, recursively. Each component file has a definition key: `m<n>` for the n-th file, counted from 0, that an assembly merges, and `<placing key>/m<n>` for a file that only a subassembly with the key `<placing key>` places, so two files of the decode have two different keys. The `File` definition of a component that the assembly being decoded places is `alibre:xref:product-definition#<key>`; that of a component that only a subassembly places is a record of the subassembly, `alibre:<placing key>@xref:product-definition#<key>`. Each other record of a component file has the id that it has when the file is decoded alone, with `<key>@` at the head of its scope, and each source stream of the file has the name `alibre:<key>@<stream>`, so two files do not share an identity. A component that is not available, does not decode, lies past the nesting limit, or is a file that is already being decoded stays an external product definition with the path and the document GUID of the inclusion.
+
+A decode reports these losses, each with the code `alibre/<code>`:
+
+| Code | Meaning |
+| --- | --- |
+| `assembly.member-unavailable` | A component file is not beside the assembly, or its stored file name is not a bare name. |
+| `assembly.member-document-mismatch` | The file beside the assembly is a different document than the inclusion references. |
+| `assembly.member-undecoded` | A component file is available and does not decode. |
+| `assembly.member-cycle` | A component file contains the assembly that places it. |
+| `assembly.expansion-truncated` | A subassembly lies past the nesting limit, or occurrences lie past the occurrence limit. |
+| `assembly.member-design-unmerged` | A component carries design records that the merge leaves out. |
+| `assembly.placement-unreadable` | An inclusion has no readable rigid placement. One loss counts all inclusions and lists the first 16 with the reason. |
+| `assembly.unit-unverified` | The `Default Units` of the workspace profile are not `cm`, or are not stated. The decoder still reads lengths in centimetres. |
+| `assembly.datums-unread` | The origin datums at attribute 1 of `DESIGNASSEMBLY` are absent, reach no point, or reach a point off the origin. |
+| `assembly.member-tolerance-unmerged` | A component states document tolerances that differ from the tolerances of the assembly. The assembly keeps its own. |
+| `assembly.member-guid-unmapped` | Members state a GUID (attribute 5 or 6 of `DESIGNMEMBER`) that the occurrence does not carry. One loss counts the inclusions, the members, and the GUIDs. |
+| `assembly.inclusion-field-unmapped` | An inclusion states an attribute that the occurrence does not carry (no GUID at attribute 9, an attribute 11 that is no empty `PROFILE`, or another non-default value), or an attribute past the fifteen of the schema. One loss counts all inclusions. |
+| `assembly.nested-member-state-unread` | An inclusion hides a component below its subassembly. One loss counts all inclusions. |
+| `assembly.record-unreadable` | An inclusion, a member, a configuration, or a constraint does not read as its entity, the list of configurations is absent, or the active configuration is not one of the configurations that read. The decode leaves the record out and goes on; such a constraint is not counted among the constraints of `assembly.constraint-unresolved`. |
+| `assembly.configuration-unmapped` | An occurrence names a component configuration other than `Config<1>`, or the assembly holds configurations and its active configuration is not one of them. The occurrences carry the state of the active configuration only. |
+| `assembly.member-dialect-unverified` | A component file declares an ACIS save format outside the verified bands, as `alibre/source.kernel-dialect-unverified` states for a part. The assembly has no kernel layer of its own. |
+| `assembly.entities-unread` | The stream holds an entity name that the reader does not know, or the lists at attributes 22 and 23 of the assembly are not empty. |
+| `assembly.constraint-unresolved` | A constraint states no joint: an operand is neither a GUID nor a face record (an edge, a fillet-face record), a GUID that is no datum of its component, a face record that no face of its component states, that the part does not name, or whose face a later feature split into pieces (§4.7), a face of a surface other than a plane or a cylinder, a connector of another kind than the mate needs, a member that belongs to no inclusion or names a component of a subassembly, or a component that is not decoded; the placements put two planes at another distance than the mate states, put two normals at another angle, or put two axes apart; or the planes are not parallel. One loss counts all constraints and lists the first 16 with the reason for each operand. |
+| `assembly.constraint-field-unmapped` | A constraint states attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand. One loss counts all constraints. |
+| `source.streams-undecoded` | `CONSTITUENTS`, `PROP_DATA`, `VERSION`, and the two cache streams carry no decoded content. |
+
+The decoder does not resolve the edges that a constraint names, the logicals of a mate operation (ALB-09), the configuration of the component that an inclusion uses (ALB-11), or flexible subassemblies (ALB-12).

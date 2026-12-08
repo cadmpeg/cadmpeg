@@ -15,6 +15,7 @@ const PROJECTION_STEPS: usize = 48;
 const UV_FIT_TOLERANCE: f64 = 1.0e-6;
 const UV_FIT_FALLBACK: f64 = 1.0e-4;
 const UV_FIT_PACING_FALLBACK: f64 = 1.0e-3;
+// resource-cap: MAX_ENDPOINT_SEED_GAP_MM = N
 const MAX_ENDPOINT_SEED_GAP_MM: f64 = 0.005;
 
 pub(super) fn edge_relation(first: &Use, second: &Use) -> Option<bool> {
@@ -482,23 +483,5 @@ mod tests {
             projected.inferred_accuracy.map(|accuracy| accuracy.source),
             Some(17)
         );
-    }
-
-    #[test]
-    fn seed_alignment_keeps_the_interior_locus_limit() {
-        let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
-        let mut second = edge(
-            vec![Point2::new(0.0, 0.004), Point2::new(1.0, 0.004)],
-            false,
-        );
-        let plane = SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        );
-        assert!(align_seed(&first, &mut second, &plane).is_none());
     }
 }

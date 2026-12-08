@@ -48,6 +48,7 @@ pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::f
     Statement(ids)
 }
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one CATIA V5 transfer loss.
 ///
 /// Variants are grouped by the record family whose transfer degraded. The
@@ -56,6 +57,8 @@ pub(crate) fn identity_statement<T: std::fmt::Display>(ids: &[T]) -> impl std::f
 pub(crate) enum CatiaLossCode {
     /// The storage layout matched no declared dialect's structural invariants.
     SourceDialectUnverified,
+    /// Container document kind is not a `.CATPart` (`CATProduct`, `CGR`, `CATShape`, or `CATDrawing`).
+    SourceNonPartDocumentKind,
     /// A decode route refused source records and then transferred no model, so
     /// the decode continued to the next route or to the metadata fallback.
     SourceRouteFellThrough,
@@ -63,10 +66,14 @@ pub(crate) enum CatiaLossCode {
     SourceAnnotationCollision,
     /// The `7C02` catalog scan skipped candidates at its walk allowance.
     SourceCatalogScanBounded,
+    /// Consolidated allocation journal stepped backward on signed header tokens.
+    SourceAllocationBackwardDeltaInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
     GeometryRollingSheetExtended,
+    /// A stated result V window differs from the retained rolling-ball chart.
+    GeometryRollingResultWindowInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
     /// A planar shared-edge lift uses a native parameter-map fit tolerance.
@@ -83,14 +90,22 @@ pub(crate) enum CatiaLossCode {
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds.
     GeometryConicBranchBoundsInferred,
+    /// An antipodal semicircle pair fell back to loop ordering without an adjacent-face witness.
+    GeometryAntipodalSemicircleInferred,
+    /// A zero-thickness axis-aligned standard plane normal sign was inferred from part bounds.
+    GeometryPlaneNormalInferred,
     /// A sheet face uses a fitted surface carrier.
     GeometrySheetSurfaceFitted,
     /// A transferred rolling-ball fit uses adjusted rail points.
     GeometryRollingBallRailsAdjusted,
+    /// Planar circle-circle intersection vertices were snapped from stored f32 positions.
+    GeometryPlanarCircleVertexRefined,
     /// Transferred model retains unresolved curve or surface carriers.
     GeometryUnresolvedCarriers,
     /// No B-rep geometry was transferred for this storage variant.
     GeometryBrepNotTransferred,
+    /// Standard points remain separate from the wire edge endpoints.
+    TopologyStandardPointsUnlinked,
     /// Plane surface records lacked valid tag-bridged parameter records.
     GeometryPlaneParametersInvalid,
     /// Analytic surface records had a non-finite or out-of-range payload.
@@ -107,6 +122,8 @@ pub(crate) enum CatiaLossCode {
     GeometryFaceLocalFreeformNotTransferred,
     /// Revolution carriers retain profile identity without bound directrices.
     GeometryRevolutionProfileUnbound,
+    /// Coedge pcurve uses were discarded when revolution wire winding flipped the edge arc.
+    GeometryRevolutionWindingPcurvesDropped,
     /// Consolidated line-profile records were not transferred by the active route.
     GeometryLineProfileNotTransferred,
     /// Detected FBB face rows were not emitted as a B-rep boundary graph.
@@ -161,6 +178,12 @@ pub(crate) enum CatiaLossCode {
     TopologyZeroEntityFaceUnresolved,
     /// A face on a plane, cylinder, or cone states no loop, so it is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// A closed manifold owned-patch shell was promoted to solid without a body-kind enum.
+    TopologyClosedShellSolidInferred,
+    /// Endpoint surface membership used the widened 1.5e-2 mm face-bounds tolerance.
+    TopologySurfaceMembershipToleranceRelaxed,
+    /// Native endpoint pair was retained after incident-face checks rejected all pairs.
+    TopologyNativeEndpointPairOnFaceUnverified,
     /// Outer declarations do not select one physically contained object graph.
     HistoryModelingScopeUnresolved,
     /// Modeling-scope object-graph field records remain unresolved.
@@ -173,7 +196,7 @@ pub(crate) enum CatiaLossCode {
     HistoryRelationDependenciesBounded,
     /// Typed two-definition value chains stay native without a neutral parameter.
     HistoryDefinitionChainsRetained,
-    /// The part's feature history is not read, so its bodies are unproduced.
+    /// No feature result is read, so the part's bodies are unproduced.
     HistoryFeaturesUnread,
     /// Design parameters and `Range` nominals read stored `E7` and `E8` literals
     /// as the values one and zero.
@@ -181,6 +204,28 @@ pub(crate) enum CatiaLossCode {
     /// Parameters that hold an input parameter the decoder resolved as text,
     /// or omit it, and state no dependency on that parameter.
     DesignParameterReferenceAsText,
+    /// Unread feature trees and omitted tree placements.
+    DesignTreeRecordsUnstated,
+    /// A stated container has an unread member list.
+    DesignMemberListUnread,
+    /// A Boolean feature has no stated body tool.
+    DesignBooleanToolUnread,
+    /// Features that no stated set lists are members of the part's group.
+    DesignFeaturesUngrouped,
+    /// Tree members whose record is unread keep their place as native
+    /// placeholder features.
+    DesignMembersUnread,
+    /// Sets whose kind is unread are stated as unordered geometrical sets.
+    DesignSetKindUnread,
+    /// Sets that no read list holds are stated as roots of the part's scope.
+    DesignSetsUnlisted,
+    /// An unread in-work field, an unmatched in-work object, or a rollback
+    /// before an unread member.
+    DesignRollbackUnread,
+    /// Sketches are stated without their entities.
+    DesignSketchEntitiesUnread,
+    /// Sketch constraints of a kind other than native are not restated.
+    DesignSketchConstraintsUnstated,
     /// Materials, unbound NURBS caches, and document metadata were not transferred.
     AttributesMaterialsMetadataNotTransferred,
     /// Dimension scalars retain no admitted physical-quantity discriminator.
@@ -189,6 +234,8 @@ pub(crate) enum CatiaLossCode {
     AttributesPmiToleranceUntransferred,
     /// An active secondary tolerance value has no complete source production.
     AttributesPmiSecondaryToleranceUntransferred,
+    /// The magnitude of a transferred tolerance was not read.
+    AttributesPmiMagnitudeUnresolved,
     /// A tolerance datum-reference system has unbound source members.
     AttributesPmiDatumSystemUnresolved,
     /// A PMI target roster has unbound or unsupported source members.
@@ -204,86 +251,9 @@ pub(crate) enum CatiaLossCode {
     /// Visualization value blocks lack a proven typed face or body target.
     AttributesVisualizationUnbound,
 }
+}
 
 impl CatiaLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [CatiaLossCode] = &[
-        Self::SourceDialectUnverified,
-        Self::SourceRouteFellThrough,
-        Self::SourceAnnotationCollision,
-        Self::SourceCatalogScanBounded,
-        Self::GeometryCarrierSummary,
-        Self::GeometryRollingSheetExtended,
-        Self::TopologyAffineVertexReconciled,
-        Self::GeometryParameterMapAccuracyInferred,
-        Self::GeometrySurfaceParametersNotTransferred,
-        Self::GeometrySurfaceExtrapolationNotTransferred,
-        Self::GeometryPlaneBoundsNotTransferred,
-        Self::GeometrySurfaceWeightsInferred,
-        Self::GeometryPlanePcurveProjected,
-        Self::GeometryConicBranchBoundsInferred,
-        Self::GeometrySheetSurfaceFitted,
-        Self::GeometryRollingBallRailsAdjusted,
-        Self::GeometryUnresolvedCarriers,
-        Self::GeometryBrepNotTransferred,
-        Self::GeometryPlaneParametersInvalid,
-        Self::GeometryAnalyticPayloadInvalid,
-        Self::GeometryParameterRangeInvalid,
-        Self::GeometryPcurveRechartNonFinite,
-        Self::GeometryPcurveCirclePlaneMismatch,
-        Self::GeometryPcurveSourceUseUntransferred,
-        Self::GeometryFaceLocalFreeformNotTransferred,
-        Self::GeometryRevolutionProfileUnbound,
-        Self::GeometryLineProfileNotTransferred,
-        Self::TopologyBoundaryGraphNotEmitted,
-        Self::TopologyFbbRowsWithheld,
-        Self::TopologyGraphNotBuilt,
-        Self::TopologySheetComponentsInferred,
-        Self::TopologyStandardSearchBounded,
-        Self::TopologyPlanarBoundaryBounded,
-        Self::TopologyE5GraphUnclosed,
-        Self::TopologyB5GaugeSubstituted,
-        Self::TopologyObjectStreamWorkSliceExhausted,
-        Self::TopologyB5GraphUnclosed,
-        Self::TopologyOwnedPatchSubset,
-        Self::TopologyUnselectedBodiesRetained,
-        Self::TopologyBodySelectionUnresolved,
-        Self::TopologyOwnedPatchSenseInferred,
-        Self::TopologyEndpointStationReadingInferred,
-        Self::TopologySharedBoundaryReconciled,
-        Self::TopologyTwoEdgeBindingInferred,
-        Self::TopologySheetPatchSearchBounded,
-        Self::TopologyB5FacesWithheld,
-        Self::TopologyB5PopulationBounded,
-        Self::TopologyZeroEntitySupportsRetained,
-        Self::TopologyZeroEntityCandidatesBounded,
-        Self::TopologyZeroEntityGaugeSubstituted,
-        Self::TopologyZeroEntityNotTransferred,
-        Self::TopologyZeroEntityFaceUnresolved,
-        Self::TopologyFaceBoundaryUnstated,
-        Self::HistoryModelingScopeUnresolved,
-        Self::HistoryObjectRecordsUnresolved,
-        Self::HistoryLegacyRunsUnresolved,
-        Self::HistoryConfigurationRowOrderBounded,
-        Self::HistoryRelationDependenciesBounded,
-        Self::HistoryDefinitionChainsRetained,
-        Self::HistoryFeaturesUnread,
-        Self::HistoryParameterLiteralAssumed,
-        Self::DesignParameterReferenceAsText,
-        Self::AttributesMaterialsMetadataNotTransferred,
-        Self::AttributesDimensionQuantityUnresolved,
-        Self::AttributesPmiToleranceUntransferred,
-        Self::AttributesPmiSecondaryToleranceUntransferred,
-        Self::AttributesPmiDatumSystemUnresolved,
-        Self::AttributesPmiTargetRosterUnresolved,
-        Self::AttributesPmiTopologyTargetUnresolved,
-        Self::AttributesPmiSemanticsUnresolved,
-        Self::AttributesPmiFieldKeyUnresolved,
-        Self::AttributesPmiCompositeLinkUntransferred,
-        Self::AttributesVisualizationUnbound,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
@@ -291,13 +261,20 @@ impl CatiaLossCode {
             Self::TopologyStandardSearchBounded => "topology.standard-search-bounded",
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
+            Self::SourceAllocationBackwardDeltaInferred => {
+                "source.allocation-backward-delta-inferred"
+            }
             Self::GeometryCarrierSummary => "geometry.carrier-summary",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
+            Self::GeometryRollingResultWindowInferred => "geometry.rolling-result-window-inferred",
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
+            Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
+            Self::GeometryPlaneNormalInferred => "geometry.plane-normal-inferred",
             Self::GeometryParameterMapAccuracyInferred => {
                 "geometry.parameter-map-accuracy-inferred"
             }
@@ -312,7 +289,9 @@ impl CatiaLossCode {
             Self::GeometryPlanePcurveProjected => "geometry.plane-pcurve-projected",
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
             Self::GeometryRollingBallRailsAdjusted => "geometry.rolling-ball-rails-adjusted",
+            Self::GeometryPlanarCircleVertexRefined => "geometry.planar-circle-vertex-refined",
             Self::GeometryUnresolvedCarriers => "geometry.unresolved-carriers",
+            Self::TopologyStandardPointsUnlinked => "topology.standard-points-unlinked",
             Self::GeometryBrepNotTransferred => "geometry.brep-not-transferred",
             Self::GeometryPlaneParametersInvalid => "geometry.plane-parameters-invalid",
             Self::GeometryAnalyticPayloadInvalid => "geometry.analytic-payload-invalid",
@@ -326,6 +305,9 @@ impl CatiaLossCode {
                 "geometry.face-local-freeform-not-transferred"
             }
             Self::GeometryRevolutionProfileUnbound => "geometry.revolution-profile-unbound",
+            Self::GeometryRevolutionWindingPcurvesDropped => {
+                "geometry.revolution-winding-pcurves-dropped"
+            }
             Self::GeometryLineProfileNotTransferred => "geometry.line-profile-not-transferred",
             Self::TopologyBoundaryGraphNotEmitted => "topology.boundary-graph-not-emitted",
             Self::TopologyFbbRowsWithheld => "topology.fbb-rows-withheld",
@@ -355,6 +337,13 @@ impl CatiaLossCode {
             Self::TopologyZeroEntityNotTransferred => "topology.zero-entity-not-transferred",
             Self::TopologyZeroEntityFaceUnresolved => "topology.zero-entity-face-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyClosedShellSolidInferred => "topology.closed-shell-solid-inferred",
+            Self::TopologySurfaceMembershipToleranceRelaxed => {
+                "topology.surface-membership-tolerance-relaxed"
+            }
+            Self::TopologyNativeEndpointPairOnFaceUnverified => {
+                "topology.native-endpoint-pair-on-face-unverified"
+            }
             Self::HistoryModelingScopeUnresolved => "history.modeling-scope-unresolved",
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
@@ -364,6 +353,16 @@ impl CatiaLossCode {
             Self::HistoryFeaturesUnread => "history.features-unread",
             Self::HistoryParameterLiteralAssumed => "history.parameter-literal-assumed",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
+            Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
+            Self::DesignMemberListUnread => "design.member-list-unread",
+            Self::DesignBooleanToolUnread => "design.boolean-tool-unread",
+            Self::DesignFeaturesUngrouped => "design.features-ungrouped",
+            Self::DesignMembersUnread => "design.members-unread",
+            Self::DesignSetKindUnread => "design.set-kind-unread",
+            Self::DesignSetsUnlisted => "design.sets-unlisted",
+            Self::DesignRollbackUnread => "design.rollback-unread",
+            Self::DesignSketchEntitiesUnread => "design.sketch-entities-unread",
+            Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
             Self::AttributesMaterialsMetadataNotTransferred => {
                 "attributes.materials-metadata-not-transferred"
             }
@@ -374,6 +373,7 @@ impl CatiaLossCode {
             Self::AttributesPmiSecondaryToleranceUntransferred => {
                 "attributes.pmi-secondary-tolerance-untransferred"
             }
+            Self::AttributesPmiMagnitudeUnresolved => "attributes.pmi-magnitude-unresolved",
             Self::AttributesPmiDatumSystemUnresolved => "attributes.pmi-datum-system-unresolved",
             Self::AttributesPmiTargetRosterUnresolved => "attributes.pmi-target-roster-unresolved",
             Self::AttributesPmiTopologyTargetUnresolved => {
@@ -417,16 +417,22 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceNonPartDocumentKind
+            | Self::SourceAllocationBackwardDeltaInferred
             | Self::TopologySheetComponentsInferred
-            | Self::HistoryParameterLiteralAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::HistoryParameterLiteralAssumed
+            | Self::GeometryRollingResultWindowInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
             | Self::GeometryParameterMapAccuracyInferred
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
+            | Self::GeometryAntipodalSemicircleInferred
+            | Self::GeometryPlaneNormalInferred
             | Self::GeometrySheetSurfaceFitted
-            | Self::GeometryRollingBallRailsAdjusted => LossTaxonomy::GeometryAgreementSampled,
+            | Self::GeometryRollingBallRailsAdjusted
+            | Self::GeometryPlanarCircleVertexRefined => LossTaxonomy::GeometryAgreementSampled,
             Self::GeometrySurfaceParametersNotTransferred
             | Self::GeometrySurfaceExtrapolationNotTransferred
             | Self::GeometryPlaneBoundsNotTransferred
@@ -440,6 +446,7 @@ impl CatiaLossCode {
             | Self::GeometryPcurveSourceUseUntransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
+            | Self::GeometryRevolutionWindingPcurvesDropped
             | Self::GeometryLineProfileNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyStandardSearchBounded
             | Self::TopologyPlanarBoundaryBounded
@@ -459,17 +466,24 @@ impl CatiaLossCode {
             | Self::TopologyZeroEntitySupportsRetained
             | Self::TopologyZeroEntityNotTransferred
             | Self::TopologyZeroEntityFaceUnresolved
+            | Self::TopologyStandardPointsUnlinked
             | Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyZeroEntityGaugeSubstituted
             | Self::TopologyAffineVertexReconciled
             | Self::TopologyOwnedPatchSenseInferred
             | Self::TopologyEndpointStationReadingInferred
             | Self::TopologySharedBoundaryReconciled
-            | Self::TopologyTwoEdgeBindingInferred => LossTaxonomy::TopologyGaugeSubstituted,
+            | Self::TopologyTwoEdgeBindingInferred
+            | Self::TopologyClosedShellSolidInferred
+            | Self::TopologySurfaceMembershipToleranceRelaxed
+            | Self::TopologyNativeEndpointPairOnFaceUnverified => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::AttributesMaterialsMetadataNotTransferred
             | Self::AttributesDimensionQuantityUnresolved
             | Self::AttributesPmiToleranceUntransferred
             | Self::AttributesPmiSecondaryToleranceUntransferred
+            | Self::AttributesPmiMagnitudeUnresolved
             | Self::AttributesPmiDatumSystemUnresolved
             | Self::AttributesPmiTargetRosterUnresolved
             | Self::AttributesPmiTopologyTargetUnresolved
@@ -486,6 +500,16 @@ impl CatiaLossCode {
             | Self::HistoryFeaturesUnread => LossTaxonomy::FeatureHistoryRetained,
             Self::TopologyUnselectedBodiesRetained => LossTaxonomy::FeatureHistoryRetained,
             Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
+            Self::DesignTreeRecordsUnstated
+            | Self::DesignMemberListUnread
+            | Self::DesignBooleanToolUnread
+            | Self::DesignFeaturesUngrouped
+            | Self::DesignMembersUnread
+            | Self::DesignSetKindUnread
+            | Self::DesignSetsUnlisted
+            | Self::DesignRollbackUnread
+            | Self::DesignSketchEntitiesUnread
+            | Self::DesignSketchConstraintsUnstated => LossTaxonomy::FeatureHistoryRetained,
         }
     }
 
@@ -527,11 +551,14 @@ mod tests {
             codes,
             [
                 "source.dialect-unverified",
+                "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
+                "source.allocation-backward-delta-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
+                "geometry.rolling-result-window-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",
                 "geometry.surface-parameters-not-transferred",
@@ -540,10 +567,14 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
+                "geometry.antipodal-semicircle-inferred",
+                "geometry.plane-normal-inferred",
                 "geometry.sheet-surface-fitted",
                 "geometry.rolling-ball-rails-adjusted",
+                "geometry.planar-circle-vertex-refined",
                 "geometry.unresolved-carriers",
                 "geometry.brep-not-transferred",
+                "topology.standard-points-unlinked",
                 "geometry.plane-parameters-invalid",
                 "geometry.analytic-payload-invalid",
                 "geometry.parameter-range-invalid",
@@ -552,6 +583,7 @@ mod tests {
                 "geometry.pcurve-source-use-untransferred",
                 "geometry.face-local-freeform-not-transferred",
                 "geometry.revolution-profile-unbound",
+                "geometry.revolution-winding-pcurves-dropped",
                 "geometry.line-profile-not-transferred",
                 "topology.boundary-graph-not-emitted",
                 "topology.fbb-rows-withheld",
@@ -579,6 +611,9 @@ mod tests {
                 "topology.zero-entity-not-transferred",
                 "topology.zero-entity-face-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.closed-shell-solid-inferred",
+                "topology.surface-membership-tolerance-relaxed",
+                "topology.native-endpoint-pair-on-face-unverified",
                 "history.modeling-scope-unresolved",
                 "history.object-records-unresolved",
                 "history.legacy-runs-unresolved",
@@ -588,10 +623,21 @@ mod tests {
                 "history.features-unread",
                 "history.parameter-literal-assumed",
                 "design.parameter-reference-as-text",
+                "design.tree-records-unstated",
+                "design.member-list-unread",
+                "design.boolean-tool-unread",
+                "design.features-ungrouped",
+                "design.members-unread",
+                "design.set-kind-unread",
+                "design.sets-unlisted",
+                "design.rollback-unread",
+                "design.sketch-entities-unread",
+                "design.sketch-constraints-unstated",
                 "attributes.materials-metadata-not-transferred",
                 "attributes.dimension-quantity-unresolved",
                 "attributes.pmi-tolerance-untransferred",
                 "attributes.pmi-secondary-tolerance-untransferred",
+                "attributes.pmi-magnitude-unresolved",
                 "attributes.pmi-datum-system-unresolved",
                 "attributes.pmi-target-roster-unresolved",
                 "attributes.pmi-topology-target-unresolved",

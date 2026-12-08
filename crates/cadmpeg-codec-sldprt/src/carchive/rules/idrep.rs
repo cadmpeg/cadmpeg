@@ -1,12 +1,19 @@
 //! The persistent-identity family: `moFR_c`, the `*IdRep_c` classes,
 //! `moExtObject_c`, `moCStringHandle_c`.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Reader, Res, Stop, V};
+use crate::layout::three_int_identity_own as three_int;
+
+#[cfg(test)]
+mod tests;
 
 /// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Str(r.cstring()?))
 }
+
+/// The most document strings a `moExtObject_c` object writes before its gap.
+const EXT_OBJECT_STRINGS: usize = 3;
 
 /// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
@@ -17,9 +24,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u8()?;
     reader.u32()?;
+    // One to three document strings: a string stands only where its marker does.
     reader.cstring()?;
-    reader.cstring()?;
-    reader.cstring()?;
+    for _ in 1..EXT_OBJECT_STRINGS {
+        if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+            reader.cstring()?;
+        }
+    }
     let at = reader.p;
     let Some(stop) = reader.find(&[0xff, 0xfe, 0xff], at, at + 64) else {
         return Err(bad("ExtObject: no configuration string"));
@@ -61,11 +72,15 @@ pub(crate) fn own(c: &str) -> Option<usize> {
         | "moThinOffsetSurfIdRep_c"
         | "moWireEdgeIdRep_c"
         | "moSimpleEdgeIdRep_c" => 4,
-        "moFromSktEnt3IntSurfIdRep_c" | "moEndFace3IntSurfIdRep_c" => 12,
+        "moCornerRelief3IntSurfIdRep_c"
+        | "moFromSktEnt3IntSurfIdRep_c"
+        | "moEndFace3IntSurfIdRep_c"
+        | "moSideFace3IntSurfIdRep_c" => three_int::LEN,
         "moEndFaceSurfIdRep_c"
         | "moThinClosingSurfIdRep_c"
         | "moUnBendSurfIdRep_c"
         | "moBendEndSurfIdRep_c"
+        | "moRadiateSurfIdRep_c"
         | "moSegmLeftTrimEdgeIdRep_c"
         | "moSegmRightTrimEdgeIdRep_c"
         | "moSweepSideSurfIdRep_c"
@@ -111,7 +126,11 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     let n = own(&c).unwrap_or(0);
-    let own_bytes = r.slice(r.p, n).to_vec();
+    let own_bytes = r.slice(r.p, n);
+    if own_bytes.len() != n {
+        return Err(Stop::End(r.p));
+    }
+    let own_bytes = own_bytes.to_vec();
     r.skip(n);
     Ok(V::map([("fr", V::from(f)), ("own", V::Bytes(own_bytes))]))
 }

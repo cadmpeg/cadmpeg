@@ -11,14 +11,15 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
-use super::selections::{check_path, moved_occurrences};
+use super::selections::check_path;
 use crate::design::evaluation::{Evaluation, EvaluationStatus};
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::ConfigurationId;
 use crate::design::names::{NameEntry, NameKind};
 use crate::design::refs::{EntityRef, RecordRef};
 use crate::document::Topology;
-use crate::features::ConfigurationId;
 use crate::ids::BodyId;
+use crate::index::identities::IdentitySet;
 use crate::index::ModelIndex;
 use crate::process::state::ProcessState;
 use crate::report::check::{Check, Finding};
@@ -59,7 +60,7 @@ macro_rules! declare_arenas {
         }
 
         impl Arena {
-            const fn label(self) -> &'static str {
+            pub(super) const fn label(self) -> &'static str {
                 match self {
                     $(Self::$arena => stringify!($field),)*
                 }
@@ -119,21 +120,6 @@ impl Arena {
             EntityRef::Curve(id) => (Self::Curve, id.as_str()),
             EntityRef::Subd(id) => (Self::Subd, id.as_str()),
         }
-    }
-
-    /// Whether the arena holds nameable entities: an `EntityRef` names its
-    /// records.
-    pub(super) const fn is_entity(self) -> bool {
-        matches!(
-            self,
-            Self::Body
-                | Self::Face
-                | Self::Edge
-                | Self::Vertex
-                | Self::Surface
-                | Self::Curve
-                | Self::Subd
-        )
     }
 
     /// The name kind of an entity of this arena; a subdivision cage and a
@@ -295,6 +281,18 @@ impl<'a> Resolver<'a, '_, '_> {
     }
 }
 
+/// Whether a reference to `target` from a state leaves it: the state does
+/// not hold `target` (`held` false), and `target` is a record of a
+/// `Topology` of the document or no record of it.
+pub(crate) fn leaves_state(
+    held: bool,
+    target: &str,
+    topology: &BTreeSet<&str>,
+    ids: &ModelIndex<'_>,
+) -> bool {
+    !held && (topology.contains(target) || !IdentitySet::contains(ids, target))
+}
+
 /// The ids of every `Topology` of the document: the current geometry's and
 /// those of the deltas of `deltas`.
 fn topology_ids<'a>(
@@ -373,7 +371,7 @@ pub(super) fn check_resolved_states(
         topology: &topology,
         ids,
     };
-    let moved = moved_occurrences(ir);
+    let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_evaluations(evaluations);
     let mut found: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
@@ -401,7 +399,7 @@ pub(super) fn check_resolved_states(
                 }
             }
             let root = Some(evaluation.scope.as_str());
-            check_entries(index, state, root, &moved, id, findings);
+            check_entries(index, state, root, moved, id, findings);
             check_closure(state, id, findings);
             let caches = evaluation.status == EvaluationStatus::Current;
             rules.check(state, &applied, id, caches, findings)?;
@@ -561,10 +559,12 @@ fn check_stored_bodies(
         .configuration
         .as_ref()
         .map(ConfigurationId::as_str);
-    let FeatureOperation::Stored {
+    let Some(FeatureOperation::Stored {
         bodies: Some(bodies),
         ..
-    } = &index.definition_in(feature, configuration, None).operation
+    }) = index
+        .definition_in(feature, configuration, None)
+        .map(|definition| &definition.operation)
     else {
         return;
     };
@@ -624,7 +624,7 @@ pub(in crate::validate) fn check_process_states<'a>(
         topology: &topology,
         ids,
     };
-    let moved = moved_occurrences(ir);
+    let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
     let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
@@ -643,7 +643,7 @@ pub(in crate::validate) fn check_process_states<'a>(
             let id = process.id.as_str();
             let findings = &mut found[at - offset];
             let applied = state.apply(&closure, delta, Some((id, &mut *findings)))?;
-            check_entries(index, state, scope(process), &moved, id, findings);
+            check_entries(index, state, scope(process), moved, id, findings);
             check_closure(state, id, findings);
             let caches = process.status == EvaluationStatus::Current;
             rules.check(state, &applied, id, caches, findings)?;

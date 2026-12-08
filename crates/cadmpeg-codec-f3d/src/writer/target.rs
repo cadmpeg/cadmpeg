@@ -7,8 +7,10 @@ use cadmpeg_ir::codec::write::{
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
+use crate::writer::patch::design::{dropped_losses, Dropped};
 use crate::{ids, F3dCodec, PreservedWritePath};
 
 /// Plan the export the resolved request names.
@@ -38,13 +40,29 @@ pub(crate) fn plan(
     let off_catalog = target.entry().is_none();
     if off_catalog || target.preserves_source() {
         let consumption = match preserve(ctx, input) {
-            Ok(Preservation::Written {
-                bytes,
-                write_path,
-                notes,
-            }) => return Ok(preserved_body(input, write_path, bytes, notes)),
+            Ok(Preservation::Written(preserved)) if preserved.dropped.is_empty() => {
+                return Ok(preserved_body(input, preserved));
+            }
+            Ok(Preservation::Written(preserved)) => {
+                let edits = preserved
+                    .dropped
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let consumption = Consumption::Degraded {
+                    reason: format!(
+                        "the F3D patch holds no byte patch for these design edits: {}",
+                        edits.join(", ")
+                    ),
+                };
+                return match synthesized_body(ctx, input, consumption) {
+                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                    Err(_) => Ok(preserved_body(input, preserved)),
+                    Ok(body) => Ok(body),
+                };
+            }
             Ok(Preservation::SourceImageUnavailable) => source_image_unavailable(),
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => Consumption::Degraded {
                 reason: error.to_string(),
             },
@@ -65,13 +83,19 @@ pub(crate) fn plan(
 }
 
 enum Preservation {
-    Written {
-        bytes: Vec<u8>,
-        write_path: PreservedWritePath,
-        notes: Vec<String>,
-    },
+    Written(Preserved),
     /// No retained source image, or one without bytes.
     SourceImageUnavailable,
+}
+
+struct Preserved {
+    bytes: Vec<u8>,
+    write_path: PreservedWritePath,
+    notes: Vec<String>,
+    /// What the patch writes otherwise than the document states.
+    losses: Vec<LossNote>,
+    /// The design edits that the patch leaves as the archive stores them.
+    dropped: Vec<Dropped>,
 }
 
 fn preserve(
@@ -88,34 +112,41 @@ fn preserve(
     let Some(data) = record.data() else {
         return Ok(Preservation::SourceImageUnavailable);
     };
-    let mut bytes = Vec::new();
-    let mut notes = Vec::new();
-    let write_path =
-        F3dCodec::write_preserved_bytes(ctx, input.ir, fidelity, data, &mut bytes, &mut notes)?;
-    Ok(Preservation::Written {
+    let (mut bytes, mut notes, mut losses) = (Vec::new(), Vec::new(), Vec::new());
+    let (write_path, dropped) = F3dCodec::write_preserved_bytes(
+        ctx,
+        input.ir,
+        fidelity,
+        data,
+        &mut bytes,
+        &mut notes,
+        &mut losses,
+    )?;
+    Ok(Preservation::Written(Preserved {
         bytes,
         write_path,
         notes,
-    })
+        losses,
+        dropped,
+    }))
 }
 
-fn preserved_body(
-    input: EncodeInput<'_>,
-    write_path: PreservedWritePath,
-    bytes: Vec<u8>,
-    notes: Vec<String>,
-) -> ExportBody {
-    let write_path = match write_path {
+fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
+    let write_path = match preserved.write_path {
         PreservedWritePath::Patched => WritePath::Patched {
             consumption: PatchConsumption::Replayed,
         },
         PreservedWritePath::VerbatimReplay => WritePath::VerbatimReplay,
     };
-    // Replay runs only while the document digest matches its decode baseline,
-    // and the patcher refuses unless the patched baseline digests equal to the
-    // target document, so every arena is carried. Bytes the decode kept
-    // without decoding are carried too, and reported.
-    let losses = carried_source_losses(input.fidelity, &write_path);
+    // Replay runs only while the document digest matches its decode baseline.
+    // The patcher refuses unless the patched baseline digests equal to the
+    // target document outside the design, and names each design edit it leaves
+    // out, so every arena is carried; the configuration tables it writes
+    // report what they state otherwise. Bytes the decode kept without decoding
+    // are carried too, and reported.
+    let mut losses = carried_source_losses(input.fidelity, &write_path);
+    losses.extend(preserved.losses);
+    losses.extend(dropped_losses(&preserved.dropped));
     let mut native = NativeDispositions::dropped("which the F3D writer does not write");
     native.namespace("f3d", NativeDisposition::Written);
     let mut body = body(
@@ -124,9 +155,9 @@ fn preserved_body(
         ArenaCoverage::Complete,
         native,
         losses,
-        bytes,
+        preserved.bytes,
     );
-    body.notes.extend(notes);
+    body.notes.extend(preserved.notes);
     body
 }
 
@@ -148,6 +179,20 @@ fn synthesized_body(
     let generated = super::generate::write_new(ctx, input.ir, input.missing_states, &mut bytes)?;
     let geometry_true = generated.geometry_true;
     let mut losses = generated.losses;
+    let toleranced: Vec<_> = input
+        .ir
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.tolerance.is_some())
+        .map(|parameter| parameter.id.as_str())
+        .collect();
+    if !toleranced.is_empty() {
+        losses.push(F3dLossCode::WriterParameterToleranceOmitted.note(format!(
+            "Fusion writes no tolerance for these parameters: {}",
+            toleranced.join(" ")
+        )));
+    }
     for appearance in &input.ir.model.appearances {
         let written: &[&str] = match appearance.schema.as_deref().unwrap_or("GenericSchema") {
             "GenericSchema" => &["reflectivity_at_0deg", "refraction_index"],
@@ -206,22 +251,22 @@ fn body(
         WritePath::Patched { .. } => "preserved source container replayed with semantic patches",
         WritePath::Synthesized { .. } => "source container regenerated from IR",
     };
-    ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: ir.census(),
-        },
-        write_path,
-        coverage,
-        native,
-        losses,
-        notes: vec![
+    {
+        let mut body = ExportBody::new(
+            bytes,
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: ir.census(),
+            },
+            write_path,
+            coverage,
+            native,
+        );
+        body.losses = losses;
+        body.notes = vec![
             path_note.into(),
             "entity counts are derived from the IR".into(),
-        ],
-        written_row: None,
-        annotations: None,
+        ];
+        body
     }
 }

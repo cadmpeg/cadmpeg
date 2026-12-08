@@ -42,10 +42,19 @@ fn the_digest_walk_nests_twice_the_document_bound() {
     assert_eq!(u64::try_from(2 * MAX_DOCUMENT_DEPTH), Ok(DIGEST_WALK_DEPTH));
 }
 
+/// What the measure finds in the compact JSON of `value`, which it also
+/// finds in the pretty JSON, where it reads each line's depth from its
+/// indentation.
 fn measure(value: &impl Serialize) -> Measured {
-    let mut measure = Measure::new(Vec::new());
-    serde_json::to_writer(&mut measure, value).unwrap();
-    measure.finish()
+    let mut compact = Measure::new(Vec::new());
+    serde_json::to_writer(&mut compact, value).unwrap();
+    let compact = compact.finish();
+    let mut pretty = Measure::new(Vec::new());
+    serde_json::to_writer_pretty(&mut pretty, value).unwrap();
+    let pretty = pretty.finish();
+    assert_eq!(pretty.records, compact.records);
+    assert_eq!(pretty.outside, compact.outside);
+    compact
 }
 
 fn home(home: &str, arena: &str, index: usize) -> Place {
@@ -169,33 +178,10 @@ fn the_measure_places_each_record_holding_an_expression_past_its_bound() {
     assert!(found.outside.is_empty());
 }
 
-/// Unstating a field keeps the records of the arenas the CADIR wire omits,
-/// so the document's census counts them.
-#[test]
-fn an_unstated_field_keeps_the_arenas_the_wire_omits() {
-    let mut ir = crate::examples::unit_cube_with_history_body().unwrap();
-    let held = ir.model.history_bodies.clone();
-    assert!(!held.is_empty());
-    let before = ir.census();
-    let outside = BTreeMap::from([(
-        Outside {
-            field: "source".to_owned(),
-            entry: None,
-        },
-        Bound::Document,
-    )]);
-    let unstated = super::unstate_outside(&mut ir, &outside).unwrap();
-    assert_eq!(unstated.len(), 1);
-    assert_eq!(unstated[0].field, "source");
-    assert!(ir.source.is_none());
-    assert_eq!(ir.model.history_bodies, held);
-    assert_eq!(ir.census(), before);
-}
-
 /// Each field of one call takes its value in the empty document.
 #[test]
 fn every_unstated_field_takes_its_value_in_the_empty_document() {
-    let mut ir = crate::examples::unit_cube_with_history_body().unwrap();
+    let mut ir = crate::examples::unit_cube().unwrap();
     ir.fragment = true;
     ir.tolerances = crate::units::Tolerances::new(0.5, 0.25).unwrap();
     let outside = BTreeMap::from(["fragment", "tolerances"].map(|field| {
@@ -217,4 +203,70 @@ fn every_unstated_field_takes_its_value_in_the_empty_document() {
     );
     assert!(!ir.fragment);
     assert_eq!(ir.tolerances, crate::units::Tolerances::default());
+}
+
+#[test]
+fn slice_measure_and_text_depth_agree_with_byte_scan_across_chunk_splits() {
+    let ir = crate::examples::unit_cube().unwrap();
+    let mut doc = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
+    doc["design"]["parameters"] = json!([
+        {
+            "id": "escape\"\\test",
+            "expression": cadmpeg_core::serde_erase::json::to_value(negations(super::MAX_EXPRESSION_DEPTH + 1)).unwrap(),
+        }
+    ]);
+    doc["native"] = json!({
+        "test": {
+            "deep": [
+                {"id": "n0", "msg": "escaped\\\"quote\\\\end", "x": nest(MAX_DOCUMENT_DEPTH - 4)},
+                {"id": "n1", "msg": "plain", "x": nest(MAX_DOCUMENT_DEPTH - 5)}
+            ]
+        }
+    });
+    doc["source"] = nest(MAX_DOCUMENT_DEPTH);
+    let text = cadmpeg_core::serde_erase::json::to_string_pretty(&doc).unwrap();
+    let bytes = text.as_bytes();
+
+    // Reference one-byte-at-a-time text_depth using Scan::byte.
+    let mut ref_scan = super::Scan::default();
+    let mut ref_deepest = 0;
+    for &b in bytes {
+        ref_scan.byte(b);
+        ref_deepest = ref_deepest.max(ref_scan.depth);
+    }
+    assert_eq!(text_depth(&text), ref_deepest);
+
+    // Measure in a single write vs small chunk splits (1, 3, 7, 13 bytes).
+    let mut whole = Measure::new(Vec::new());
+    std::io::Write::write_all(&mut whole, bytes).unwrap();
+    let whole = whole.finish();
+    for chunk_size in [1, 3, 7, 13, 64] {
+        let mut chunked = Measure::new(Vec::new());
+        for chunk in bytes.chunks(chunk_size) {
+            std::io::Write::write_all(&mut chunked, chunk).unwrap();
+        }
+        let chunked = chunked.finish();
+        assert_eq!(chunked.records, whole.records, "chunk_size={chunk_size}");
+        assert_eq!(chunked.outside, whole.outside, "chunk_size={chunk_size}");
+    }
+    let mut compact = Measure::new(Vec::new());
+    let compact_text = cadmpeg_core::serde_erase::json::to_string(&doc).unwrap();
+    std::io::Write::write_all(&mut compact, compact_text.as_bytes()).unwrap();
+    let compact = compact.finish();
+    assert!(!whole.records.is_empty());
+    assert_eq!(whole.records, compact.records);
+    assert_eq!(whole.outside, compact.outside);
+}
+
+#[test]
+fn leading_spaces_counts_the_spaces_that_start_the_bytes() {
+    for len in 0..40 {
+        for spaces in 0..=len {
+            let mut bytes = vec![b' '; len];
+            if spaces < len {
+                bytes[spaces] = b'"';
+            }
+            assert_eq!(super::leading_spaces(&bytes), spaces, "{len} {spaces}");
+        }
+    }
 }

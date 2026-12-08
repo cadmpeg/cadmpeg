@@ -39,26 +39,31 @@ const TRACE_ARRIVAL_STEPS: f64 = 1.5;
 /// stalled.
 const TRACE_MIN_ADVANCE: f64 = 0.25;
 /// Points a trace may hold.
+// resource-cap: MAX_TRACE_POINTS = 4
 const MAX_TRACE_POINTS: usize = 1 << 12;
 /// Distance between successive Newton iterates at which a point has converged.
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 /// Newton iterations allowed for one point.
+// resource-cap: MAX_NEWTON_STEPS = 4
 const MAX_NEWTON_STEPS: usize = 32;
 /// Smallest `|n1 × n2|²` of a transversal intersection.
 const MIN_TRANSVERSALITY: f64 = 1.0e-8;
 /// Midpoint splits allowed below one stored chart segment.
+// resource-cap: MAX_SUBDIVISION_DEPTH = 4
 const MAX_SUBDIVISION_DEPTH: usize = 10;
 /// Largest share of its piece's departure a half piece may keep when a
 /// checked point was measured against the supports, beyond which splitting
 /// no longer converges.
 const SUPPORT_SPLIT_CONVERGENCE: f64 = 0.5;
 /// Pieces a refined chart may hold.
+// resource-cap: MAX_REFINED_PIECES = 4
 const MAX_REFINED_PIECES: usize = 1 << 10;
 /// Interior fractions of a piece at which its departure is checked.
 const CHECK_FRACTIONS: [f64; 7] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
 
 /// A refined chart and the largest departure of a checked interior point
 /// from the intersection.
+#[derive(Clone)]
 pub(super) struct RefinedChart {
     pub(super) curve: NurbsCurve,
     pub(super) chord_error_mm: f64,
@@ -579,6 +584,10 @@ mod tests {
 
     use super::Support;
 
+    const EPS_COORD: f64 = 1.0e-9;
+    const EPS_ORTHO: f64 = 1.0e-12;
+    const EPS_SAME_POINT: f64 = 1.0e-9;
+
     #[test]
     fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
         let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -678,10 +687,10 @@ mod tests {
                 .unwrap()
                 .get();
             assert!(
-                point.x.abs() < 1.0e-9 && point.z.abs() < 1.0e-9,
+                point.x.abs() < EPS_COORD && point.z.abs() < EPS_COORD,
                 "{point:?}"
             );
-            assert!((point.y - s).abs() < 1.0e-9, "{point:?}");
+            assert!((point.y - s).abs() < EPS_COORD, "{point:?}");
         }
     }
 
@@ -695,7 +704,7 @@ mod tests {
             Some(Vector3::new(0.0, 1.0, 0.0)),
         )
         .unwrap();
-        assert!(tangent.cross(Vector3::new(-1.0, 0.0, 0.0)).norm() < 1.0e-12);
+        assert!(tangent.cross(Vector3::new(-1.0, 0.0, 0.0)).norm() < EPS_ORTHO);
     }
 
     fn floor() -> SurfaceGeometry {
@@ -769,8 +778,8 @@ mod tests {
         .unwrap();
         assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
         let [start, end] = assert_on_circle(refined.curve, 64, super::REFINED_CHORD_TOLERANCE_MM);
-        assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-9);
-        assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
+        assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < EPS_SAME_POINT);
+        assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < EPS_SAME_POINT);
     }
 
     /// Departure a refined curve may keep between the points at which it is
@@ -785,8 +794,8 @@ mod tests {
         let traced = super::trace(supports, ends).unwrap().unwrap();
         assert!(traced.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
         let [start, end] = assert_on_circle(traced.curve, 64, SAMPLED_DEPARTURE_ALLOWANCE_MM);
-        assert!(start.distance(ends[0]) < 1.0e-9);
-        assert!(end.distance(ends[1]) < 1.0e-9);
+        assert!(start.distance(ends[0]) < EPS_SAME_POINT);
+        assert!(end.distance(ends[1]) < EPS_SAME_POINT);
         assert!(super::trace(supports, [ends[0], ends[0]])
             .unwrap()
             .is_none());

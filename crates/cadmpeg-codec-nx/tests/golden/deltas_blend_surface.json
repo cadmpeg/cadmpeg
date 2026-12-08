@@ -116,9 +116,6 @@
         "procedural_surfaces": [
           {
             "definition": {
-              "cache": {
-                "kind": "legacy"
-              },
               "cross_section": "circular",
               "kind": "blend",
               "radius": {
@@ -221,7 +218,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -233,7 +229,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -241,10 +236,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -310,12 +303,11 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {
           "deltas.0.grammar": "sequential_owned_records",
-          "deltas.0.selection": "unresolved",
           "deltas.0.stop_reason": "UnsupportedBase"
         },
         "identity": {
@@ -476,7 +468,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -578,6 +570,11 @@
             "stream": "nx:parasolid#0:partition",
             "tag": "BLEND_SURF"
           },
+          "nx:s0:blend-surface-record#12": {
+            "offset": 473,
+            "stream": "nx:s0",
+            "tag": "BLEND_SURF"
+          },
           "nx:s0:body#2": {
             "offset": 73,
             "stream": "nx:parasolid#0:partition",
@@ -632,6 +629,11 @@
             "offset": 389,
             "stream": "nx:parasolid#0:partition",
             "tag": "VERTEX"
+          },
+          "nx:s1:deltas-residual#0": {
+            "offset": 0,
+            "stream": "nx:s1",
+            "tag": "DELTAS_RESIDUAL"
           }
         }
       },

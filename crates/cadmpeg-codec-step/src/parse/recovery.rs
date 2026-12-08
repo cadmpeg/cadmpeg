@@ -2,6 +2,7 @@
 //! Bounded exchange statement recovery and DATA dependency closure.
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::Cause;
 
 use super::{
     AnchorEntry, BTreeMap, BTreeSet, BoundedExpansions, DecodeContext, ExpansionOmissions,
@@ -12,7 +13,7 @@ use super::{
 impl Parser<'_, '_, '_> {
     /// Parses one statement as a part. `Ok(Err(cause))` gives the statement
     /// up: it violates the grammar or exceeded a bound of one part.
-    fn statement_part<T>(
+    pub(super) fn statement_part<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<Result<T, GiveUpCause>, ParseError> {
@@ -21,6 +22,9 @@ impl Parser<'_, '_, '_> {
             Ok(Ok(value)) => Ok(Ok(value)),
             Ok(Err(error @ ParseError::Syntax { .. })) => {
                 Ok(Err(GiveUpCause::Syntax(error.to_string())))
+            }
+            Ok(Err(error @ ParseError::Unrepresentable { .. })) => {
+                Ok(Err(GiveUpCause::Unrepresentable(error.to_string())))
             }
             Ok(Err(error)) => Err(error),
             Err(CodecError::ResourceLimit(limit)) => Ok(Err(GiveUpCause::Resource(limit))),
@@ -83,20 +87,19 @@ impl Parser<'_, '_, '_> {
     }
 
     /// Gives up the statement at `span`, which reads but whose content
-    /// cannot stand, as one part of `kind` for `message`, with the codec
-    /// diagnostic `kind_of_loss`. Returns the part's index.
+    /// cannot stand, as one part of `kind` for `cause` and `message`.
+    /// Returns the part's index.
     fn give_up_content(
         &mut self,
         kind: &'static str,
         span: Range<usize>,
-        kind_of_loss: ParseDiagnosticKind,
+        cause: Cause,
         message: String,
     ) -> usize {
-        self.diagnostic(span.start, kind_of_loss, format_args!("{message}"));
         self.given_up.push(GivenUpStatement {
             kind,
             span,
-            cause: GiveUpCause::Content(message),
+            cause: GiveUpCause::Content(cause, message),
             dropped: Vec::new(),
             lost: Vec::new(),
         });
@@ -213,12 +216,7 @@ impl Parser<'_, '_, '_> {
                 );
                 omitted.push(span);
             } else {
-                self.give_up_content(
-                    "data_record",
-                    span,
-                    ParseDiagnosticKind::RecordOmitted,
-                    message,
-                );
+                self.give_up_content("data_record", span, Cause::Unreadable, message);
             }
             return Ok(());
         }
@@ -250,7 +248,7 @@ impl Parser<'_, '_, '_> {
                             let part = self.give_up_content(
                                 "anchor_record",
                                 span,
-                                ParseDiagnosticKind::ExpansionBounded,
+                                Cause::Undecoded,
                                 format!("anchor {name} omitted: {bound}; exact source retained"),
                             );
                             self.given_up_anchors.insert(anchor.name.clone(), part);
@@ -273,7 +271,7 @@ impl Parser<'_, '_, '_> {
                     None => self.give_up_content(
                         "data_record",
                         record.span,
-                        ParseDiagnosticKind::ExpansionBounded,
+                        Cause::Undecoded,
                         format!("instance #{id} omitted: {bound}; exact source retained"),
                     ),
                 };
@@ -332,7 +330,7 @@ impl Parser<'_, '_, '_> {
                 let part = self.give_up_content(
                     "data_record",
                     record.span.clone(),
-                    ParseDiagnosticKind::RecordOmitted,
+                    Cause::Unreadable,
                     format!("instance #{id} omitted: unresolved instance reference {prefix}{target}; exact source retained"),
                 );
                 unresolved.push((id, part));
@@ -504,7 +502,8 @@ fn drop_unordered_entries(
             if !unordered_attribute(name, index, simple) {
                 continue;
             }
-            entries.retain(|entry| match untyped(entry) {
+            let mut kept = std::mem::take(entries).into_vec();
+            kept.retain(|entry| match untyped(entry) {
                 Value::Reference(id) => match removed(*id) {
                     Some(part) => {
                         lost.push((part, *id));
@@ -514,6 +513,7 @@ fn drop_unordered_entries(
                 },
                 _ => true,
             });
+            *entries = kept.into_boxed_slice();
         }
     }
 }

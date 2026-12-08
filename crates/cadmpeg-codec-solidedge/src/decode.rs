@@ -7,12 +7,12 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
-use cadmpeg_ir::unknown::part::{DecodeParts, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
-use crate::{brep, container, dialect, loss::SolidEdgeLossCode, partition};
+use crate::{brep, container, dialect, loss::SolidEdgeLossCode, partition, settings};
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -33,6 +33,32 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
     let mut stored_resolutions = std::collections::BTreeMap::new();
     if !ctx.container_only() {
+        let mut product = ProductDefinition::root(root_definition(), ExternalDocument::default());
+        product.units = match snapshot.stream(settings::CLUSTER_STREAM) {
+            Some(entry) => match snapshot.open(ctx, entry) {
+                Ok(cluster) => {
+                    let sets = settings::property_sets(ctx, cluster.window());
+                    settings::unit_system(&sets, &mut body.losses)
+                }
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => {
+                    body.losses.push(SolidEdgeLossCode::UnitsUnread.note(format!(
+                        "the {} stream could not be read: {error}; the document unit system is not transferred",
+                        settings::CLUSTER_STREAM
+                    )));
+                    None
+                }
+            },
+            None => {
+                body.losses
+                    .push(SolidEdgeLossCode::UnitsUnread.note(format!(
+                    "the document has no {} stream; the document unit system is not transferred",
+                    settings::CLUSTER_STREAM
+                )));
+                None
+            }
+        };
+        ir.model.product_definitions.push(product);
         let mut found = false;
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
@@ -52,23 +78,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
                 Ok(source) => source,
                 Err(error) => {
-                    body.losses
-                        .extend(cadmpeg_ir::unknown::part::record_given_up(
-                            cadmpeg_ir::ids::Identity::compose(
-                                &cadmpeg_ir::identity_namespace!(
-                                    "solidedge",
-                                    "container",
-                                    "stream"
-                                ),
-                                cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
-                            ),
-                            SolidEdgeLossCode::PartitionUnreadable
-                                .note(format!("partition stream does not open: {error}")),
-                        ));
+                    let stream = cadmpeg_ir::ids::Identity::compose(
+                        &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
+                        cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
+                    );
+                    body.losses.push(
+                        GivenUpRecord::new(
+                            stream,
+                            Cause::Unreadable.of(&error),
+                            format_args!("partition stream does not open: {error}"),
+                        )
+                        .loss(),
+                    );
                     continue;
                 }
             };
             let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
+            let mut cause = Cause::Unreadable;
             let result = ctx.run_part(|| {
                 let payload = partition::payload(source).map_err(CodecError::from)?;
                 let origin = brep::Origin::new(
@@ -81,9 +107,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         })?,
                     ),
                 );
-                let records = PrimaryRecords::read(payload.window())?.ok_or_else(|| {
-                    CodecError::Malformed("unsupported Parasolid partition header".into())
-                })?;
+                let Some(records) = PrimaryRecords::read(payload.window())? else {
+                    cause = Cause::Undecoded;
+                    return Err(CodecError::Malformed(
+                        "unsupported Parasolid partition header".into(),
+                    ));
+                };
                 kernels.push((
                     partition::schema(payload).map_err(CodecError::from)?,
                     cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
@@ -94,8 +123,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         records.stop_offset().unwrap_or(0)
                     )));
                 }
-                let stream = u32::try_from(ordinal)
-                    .map_err(|_| CodecError::Malformed("too many partition streams".into()))?;
+                let stream = u32::try_from(ordinal).map_err(|_| {
+                    cause = Cause::Undecoded;
+                    CodecError::Malformed("too many partition streams".into())
+                })?;
                 let (mut candidate, resolutions) =
                     brep::project(ctx, &records, stream, &origin, &mut partition_losses)?;
                 candidate.finalize();
@@ -103,11 +134,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 // document states one root over the bodies of every partition.
                 candidate.state_root_definition(
                     ctx,
-                    root_definition_id(),
+                    root_definition(),
                     ExternalDocument::default(),
                 )?;
-                let report =
-                    cadmpeg_ir::validate::validate_neutral_for_decode(ctx, &candidate, Vec::new())?;
+                // Past the projection, the decoder cannot tell a source defect
+                // from a form it does not decode.
+                cause = Cause::Undecoded;
+                let report = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, &candidate)?;
                 candidate
                     .model
                     .product_definitions
@@ -141,10 +174,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             match result {
                 Ok(()) => body.losses.extend(partition_losses),
                 Err(error) => {
-                    body.losses.push(
-                        SolidEdgeLossCode::PartitionUnreadable
-                            .note(format!("partition could not be decoded: {error}")),
-                    );
                     let part = Part::at(
                         "solidedge",
                         "partition",
@@ -153,7 +182,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         [ArenaClass::Model],
                     )
                     .in_stream(stream_name);
-                    given_up.push(ctx.give_up_part(part, error)?);
+                    given_up.push(ctx.give_up_part(part, cause, error)?);
                 }
             }
         }
@@ -180,7 +209,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             layers,
             std::collections::BTreeMap::default(),
         ));
-        ir.state_root_definition(ctx, root_definition_id(), ExternalDocument::default())?;
+        ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
@@ -220,7 +249,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
-fn root_definition_id() -> ProductDefinitionId {
+fn root_definition() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),

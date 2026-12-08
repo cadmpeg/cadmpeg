@@ -3,6 +3,8 @@ use super::*;
 use crate::test_support::parasolid::sequence::{sequence_of, F, NULL_REAL};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 fn prefix(sense: u8) -> Vec<F> {
     vec![
         F::I(1),
@@ -62,6 +64,7 @@ fn emit_support(
     let source = StreamHandle::new(cadmpeg_ir::stream_name!("offset-fixture"));
     let mut sink = BrepSink {
         ctx: &ctx,
+        solves: None,
         out: &mut out,
     };
     let surface = ensure_surface_support(
@@ -108,6 +111,22 @@ fn point(ir: &cadmpeg_ir::CadIr, surface: &SurfaceId, u: f64, v: f64) -> cadmpeg
     )
     .unwrap()
     .get()
+}
+
+#[test]
+fn valid_zero_offsets_keep_the_support_parameterization() {
+    for distance in [0.0, -0.0] {
+        let mut plane = prefix(b'+');
+        plane.extend([F::V([0.0; 3]), F::V([0.0, 0.0, 1.0]), F::V([1.0, 0.0, 0.0])]);
+        let mut fields = offset(20, distance);
+        fields[7] = F::C(b'V');
+        let (ir, surface) = emit_support(&[(60, 3, fields), (50, 20, plane)], None);
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+        assert_eq!(
+            point(&ir, &surface, 0.25, 0.75),
+            cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)
+        );
+    }
 }
 
 #[test]
@@ -162,7 +181,8 @@ fn hidden_swept_offset_support_keeps_native_travel_units_and_normal_side() {
         assert_eq!(ir.geometry.curves.len(), 1);
         let actual = point(&ir, &surface, 0.25, 0.002);
         assert!(
-            actual.distance(cadmpeg_ir::math::Point3::new(1.0, -distance * 1000.0, 2.0)) < 1.0e-12
+            actual.distance(cadmpeg_ir::math::Point3::new(1.0, -distance * 1000.0, 2.0))
+                < EPS_SAME_POINT
         );
     }
 }
@@ -184,7 +204,7 @@ fn unchecked_cylinder_offset_radius_follows_the_stored_distance_sign() {
                 7.25 + distance * 1000.0,
                 0.0,
                 3.0
-            )) < 1.0e-12
+            )) < EPS_SAME_POINT
         );
     }
 }
@@ -202,10 +222,9 @@ fn bounded_offset_faces_require_every_boundary_edge() {
         vertex_loops: Vec::new(),
         unresolved_loop: None,
         unresolved_fins: Vec::new(),
-        withheld_forward_links: 0,
         unlinked_loops: HashSet::new(),
         lost_loops: Vec::new(),
-        chain_cut: false,
+        chain_cut: None,
     };
     let exact = HashSet::from([8]);
     assert!(face_has_exact_boundary(&face, &tables, &exact));
@@ -223,6 +242,37 @@ fn bounded_offset_faces_require_every_boundary_edge() {
     face.vertex_loops.clear();
     face.loops.clear();
     assert!(!face_has_exact_boundary(&face, &tables, &exact));
+}
+
+#[test]
+fn a_face_that_loses_a_loop_has_no_exact_boundary() {
+    let (bytes, start) = crate::test_support::parasolid::sequence::topology_sequence();
+    let records = topology::nodes::sequence(&bytes).unwrap();
+    let tables = topology::nodes::tables(&records, &bytes, start).unwrap();
+    let face = WalkedFace {
+        bridge_attr: 5,
+        surface_attr: 20,
+        sense: Sense::Forward,
+        loops: vec![(6, vec![7])],
+        vertex_loops: Vec::new(),
+        unresolved_loop: None,
+        unresolved_fins: Vec::new(),
+        unlinked_loops: HashSet::new(),
+        lost_loops: Vec::new(),
+        chain_cut: None,
+    };
+    let exact = HashSet::from([8]);
+    assert!(face_has_exact_boundary(&face, &tables, &exact));
+    let lost = WalkedFace {
+        lost_loops: vec![(11, super::prune::RingLoss::Open)],
+        ..face.clone()
+    };
+    assert!(!face_has_exact_boundary(&lost, &tables, &exact));
+    let cut = WalkedFace {
+        chain_cut: Some(11),
+        ..face
+    };
+    assert!(!face_has_exact_boundary(&cut, &tables, &exact));
 }
 
 #[test]
@@ -258,10 +308,9 @@ fn offset_support_alias_keeps_a_resolved_sweep_with_chart_boundaries() {
         vertex_loops: Vec::new(),
         unresolved_loop: None,
         unresolved_fins: Vec::new(),
-        withheld_forward_links: 0,
         unlinked_loops: HashSet::new(),
         lost_loops: Vec::new(),
-        chain_cut: false,
+        chain_cut: None,
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert!(!face_has_exact_boundary(&face, &tables, &HashSet::new()));
@@ -271,3 +320,5 @@ fn offset_support_alias_keeps_a_resolved_sweep_with_chart_boundaries() {
     face.loops = vec![(6, vec![7])];
     assert!(sweep_face_can_alias(&ctx, &face, &tables, &carriers, &HashSet::from([8])).unwrap());
 }
+
+mod zero_offset_tests;

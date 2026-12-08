@@ -566,8 +566,6 @@ pub(crate) mod pm_dc_mirror_plane_reference_tail_v19 {
 ///
 /// Spec §13. Record length 66 B.
 pub(crate) mod pm_dc_mirror_generated_body_feature_v19 {
-    /// Record length in bytes. Spec §13.
-    pub(crate) const LEN: usize = 66;
     /// Stated value of `flags` (`u32`). Spec §13.
     pub(crate) const FLAGS_VALUE: u32 = 0x0000_6200;
     /// Stated value of `marker` (`u16`). Spec §13.
@@ -622,6 +620,18 @@ pub(crate) mod pm_dc_pattern_cached_edge_body {
 pub(crate) mod pm_dc_pattern_cached_line_body {
     /// Record length in bytes. Spec §13.6.
     pub(crate) const LEN: usize = 99;
+}
+
+/// Byte offsets for the `pm_dc_pattern_cached_line_chain_entry` record.
+///
+/// Spec §13.6. Record length 54 B.
+///
+/// ```text
+/// Entry of a cached line chain with selection form 2 or more. The first entry shares its zero and curve form with the single-line prefix.
+/// ```
+pub(crate) mod pm_dc_pattern_cached_line_chain_entry {
+    /// Record length in bytes. Spec §13.6.
+    pub(crate) const LEN: usize = 54;
 }
 
 /// Byte offsets for the `pm_dc_pattern_suppression_prefix` record.

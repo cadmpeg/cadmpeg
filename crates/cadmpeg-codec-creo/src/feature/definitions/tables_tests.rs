@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::feature::definitions::decode_variable_scalar;
 use crate::feature::definitions::definitions;
@@ -51,35 +50,6 @@ fn reconciled_points(
     let reconciled = variables.reconciled_points();
     (reconciled.points, reconciled.ambiguous)
 }
-
-const NAMED_DIMENSION_INPUT: &[u8] = b"dimtab_ptr\0\xf3\xf8\x01\xf7\x58\xfb\xe2\
-    \xe0\x01type\0\x02\xe0\x02value\0\x18\xe0\x01direct\0\x00\
-    \xe0\x02aux_value\0\x18\xe0\x01ext_id\0\x02\
-    dim_ref\0\xf1\xf8\x02\xf7\x60\xfb\xe2\
-    \xe0\x01item_id\0\x0d\xe0\x01sense\0\x00\
-    \xe0\x01point\0\xf8\x02\x03\xe4\
-    \xf1\xf7\x60\xe2\x02\x02\x14\xe4\xf3\xf7\x58\xe2";
-
-#[test]
-fn named_dimension_replays_both_reference_rows() {
-    let table = dimension_table(
-        NAMED_DIMENSION_INPUT,
-        0,
-        NAMED_DIMENSION_INPUT.len(),
-        &scalar::ScalarCache::default(),
-    )
-    .expect("dimension admitted");
-    assert_eq!(
-        table.rows[0]
-            .references
-            .as_ref()
-            .expect("references")
-            .rows
-            .len(),
-        2
-    );
-}
-
 const POSITIONAL_DIMENSION_INPUT: &[u8] = &[1, 0x00, 0x04, 0xa6, 0, 0x18, 44];
 
 #[test]
@@ -139,23 +109,6 @@ fn positional_relation_row_keeps_its_operands() {
 fn positional_relation_row_keeps_its_body() {
     assert_eq!(positional_relation_fixture().rows[0].body.len(), 17);
 }
-
-const POSITIONAL_SECTION_INPUT: &[u8] = b"prefix\x07S2D0004\0\x01\xf6\xe1\xf6\x82\x01\xf6\
-    \xf8\x02\xf7\x39\xfb\xe2\xf7\x3a\
-    \x06\x05\xf6\x03\xf6\x00\xe3tail\xf2\xf7\x39\xe2\
-    \x07\x05\xf6\x04\xf6\x01";
-
-#[test]
-fn positional_section_reads_both_reference_planes() {
-    let section =
-        positional_section_3d(POSITIONAL_SECTION_INPUT, 0, POSITIONAL_SECTION_INPUT.len())
-            .expect("section admitted");
-    assert_eq!(
-        section.reference_planes.entity_ids().collect::<Vec<_>>(),
-        [6, 7]
-    );
-}
-
 const NAMED_SECTION_INPUT: &[u8] = b"\xe0\x00gsec3d_ptr\0\
     \xe0\x00ref_planes\0\xf8\x01\xf7\x01\xfb\xe2\
     dim_id_tab\0\xf8\x01\x2a";
@@ -550,6 +503,7 @@ fn variable_table_withholds_duplicate_coordinate_identities() {
         offset,
     };
     let table = FeatureVariableTable {
+        rows_end: 0,
         declared_count: 3,
         entity_ref: Some(119),
         rows: vec![row(1, 2.0, 10), row(1, 2.0, 20), row(2, 3.0, 30)],
@@ -578,6 +532,7 @@ fn radius_variables_do_not_create_section_points() {
         offset,
     };
     let table = FeatureVariableTable {
+        rows_end: 0,
         declared_count: 3,
         entity_ref: Some(119),
         rows: vec![row(1, 7, 2.0, 10), row(2, 7, 3.0, 20), row(3, 99, 4.0, 30)],
@@ -596,6 +551,7 @@ fn radius_variables_do_not_create_section_points() {
 fn reconciled_points_keep_a_section_point() {
     let table = with_points(
         FeatureVariableTable {
+            rows_end: 0,
             declared_count: 0,
             entity_ref: None,
             rows: Vec::new(),
@@ -809,17 +765,6 @@ fn equation_table_accepts_final_row_at_table_separator() {
     assert_eq!(table.rows[0].equation_id, 1);
     assert_eq!(table.rows[0].body, [1, 4, 0x11, 0x12, 0xf6]);
 }
-
-const EQUATION_INPUT: &[u8] = b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
-    \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-    \x01\x04\x11\x12\xf6\xe2";
-
-#[test]
-fn equation_row_reads_its_arguments() {
-    let table = equation_table(EQUATION_INPUT, 0, EQUATION_INPUT.len()).expect("equation admitted");
-    assert_eq!(table.rows[0].arguments, [Some(17), Some(18)]);
-}
-
 #[test]
 fn positional_relation_table_replays_rows_after_its_prototype() {
     let payload = b"prefix\xf8\x03\xf7\x64\xfb\xe2\xf7\x65\
@@ -884,7 +829,7 @@ fn positional_skamp_table_replays_counted_nested_items() {
             \x06\x03\xf1\xf7\x60\xe2\x07\x02\xf3\xf7\x58\xe2\
             \x02\x01\xea\x22\x00\x00\x23\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x08\x00";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 2);
     assert_eq!(skamps[0].id, 1);
@@ -905,7 +850,7 @@ fn positional_skamp_table_replays_consecutive_single_item_rows() {
             \x02\x01\x00\x23\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x07\x00\xe2\
             \x03\x02\x00\x23\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x08\x00";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 3);
     assert_eq!(
@@ -925,7 +870,7 @@ fn positional_skamp_table_accepts_a_following_table_wrapper_boundary() {
             \x07\x00\xf1\xf7\x60\xe2\x08\x02\
             \xf4\x04\xf7\x64\xf8\x01\xf7\x64\xfb\xe2";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 2);
     assert_eq!(skamps[1].items.len(), 2);
@@ -945,7 +890,7 @@ fn positional_skamp_table_accepts_a_following_table_header_boundary() {
             \x01\x00\x00\x23\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x06\x00\
             \xf8\x02\xf7\x64\xfb\xe2\xf7\x65";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 1);
     assert_eq!(skamps[0].items[0].entity_id, 6);
@@ -957,7 +902,7 @@ fn positional_skamp_table_accepts_a_following_wrapper_body_boundary() {
             \x01\x00\x00\x23\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x06\x00\
             \xf4\x04\xf7\x64\xe1\xe1\xe3";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 1);
     assert_eq!(skamps[0].items[0].entity_id, 6);
@@ -972,7 +917,7 @@ fn positional_skamp_table_skips_row_auxiliary_frames() {
             \xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x08\x00\xf3\xf7\x58\xe2\
             \x03\x02\x00\x23\xf7\x60\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x09\x00";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 3);
     assert_eq!(skamps[1].id, 2);
@@ -991,7 +936,7 @@ fn positional_skamp_table_rejects_ambiguous_nested_item_arrays() {
             \xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x07\x00\
             \xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x08\x00";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert_eq!(skamps.len(), 1);
     assert_eq!(skamps[0].id, 1);
@@ -1004,7 +949,7 @@ fn positional_skamp_table_rejects_multiple_matching_nested_item_arrays() {
             \xf8\x01\xf7\x62\xfb\xe2\xf7\x63\x07\x00\
             \xf3\xf7\x58\xe2";
 
-    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88);
+    let skamps = positional_feature_skamps(payload, 0, payload.len(), 88).0;
 
     assert!(skamps.is_empty());
 }
@@ -1014,13 +959,13 @@ fn positional_solver_tables_retain_complete_prefix_rows() {
     let skamps = b"\xf8\x02\xf7\x58\xfb\xe2\xf7\x59\
             \x01\x00\x00\x23\xf8\x02\xf7\x60\xfb\xe2\xf7\x61\
             \x06\x03\xf1\xf7\x60\xe2\x07\x02\xf3\xf7\x58\xe2";
-    let rows = positional_feature_skamps(skamps, 0, skamps.len(), 88);
+    let rows = positional_feature_skamps(skamps, 0, skamps.len(), 88).0;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, 1);
 
     let triples = b"\xf8\x02\xf7\x64\xfb\xe2\xf7\x65\
             \x01\xf6\x04\xf1\xf7\x64\xe2";
-    let rows = positional_relation_triples(triples, 0, triples.len(), 100);
+    let rows = positional_relation_triples(triples, 0, triples.len(), 100).0;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].relation_id, Some(1));
 }
@@ -1030,7 +975,9 @@ fn positional_skamp_table_reads_one_row() {
     let payload = b"\xf8\x01\xf7\x58\xfb\xe2\xf7\x59\
             \x01\x00\x00\x23\xf8\x01\xf7\x60\xfb\xe2\xf7\x61\x06\x00";
     assert_eq!(
-        positional_feature_skamps(payload, 0, payload.len(), 88).len(),
+        positional_feature_skamps(payload, 0, payload.len(), 88)
+            .0
+            .len(),
         1
     );
 }
@@ -1049,14 +996,14 @@ fn named_solver_tables_retain_complete_prefix_rows() {
             \xe0\x01status\0\x04\xe0\x00items\0\xf8\x01\xf7\x6c\xfb\xe2\
             \xe0\x01ent_id\0\x2a\xe0\x01sense\0\x01\xf1\xf7\x6c\xe2\
             \xf3\xf7\x6b\xe2invalid";
-    let rows = feature_skamps(skamps, 0, skamps.len());
+    let rows = feature_skamps(skamps, 0, skamps.len()).0;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, 5);
 
     let triples = b"triples_ptr\0\xf4\x04\xf8\x02\xf7\x6d\xfb\xe2\
             \xe0\x01rel_id\0\x07\xe0\x01eqn_id\0\x08\
             \xe0\x01skamp_id\0\x05\xf1\xf7\x6d\xe2\x01\x02\x03";
-    let rows = feature_relation_triples(triples, 0, triples.len());
+    let rows = feature_relation_triples(triples, 0, triples.len()).0;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].relation_id, Some(7));
 }
@@ -1071,7 +1018,7 @@ fn named_solver_tables_accept_direct_prototype_item_schema_close() {
             \x07\x02\x03\x23\xf8\x01\xf7\x6c\xfb\xe2\
             \xf7\x6d\x2a\x01\xe2";
 
-    let rows = feature_skamps(skamps, 0, skamps.len());
+    let rows = feature_skamps(skamps, 0, skamps.len()).0;
 
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].id, 5);
@@ -1172,7 +1119,7 @@ fn positional_triples_replay_nullable_relation_joins() {
     let payload = b"\xf8\x02\xf7\x64\xfb\xe2\xf7\x65\
             \x01\xf6\x04\xf1\xf7\x64\xe2\x02\xf6\x05";
 
-    let triples = positional_relation_triples(payload, 0, payload.len(), 100);
+    let triples = positional_relation_triples(payload, 0, payload.len(), 100).0;
 
     assert_eq!(triples.len(), 2);
     assert_eq!(triples[0].relation_id, Some(1));

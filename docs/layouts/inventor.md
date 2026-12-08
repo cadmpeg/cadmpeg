@@ -1642,6 +1642,22 @@ Parsed by:
 | 94 | 1 | `line_state` | `u8` | little | spec | store cached line selections · value `1` |
 | 95 | 4 | `source_references` | `u32[1]` | little | spec | store cached line selections |
 
+## `pm_dc_pattern_cached_line_chain_entry`
+
+Spec §13.6 · layout: byte offsets · size: 54 B
+
+Entry of a cached line chain with selection form 2 or more. The first entry shares its zero and curve form with the single-line prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zero` | `u16` | little | spec | store cached line selections · value `0` |
+| 2 | 4 | `curve_form` | `u32` | little | spec | store cached line selections · value `23` |
+| 6 | 24 | `origin` | `f64[3]` | little | spec | store cached line selections |
+| 30 | 24 | `span` | `f64[3]` | little | spec | store cached line selections |
+
 ## `pm_dc_pattern_suppression_prefix`
 
 Spec §13.6 · layout: byte offsets · size: 8 B
@@ -1816,6 +1832,76 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | They are the origin, the u axis, and the v axis in internal centimetres. |
 | 49 | 24 | `u_axis` | `f64[3]` | little | spec | They are the origin, the u axis, and the v axis in internal centimetres. |
 | 73 | 24 | `v_axis` | `f64[3]` | little | spec | They are the origin, the u axis, and the v axis in internal centimetres. |
+
+## `pm_dc_parametric_surface_form_29`
+
+Spec §13 · layout: byte offsets · size: 137 B
+
+Offsets start after the versioned content header and stamps. Segment major versions 15 through 21.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `references` | `u32[3]` | little | spec | three null references |
+| 12 | 1 | `state` | `u8` | little | spec | state 1 · value `1` |
+| 13 | 4 | `form` | `u32` | little | spec | Form 29 and form 73 are parametric surfaces · value `29` |
+| 17 | 4 | `value` | `u32` | little | spec | `value` 1 · value `1` |
+| 21 | 116 | `class_parameters` | `u8[116]` | little | spec | 116 bytes for form 29 |
+
+## `pm_dc_parametric_surface_form_29_extended`
+
+Spec §13 · layout: byte offsets · size: 141 B
+
+Offsets start after the versioned content header and stamps. Segment major version 22 and later.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `references` | `u32[3]` | little | spec | three null references |
+| 12 | 4 | `extension` | `u32` | little | spec | zero extension from version 22 · value `0` |
+| 16 | 1 | `state` | `u8` | little | spec | state 1 · value `1` |
+| 17 | 4 | `form` | `u32` | little | spec | Form 29 and form 73 are parametric surfaces · value `29` |
+| 21 | 4 | `value` | `u32` | little | spec | `value` 1 · value `1` |
+| 25 | 116 | `class_parameters` | `u8[116]` | little | spec | 116 bytes for form 29 |
+
+## `pm_dc_parametric_surface_form_73`
+
+Spec §13 · layout: byte offsets · size: 177 B
+
+Offsets start after the versioned content header and stamps. Segment major versions 15 through 21.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `references` | `u32[3]` | little | spec | three null references |
+| 12 | 1 | `state` | `u8` | little | spec | state 1 · value `1` |
+| 13 | 4 | `form` | `u32` | little | spec | Form 29 and form 73 are parametric surfaces · value `73` |
+| 17 | 4 | `value` | `u32` | little | spec | `value` 1 · value `1` |
+| 21 | 156 | `class_parameters` | `u8[156]` | little | spec | 156 bytes for form 73 |
+
+## `pm_dc_parametric_surface_form_73_extended`
+
+Spec §13 · layout: byte offsets · size: 181 B
+
+Offsets start after the versioned content header and stamps. Segment major version 22 and later.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `references` | `u32[3]` | little | spec | three null references |
+| 12 | 4 | `extension` | `u32` | little | spec | zero extension from version 22 · value `0` |
+| 16 | 1 | `state` | `u8` | little | spec | state 1 · value `1` |
+| 17 | 4 | `form` | `u32` | little | spec | Form 29 and form 73 are parametric surfaces · value `73` |
+| 21 | 4 | `value` | `u32` | little | spec | `value` 1 · value `1` |
+| 25 | 156 | `class_parameters` | `u8[156]` | little | spec | 156 bytes for form 73 |
 
 ## `pm_dc_thread_definition_prefix`
 
@@ -2054,3 +2140,32 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `pm_dc_spatial_sketch_prefix`
+
+Spec §12 · layout: byte offsets · size: 8 B
+
+Offsets start after the state content header in segment major version 31. The type-8 entity-reference array follows this prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/spatial.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `state` | `i32` | little | spec | state:i32 |
+| 4 | 4 | `count_value` | `u32` | little | spec | count_value:u32 |
+
+## `pm_dc_spatial_sketch_tail`
+
+Spec §12 · layout: byte offsets · size: 56 B
+
+Offsets start after the type-8 entity-reference array in segment major version 31.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/spatial.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
+| 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
+| 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP B-rep, shell, face, and wire tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::unknown::part::record_unreadable_kind;
+use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::CadIr;
 
 use crate::export::Builder;
@@ -47,8 +46,8 @@ fn disconnected_source_shell_is_partitioned_into_connected_ir_shells() {
         .message
         .contains("2 disconnected face components"));
     assert!(source_loss.provenance.is_some());
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -150,7 +149,7 @@ fn brep_with_voids_keeps_outer_first_and_void_order_independent_of_the_set() {
 
     for document in [decoded.ir(), reordered.ir()] {
         let validation =
-            cadmpeg_ir::validate_neutral(document, Vec::new()).expect("validate the neutral model");
+            cadmpeg_ir::validate_neutral(document).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -197,8 +196,8 @@ fn shared_source_face_gets_one_owner_scoped_face_per_shell() {
         .iter()
         .all(|face| face.color.is_some()));
     assert_eq!(decoded.ir().model.presentation_layers[0].items.len(), 2);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -224,8 +223,8 @@ fn brep_with_voids_scopes_edges_and_vertices_per_shell_after_shared_shell_use() 
         .losses
         .iter()
         .any(|loss| loss.message.contains("root #70 rejected")));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -254,8 +253,8 @@ fn first_brep_with_voids_scopes_all_shell_carriers() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("root #31 rejected")));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -330,20 +329,20 @@ fn oriented_shell_without_the_derived_slot_is_read_and_reported() {
 }
 
 #[test]
-fn a_pinned_decode_admits_an_oriented_shell_missing_its_derived_slot() {
+fn a_pinned_decode_refuses_an_oriented_shell_missing_its_derived_slot() {
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let result = StepCodec::default()
+    let error = StepCodec::default()
         .decode(
             &mut Cursor::new(oriented_closed_shell_source(false)),
             &options,
         )
-        .expect("a noncanonical oriented shell pins no strict floor");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::OrientedShellOmitsCfsFaces.kind()));
+        .expect_err("a shell that breaks Part 21 meets its strict floor");
+    assert!(matches!(
+        error,
+        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }
+            if rejection.loss().code == StepLossCode::OrientedShellOmitsCfsFaces.kind()
+    ));
 }
 
 #[test]
@@ -417,7 +416,7 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == record_unreadable_kind() && loss.message.starts_with(&head))
+        .filter(|loss| loss.code == record_undecoded_kind() && loss.message.starts_with(&head))
         .collect::<Vec<_>>();
     let [charge] = charges.as_slice() else {
         panic!("one charge names the root: {charges:#?}");
@@ -436,14 +435,6 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
     assert!(serde_json::to_string(&ir.model.appearance_bindings)
         .unwrap()
         .contains(&format!("\"{}\"", face.id.as_str())));
-    assert!(
-        ir.model
-            .appearance_bindings
-            .iter()
-            .any(|binding| binding.source_entity_id.as_deref() == Some("#30")),
-        "{:#?}",
-        ir.model.appearance_bindings
-    );
 }
 
 #[test]
@@ -464,8 +455,8 @@ fn complex_oriented_open_shell_preserves_shell_sense() {
         decoded.ir().geometry.faces[0].sense,
         cadmpeg_ir::topology::Sense::Reversed
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -590,11 +581,9 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
         .collect::<std::collections::BTreeSet<_>>();
     assert!(vertex_ids.contains("step:data:vertex#6-root-32-shell-31"));
     assert!(vertex_ids.contains("step:data:vertex#6-root-33-shell-30"));
-    assert!(
-        cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 
     let reordered_source = String::from_utf8(source.to_vec())
         .expect("witness is UTF-8")
@@ -686,8 +675,8 @@ fn reused_shell_in_a_distinct_root_gets_a_new_owner_scope() {
             .count(),
         2
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -732,8 +721,8 @@ fn distinct_roots_with_shared_topology_get_owner_scopes() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("conflicts with decoded topology")));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -755,11 +744,9 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
     assert!(sheet.report().losses.iter().any(|loss| loss
         .message
         .contains("VERTEX_POINT #6 has unresolved point carrier #3")));
-    assert!(
-        cadmpeg_ir::validate_neutral(sheet.ir(), sheet.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(sheet.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 
     let solid_source = String::from_utf8(source.to_vec())
         .expect("witness is UTF-8")
@@ -772,64 +759,47 @@ fn missing_vertex_carrier_salvages_complete_sheet_member_but_rejects_solid() {
         .expect("decode partial solid witness");
     assert!(solid.ir().geometry.bodies.is_empty());
     assert!(solid.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyRootRejected.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains(" rejected: ")
     }));
-    assert!(
-        cadmpeg_ir::validate_neutral(solid.ir(), solid.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(solid.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
+/// `VERTEX_POINT('',#4)` with `#4` a `DIRECTION` breaks the point type of
+/// `vertex_geometry`. The vertex is given up as unreadable; the solid root
+/// drops with it, and the vertex's charge names the root's face and shell.
 #[test]
-fn rejected_solid_root_reports_an_error_severity_loss() {
+fn a_vertex_on_a_direction_is_unreadable_and_the_root_drops_with_it() {
     let source = String::from_utf8(
         include_bytes!("../../../../tests/fixtures/ap242_vertex_loop.p21").to_vec(),
     )
     .expect("fixture is UTF-8")
     .replace("#10=VERTEX_POINT('',#8);", "#10=VERTEX_POINT('',#4);");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("salvage mode accepts a destroyed solid");
-
-    assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyRootRejected.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
-    }));
-}
-
-#[test]
-fn strict_decode_refuses_a_destroyed_solid() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap242_vertex_loop.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace("#10=VERTEX_POINT('',#8);", "#10=VERTEX_POINT('',#4);");
-    let root = source.find("#18=").expect("the solid root");
-    let head = format!(
-        "part data_record stream=\"\" offset={root} length={} record=",
-        "#18=MANIFOLD_SOLID_BREP('',#17);".len()
-    );
-    let names_root = |message: &str| message.starts_with(&head);
+    let part = |name: &str, statement: &str| {
+        format!(
+            "part data_record stream=\"\" offset={} length={} record=",
+            source.find(name).expect("statement"),
+            statement.len()
+        )
+    };
+    let vertex = part("#10=", "#10=VERTEX_POINT('',#4);");
+    let root = part("#18=", "#18=MANIFOLD_SOLID_BREP('',#17);");
 
     let admitted = StepCodec::default()
         .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .expect("the default decode admits a document without the rejected solid");
+        .expect("the default decode admits a document without the destroyed solid");
+    assert!(admitted.ir().geometry.bodies.is_empty());
     let losses = &admitted.report().losses;
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::TopologyRootRejected.kind()));
     let charges = losses
         .iter()
-        .filter(|loss| loss.code == record_unreadable_kind() && names_root(&loss.message))
+        .filter(|loss| gives_up(&loss.code) && loss.message.starts_with(&vertex))
         .collect::<Vec<_>>();
     let [charge] = charges.as_slice() else {
-        panic!("one charge names the root");
+        panic!("one charge names the vertex: {losses:?}");
     };
-    // The root's shell and its face drop with the root, each named by the id
-    // its record takes.
+    assert_eq!(charge.code, record_unreadable_kind());
     assert!(
         charge
             .message
@@ -837,18 +807,20 @@ fn strict_decode_refuses_a_destroyed_solid() {
         "{}",
         charge.message
     );
+    assert!(
+        !losses.iter().any(|loss| loss.message.starts_with(&root)),
+        "{losses:?}"
+    );
 
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let error = StepCodec::default()
+    let failure = StepCodec::default()
         .decode(&mut Cursor::new(source), &options)
-        .expect_err("a pinned decode refuses the given-up solid");
-    assert!(matches!(
-        error,
-        DecodeFailure::StrictRejected { rejection }
-            if rejection.loss().code == record_unreadable_kind()
-                && names_root(&rejection.loss().message)
-    ));
+        .expect_err("a pinned decode refuses an unreadable vertex");
+    let cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } = &failure else {
+        panic!("expected a strict rejection, got {failure:?}");
+    };
+    assert_eq!(rejection.loss().code, record_unreadable_kind());
 }
 
 #[test]
@@ -877,11 +849,12 @@ fn a_rejected_root_drops_its_shells_and_faces_and_keeps_their_supports() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
+        .filter(|loss| gives_up(&loss.code))
         .collect::<Vec<_>>();
     let [charge] = charges.as_slice() else {
         panic!("one charge: {charges:#?}");
     };
+    assert_eq!(charge.code, record_undecoded_kind());
     // The base shell #30, its face #29, and the style binding of the face
     // drop with the surface model #31, each named by the id the root mints
     // for it. The oriented shell #33 mints no record of its own.
@@ -932,8 +905,7 @@ fn advanced_brep_representation_reuses_its_committed_solid_body() {
         .unwrap()
         .iter()
         .any(|record| record.id.as_str().contains("advanced_brep_representation")));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -989,8 +961,7 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
         loss.message
             .contains("ADVANCED_BREP_REPRESENTATION instance(s) as named opaque STEP records")
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

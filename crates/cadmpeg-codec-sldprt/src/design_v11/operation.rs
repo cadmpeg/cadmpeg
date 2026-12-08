@@ -4,17 +4,18 @@
 
 use std::collections::HashMap;
 
+use crate::classification::PrincipalPlane;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::features::PrincipalPlane;
 
 use crate::classification::{classify, principal_plane_with_siblings, FeatureClass};
 use crate::history::classify::principal_plane_in_history;
@@ -22,7 +23,7 @@ use crate::records::{Feature, FeatureSource};
 
 /// The class of the native base body, whose stored geometry is the feature's
 /// definition.
-const BASE_BODY_CLASS: &str = "moBaseBody_c";
+pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
 
 /// The operation of `feature`, a node of `history` that is a feature.
 ///
@@ -35,6 +36,13 @@ pub(super) fn operation(
     history: &[Feature],
     by_source: &HashMap<FeatureSource, &Feature>,
 ) -> FeatureOperation {
+    if feature.input_class.as_deref() == Some("moFlatPattern_c") {
+        return FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::FlatPattern { fixed: None },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    }
     if feature.input_class.as_deref() == Some(BASE_BODY_CLASS) {
         return native(feature);
     }
@@ -120,12 +128,17 @@ fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
 }
 
 fn unresolved(family: OperationFamily) -> FeatureOperation {
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 /// The native operation of `feature`, written `sldprt:<type>`.
 fn native(feature: &Feature) -> FeatureOperation {
-    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &feature.kind)
+    let native_kind = if feature.input_class.as_deref() == Some("moSplitBody_c") {
+        "moSplitBody_c"
+    } else {
+        &feature.kind
+    };
+    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), native_kind)
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     FeatureOperation::Native {
         kind,

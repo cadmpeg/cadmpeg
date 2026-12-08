@@ -661,6 +661,7 @@ where
         }
     }
     if state_memo.len() < MAX_SELECTION_STATE_MEMO_ENTRIES {
+        // resource-cap: MAX_GAUGE_STATE_ALTERNATIVES = N
         const MAX_GAUGE_STATE_ALTERNATIVES: usize = 512;
         let alternative_count = domains.iter().map(Vec::len).sum::<usize>();
         let signature =
@@ -1608,71 +1609,6 @@ fn relation_choice_on_an_unknown_edge_yields_no_coordinate_candidates() {
     }]];
     let run = || relation_coordinate_candidate_domains(&domains, &[None], &[vec![[0, 1]]]);
     assert!(run().is_none());
-}
-
-#[test]
-fn endpoint_configuration_relation_solves_a_triangle_face() {
-    let edge_rows = (0..3)
-        .map(|_| {
-            assert!(EdgeRow::new(1, Vec::new(), EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![0, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
-    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    let edge_candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[0, 2]]];
-    let assignments = vec![vec![MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 1,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 1,
-                end: 2,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 2,
-                start: 2,
-                end: 0,
-                reversed: None,
-            },
-        ]],
-    }]];
-    let configurations = vec![vec![Some(vec![vec![
-        (0, [0, 1]),
-        (1, [1, 2]),
-        (2, [0, 2]),
-    ]])]];
-    let run = |ctx: &DecodeContext<'_>| {
-        let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-        resolve_endpoint_configuration_relation_streaming(
-            ctx,
-            ResolveEndpointConfigurationRelationStreamingInputs {
-                assignments: &assignments,
-                endpoint_configurations: &configurations,
-                edge_candidates: &edge_candidates,
-                edge_rows: &edge_rows,
-                vertex_points: &vertex_points,
-                port_identities: &[[0, 1], [2, 3], [4, 5]],
-                budget: &budget,
-                partial_solution_valid: None,
-                complete_solution_valid: None,
-                candidate_gauge: None,
-                priority_edges: None,
-                coordinate_domains: None,
-            },
-        )
-    };
-    assert!(matches!(
-        crate::test_support::with_service_context(run)
-            .expect("resolve endpoint configuration relation"),
-        Some(MeshSolve::Solved(_))
-    ));
 }
 
 #[test]

@@ -9,14 +9,30 @@ compression. JSON members carry UTF-8 text. Each member name is unique. A name u
 forward slashes between nonempty components. Components exclude `.`, `..`,
 colons and backslashes. Every member names a file.
 
-The root member `manifest.json` is a JSON object. Its `schema` string is
-`dutchman.onshape-bundle/1`. The integer after `/` selects the bundle schema.
+The root member `manifest.json` is a JSON object. The `schema` strings
+`dutchman.onshape-bundle/1` and `onshape-bundle/1` both select schema version 1.
+The integer after `/` selects the bundle schema.
 A schema selects the manifest and member semantics together.
 
 The optional `consistent` field is Boolean. `true` identifies a pinned
 snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
 microversion across all responses that declare a microversion.
+
+The decoder refuses a bundle whose root manifest states `"consistent": false`
+with the message `Onshape bundle is marked inconsistent: its files do not
+reflect one microversion; fetch it again, or use a version link`. A
+`consistent` value that is not Boolean makes the manifest malformed.
+
+The decoder refuses an intact bundle that it does not decode as an
+unsupported dialect, not as a malformed container. These refusals are a
+`schema` other than `dutchman.onshape-bundle/1` or `onshape-bundle/1`
+(dialect `onshape:unknown`),
+a root manifest with `"consistent": false`, an archive over its directory
+bound, a manifest over its admission bound or with an unsupported compression method, and a root Part Studio with
+no feature history and no `export.step` (dialect `onshape:bundle-1`). Bytes
+that break the bundle form stay malformed: a ZIP directory that does not
+read, a missing `manifest.json`, or a manifest that is not JSON.
 
 ## 2. Manifest and members
 
@@ -30,7 +46,8 @@ which one is not `PARTSTUDIO` is not a Part Studio bundle. For assembly selectio
 `root_element` accepts an element-ID string or an object with a string `id`.
 Omission and `null` select the first `ASSEMBLY` element in source order.
 In an assembly bundle, an element ID declared more than once selects its first
-declaration.
+declaration. Each later declaration charges `assembly.record-repeated`
+(Warning).
 The ID consists of ASCII letters, digits, underscores and hyphens. A Part
 Studio ID forms the member prefix `partstudios/<id>`. An assembly ID forms
 `assemblies/<id>`. `external` entries store `documentId`, `elementId`, and
@@ -52,6 +69,16 @@ The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists
 require the STEP member. Configuration and variable response members are
 optional. Additional members carry opaque data.
+
+Each member stays an asset under its stored member name. The root definition
+of a Part Studio bundle stores the root element ID in `storage.document.object`.
+The asset named `partstudios/<object>/export.step` is the root STEP asset.
+The decoder does not rename it.
+
+The decoder decodes `export.step` from its bytes. When the bytes are not UTF-8
+text, the decoder keeps the final geometry and charges
+`step.source-text-unavailable` (Warning): the source STEP text is not
+available as text. The asset keeps the stored bytes.
 
 The optional manifest field `root_element` is a nonblank element ID. A manifest
 with several elements has a `root_element`. When `root_element` is present it
@@ -178,6 +205,20 @@ of a curved boundary arc is positive and at most one turn. A `TANGENT`
 constraint between two sketch entities states one contact point of their
 carriers, at the single position where the carriers touch.
 
+A sketch `DISTANCE` constraint stores its quantity in a `distance` row, or in
+`length` when the `distance` row is absent. The
+`direction` enum selects `MINIMUM`, `HORIZONTAL` or `VERTICAL` separation.
+`alignment` stores `ALIGNED` or `ANTI_ALIGNED` for coordinate separation.
+A sketch `RADIUS` constraint stores its quantity in a `radius` row, or in
+`length` when the `radius` row is absent.
+A `MIDPOINT` constraint with `localMidpoint` binds that point to the midpoint
+of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
+`localEntity2` identify a point and a line. A `HORIZONTAL` or `VERTICAL`
+constraint states one line, two points, or one point and a sketch-origin
+operand in `externalSecond`. An external origin operand of a
+`COINCIDENT` constraint can occupy either operand position.
+`MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
+
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is
 `query = qSketchRegion(id + "<featureId>", <filterInnerLoops>);` selects
 the regions of that sketch named by the query string; its
@@ -219,6 +260,20 @@ A sketch-plane creation query with operation suffix `.planeOp` selects the
 created datum plane. The sketch's stored attachment frame remains coplanar
 with that datum plane.
 
+Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
+`LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
+and `TANGENT_PLANE`. The common `entities` query list stores the
+construction references. `PLANE_POINT` defines a plane parallel to the
+selected plane through the selected point. `LINE_POINT` defines a plane
+perpendicular to the selected line through the selected point.
+`THREE_POINT` defines incidence with three selected points.
+`MID_PLANE` defines the plane midway between two selected planes.
+`CURVE_POINT` defines a plane perpendicular to a selected curve at a
+selected point. `angle` is an angle quantity; its default is zero degrees.
+`flipNormal` and `flipAlignment` default to false.
+`width` and `height` are display length quantities with defaults of
+0.15 metres.
+
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.
 `operationType: "NEW"` creates a body; `ADD` joins the swept volume to the
@@ -247,7 +302,9 @@ feature to its Part Studio model.
 
 `UP_TO_NEXT` ends on the first stored planar face that every ray of the profile
 meets. The Boolean operation does not select the face. The profile is a closed
-convex line boundary. The rollback state lists the faces of every body before
+convex line boundary or one full circle. A profile of one region of a sketch
+uses the curves of the region boundary over their stored intervals; a region
+with a hole does not qualify. The rollback state lists the faces of every body before
 the feature. Each body stores a `type` and a `consumedByComposite` flag. A live
 body is a body that no composite consumes. Candidate faces and blocking faces
 belong to live bodies of every type. Each face stores a plane, line carriers,
@@ -267,9 +324,19 @@ list retains the implicit scope. `endStyle` selects the bore termination.
 `isTappedThrough` selects thread termination: `true` uses the bore depth;
 `false` uses the finite `tappedDepth` quantity.
 
-Explicit feature and operation provenance refers to the producer of the
-selected geometry revision. Rollback transitions establish that revision's
-producer interval. The final consumed selection includes edges reached by
+The `standardTappedOrClearance` value is a lookup path. Its `standard`,
+`type`, `size`, `pitch` and `engagement` fields identify the table entry.
+Explicit `hand`, `modeled` and `cosmetic` fields state thread construction
+and presentation. `tipAngle` states the blind drill-point angle;
+`tipAngleStyle` can select `FLAT`, `DEGREE118` or `DEGREE135` instead.
+Boolean `depthToTip` selects the tip rather than the shoulder as the depth
+reference.
+
+With `historyType: "CREATION"`, explicit feature and operation provenance
+refers to the creating feature. A later body feature can produce the selected
+geometry revision. The operand depends on both features. Other history
+queries name the selected revision producer. Rollback transitions establish
+that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 
@@ -313,9 +380,19 @@ feature in source operand order. Feature ordinals give timeline order.
 A `shell` feature stores `entities`, the faces to remove, as deterministic
 IDs in the consuming rollback state, `thickness` as a quantity, and
 `oppositeDirection` as a Boolean. `isHollow` and `parts` select the hollow
-form, which has no removed faces. A `false` `oppositeDirection` places the
-wall inside the original boundary: the outer extents of the shelled body equal
-those of the input body, and the removed face leaves an opening.
+form, which has no removed faces. A `false` `oppositeDirection` grows the
+wall into the input body and keeps its original outer boundary. A `true` value
+grows the wall outward and keeps the original boundary as the inner boundary.
+A removed face leaves an opening in either direction.
+
+An unresolved feature retains its operation family and its stored parameters
+as native options. Parameter `items` retain their stored order. Each item's
+`parameters` retain value order within that item. Query lists retain their
+stored order. Quantity expressions remain text when no typed quantity is
+projected. A loft with unresolved section references, guide references or
+end conditions retains these parameters with `loft.not-supported`.
+An unresolved `cPlane` definition reports its `cplaneType` value with
+`plane.not-supported`.
 
 ## 5. Admission bounds
 
@@ -348,7 +425,7 @@ not parse, or a microversion that differs from the document microversion. The
 part keeps the stored bytes of the member. When the member is over a size bound,
 or the parse of its JSON stops at a resource bound, the part keeps only the
 digest of the stored bytes. Two directory records that name one stored span are
-one part with one `record.unreadable`. A later member with the name of an
+one part with one give-up. A later member with the name of an
 earlier member adds no record when its method and stored bytes are equal to
 those of the earlier member. The decoder gives up each other later member with
 a repeated name.
@@ -362,6 +439,35 @@ reads no feature history, topology table, or final geometry from the member.
 When the member is stored without compression, the part keeps only the digest
 of the stored bytes, because the asset holds the same bytes. When a part studio
 has no feature history and its `export.step` fails, the part studio fails.
+The give-up of a member is the one loss for the feature history, final
+geometry, or assembly definition that the member holds.
+
+The decoder also gives up a record of a JSON response, such as a feature with a
+repeated identity or an assembly record that breaks the response form, by the
+record identity, and a part studio that an assembly instance names and that
+does not decode. Each give-up has one cause (CADIR §3.3):
+
+| Record | Case | Cause |
+|---|---|---|
+| `archive-entry` | Invalid name, or a repeated name with another method or other stored bytes | `record.unreadable` |
+| `archive-entry` | Encryption or an unsupported method | `record.undecoded` |
+| `archive-entry` | Over a size bound or a part resource bound | `record.undecoded` |
+| `archive-entry` | Open stops at malformed or truncated stored data | `record.unreadable` |
+| `archive-entry` | Open fails for another reason | `record.undecoded` |
+| `archive-entry` | JSON that does not parse | `record.unreadable` |
+| `archive-entry` | JSON parse that stops at a resource bound | `record.undecoded` |
+| `archive-entry` | Microversion that differs from the document microversion | `record.unreadable` |
+| `archive-entry` | `features` absent or not an array | `record.unreadable` |
+| `archive-entry` | `features` longer than its bound | `record.undecoded` |
+| `archive-entry` | Topology rows over their bound | `record.undecoded` |
+| `archive-entry` | Nested `export.step` decode finds no STEP text, or stops at malformed or truncated text | `record.unreadable` |
+| `archive-entry` | Nested `export.step` decode fails for another reason | `record.undecoded` |
+| Response record | Fields that break the response form | `record.unreadable` |
+| Feature | The feature row that the decoder builds does not deserialize into its typed feature | `record.undecoded` |
+| Instanced part studio | Decode finds data of another format, or stops at malformed or truncated data | `record.unreadable` |
+| Instanced part studio | Decode fails for another reason | `record.undecoded` |
+
+No Onshape code carries a strict floor (CADIR §3.2).
 
 ## Assembly definitions
 
@@ -374,6 +480,11 @@ A `Part` instance also stores `partId`. An `Assembly` instance refers to a
 subassembly definition by document, element, microversion, and configuration.
 `subAssemblies` holds the corresponding definition records and their direct
 `instances`. `parts` holds part identities and names.
+
+Assembly Part Studio geometry uses the `partstudios/<id>/features.json`,
+`bodydetails/index.json`, indexed body-detail responses, and `export.step`
+members from section 2. A Part instance selects that prefix with its
+`elementId`; its `partId` selects a part within that studio.
 
 `rootAssembly.occurrences` stores placements. `path` is the ordered array of
 instance IDs from the root. `transform` holds 16 row-major coefficients. The
@@ -392,6 +503,9 @@ and `matedCS`, a connector frame. A direct part path gives the frame in the
 part coordinates. `matedCS` stores
 three-component `origin`, `xAxis`, `yAxis`, and `zAxis` arrays. The origin uses
 metres. The axes are the columns of the connector rotation matrix.
+The evaluated `matedCS` frames include the effect of the mate's
+`flipPrimaryAxis`, `flipSecondaryAxis`, and `secondaryAxisAlignment`
+settings, so the solved connector frames carry those settings.
 
 | `mateType` | Joint family |
 | --- | --- |
@@ -446,6 +560,123 @@ one definition.
 A `subAssemblies` or `parts` record whose reference equals an earlier record's
 defines nothing new. The later record is the same definition when its fields
 outside the reference fields equal the earlier record's; otherwise the later
-record is ignored and the earlier record defines the reference. A repeated
+record is ignored and the earlier record defines the reference, and the
+later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Loft parameters
+
+A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
+`parameters` containing `sheetProfileEntities`. Surface and thin sections use
+`wireProfilesArray` and `wireProfileEntities`. Array order is section order.
+`bodyType` selects `SOLID`, `SURFACE` or `THIN`. Solid `operationType` selects
+`NEW`, `ADD`, `REMOVE` or `INTERSECT`; `surfaceOperationType` selects `NEW` or
+`ADD`. `makePeriodic` closes the loft. `trimEnds` ends it at its end sections.
+
+`startCondition` and `endCondition` select `DEFAULT`, `NORMAL_TO_PROFILE`,
+`TANGENT_TO_PROFILE`, `MATCH_TANGENT`, `MATCH_CURVATURE`, `NORMAL_DIRECTION` or
+`TANGENT_DIRECTION`. `startMagnitude` and `endMagnitude` store scalar derivative
+magnitudes. `addGuides` enables `guidesArray.items`; each item contains
+`guideEntities`, `guideDerivativeType` and `guideDerivativeMagnitude`.
+`trimGuidesByProfiles` trims guides at the profiles.
+
+The `cplaneType` values are `OFFSET`, `PLANE_POINT`, `LINE_ANGLE`, `LINE_POINT`,
+`THREE_POINT`, `MID_PLANE`, `CURVE_POINT` and `TANGENT_PLANE`. `entities` stores
+the construction selections. `offset` stores a length and `angle` stores an
+angle. `oppositeDirection` reverses the offset distance.
+
+### Pattern parameters
+
+`linearPattern` and `circularPattern` use `patternType` values `PART`,
+`FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
+`faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
+`reapplyFeatures` selects regeneration of feature instances.
+
+A linear pattern stores `direction`, `distance`, and `instanceCount`.
+`hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
+`oppositeDirection` and `isCentered` control the first run.
+`oppositeDirectionTwo` and `isCenteredTwo` control the second run.
+A circular pattern stores `axis`, `angle`, and `instanceCount`.
+`equalSpace: true` makes `angle` the total angular extent;
+a full turn distributes the instances around the axis without a repeated
+endpoint. With `equalSpace` false, `angle` is the increment between instances.
+`oppositeDirection` reverses the angular sense.
+
+Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
+`INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
+
+### Split and face deletion parameters
+
+For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
+by `targets` with the `tool` query. `keepTools` retains the tool, and
+`extendToCompletion` extends the tool through the targets.
+
+For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
+closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
+`LEAVE_OPEN` leaves an open sheet. `includeFillet` expands the selection to
+adjacent fillets.
+
+### Surface feature parameters
+
+`offsetSurface` stores the query list `surfacesAndFaces`, the length `offset`,
+and the Boolean `oppositeDirection`. The operation creates a sheet copy. The
+signed offset follows the oriented face normal; `oppositeDirection` reverses
+its sign.
+
+`extendSurface` stores `entities` and `tangentPropagation`. `endCondition`
+selects the extension bound. `BLIND` uses `extendDistance` and
+`oppositeDirection`. Target bounds use `targetPart`, `targetFace`, or
+`targetVertex`; `hasOffset`, `offset`, and `offsetOppositeDirection` state a
+target offset. `maintainCurvature` selects the continuation control.
+
+`fill` stores an `edges` array. Each item has `entities`, `continuity`, and
+`adjacentFaces`. `addGuides` enables `guideEntities`. `constraintMode` and
+`sampleSize` control the fit. `boundarySurface` stores `uProfilesArray` and
+`vProfilesArray`; each item holds profile entities, an end condition, a
+magnitude, a reference, and a direction. `ruledSurface` stores `edges`,
+`ruledType`, direction and angle controls, `distance`, `referenceFaces`, and
+`vertexOverrides`. Overrides carry a vertex, direction, angle, boundary, and
+distance controls. `cornerType` selects the corner treatment.
+
+Surface extrusion and revolution use `bodyType: SURFACE` and
+`surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+### Solid feature parameter forms
+
+`deleteBodies` stores its body query in `entities`. The
+`compositePartOption` value `DELETE` removes the selected bodies;
+`DISSOLVE` is a distinct composite-part operation. `nonCompositeEntities`
+is a separate query list.
+
+`transform` stores its body query in `entities` and its mode in
+`transformType`. `TRANSLATION_3D` stores the three length components in
+`dx`, `dy`, and `dz`. `ROTATION` stores the axis query in
+`transformAxis` and the angle in `angle`; `oppositeDirection` reverses
+the angle. `makeCopy` leaves the selected bodies and adds one transformed
+copy.
+
+`mirror` stores `patternType` as `PART`, `FACE`, or `FEATURE`. The seed query is
+`entities` for parts and `faces` for faces. `mirrorPlane` selects the
+reflection plane. A part mirror with `operationType=NEW` creates separate
+bodies. FEATURE mirrors select preceding typed, unsuppressed features through
+`instanceFunction` and create one reflected instance about `mirrorPlane`.
+The feature seeds use the identical pattern method. `reapplyFeatures=true`
+requires an instance evaluation order and remains unresolved.
+
+`thicken` stores its surface query in `entities`. With `midplane=true`,
+`thickness` is the total symmetric thickness. Otherwise `thickness1`
+and `thickness2` are the normal and opposite-normal offsets;
+`oppositeDirection` exchanges their sides. `keepTools` retains the source
+sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
+result Boolean.
+
+`draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
+`pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
+`rib` stores `profiles`, `parts`, `thickness`,
+`ribExtrusionDirection`, `oppositeDirection`, `hasDraft`,
+`draftAngle`, `draftOpposite`, `extendProfilesUpToPart`, and `mergeRibs`.
+`enclose` stores its boundary query in `entities`, its result Boolean in
+`operationType`, `defaultScope`, and `booleanScope`, and tool retention
+in `keepTools`.

@@ -6,10 +6,11 @@ use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::unknown::part::{record_given_up, GivenUpRecord};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
+use crate::design::decode::record::{GivenUpFrame, RecordFrame};
 use crate::design::decode::sketch::next_indexed_record_offset;
 
 use crate::records::feature::assembly_features::{
@@ -30,6 +31,7 @@ use crate::layout::local_component_occurrence_typed_compact_prefix as compact_pr
 use crate::layout::local_component_occurrence_typed_identity_tail as typed_identity_tail;
 use crate::layout::local_component_occurrence_typed_matrix_tail as typed_matrix_tail;
 use crate::layout::local_component_occurrence_typed_prefix as typed_prefix;
+use crate::layout::local_component_occurrence_unmarked_prefix as unmarked_prefix;
 use crate::layout::root_instance_empty_path_frame as empty_root_frame;
 use crate::layout::root_instance_empty_path_prefix as empty_root_instance;
 use crate::layout::root_instance_empty_path_separated_frame as separated_root_frame;
@@ -41,13 +43,21 @@ const PLACED_FRAME_LENGTH: usize = prefix::LEN + matrix_tail::LEN;
 const MATRIX_BYTES: usize = 16 * 8;
 /// UTF-16 code units of a hyphenated GUID.
 const GUID_UNITS: u32 = 36;
+/// UTF-16 code units of a hyphenated GUID, as a length.
+const GUID_UNITS_USIZE: usize = 36;
 /// Width of a marked u64 reference: marker byte and value.
 const MARKED_U64: usize = 9;
+/// Longest role string of a typed local occurrence, in UTF-16 code units. The
+/// frame states the count, and the frame extent bounds it.
+const TYPED_ROLE_UNIT_LIMIT: usize = 256;
 
 pub(crate) struct DecodedComponentOccurrences {
     pub(crate) occurrences: Vec<DesignComponentOccurrence>,
     pub(crate) superseded: usize,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// Occurrence frames the decode leaves out, for the caller to give up
+    /// as parts.
+    pub(crate) given_up: Vec<GivenUpFrame>,
     /// Occurrences that two or more component-path carriers name.
     pub(crate) ambiguous_current_poses: usize,
     /// Component-path carriers whose elements are all local records.
@@ -62,6 +72,7 @@ pub(crate) fn decode_component_occurrences(
     let mut occurrences = Vec::new();
     let mut superseded = 0;
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let mut ambiguous_current_poses = 0;
     let mut paths = Vec::new();
     for entry in scan
@@ -73,13 +84,7 @@ pub(crate) fn decode_component_occurrences(
         let scope = crate::ids::native_scope(&entry.name);
         let (frames, typed_frames, poses, path_carriers, source_entities, unadmitted_paths) =
             if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? {
-                let meta_name = format!(
-                    "{}MetaStream.dat",
-                    entry
-                        .name
-                        .strip_suffix("BulkStream.dat")
-                        .unwrap_or_default()
-                );
+                let meta_name = meta_stream_name(&entry.name);
                 let magic =
                     crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
                 (
@@ -160,6 +165,7 @@ pub(crate) fn decode_component_occurrences(
             )));
         }
         losses.extend(admitted.losses);
+        given_up.extend(admitted.given_up);
         superseded += admitted.superseded;
         ambiguous_current_poses += bind_current_poses(&mut stream_occurrences, &poses);
         paths.extend(component_paths(&scope, &stream_occurrences, path_carriers));
@@ -171,9 +177,20 @@ pub(crate) fn decode_component_occurrences(
         occurrences,
         superseded,
         losses,
+        given_up,
         ambiguous_current_poses,
         paths,
     })
+}
+
+/// The `MetaStream.dat` entry paired with a Design `BulkStream.dat` entry.
+fn meta_stream_name(bulk_stream: &str) -> String {
+    format!(
+        "{}MetaStream.dat",
+        bulk_stream
+            .strip_suffix("BulkStream.dat")
+            .unwrap_or_default()
+    )
 }
 
 /// The admitted occurrences of one Design stream with their losses.
@@ -181,6 +198,8 @@ struct AdmittedOccurrences {
     occurrences: Vec<DesignComponentOccurrence>,
     recognized: std::collections::BTreeSet<(u64, u64)>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// Occurrence frames left out of the document.
+    given_up: Vec<GivenUpFrame>,
     /// Frames that the primary index or the type row does not select.
     superseded: usize,
 }
@@ -198,34 +217,35 @@ fn admitted_stream_occurrences(
     let DiscoveredOccurrences {
         mut occurrences,
         unproven,
+        ends,
     } = discover_occurrences(ctx, bytes, &crate::ids::native_scope(stream), frame_ends);
+    let frame = |occurrence: &DesignComponentOccurrence| {
+        let start = usize::try_from(occurrence.byte_offset()).ok()?;
+        Some(RecordFrame::new(stream, start, *ends.get(&start)?))
+    };
     let recognized = occurrences
         .iter()
         .chain(&unproven)
         .map(occurrence_key)
         .collect();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let mut dropped = DroppedFrames {
+        frame: &frame,
+        stream,
+        losses: &mut losses,
+        given_up: &mut given_up,
+    };
     for occurrence in &unproven {
-        let Some(why) = unproven_identity_loss(occurrence) else {
+        let Some(why) = unproven_identity(occurrence) else {
             continue;
         };
-        let why = match frame_at(stream, occurrence.byte_offset()) {
-            Some(at) => why.with_provenance(at),
-            None => why,
-        };
-        losses.extend(record_given_up(
-            cadmpeg_ir::ids::Identity::new(&occurrence.id)?,
-            why,
-        ));
+        dropped.give_up(std::slice::from_ref(occurrence), Cause::Undecoded, |_| why)?;
     }
     let superseded = admit_occurrence_envelopes(&mut occurrences, primary, typed_primary);
-    losses.extend(drop_class_256_first_matrices(&mut occurrences, stream)?);
-    losses.extend(yield_to_registered(
-        &mut occurrences,
-        typed_primary,
-        stream,
-    )?);
-    losses.extend(drop_repeated_occurrence_keys(&mut occurrences, stream)?);
+    drop_class_256_first_matrices(&mut occurrences, &mut dropped)?;
+    yield_to_registered(&mut occurrences, typed_primary, &mut dropped)?;
+    drop_repeated_occurrence_keys(&mut occurrences, &mut dropped)?;
     // A readable frame projects even when its source registration
     // disagrees; the loss names that assumption.
     losses.extend(
@@ -238,6 +258,7 @@ fn admitted_stream_occurrences(
         occurrences,
         recognized,
         losses,
+        given_up,
         superseded,
     })
 }
@@ -248,6 +269,8 @@ struct DiscoveredOccurrences {
     occurrences: Vec<DesignComponentOccurrence>,
     /// Identity frames whose later ordinal no matrix states.
     unproven: Vec<DesignComponentOccurrence>,
+    /// The end of each frame of `occurrences` and `unproven`, by its start.
+    ends: std::collections::BTreeMap<usize, usize>,
 }
 
 /// The occurrence frames of one Design stream. A leading-flag frame is read
@@ -260,25 +283,27 @@ fn discover_occurrences(
 ) -> DiscoveredOccurrences {
     let mut occurrences = Vec::new();
     let mut unproven = Vec::new();
+    let mut ends = std::collections::BTreeMap::new();
     let mut at = 0;
     while let Some(start) = next_indexed_record_offset(bytes, at) {
         let end = frame_ends
             .get(&start)
             .copied()
             .or_else(|| next_indexed_record_offset(bytes, start.checked_add(1)?));
-        if let Some(occurrence) = end
-            .and_then(|end| exact_component_occurrence_frame(bytes, start, end, scope))
-            .or_else(|| {
-                end.and_then(|end| {
-                    attributed_component_occurrence_frame(ctx, bytes, start, end, scope)
+        // A leading-flag frame is read only where the primary index states
+        // its end, which is then `end`.
+        if let Some((occurrence, end)) = end.and_then(|end| {
+            exact_component_occurrence_frame(bytes, start, end, scope)
+                .or_else(|| attributed_component_occurrence_frame(ctx, bytes, start, end, scope))
+                .or_else(|| {
+                    frame_ends
+                        .contains_key(&start)
+                        .then(|| leading_flag_component_occurrence(bytes, start, end, scope))
+                        .flatten()
                 })
-            })
-            .or_else(|| {
-                frame_ends
-                    .get(&start)
-                    .and_then(|&end| leading_flag_component_occurrence(bytes, start, end, scope))
-            })
-        {
+                .map(|occurrence| (occurrence, end))
+        }) {
+            ends.insert(start, end);
             if occurrence.has_unresolved_identity_ordinal() {
                 unproven.push(occurrence);
             } else {
@@ -293,6 +318,7 @@ fn discover_occurrences(
     DiscoveredOccurrences {
         occurrences,
         unproven,
+        ends,
     }
 }
 
@@ -333,16 +359,28 @@ fn component_paths(
                 elements: carrier
                     .elements
                     .into_iter()
-                    .map(|(record_index, discriminator)| DesignComponentPathElement {
-                        record_index,
-                        kind: if occurrence_records.contains(&record_index) {
-                            Kind::Occurrence
-                        } else if component_records.contains(&record_index) {
-                            Kind::Component
-                        } else {
-                            Kind::Other
-                        },
-                        discriminator,
+                    .zip(carrier.inline_types)
+                    .map(|((record_index, discriminator), inline_kind)| {
+                        DesignComponentPathElement {
+                            record_index,
+                            kind: {
+                                let kind = if occurrence_records.contains(&record_index) {
+                                    Kind::Occurrence
+                                } else if component_records.contains(&record_index) {
+                                    Kind::Component
+                                } else {
+                                    Kind::Other
+                                };
+                                // An inline type that names the other kind
+                                // leaves the element unclassified.
+                                if inline_kind.is_some_and(|inline| inline != kind) {
+                                    Kind::Other
+                                } else {
+                                    kind
+                                }
+                            },
+                            discriminator,
+                        }
                     })
                     .collect(),
                 transform,
@@ -352,13 +390,14 @@ fn component_paths(
         .collect()
 }
 
-fn unproven_identity_loss(
-    occurrence: &DesignComponentOccurrence,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    occurrence.has_unresolved_identity_ordinal()
-        .then(|| crate::loss::F3dLossCode::LocalOccurrenceIdentityOrdinalUnresolved.note(format!(
-            "local component occurrence {} has identity flag 1 and ordinal {}; its placement remains unresolved (DR-146)", occurrence.id, occurrence.occurrence_ordinal()
-        )))
+fn unproven_identity(occurrence: &DesignComponentOccurrence) -> Option<String> {
+    occurrence.has_unresolved_identity_ordinal().then(|| {
+        format!(
+            "local component occurrence {} has identity flag 1 and ordinal {}; its placement remains unresolved (DR-146)",
+            occurrence.id,
+            occurrence.occurrence_ordinal()
+        )
+    })
 }
 
 /// The records that the Design segment's type table registers to the
@@ -462,17 +501,11 @@ fn occurrence_frames(
         let Some(&ordinal) = placement_entities.get(&frame.entity_id) else {
             continue;
         };
-        let header = &bytes[frame.start..frame.member_end];
-        let parsed_header = lp_ascii_filtered_view(header, 0, 3..=3, u8::is_ascii_digit);
-        let class_matches = parsed_header
-            .and_then(|(tag, _)| tag.parse::<usize>().ok())
-            .and_then(|tag| tag.checked_sub(256))
-            == Some(ordinal);
-        let entity_matches = parsed_header
-            .and_then(|(_, after_tag)| View::u32_le_at(header, after_tag))
-            .map(u64::from)
-            == Some(frame.entity_id);
-        if !class_matches || !entity_matches {
+        if !crate::metastream::indexed_header_selects(
+            &bytes[frame.start..frame.member_end],
+            ordinal,
+            frame.entity_id,
+        ) {
             return Err(CodecError::malformed(
                 "F3D local occurrence header disagrees with its registered primary index",
             ));
@@ -494,7 +527,7 @@ fn admit_occurrence_envelopes(
 ) -> usize {
     let before = occurrences.len();
     occurrences.retain(|occurrence| {
-        let admitted = if occurrence.owner_type_guid.is_some() {
+        let admitted = if occurrence.owner_type_guid.is_some() || occurrence.lacks_attribute_run() {
             typed_primary
         } else {
             primary
@@ -502,6 +535,56 @@ fn admit_occurrence_envelopes(
         admitted.contains(&occurrence_key(occurrence))
     });
     before - occurrences.len()
+}
+
+/// The occurrence frames one admission pass leaves out, and where it
+/// reports them.
+struct DroppedFrames<'a, F> {
+    /// The frame of an occurrence, where its end is known.
+    frame: &'a F,
+    stream: &'a str,
+    losses: &'a mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    given_up: &'a mut Vec<GivenUpFrame>,
+}
+
+impl<'s, F> DroppedFrames<'_, F>
+where
+    F: Fn(&DesignComponentOccurrence) -> Option<RecordFrame<'s>>,
+{
+    /// Gives up each occurrence in `dropped` for `cause` with the text
+    /// `why` makes from their joined ids: the frame where its end is known,
+    /// and otherwise the record at its offset.
+    fn give_up(
+        &mut self,
+        dropped: &[DesignComponentOccurrence],
+        cause: Cause,
+        why: impl FnOnce(&str) -> String,
+    ) -> Result<(), CodecError> {
+        if dropped.is_empty() {
+            return Ok(());
+        }
+        let ids = dropped
+            .iter()
+            .map(|occurrence| occurrence.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let why = why(&ids);
+        for occurrence in dropped {
+            match (self.frame)(occurrence) {
+                Some(frame) => frame.give_up(cause, &why, self.given_up),
+                None => self.losses.push(
+                    GivenUpRecord::new(
+                        cadmpeg_ir::ids::Identity::new(&occurrence.id)?,
+                        cause,
+                        &why,
+                    )
+                    .at(frame_at(self.stream, occurrence.byte_offset()))
+                    .loss(),
+                ),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The position of the occurrence frame at byte `offset` of the Design
@@ -513,70 +596,51 @@ fn frame_at(stream: &str, offset: u64) -> Option<cadmpeg_ir::SourceProvenance> {
     ))
 }
 
-/// The ids of the occurrence frames in `dropped`, joined for a message.
-fn frame_ids(dropped: &[(String, u64)]) -> String {
+/// Moves the occurrences that `drop` selects out of `occurrences`, in
+/// order.
+fn take_where(
+    occurrences: &mut Vec<DesignComponentOccurrence>,
+    mut drop: impl FnMut(&DesignComponentOccurrence) -> bool,
+) -> Vec<DesignComponentOccurrence> {
+    let (dropped, kept) = std::mem::take(occurrences)
+        .into_iter()
+        .partition(|occurrence| drop(occurrence));
+    *occurrences = kept;
     dropped
-        .iter()
-        .map(|(id, _)| id.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// `why`, then the `record.unreadable` of each occurrence frame in `dropped`,
-/// by id and byte offset in `stream`.
-fn given_up_frames(
-    why: cadmpeg_ir::report::loss::LossNote,
-    stream: &str,
-    dropped: &[(String, u64)],
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let mut losses = Vec::new();
-    for (id, offset) in dropped {
-        losses.push(
-            GivenUpRecord::caused_by(cadmpeg_ir::ids::Identity::new(id)?, &why)
-                .at(frame_at(stream, *offset))
-                .loss(),
-        );
-    }
-    losses.insert(0, why);
-    Ok(losses)
 }
 
 /// Drop every frame that a class-256 carrier stores with a matrix at ordinal
 /// one.
-fn drop_class_256_first_matrices(
+fn drop_class_256_first_matrices<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
-    stream: &str,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let mut dropped = Vec::new();
-    occurrences.retain(|occurrence| {
-        let refused = occurrence.is_class_256_first_matrix();
-        if refused {
-            dropped.push((occurrence.id.clone(), occurrence.byte_offset()));
-        }
-        !refused
-    });
-    if dropped.is_empty() {
-        return Ok(Vec::new());
-    }
-    given_up_frames(
-        crate::loss::F3dLossCode::LocalOccurrenceFirstMatrixRefused.note(format!(
-            "{} class-256 local component-occurrence frame(s) store a matrix at ordinal one, and a class-256 carrier places a matrix only after its first occurrence, so none of them is an occurrence: {}.",
+    out: &mut DroppedFrames<'_, F>,
+) -> Result<(), CodecError>
+where
+    F: Fn(&DesignComponentOccurrence) -> Option<RecordFrame<'s>>,
+{
+    let dropped = take_where(
+        occurrences,
+        DesignComponentOccurrence::is_class_256_first_matrix,
+    );
+    out.give_up(&dropped, Cause::Unreadable, |ids| {
+        format!(
+            "{} class-256 local component-occurrence frame(s) store a matrix at ordinal one, and a class-256 carrier places a matrix only after its first occurrence, so none of them is an occurrence: {ids}.",
             dropped.len(),
-            frame_ids(&dropped)
-        )),
-        stream,
-        &dropped,
-    )
+        )
+    })
 }
 
 /// Drop the admitted frames that the occurrence-placement type row does not
 /// register when a registered admitted frame states the same occurrence.
 /// Occurrence GUIDs compare without case.
-fn yield_to_registered(
+fn yield_to_registered<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     typed_primary: &std::collections::BTreeSet<(u64, u64)>,
-    stream: &str,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    out: &mut DroppedFrames<'_, F>,
+) -> Result<(), CodecError>
+where
+    F: Fn(&DesignComponentOccurrence) -> Option<RecordFrame<'s>>,
+{
     let guid = |occurrence: &DesignComponentOccurrence| {
         occurrence.occurrence_guid.as_str().to_ascii_lowercase()
     };
@@ -585,35 +649,27 @@ fn yield_to_registered(
         .filter(|occurrence| typed_primary.contains(&occurrence_key(occurrence)))
         .map(guid)
         .collect::<std::collections::BTreeSet<_>>();
-    let mut yielded = Vec::new();
-    occurrences.retain(|occurrence| {
-        let yields = !typed_primary.contains(&occurrence_key(occurrence))
-            && registered.contains(&guid(occurrence));
-        if yields {
-            yielded.push((occurrence.id.clone(), occurrence.byte_offset()));
-        }
-        !yields
+    let yielded = take_where(occurrences, |occurrence| {
+        !typed_primary.contains(&occurrence_key(occurrence))
+            && registered.contains(&guid(occurrence))
     });
-    if yielded.is_empty() {
-        return Ok(Vec::new());
-    }
-    given_up_frames(
-        crate::loss::F3dLossCode::LocalOccurrenceYieldedToRegistered.note(format!(
-            "{} local component-occurrence frame(s) that the occurrence-placement type row does not register yield to a registered frame of the same occurrence: {}.",
+    out.give_up(&yielded, Cause::Undecoded, |ids| {
+        format!(
+            "{} local component-occurrence frame(s) that the occurrence-placement type row does not register yield to a registered frame of the same occurrence: {ids}.",
             yielded.len(),
-            frame_ids(&yielded)
-        )),
-        stream,
-        &yielded,
-    )
+        )
+    })
 }
 
 /// Drop every occurrence whose occurrence key another admitted frame of the
 /// stream also states. Keys compare without case.
-fn drop_repeated_occurrence_keys(
+fn drop_repeated_occurrence_keys<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
-    stream: &str,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    out: &mut DroppedFrames<'_, F>,
+) -> Result<(), CodecError>
+where
+    F: Fn(&DesignComponentOccurrence) -> Option<RecordFrame<'s>>,
+{
     let key = |occurrence: &DesignComponentOccurrence| {
         occurrence.occurrence_guid.as_str().to_ascii_lowercase()
     };
@@ -621,26 +677,15 @@ fn drop_repeated_occurrence_keys(
     for occurrence in occurrences.iter() {
         *counts.entry(key(occurrence)).or_default() += 1;
     }
-    let mut dropped = Vec::new();
-    occurrences.retain(|occurrence| {
-        let repeated = counts.get(&key(occurrence)).is_some_and(|&count| count > 1);
-        if repeated {
-            dropped.push((occurrence.id.clone(), occurrence.byte_offset()));
-        }
-        !repeated
+    let dropped = take_where(occurrences, |occurrence| {
+        counts.get(&key(occurrence)).is_some_and(|&count| count > 1)
     });
-    if dropped.is_empty() {
-        return Ok(Vec::new());
-    }
-    given_up_frames(
-        crate::loss::F3dLossCode::LocalOccurrenceKeyRepeated.note(format!(
-            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream also states, so none of them is an occurrence: {}.",
+    out.give_up(&dropped, Cause::Undecoded, |ids| {
+        format!(
+            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream also states, so none of them is an occurrence: {ids}.",
             dropped.len(),
-            frame_ids(&dropped)
-        )),
-        stream,
-        &dropped,
-    )
+        )
+    })
 }
 
 /// The loss for admitted leading-flag frames that the occurrence-placement type
@@ -669,11 +714,12 @@ pub(crate) fn superseded_occurrences_loss(
     count: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::F3dLossCode::LocalOccurrenceEnvelopeSuperseded.note(format!(
-        "{count} local component-occurrence frame(s) were not decoded because their offset and entity were not selected by the primary record index or, for typed references, the occurrence-placement type row."
+        "{count} local component-occurrence frame(s) were not decoded because their offset and entity were not selected by the primary record index or, for typed references and frames without an attribute run, the occurrence-placement type row."
     )))
 }
 
 /// Most attributes an attributed occurrence frame can carry.
+// resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
 const MAX_OCCURRENCE_ATTRIBUTES: u32 = 16;
 /// Read stored local occurrence attributes and its occurrence key.
 #[cfg(test)]
@@ -727,7 +773,7 @@ fn parse_attributed_component_occurrence_frame(
     }
     let mut reference_end = attributed_prefix::COMPONENT_REFERENCE;
     let component = component_reference(frame, &mut reference_end)?;
-    let (discriminator_at, marker_at, count_at, mut at) = if component.1.is_some() {
+    let (discriminator_at, marker_at, count_at, run_at) = if component.1.is_some() {
         (
             typed_attributed_prefix::PATH_DISCRIMINATOR,
             typed_attributed_prefix::ATTRIBUTES_MARKER,
@@ -747,11 +793,23 @@ fn parse_attributed_component_occurrence_frame(
     } else {
         attributed_prefix::ATTRIBUTES_MARKER_VALUE
     };
-    if reference_end != discriminator_at || frame.get(marker_at) != Some(&marker_value) {
+    // An untyped frame with a one-byte ordinal prefix can store the path
+    // terminator in place of the attribute run.
+    let unmarked = ordinal_prefix_bytes == 1
+        && component.1.is_none()
+        && frame.get(unmarked_prefix::PATH_TERMINATOR)
+            == Some(&unmarked_prefix::PATH_TERMINATOR_VALUE);
+    if reference_end != discriminator_at
+        || (!unmarked && frame.get(marker_at) != Some(&marker_value))
+    {
         return None;
     }
     let component_record_index = component.0;
-    let count = View::u32_le_at(frame, count_at)?;
+    let (count, mut at) = if unmarked {
+        (0, unmarked_prefix::ORDINAL_PREFIX)
+    } else {
+        (View::u32_le_at(frame, count_at)?, run_at)
+    };
     if count > MAX_OCCURRENCE_ATTRIBUTES {
         return None;
     }
@@ -795,8 +853,9 @@ fn parse_attributed_component_occurrence_frame(
         };
         at = after_value;
     }
-    let (property_names, persistent_key) = if let Some((names, key, end)) =
-        occurrence_property_prelude(ctx, frame, at, record_index, component)
+    let (property_names, persistent_key) = if let Some((names, key, end)) = (!unmarked)
+        .then(|| occurrence_property_prelude(ctx, frame, at, record_index, component))
+        .flatten()
     {
         at = end;
         (names, Some(key))
@@ -804,7 +863,11 @@ fn parse_attributed_component_occurrence_frame(
         (Vec::new(), None)
     };
     let ordinal_prefix = match ordinal_prefix_bytes {
-        1 if frame.get(at) == Some(&0) => 0,
+        1 => match frame.get(at)? {
+            0 => 0,
+            1 if !unmarked => 1,
+            _ => return None,
+        },
         2 => View::u16_le_at(frame, at)?,
         _ => return None,
     };
@@ -878,10 +941,12 @@ fn parse_attributed_component_occurrence_frame(
         }
         _ => return None,
     };
-    if frame.get(tail_at..tail_at + 9)? != [0; 9] {
+    let (instance_name, after_name) = lp_utf16_bounded(frame, tail_at, 0..=frame.len() / 2)?;
+    if frame.get(after_name..after_name + 5)? != [0; 5] {
         return None;
     }
-    let mut owner_end = tail_at + 9;
+    let marker_at = after_name + 5;
+    let mut owner_end = marker_at;
     let owner_reference = crate::bytes::take_reference(frame, &mut owner_end)?;
     let (owner_entity, owner_type) = owner_reference.local()?;
     if owner_type.is_some() != component.1.is_some()
@@ -912,6 +977,7 @@ fn parse_attributed_component_occurrence_frame(
             guid_marker,
             source_transform,
             ordinal_prefix,
+            ordinal_prefix_bytes: u8::try_from(ordinal_prefix_bytes).ok()?,
             path_discriminator,
             key_record_index,
             key_segment_index,
@@ -922,10 +988,13 @@ fn parse_attributed_component_occurrence_frame(
                 Some(offset) => Some(absolute(offset)?),
                 None => None,
             },
-            owner_entity_offset: absolute(tail_at + 10)?,
+            owner_entity_offset: absolute(marker_at + 1)?,
         },
     )
     .ok()?;
+    if !instance_name.is_empty() {
+        occurrence = occurrence.with_instance_name(instance_name).ok()?;
+    }
     occurrence.owner_type_guid = owner_type
         .map(|guid| guid.to_owned().try_into())
         .transpose()
@@ -1110,34 +1179,106 @@ fn has_empty_attributes(frame: &[u8]) -> bool {
             == Some(empty_prefix::ATTRIBUTE_COUNT_VALUE)
 }
 
+/// The field widths of a fixed untyped frame that move its later fields.
+#[derive(Clone, Copy)]
+struct FixedFrameShape {
+    /// Bytes the empty attribute list adds before the ordinal.
+    shift: usize,
+    /// UTF-16 code units of the occurrence key.
+    key_units: usize,
+    /// UTF-16 code units of the instance name.
+    name_units: usize,
+}
+
+impl FixedFrameShape {
+    /// Bytes a key shorter than a GUID removes before the repeated reference.
+    fn short_key_bytes(self) -> usize {
+        (GUID_UNITS_USIZE - self.key_units) * 2
+    }
+
+    /// The offset of the field at `at` of the GUID-keyed, unnamed frame.
+    fn offset(self, at: usize) -> usize {
+        let at_shifted = if at >= prefix::OCCURRENCE_ORDINAL {
+            at + self.shift
+        } else {
+            at
+        };
+        if at >= prefix::COMPONENT_REFERENCE_REPEAT - 1 {
+            at_shifted - self.short_key_bytes()
+        } else {
+            at_shifted
+        }
+    }
+
+    /// The shape of `frame` when its key and instance-name lengths make the
+    /// frame end where an identity or a matrix frame of those lengths ends.
+    fn of(frame: &[u8], shift: usize) -> Option<Self> {
+        let key_units = usize::try_from(View::u32_le_at(frame, prefix::OCCURRENCE_GUID + shift)?)
+            .ok()
+            .filter(|units| (1..=GUID_UNITS_USIZE).contains(units))?;
+        let mut shape = Self {
+            shift,
+            key_units,
+            name_units: 0,
+        };
+        let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG))? {
+            1 => (
+                prefix::LEN + identity_tail::INSTANCE_NAME_LENGTH,
+                BASE_FRAME_LENGTH,
+            ),
+            0 => (
+                prefix::LEN + matrix_tail::INSTANCE_NAME_LENGTH,
+                PLACED_FRAME_LENGTH,
+            ),
+            _ => return None,
+        };
+        shape.name_units = usize::try_from(View::u32_le_at(frame, shape.offset(name_at))?).ok()?;
+        (frame.len().checked_sub(shape.offset(empty_length))? == shape.name_units.checked_mul(2)?)
+            .then_some(shape)
+    }
+}
+
 fn exact_component_occurrence_frame(
     bytes: &[u8],
     start: usize,
     end: usize,
     stream: &str,
 ) -> Option<DesignComponentOccurrence> {
-    const SUFFIX: &str = ":design-component-occurrence#";
-
     let frame = bytes.get(start..end)?;
-    let empty_attributes = has_empty_attributes(frame);
-    let shift = if empty_attributes {
+    let shift = if has_empty_attributes(frame) {
         empty_prefix::LEN - prefix::LEN
     } else {
         0
     };
-    let offset = |at: usize| {
-        if at >= prefix::OCCURRENCE_ORDINAL {
-            at + shift
-        } else {
-            at
+    match FixedFrameShape::of(frame, shift) {
+        Some(shape) if shape.name_units == 0 && shape.key_units == GUID_UNITS_USIZE => {
+            fixed_component_occurrence_frame(bytes, start, end, stream, shape)
         }
-    };
-    if !matches!(
-        frame.len().checked_sub(shift)?,
-        BASE_FRAME_LENGTH | PLACED_FRAME_LENGTH
-    ) {
-        return typed_component_occurrence(frame, start, stream);
+        Some(shape) => fixed_component_occurrence_frame(bytes, start, end, stream, shape)
+            .or_else(|| typed_component_occurrence(frame, start, stream)),
+        None => typed_component_occurrence(frame, start, stream),
     }
+}
+
+/// One fixed untyped frame, with or without the empty attribute list, with
+/// the key and instance-name lengths of `shape`.
+fn fixed_component_occurrence_frame(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    stream: &str,
+    shape: FixedFrameShape,
+) -> Option<DesignComponentOccurrence> {
+    const SUFFIX: &str = ":design-component-occurrence#";
+
+    let FixedFrameShape {
+        shift,
+        name_units,
+        key_units,
+    } = shape;
+    let empty_attributes = shift != 0;
+    let name_bytes = name_units.checked_mul(2)?;
+    let offset = |at: usize| shape.offset(at);
     let parsed = (|| {
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
@@ -1145,7 +1286,9 @@ fn exact_component_occurrence_frame(
             return None;
         }
         let record_index = View::u32_le_at(bytes, after_tag)?;
-        let frame_length = end.checked_sub(start)?.checked_sub(shift)?;
+        let frame_length = (end.checked_sub(start)? + shape.short_key_bytes())
+            .checked_sub(shift)?
+            .checked_sub(name_bytes)?;
         let at = |relative: usize| start + offset(relative);
         if !matches!(frame_length, BASE_FRAME_LENGTH | PLACED_FRAME_LENGTH)
             || bytes.get(at(prefix::EMPTY_INSTANCE_NAME)..at(prefix::PATH_MARKER))? != [0; 8]
@@ -1171,7 +1314,7 @@ fn exact_component_occurrence_frame(
             || bytes
                 .get(at(prefix::CARRIER_GUID) + 4..at(prefix::OCCURRENCE_GUID))
                 .is_none()
-            || View::u32_le_at(bytes, at(prefix::OCCURRENCE_GUID)) != Some(GUID_UNITS)
+            || View::u32_le_at(bytes, at(prefix::OCCURRENCE_GUID)) != u32::try_from(key_units).ok()
             || bytes
                 .get(at(prefix::OCCURRENCE_GUID) + 4..at(prefix::COMPONENT_REFERENCE_REPEAT) - 1)
                 .is_none()
@@ -1182,14 +1325,21 @@ fn exact_component_occurrence_frame(
             return None;
         }
         let tail = at(prefix::LEN);
-        let (placement, owner_entity) = match frame_length {
+        let name_end = |name_at: usize| name_at + 4 + name_bytes;
+        let (placement, owner_entity, name_at) = match frame_length {
             BASE_FRAME_LENGTH => {
+                let name_at = tail + identity_tail::INSTANCE_NAME_LENGTH;
                 if bytes.get(at(prefix::IDENTITY_FLAG)) != Some(&1)
-                    || bytes.get(tail..tail + identity_tail::OWNER_MARKER)? != [0; 9]
-                    || bytes.get(tail + identity_tail::OWNER_MARKER)
+                    || View::u32_le_at(bytes, name_at)? != u32::try_from(name_units).ok()?
+                    || bytes
+                        .get(name_end(name_at)..tail + identity_tail::OWNER_MARKER + name_bytes)?
+                        != [0; 5]
+                    || bytes.get(tail + identity_tail::OWNER_MARKER + name_bytes)
                         != Some(&identity_tail::OWNER_MARKER_VALUE)
-                    || bytes.get(tail + identity_tail::OWNER_ENTITY + 8..at(BASE_FRAME_LENGTH))?
-                        != [0; 2]
+                    || bytes.get(
+                        tail + identity_tail::OWNER_ENTITY + name_bytes + 8
+                            ..at(BASE_FRAME_LENGTH) + name_bytes,
+                    )? != [0; 2]
                 {
                     return None;
                 }
@@ -1199,17 +1349,24 @@ fn exact_component_occurrence_frame(
                     } else {
                         crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Identity { ordinal: occurrence_ordinal }
                     },
-                    View::u64_le_at(bytes, tail + identity_tail::OWNER_ENTITY)?,
+                    View::u64_le_at(bytes, tail + identity_tail::OWNER_ENTITY + name_bytes)?,
+                    name_at,
                 )
             }
             PLACED_FRAME_LENGTH => {
+                let name_at = tail + matrix_tail::INSTANCE_NAME_LENGTH;
                 if (class_tag == "256" && occurrence_ordinal.get() < 2)
                     || bytes.get(at(prefix::IDENTITY_FLAG)) != Some(&0)
-                    || bytes.get(tail + MATRIX_BYTES..tail + matrix_tail::OWNER_MARKER)? != [0; 9]
-                    || bytes.get(tail + matrix_tail::OWNER_MARKER)
+                    || View::u32_le_at(bytes, name_at)? != u32::try_from(name_units).ok()?
+                    || bytes
+                        .get(name_end(name_at)..tail + matrix_tail::OWNER_MARKER + name_bytes)?
+                        != [0; 5]
+                    || bytes.get(tail + matrix_tail::OWNER_MARKER + name_bytes)
                         != Some(&matrix_tail::OWNER_MARKER_VALUE)
-                    || bytes.get(tail + matrix_tail::OWNER_ENTITY + 8..at(PLACED_FRAME_LENGTH))?
-                        != [0; 2]
+                    || bytes.get(
+                        tail + matrix_tail::OWNER_ENTITY + name_bytes + 8
+                            ..at(PLACED_FRAME_LENGTH) + name_bytes,
+                    )? != [0; 2]
                 {
                     return None;
                 }
@@ -1219,10 +1376,16 @@ fn exact_component_occurrence_frame(
                         ordinal: occurrence_ordinal,
                         transform,
                     },
-                    View::u64_le_at(bytes, tail + matrix_tail::OWNER_ENTITY)?,
+                    View::u64_le_at(bytes, tail + matrix_tail::OWNER_ENTITY + name_bytes)?,
+                    name_at,
                 )
             }
             _ => return None,
+        };
+        let instance_name = if name_units == 0 {
+            None
+        } else {
+            Some(lp_utf16_bounded(bytes, name_at, name_units..=name_units)?.0)
         };
         let class_tag = crate::design::decode::text::class_tag_from_view(class_tag).ok()?;
         let byte_offset = u64::try_from(start).ok()?;
@@ -1233,14 +1396,25 @@ fn exact_component_occurrence_frame(
             component_record_index,
             placement,
             owner_entity,
+            instance_name,
         ))
     })();
-    let (class_tag, record_index, byte_offset, component_record_index, placement, owner_entity) =
-        parsed?;
+    let (
+        class_tag,
+        record_index,
+        byte_offset,
+        component_record_index,
+        placement,
+        owner_entity,
+        instance_name,
+    ) = parsed?;
     let (component_guid, after_component) =
         lp_utf16_bounded(bytes, start + offset(prefix::CARRIER_GUID), 36..=36)?;
-    let (occurrence_guid, after_occurrence) =
-        lp_utf16_bounded(bytes, start + offset(prefix::OCCURRENCE_GUID), 36..=36)?;
+    let (occurrence_key, after_occurrence) = lp_utf16_bounded(
+        bytes,
+        start + offset(prefix::OCCURRENCE_GUID),
+        key_units..=key_units,
+    )?;
     if after_component != start + offset(prefix::OCCURRENCE_GUID)
         || after_occurrence != start + offset(prefix::COMPONENT_REFERENCE_REPEAT) - 1
     {
@@ -1250,8 +1424,7 @@ fn exact_component_occurrence_frame(
     else {
         return None;
     };
-    let Ok(occurrence_guid) =
-        crate::records::mesh::DesignRelaxedGuidText::try_from(occurrence_guid)
+    let Ok(occurrence_guid) = crate::records::mesh::DesignOccurrenceKey::try_from(occurrence_key)
     else {
         return None;
     };
@@ -1264,7 +1437,7 @@ fn exact_component_occurrence_frame(
             byte_offset,
             component_record_index,
             component_guid,
-            occurrence_guid: occurrence_guid.into(),
+            occurrence_guid,
             placement,
             owner_entity,
         },
@@ -1272,6 +1445,9 @@ fn exact_component_occurrence_frame(
     .ok()?;
     if empty_attributes {
         occurrence = occurrence.with_empty_attributes().ok()?;
+    }
+    if let Some(name) = instance_name {
+        occurrence = occurrence.with_instance_name(name).ok()?;
     }
     occurrence.path_discriminator =
         std::num::NonZeroU32::new(View::u32_le_at(bytes, start + prefix::PATH_DISCRIMINATOR)?);
@@ -1302,30 +1478,31 @@ fn typed_component_occurrence(
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     };
-    let (repeat_at, flag_at) = match frame.len() {
-        length
-            if length == typed_prefix::LEN + typed_identity_tail::LEN
-                || length == typed_prefix::LEN + typed_matrix_tail::LEN =>
-        {
-            if frame.get(typed_prefix::SEPARATOR) != Some(&typed_prefix::SEPARATOR_VALUE) {
-                return None;
-            }
-            (
-                typed_prefix::COMPONENT_REFERENCE_REPEAT,
-                typed_prefix::IDENTITY_FLAG,
-            )
-        }
-        length
-            if length == compact_prefix::LEN + typed_identity_tail::LEN
-                || length == compact_prefix::LEN + typed_matrix_tail::LEN =>
-        {
-            (
-                compact_prefix::COMPONENT_REFERENCE_REPEAT,
-                compact_prefix::IDENTITY_FLAG,
-            )
-        }
+    // A zero byte at the separator offset selects the separated frame. The
+    // compact frame stores the presence byte of the repeated reference there.
+    let (separated, repeat_at, flag_at) = match *frame.get(typed_prefix::SEPARATOR)? {
+        typed_prefix::SEPARATOR_VALUE => (
+            true,
+            typed_prefix::COMPONENT_REFERENCE_REPEAT,
+            typed_prefix::IDENTITY_FLAG,
+        ),
+        1 => (
+            false,
+            compact_prefix::COMPONENT_REFERENCE_REPEAT,
+            compact_prefix::IDENTITY_FLAG,
+        ),
         _ => return None,
     };
+    // An instance name or a role only lengthens the tail, so the tail with an
+    // empty name and an empty role is the minimum.
+    let prefix_len = if separated {
+        typed_prefix::LEN
+    } else {
+        compact_prefix::LEN
+    };
+    if frame.len() < prefix_len + typed_identity_tail::LEN {
+        return None;
+    }
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 3..=3, u8::is_ascii_digit)?;
     let record_index = View::u32_le_at(frame, after_tag)?;
     if frame.get(typed_prefix::EMPTY_INSTANCE_NAME..typed_prefix::PATH_MARKER)? != [0; 8]
@@ -1361,17 +1538,25 @@ fn typed_component_occurrence(
     let placement = match frame.get(flag_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
         0 if class_tag != "256" || ordinal.get() > 1 => {
+            if frame.len() < prefix_len + typed_matrix_tail::LEN {
+                return None;
+            }
             let transform = super::scopes::shared_frames::rigid_transform_at(frame, at)?;
             at += MATRIX_BYTES;
             DesignComponentOccurrencePlacement::Explicit { ordinal, transform }
         }
         _ => return None,
     };
-    let owner_at = at.checked_add(typed_identity_tail::OWNER_REFERENCE)?;
-    if frame.get(at..owner_at)? != [0; 9] {
+    // The LP-UTF16 instance name, the LP-UTF16 role, one zero byte, then the
+    // owner reference.
+    let (instance_name, after_name) = lp_utf16_bounded(frame, at, 0..=frame.len() / 2)?;
+    at = after_name;
+    let (role, after_role) = lp_utf16_bounded(frame, at, 0..=TYPED_ROLE_UNIT_LIMIT)?;
+    at = after_role;
+    if frame.get(at) != Some(&0) {
         return None;
     }
-    at = owner_at;
+    at += 1;
     let crate::bytes::Reference::Local {
         target: owner_entity,
         inline_type_guid: Some(owner_type),
@@ -1397,9 +1582,13 @@ fn typed_component_occurrence(
             placement,
             owner_entity,
         },
-        flag_at == typed_prefix::IDENTITY_FLAG,
+        separated,
+        (!role.is_empty()).then_some(role),
     )
     .ok()?;
+    if !instance_name.is_empty() {
+        occurrence = occurrence.with_instance_name(instance_name).ok()?;
+    }
     occurrence.path_discriminator =
         std::num::NonZeroU32::new(View::u32_le_at(frame, typed_prefix::PATH_DISCRIMINATOR)?);
     occurrence.owner_type_guid = Some(owner_type.to_owned().try_into().ok()?);
@@ -1434,6 +1623,11 @@ pub(crate) struct StreamComponents {
     pub(crate) revised_definitions: usize,
     /// Named empty-path root records without a decoded definition reference.
     pub(crate) unbound_root_instances: usize,
+    /// Component-path records of the stream that no local path form reads,
+    /// whatever their path elements are.
+    pub(crate) unadmitted_paths: usize,
+    /// Component-path records of the stream, whatever their form.
+    pub(crate) stored_paths: usize,
 }
 
 impl StreamComponents {
@@ -1576,7 +1770,7 @@ pub(crate) fn decode_local_components(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let Ok(frames) = super::meta::design_primary_frames(bytes, &meta) else {
+        let Ok(frames) = super::meta::scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
         let mut components = StreamComponents::default();
@@ -1606,6 +1800,11 @@ pub(crate) fn decode_local_components(
                     .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
         });
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
+        let meta_name = meta_stream_name(&entry.name);
+        let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+        components.unadmitted_paths =
+            crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
+        components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
         out.insert(scope, components);
     }
     Ok(out)
@@ -1692,8 +1891,10 @@ mod tests {
     mod attributed_v2;
     mod component_path;
     mod current_pose;
+    mod instance_names;
     mod leading_flag;
     mod original;
+    mod unmarked;
 
     use super::{attributed_component_occurrence, root_instance_component};
     use crate::test_support::indexed_header;
@@ -1818,13 +2019,9 @@ mod tests {
         frame[218] = 1;
         indexed_header(&mut frame, *b"333", 21);
         let record = exact_component_occurrence(&frame, 0, "f3d:Design/BulkStream.dat").unwrap();
-        let loss = super::unproven_identity_loss(&record).unwrap();
-        assert_eq!(
-            loss.code,
-            crate::loss::F3dLossCode::LocalOccurrenceIdentityOrdinalUnresolved.kind()
-        );
-        assert!(loss.message.contains("ordinal 2"));
-        assert!(loss.message.contains(&record.id));
+        let why = super::unproven_identity(&record).unwrap();
+        assert!(why.contains("ordinal 2"));
+        assert!(why.contains(&record.id));
         let wire = json::to_value(&record).unwrap();
         assert!(json::from_value::<super::DesignComponentOccurrence>(wire).is_err());
     }
@@ -2213,26 +2410,20 @@ mod tests {
         });
         assert_eq!(admitted.occurrences.len(), 1);
         assert_eq!(admitted.occurrences[0].byte_offset(), second);
-        assert_eq!(admitted.losses.len(), 2);
-        assert_eq!(
-            admitted.losses[0].code,
-            crate::loss::F3dLossCode::LocalOccurrenceYieldedToRegistered.kind()
-        );
-        assert_eq!(
-            admitted.losses[1].code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind()
-        );
-        let message = &admitted.losses[1].message;
-        let id = message
-            .strip_prefix("record ")
-            .and_then(|rest| rest.split_whitespace().next())
-            .expect("the record.unreadable names a record");
-        assert!(admitted.losses[0].message.contains(id), "{message}");
+        // The yielded frame is given up whole, and its give-up is its one
+        // loss.
+        assert!(admitted.losses.is_empty(), "{:#?}", admitted.losses);
+        let [frame] = admitted.given_up.as_slice() else {
+            panic!("one given-up frame: {:#?}", admitted.given_up);
+        };
+        // The frame runs to the next indexed record header.
+        let end = crate::design::decode::sketch::next_indexed_record_offset(&bytes, 1).unwrap();
+        assert_eq!(frame.span(), ("Design/BulkStream.dat", 0..end));
+        let (cause, text) = frame.reason();
+        assert_eq!(cause, cadmpeg_ir::unknown::part::Cause::Undecoded);
         assert!(
-            message.starts_with(&format!(
-                "record {id} stream=\"Design/BulkStream.dat\" offset=0 given up: "
-            )),
-            "{message}"
+            text.contains("yield to a registered frame of the same occurrence"),
+            "{text}"
         );
     }
 
@@ -2346,6 +2537,10 @@ mod tests {
     }
 
     fn typed_fixed(separated: bool, matrix: bool) -> Vec<u8> {
+        typed_fixed_with_role(separated, matrix, "")
+    }
+
+    fn typed_fixed_with_role(separated: bool, matrix: bool, role: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"311", 20);
         bytes.extend_from_slice(&[0; 8]);
@@ -2369,10 +2564,55 @@ mod tests {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&[0; 4]);
+        push_utf16(&mut bytes, role);
+        bytes.push(0);
         typed_reference(&mut bytes, 277, super::OWNER_TYPE_GUID);
         indexed_header(&mut bytes, *b"333", 21);
         bytes
+    }
+
+    #[test]
+    fn typed_component_occurrence_reads_a_nonempty_role_and_shifts_its_owner_offset() {
+        let role = "00000000-aaaa-bbbb-cccc-dddddddddddd_urn:example:role?version=1";
+        let units = u64::try_from(role.encode_utf16().count()).unwrap();
+        for (separated, matrix, owner_offset) in [
+            (true, false, 299),
+            (true, true, 427),
+            (false, false, 298),
+            (false, true, 426),
+        ] {
+            let frame = typed_fixed_with_role(separated, matrix, role);
+            let mut bytes = vec![0; 17];
+            bytes.extend_from_slice(&frame);
+            let occurrence = exact_component_occurrence(&bytes, 17, "f3d:Design/BulkStream.dat")
+                .expect("typed occurrence with a role");
+            assert_eq!(occurrence.typed_role(), Some(role));
+            assert_eq!(occurrence.owner_entity, 277);
+            assert_eq!(occurrence.component_record_index, 10);
+            let wire = json::to_value(&occurrence).unwrap();
+            assert_eq!(wire["role"], role);
+            assert_eq!(wire["owner_entity_offset"], 17 + owner_offset + 2 * units);
+            let restored: crate::records::feature::assembly_features::DesignComponentOccurrence =
+                json::from_value(wire.clone()).unwrap();
+            assert_eq!(restored, occurrence);
+            let mut shifted = wire;
+            shifted["owner_entity_offset"] = (17 + owner_offset).into();
+            assert!(json::from_value::<
+                crate::records::feature::assembly_features::DesignComponentOccurrence,
+            >(shifted)
+            .is_err());
+            let mut truncated = frame.clone();
+            truncated.remove(truncated.len() - 12);
+            assert!(
+                exact_component_occurrence(&truncated, 0, "f3d:Design/BulkStream.dat").is_none()
+            );
+        }
+        let empty =
+            exact_component_occurrence(&typed_fixed(false, false), 0, "f3d:Design/BulkStream.dat")
+                .unwrap();
+        assert_eq!(empty.typed_role(), None);
+        assert!(json::to_value(&empty).unwrap().get("role").is_none());
     }
 
     #[test]
@@ -2420,7 +2660,7 @@ mod tests {
         let occurrence = exact_component_occurrence(&frame, 0, "f3d:Design/BulkStream.dat")
             .expect("separated matrix occurrence");
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
-        crate::test_support::native_test::f3d_native_mut(&mut ir)
+        crate::test_support::native_fixture::f3d_native_mut(&mut ir)
             .design_component_occurrences
             .push(occurrence);
         let findings = crate::test_support::with_decode_context(|ctx| {

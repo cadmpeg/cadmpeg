@@ -17,16 +17,17 @@ use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::schema::ArenaRecord;
 
-pub(super) fn check_appearance_attributes(
-    ir: &CadIr,
+pub(super) fn check_appearance_attributes_with<'ir>(
+    ir: &'ir CadIr,
     ids: &ModelIndex<'_>,
+    doc_records: &std::cell::OnceCell<DesignRecords<'ir>>,
     findings: &mut Vec<Finding>,
 ) {
     check_native_refs(ir, ids, findings);
     if ir.model.appearance_bindings.is_empty() && ir.model.attributes.is_empty() {
         return;
     }
-    let records = DesignRecords::of(ir);
+    let records = doc_records.get_or_init(|| DesignRecords::of(ir));
     let model = ModelRecords::of(ir);
     let assemblies: BTreeSet<&str> = ir
         .model
@@ -154,7 +155,7 @@ pub(super) fn check_appearance_attributes(
         if let AttributeTarget::Record { arena, id } = &attribute.target.entity {
             record(ir, findings, owner, arena, id.as_str());
         } else if let Some((kind, id)) =
-            unresolved_target(&attribute.target.entity, ids, &records, &model)
+            unresolved_target(&attribute.target.entity, ids, records, &model)
         {
             missing(findings, owner, kind, id);
         }
@@ -182,9 +183,7 @@ struct ModelRecords<'a> {
     product_definitions: BTreeSet<&'a str>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
-    semantic_annotations: BTreeSet<&'a str>,
     drawings: BTreeSet<&'a str>,
-    view_presentations: BTreeSet<&'a str>,
 }
 
 impl<'a> ModelRecords<'a> {
@@ -197,9 +196,7 @@ impl<'a> ModelRecords<'a> {
             product_definitions: ids(&model.product_definitions),
             occurrences: ids(&model.occurrences),
             pmi: ids(&model.pmi),
-            semantic_annotations: ids(&model.semantic_annotations),
             drawings: ids(&model.drawings),
-            view_presentations: ids(&model.view_presentations),
         }
     }
 }
@@ -267,19 +264,9 @@ fn unresolved_target<'t>(
             id.as_str(),
             model.pmi.contains(id.as_str()),
         ),
-        AttributeTarget::SemanticAnnotation(id) => (
-            "semantic annotation",
-            id.as_str(),
-            model.semantic_annotations.contains(id.as_str()),
-        ),
         AttributeTarget::Drawing(id) => {
             ("drawing", id.as_str(), model.drawings.contains(id.as_str()))
         }
-        AttributeTarget::ViewPresentation(id) => (
-            "view presentation",
-            id.as_str(),
-            model.view_presentations.contains(id.as_str()),
-        ),
         AttributeTarget::Document
         | AttributeTarget::Body(_)
         | AttributeTarget::Face(_)
@@ -344,34 +331,22 @@ fn record(
     }
 }
 
-/// Every `native_ref` of an appearance, a binding, and an attribute resolves.
+/// Every `native_ref` of a binding names a native record of the document.
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&String>| {
-        let Some(target) = native_ref else { return };
-        let resolves = super::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+    for binding in &ir.model.appearance_bindings {
+        let Some(target) = binding.native_ref.as_ref() else {
+            continue;
+        };
+        if !ids.native_record_owns(target.as_str()) {
             error(
                 findings,
-                owner,
+                binding.id.as_str(),
                 crate::rule!(
                     "appearance_attributes.native-ref-does-not-resolve",
                     "native_ref `{target}` does not resolve"
                 ),
             );
         }
-    };
-    for appearance in &ir.model.appearances {
-        check(appearance.id.as_str(), appearance.native_ref.as_ref());
-    }
-    for binding in &ir.model.appearance_bindings {
-        check(binding.id.as_str(), binding.native_ref.as_ref());
-    }
-    for attribute in &ir.model.attributes {
-        check(attribute.id.as_str(), attribute.native_ref.as_ref());
     }
 }
 

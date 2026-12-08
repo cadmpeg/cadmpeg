@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native catalogue load and store tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -228,36 +227,6 @@ child_emitter_test!(
 );
 
 #[test]
-fn native_load_with_context_matches_load() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
-    let arena = DecodeArena::new();
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    assert_eq!(
-        crate::native::SldprtNative::load_with_context(
-            &service,
-            namespace,
-            cadmpeg_ir::units::Tolerances::default().linear
-        )
-        .unwrap(),
-        crate::native::SldprtNative::load_under(
-            namespace,
-            cadmpeg_core::decode::ResourceLimits::default(),
-            cadmpeg_ir::units::Tolerances::default().linear
-        )
-        .unwrap()
-    );
-}
-
-#[test]
 fn native_history_borrowed_view_matches_cleared_record_json_bytes() {
     let decoded = SldprtCodec
         .decode(
@@ -393,7 +362,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         )
         .unwrap();
     let original = decoded.ir().native.namespace("sldprt").unwrap();
-    let typed = crate::native::SldprtNative::load_under(
+    let typed = crate::test_support::native::load_under(
         original,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -408,7 +377,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .unwrap();
     assert_eq!(
         typed,
-        crate::native::SldprtNative::load_under(
+        crate::test_support::native::load_under(
             &round_trip,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear
@@ -462,7 +431,7 @@ fn native_store_rejects_missing_sketch_marker_feature_owner() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -492,7 +461,7 @@ fn native_store_rejects_edited_history_feature_class() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Round" Type="Fillet" id="41"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -523,7 +492,7 @@ fn native_store_rejects_missing_sketch_marker_local_link() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -554,7 +523,7 @@ fn native_store_preserves_midpoint_with_two_point_markers() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -622,7 +591,7 @@ fn native_store_preserves_midpoint_with_two_point_markers() {
             &mut namespace,
         )
         .unwrap();
-    let stored = crate::native::SldprtNative::load_under(
+    let stored = crate::test_support::native::load_under(
         &namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -641,7 +610,7 @@ fn native_store_rejects_relation_scalar_owner_disagreement() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -670,7 +639,7 @@ fn relation_membership_rejects_duplicate_identity_before_native_store() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -699,7 +668,7 @@ fn native_load_rejects_nonadjacent_duplicate_relation_scalars() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -726,7 +695,7 @@ fn native_load_rejects_nonadjacent_duplicate_relation_scalars() {
         )
         .unwrap();
 
-    let error = crate::native::SldprtNative::load_under(
+    let error = crate::test_support::native::load_under(
         &namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -740,7 +709,7 @@ fn native_store_rejects_relation_instance_operand_disagreement() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -767,7 +736,7 @@ fn native_store_rejects_inconsistent_scalar_marker_target() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -800,7 +769,7 @@ fn native_store_accepts_duplicate_local_ids_for_scalar_ordinals() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -844,7 +813,7 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -864,7 +833,7 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
         let ordinal = record["ordinal"].as_u64().unwrap();
         record["ordinal"] = cadmpeg_core::json!(ordinal + 100);
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -876,7 +845,7 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
     assert!(!wire["sketch_input_entities"].as_array().unwrap().is_empty());
     wire["sketch_input_entities"] = cadmpeg_core::json!([]);
     let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
-    let error = crate::native::SldprtNative::load_under(
+    let error = crate::test_support::native::load_under(
         &namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -886,48 +855,11 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
 }
 
 #[test]
-fn native_load_rejects_edited_object_name_identity_from_json() {
-    let mut source = sldprt_with_compact_relation_pair(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "Contents/Keywords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
-    let names = original["feature_input_names"]
-        .as_array()
-        .expect("decoded lane has a name arena");
-    assert!(
-        !names.is_empty(),
-        "fixture must admit at least one object name"
-    );
-
-    let mut object_id_edit = original;
-    let current_object_id = object_id_edit["feature_input_names"][0]["object_id"].as_u64();
-    let forged_object_id = if current_object_id == Some(1) { 2 } else { 1 };
-    object_id_edit["feature_input_names"][0]["object_id"] = cadmpeg_core::json!(forged_object_id);
-    let namespace: cadmpeg_ir::NativeNamespace = json::from_value(object_id_edit).unwrap();
-    let error = crate::native::SldprtNative::load_under(
-        &namespace,
-        cadmpeg_core::decode::ResourceLimits::default(),
-        cadmpeg_ir::units::Tolerances::default().linear,
-    )
-    .unwrap_err();
-    assert!(
-        error.to_string().contains("name structure does not match"),
-        "edited object name identifier was admitted: {error}"
-    );
-}
-
-#[test]
 fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -936,7 +868,7 @@ fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit(
     let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
 
     let control: cadmpeg_ir::NativeNamespace = json::from_value(original.clone()).unwrap();
-    crate::native::SldprtNative::load_under(
+    crate::test_support::native::load_under(
         &control,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -958,7 +890,7 @@ fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit(
         .expect("a scalar states its payload offset");
     scalar_edit["feature_input_scalars"][0]["offset"] = cadmpeg_core::json!(offset + 7);
     let namespace: cadmpeg_ir::NativeNamespace = json::from_value(scalar_edit).unwrap();
-    let error = crate::native::SldprtNative::load_under(
+    let error = crate::test_support::native::load_under(
         &namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -974,7 +906,7 @@ fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit(
     object_id_edit["feature_input_names"][0]["object_id"] =
         cadmpeg_core::json!(if current == Some(1) { 2 } else { 1 });
     let namespace: cadmpeg_ir::NativeNamespace = json::from_value(object_id_edit).unwrap();
-    let error = crate::native::SldprtNative::load_under(
+    let error = crate::test_support::native::load_under(
         &namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -991,7 +923,7 @@ fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit(
         let mut value_edit = original.clone();
         value_edit["feature_input_names"][0]["value"] = cadmpeg_core::json!(forged);
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(value_edit).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -1043,7 +975,7 @@ fn native_load_rejects_invalid_sketch_marker_positions_from_json() {
         let mut wire = original.clone();
         wire["sketch_input_entities"][0][field] = value;
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -1064,7 +996,7 @@ fn native_load_rejects_invalid_sketch_marker_positions_from_json() {
         let mut wire = original.clone();
         wire["sketch_input_entities"][1][field] = wire["sketch_input_entities"][0][field].clone();
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -1094,7 +1026,7 @@ fn native_load_rejects_duplicate_history_ordinals_from_json() {
             cadmpeg_core::json!(format!("{}-duplicate", records[0]["id"].as_str().unwrap()));
         records.push(duplicate);
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(wire).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -1110,7 +1042,7 @@ fn document_with_named_scalars() -> Vec<u8> {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source
@@ -1125,7 +1057,7 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
         )
         .unwrap();
     let namespace = decoded.ir().native.namespace("sldprt").unwrap();
-    let mut typed = crate::native::SldprtNative::load_under(
+    let mut typed = crate::test_support::native::load_under(
         namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -1145,7 +1077,7 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
             &mut forged,
         )
         .unwrap();
-    let error = crate::native::SldprtNative::load_under(
+    let error = crate::test_support::native::load_under(
         &forged,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -1197,7 +1129,7 @@ fn native_load_refuses_every_object_name_value_edit_and_leaves_the_scalar_arena_
             "the value edit moved the scalar arena"
         );
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(edit).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -1235,7 +1167,7 @@ fn native_load_refuses_an_object_name_offset_the_payload_does_not_state() {
         let mut edit = original.clone();
         edit["feature_input_names"][0]["offset"] = cadmpeg_core::json!(forged);
         let namespace: cadmpeg_ir::NativeNamespace = json::from_value(edit).unwrap();
-        let error = crate::native::SldprtNative::load_under(
+        let error = crate::test_support::native::load_under(
             &namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             cadmpeg_ir::units::Tolerances::default().linear,
@@ -1304,9 +1236,9 @@ fn circle_run_scalar(
         feature_ref: Some("sketch".into()),
         ordinal,
         offset: 100 + u64::from(ordinal),
-        object_id: 1,
+        object_id: Some(1),
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
         role,
         operands: entity_index
             .map(|entity_index| crate::records::FeatureInputOperand {

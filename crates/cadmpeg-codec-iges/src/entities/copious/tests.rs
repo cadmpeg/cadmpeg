@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use cadmpeg_test_support::wire;
 
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -52,7 +51,7 @@ fn closed_planar_copious_curve_over_the_pair_budget_is_skipped_with_a_loss() {
     assert!(!curve_ids.contains(&"iges:model:curve#D1"), "{curve_ids:?}");
     assert!(curve_ids.contains(&"iges:model:curve#D3"), "{curve_ids:?}");
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("9 points")
             && loss.message.contains("MAX_PLANAR_POINT_PAIRS")
     }));
@@ -100,7 +99,7 @@ fn decode_skips_a_copious_tuple_count_over_its_projection_limit() {
 
     assert!(decoded.ir().geometry.curves.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("tuple count exceeds 1000000")
     }));
 }
@@ -130,7 +129,7 @@ fn decode_rejects_presentation_copious_forms_without_annotation_use_flag() {
 
         assert!(result.ir().geometry.curves.is_empty());
         assert!(result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::EntityNotProjected.kind()
+            crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
                 && loss
                     .message
                     .contains("Type 106 presentation forms require Entity Use Flag 01")
@@ -164,7 +163,7 @@ fn decode_projects_copious_linear_paths_with_segment_parameters() {
             1.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0))
     );
     assert_eq!(
@@ -174,8 +173,7 @@ fn decode_projects_copious_linear_paths_with_segment_parameters() {
         Some([0.0, 2.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -240,7 +238,7 @@ fn v5_one_tuple_linear_path_keeps_the_later_minimum() {
     assert!(result.ir().geometry.points.is_empty());
     assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss
                 .message
                 .contains("linear paths require at least 2 tuple(s)")
@@ -266,8 +264,7 @@ fn decode_preserves_coincident_segments_in_a_copious_linear_path() {
     };
     assert_eq!(path.control_points()[0], path.control_points()[1]);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -323,15 +320,53 @@ fn decode_closes_form_63_with_the_global_minimum_resolution() {
                 result.ir().geometry.edges[0].ends.as_ref().unwrap().end
             );
             assert!(result.report().losses.is_empty());
-            let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-                .expect("validate the neutral model");
+            let validation =
+                cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
             assert!(validation.is_ok(), "{:#?}", validation.findings);
         } else {
-            assert!(result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("endpoints disagree beyond the minimum resolution")));
+            // The file's positive field 19 states the coincidence rule the
+            // closure breaks.
+            assert!(result.report().losses.iter().any(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+                    && loss
+                        .message
+                        .contains("endpoints disagree beyond the minimum resolution")
+            }));
         }
     }
+}
+
+#[test]
+fn a_form_63_gap_under_a_zero_minimum_resolution_is_undecoded() {
+    // Field 19 is zero, so the file states no coincidence tolerance for the
+    // closure to break.
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.0,1000.0,6Hauthor,3Horg,8,0,0H;";
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file_with_global(
+                &[OwnedTestEntity {
+                    entity_type: 106,
+                    form: 63,
+                    label: "PATH".into(),
+                    status: "00000000",
+                    parameters: "106,1,4,0,0,0,1,0,0,1,0.001,0;".into(),
+                }],
+                global,
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(result.ir().geometry.curves.is_empty());
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::Cause::Undecoded.kind()
+                && loss
+                    .message
+                    .contains("endpoints disagree beyond the minimum resolution")
+        }),
+        "{:#?}",
+        result.report().losses
+    );
 }
 
 #[test]
@@ -373,7 +408,7 @@ fn decode_rejects_form_63_self_intersections_without_duplicate_points() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind()));
+            .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
     }
 }
 
@@ -394,13 +429,9 @@ fn decode_rejects_a_copious_interpretation_that_disagrees_with_its_form() {
                 .contains("interpretation flag disagrees with the entity form")
         })
         .expect("copious-data projection loss");
+    crate::test_support::assert_given_up(loss, ("entity", 1));
     let provenance = loss.provenance.as_ref().expect("Directory provenance");
     assert_eq!(wire::field::<String>(&provenance, "format"), "iges");
-    assert_eq!(
-        wire::field_or_default::<Option<String>>(&provenance, "stream").as_deref(),
-        Some("iges")
-    );
-    assert_eq!(provenance.tag.as_deref(), Some("directory_entry:D1"));
     assert_eq!(
         bytes[usize::try_from(provenance.offset).expect("test offset fits memory") + 72],
         b'D'
@@ -494,7 +525,7 @@ fn strict_decode_refuses_an_unusable_required_copious_geometry_record() {
         .unwrap();
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(
-        crate::test_support::code_count(result.report(), IgesLossCode::GeometryNotProjected),
+        crate::test_support::reported_count(result.report(), IgesLossCode::GeometryNotProjected),
         1
     );
     crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
@@ -553,7 +584,7 @@ fn decode_separates_copious_points_vectors_and_presentation_forms() {
         Some("native record retained; semantic projection omitted with an attributed loss")
     );
     let validation =
-        cadmpeg_ir::validate_neutral(witness.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(witness.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

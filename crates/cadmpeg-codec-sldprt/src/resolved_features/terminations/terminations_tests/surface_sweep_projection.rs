@@ -1,14 +1,13 @@
 //! Surface sweep profile projection.
 
-use super::super::project_sweep_reference_paths;
 use crate::test_support::container::{make_block, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::sweeps::{SweepMode, SweepSection, SweepShape};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
 use std::io::Cursor;
 
 #[test]
@@ -16,7 +15,7 @@ fn component_reference_curve_is_a_native_sweep_path() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
         <Feature Name="Helix1" Type="Helix/Spiral" id="119"/>
         <Feature Name="Surface-Sweep1" Type="Surface-Sweep" id="137"/>
@@ -55,7 +54,7 @@ fn component_reference_curve_is_a_native_sweep_path() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let native = crate::native::SldprtNative::load_under(
+    let native = crate::test_support::native::load_under(
         decoded.ir().native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         decoded.ir().tolerances.linear,
@@ -79,45 +78,43 @@ fn component_reference_curve_is_a_native_sweep_path() {
         "sldprt:feature-input:component-reference-curve:{key}:{}",
         class.offset
     );
-    let mut features = decoded.ir().model.features.clone();
-    for feature in &mut features {
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
-        ) {
-            feature.evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::Sweep {
-                    shape, path, ..
-                }) = definition
-                {
-                    *path = None;
-                    *shape = SweepShape::sheet_sections(
-                        SweepMode::Surface {},
-                        SweepSection::Unresolved,
-                        Vec::new(),
-                    );
-                }
-            });
-            feature.dependencies.clear();
-        }
-    }
-    let mut admitted = features.clone();
-    project_sweep_reference_paths(
-        &mut admitted,
-        &native.feature_histories,
-        &native.feature_input_lanes,
-    );
-    let helix = admitted
+    let helix = decoded
+        .ir()
+        .design
+        .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Helix1"))
+        .find(|feature| {
+            feature
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Helix1")
+        })
         .unwrap();
-    let sweep = admitted
+    let sweep = decoded
+        .ir()
+        .design
+        .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Surface-Sweep1"))
+        .find(|feature| {
+            feature
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Surface-Sweep1")
+        })
         .unwrap();
+    let FeatureOperation::Sweep(sweep) = &sweep.definition.operation else {
+        panic!("a sweep")
+    };
+    let Picks::Named(picks) = &sweep.path.picks else {
+        panic!("the named reference path")
+    };
+    let [path] = picks.as_slice() else {
+        panic!("one path")
+    };
     assert!(
-        matches!(sweep.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Sweep { shape, path: Some(PathRef::Native(path)), .. })
-        if shape.section_is_unresolved() && path == &expected_path)
+        matches!(&path.target, PickTarget::Native { within: Some(NativeOwner::Feature(id)) } if id == &helix.id)
     );
-    assert!(sweep.dependencies.contains(&helix.id));
+    assert!(
+        matches!(&path.native.as_ref().unwrap().value, NativeNameValue::Text(value) if value.as_str() == expected_path)
+    );
 }

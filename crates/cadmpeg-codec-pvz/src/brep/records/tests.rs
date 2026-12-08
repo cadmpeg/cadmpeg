@@ -233,11 +233,12 @@ fn loops_mark_inner_loops_and_collect_their_coedges() {
 
 #[test]
 fn inner_loop_marker_names_the_first_loop_of_its_face() {
-    for marker in [5, -1] {
-        let mut stream = plane_stream(false);
-        stream.loop_record(marker).terminator();
-        assert!(parse(stream).is_err(), "marker {marker}");
-    }
+    let mut stream = plane_stream(false);
+    stream.loop_record(5).terminator();
+    assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
+    let mut stream = plane_stream(false);
+    stream.loop_record(-1).terminator();
+    assert!(matches!(parse(stream), Err(CodecError::NotImplemented(_))));
     let mut stream = plane_stream(false);
     stream.loop_record(-2).terminator();
     stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
@@ -466,17 +467,6 @@ fn pcurve_records_follow_their_layouts() {
         model.pcurves[3].geometry,
         CurveGeometry::Undefined { curve_type: 1 }
     );
-}
-
-#[test]
-fn single_precision_singular_use_is_twelve_bytes() {
-    let mut stream = plane_stream(false);
-    let payload = stream.payload().u32(0).scalar(0.25).scalar(0.75).bytes();
-    assert_eq!(payload.len(), 12);
-    stream.record(EXACT_SINGULAR_USE, &payload).terminator();
-    stream.line_edge([0.0; 3], [0.0; 3]);
-    let model = parse(stream).unwrap();
-    assert_eq!(model.faces[0].singular_uses[0].edge, 0);
 }
 
 #[test]

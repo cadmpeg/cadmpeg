@@ -51,7 +51,7 @@ fn refused_dimension_part(opening: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -74,16 +74,15 @@ fn unknown_class_losses(source: Vec<u8>) -> usize {
         .count()
 }
 
-/// In a compound-file lane, a sketch dimension whose relation class is
-/// refused and outside the point-distance families stays native, and the
-/// decode report charges its loss note.
+/// A sketch dimension whose relation class is refused stays native, and the
+/// decode report charges its loss note for either lane form.
 #[test]
-fn a_refused_sketch_dimension_of_a_compound_lane_reaches_the_decode_report() {
+fn a_refused_sketch_dimension_reaches_the_decode_report() {
     assert_eq!(
         unknown_class_losses(refused_dimension_part(&[0x02, 0x00])),
         1
     );
-    assert_eq!(unknown_class_losses(refused_dimension_part(&[])), 0);
+    assert_eq!(unknown_class_losses(refused_dimension_part(&[])), 1);
 }
 
 /// The stream that holds the feature-input lane of [`token_dimension_part`].
@@ -241,7 +240,7 @@ fn token_dimension_part(reach: f64, stream: LaneStream, linear_resolution: f64) 
     let mut source = sldprt_with_body(&triangle_body_with_resolution(linear_resolution));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     match stream {
@@ -307,7 +306,7 @@ fn a_refused_sketch_dimension_of_a_configuration_stream_lane_reaches_the_decode_
             LaneStream::Configuration,
             DEFAULT_LINEAR_RESOLUTION,
         ));
-        let native = SldprtNative::load_under(
+        let native = crate::test_support::native::load_under(
             decoded
                 .ir()
                 .native
@@ -339,10 +338,9 @@ fn a_refused_sketch_dimension_of_a_configuration_stream_lane_reaches_the_decode_
     }
 }
 
-/// A part decoded with a refused sketch dimension and written unchanged, with
-/// and without its decode sidecar, keeps its native records and the linear
-/// tolerance its body stores: the write states the tolerance the native
-/// records load at.
+/// A part decoded with a refused sketch dimension and written unchanged keeps
+/// the linear tolerance its body stores, and with its decode sidecar its
+/// native records: the write states the tolerance they load at.
 #[test]
 fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
     const OFF_VALUE_METRES: f64 = 1.0e-4;
@@ -364,11 +362,12 @@ fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
             .unwrap()
             .write_to(&mut output)
             .unwrap();
-        assert!(
-            !report
+        assert_eq!(
+            report
                 .losses
                 .iter()
                 .any(|loss| loss.code.local_code() == "native.records-omitted"),
+            fidelity.is_none(),
             "{:?}",
             report.losses
         );
@@ -382,7 +381,7 @@ fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
         if fidelity.is_some() {
             assert_eq!(Some(namespace), ir.native.namespace("sldprt"));
         }
-        assert!(SldprtNative::load_under(
+        assert!(crate::test_support::native::load_under(
             namespace,
             cadmpeg_core::decode::ResourceLimits::default(),
             read_back.ir().tolerances.linear,
@@ -410,8 +409,15 @@ fn a_part_written_under_another_linear_tolerance_omits_its_stale_native_records(
     ir.tolerances.linear = PositiveLength::new(WRITE_TOLERANCE_MM).unwrap();
     let namespace = ir.native.namespace("sldprt").expect("native records");
     let limits = cadmpeg_core::decode::ResourceLimits::default();
-    assert!(SldprtNative::load_under(namespace, limits, decoded.ir().tolerances.linear).is_ok());
-    assert!(SldprtNative::load_under(namespace, limits, ir.tolerances.linear).is_err());
+    assert!(crate::test_support::native::load_under(
+        namespace,
+        limits,
+        decoded.ir().tolerances.linear
+    )
+    .is_ok());
+    assert!(
+        crate::test_support::native::load_under(namespace, limits, ir.tolerances.linear).is_err()
+    );
 
     crate::test_support::plan_inherited_write_declined(&ir, decoded.source_fidelity());
 

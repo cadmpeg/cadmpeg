@@ -1,6 +1,6 @@
 //! Evidence-preserving gauge quotient for standard mesh candidates.
 
-use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::members::NonEmptyMembers;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -104,7 +104,7 @@ mod boundary_tests {
     use super::{canonicalize_topology_boundary_gauges, CoedgeUse, StandardTopologyDraft};
     use crate::families::standard::topology::{BoundaryDraft, FaceTopologyDraft};
 
-    use cadmpeg_ir::features::selections::NonEmptyMembers;
+    use cadmpeg_ir::members::NonEmptyMembers;
 
     fn coedge(edge_row: usize, reversed: bool) -> CoedgeUse {
         CoedgeUse {
@@ -311,6 +311,7 @@ pub(super) fn build_mesh_coordinate_gauge(
     edge_candidates: &[Vec<[usize; 2]>],
     edge_identity_evidence: &[bool],
 ) -> Result<MeshCoordinateGauge, CodecError> {
+    // resource-cap: MAX_COORDINATE_GAUGE_PERMUTATIONS = 4
     const MAX_COORDINATE_GAUGE_PERMUTATIONS: usize = 4_096;
     let identity = || {
         Ok(MeshCoordinateGauge {

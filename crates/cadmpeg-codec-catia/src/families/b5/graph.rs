@@ -14,7 +14,6 @@ use std::ops::Range;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_pcurve_uv;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -23,6 +22,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 /// Admitted topology control bytes.
@@ -35,7 +35,7 @@ use vertex_refs::{B5VertexRef, B5Vertices};
 
 use controls::{B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl};
 
-use super::vecmath::{add, components, coordinates, cross, scale};
+use super::vecmath::{add, components, coordinates, scale};
 use crate::analytic::{periodic_angular_range_is_valid, sphere_angular_ranges_are_valid};
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -55,6 +55,7 @@ const EPS_B5_GRAPH_EXACT_GEOMETRY: f64 = 1.0e-12;
 /// operations admitted for one free-form object population. The allowance
 /// covers one indexed-frame pass, topology materialization, dependency
 /// closure, and one bounded graph-resolution pass.
+// resource-cap: MAX_OBJECT_STREAM_SELECTION_WORK = 4
 pub(in crate::families) const MAX_OBJECT_STREAM_SELECTION_WORK: usize = 2_000_000;
 
 /// Resolved `b5 03` object-stream topology graph: faces, loops, pcurves, and
@@ -2058,9 +2059,11 @@ fn merge_targeted_surface(
 
 /// Resolution calls for one requested surface. An analytic offset resolves
 /// both its carrier and its source, so shared offsets can branch.
+// resource-cap: MAX_TARGETED_SURFACE_RESOLUTION_STEPS = 4
 pub(crate) const MAX_TARGETED_SURFACE_RESOLUTION_STEPS: usize = 4_096;
 /// Analytic offsets one requested surface may resolve through before its
 /// resolution stops; each level holds two resolution frames on the stack.
+// resource-cap: MAX_TARGETED_SURFACE_OFFSET_DEPTH = 4
 pub(crate) const MAX_TARGETED_SURFACE_OFFSET_DEPTH: usize = 64;
 
 /// Resolve one requested surface through aliases, constructions and analytic
@@ -3738,12 +3741,14 @@ fn cone_offset_construction_agrees(
     let axial = delta.into_iter().zip(axis).map(|(x, a)| x * a).sum::<f64>();
     let radial = reference_radius.get() - source_radius.get();
     let (sin, cos) = radial_angle.get().sin_cos();
-    let handedness = cross(components(frame.reference()), components(direction_y))
-        .into_iter()
-        .zip(axis)
-        .map(|(x, a)| x * a)
-        .sum::<f64>()
-        .signum();
+    let handedness = <[f64; 3]>::from(
+        Vector3::from(components(frame.reference())).cross(Vector3::from(components(direction_y))),
+    )
+    .into_iter()
+    .zip(axis)
+    .map(|(x, a)| x * a)
+    .sum::<f64>()
+    .signum();
     let translation = axial * sin + radial * cos;
     let measured = handedness * (radial * sin - axial * cos);
     let transverse = std::array::from_fn::<_, 3, _>(|i| delta[i] - axial * axis[i]);
@@ -4780,7 +4785,7 @@ fn lift_pcurve_endpoints(
                     components(frame.axis()),
                     components(frame.reference()),
                 );
-                let reference_y = cross(axis, reference_x);
+                let reference_y = Vector3::from(axis).cross(Vector3::from(reference_x)).into();
                 Some(endpoints.map(|[u, v]| {
                     let angle = u / angular_scale.get();
                     add(
@@ -4926,7 +4931,7 @@ fn rotate_about_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f
         point[1] - origin[1],
         point[2] - origin[2],
     ];
-    let cross_term = cross(axis, relative);
+    let cross_term = Vector3::from(axis).cross(Vector3::from(relative)).into();
     let dot = axis[0] * relative[0] + axis[1] * relative[1] + axis[2] * relative[2];
     add(
         origin,
@@ -5948,6 +5953,20 @@ fn is_topology_root_frame(frame: ObjectFrame) -> bool {
         || ((frame.family == 0xb5 || frame.family == 0xa8) && frame.class == 0x62)
 }
 
+fn is_valid_topology_root_frame(stream: &[u8], frame: ObjectFrame) -> bool {
+    if frame.family == 0xb5 && frame.class == 0x5f {
+        let Some(payload) = frame
+            .start
+            .checked_add(8)
+            .and_then(|start| stream.get(start..frame.end))
+        else {
+            return false;
+        };
+        return parse_face_payload(frame.object_id, payload).is_some();
+    }
+    is_topology_root_frame(frame)
+}
+
 /// Partition one logical stream into independently resolved object populations.
 pub(in crate::families) fn object_stream_populations<'stream>(
     stream: &'stream [u8],
@@ -6106,7 +6125,7 @@ pub(in crate::families) fn select_object_stream_population(
             let topology = frames[frame_range.clone()]
                 .iter()
                 .copied()
-                .any(is_topology_root_frame);
+                .any(|frame| is_valid_topology_root_frame(stream, frame));
             runs.push(IndexedObjectRun {
                 stream_index,
                 range,
@@ -6262,6 +6281,7 @@ pub(in crate::families) fn select_object_stream_population(
 
 /// Attached isolated-geometry bytes the topology runs of one logical stream may
 /// copy into their populations, per stream byte.
+// resource-cap: MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE = 4
 pub(crate) const MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE: usize = 2;
 
 /// The topology populations of one logical stream: its object runs, its
@@ -6474,35 +6494,41 @@ fn parse_face(
     })
 }
 
+/// Return whether a scanned object-stream record satisfies the structural
+/// `b5 03 5f` face payload grammar.
+pub(in crate::families) fn is_valid_face_record(record: &B5Record) -> bool {
+    parse_face_record(record).is_some()
+}
+
 fn parse_face_record(record: &B5Record) -> Option<B5FaceRecord> {
     if record.class != 0x5f {
         return None;
     }
-    if let Some(count) = record
-        .payload
-        .first()
-        .and_then(|lead| lead.checked_sub(0x80))
-    {
+    parse_face_payload(record.object_id, &record.payload)
+}
+
+fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
+    if let Some(count) = payload.first().and_then(|lead| lead.checked_sub(0x80)) {
         if count == 0 {
             return None;
         }
         let mut position = 1;
         let references = (0..count)
-            .map(|_| wire::tokens::object_ref(&record.payload, &mut position, true))
+            .map(|_| wire::tokens::object_ref(payload, &mut position, true))
             .collect::<Option<Vec<_>>>()?;
-        let Some(&[terminal_control]) = record.payload.get(position..) else {
+        let Some(&[terminal_control]) = payload.get(position..) else {
             return None;
         };
         let terminal_control = B5FramingControl::from_byte(terminal_control)?;
         Some(B5FaceRecord {
-            object_id: record.object_id,
+            object_id,
             references,
             terminal_control: Some(terminal_control),
         })
     } else {
-        let references = uncounted_references(&record.payload)?;
+        let references = uncounted_references(payload)?;
         (!references.is_empty()).then_some(B5FaceRecord {
-            object_id: record.object_id,
+            object_id,
             references,
             terminal_control: None,
         })

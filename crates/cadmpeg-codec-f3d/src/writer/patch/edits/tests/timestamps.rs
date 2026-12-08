@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::records::recipes::CreationTimestamp;
-use crate::test_support::native_test::{f3d_native, f3d_native_mut};
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
 
 #[test]
@@ -66,13 +66,11 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         .get_mut("creation_timestamps")
         .unwrap()
         .reverse();
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(&unordered, Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .iter()
-            .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder)
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&unordered)
+        .expect("validate the neutral model")
+        .findings
+        .iter()
+        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder));
     crate::test_support::assert_patch_declined(
         &unordered,
         Some(&fidelity),

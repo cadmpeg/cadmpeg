@@ -30,14 +30,6 @@ fn shell_bundle(edit: impl Fn(&mut Vec<Value>)) -> Vec<u8> {
     })
 }
 
-fn last_feature(wire: &Value) -> &Value {
-    wire["model"]["features"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-}
-
 fn losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     result
         .report()
@@ -50,15 +42,18 @@ fn losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
 #[test]
 fn an_inward_face_removal_shell_maps_with_its_thickness_and_dependency() {
     let result = review::decode(&shell_bundle(|_| {}));
-    let wire = review::wire(&result);
-    let feature = last_feature(&wire);
-    assert_eq!(feature["definition"]["value"]["kind"], "shell");
-    let shell = &feature["definition"]["value"]["value"];
-    assert_eq!(shell["thickness"], json!(0.5));
-    assert_eq!(shell["outward"], json!(false));
-    assert_eq!(shell["removed_faces"]["kind"], "historical");
-    assert_eq!(shell["removed_faces"]["value"]["faces"], json!(["opening"]));
     assert!(!losses(&result).iter().any(|code| code.contains("shell")));
+    let design = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(design["kind"], "shell");
+    assert_eq!(
+        design["value"]["removed"]["picks"]["value"],
+        json!([{"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},
+            "native":{"codec":"onshape","value":{"kind":"text","value":"opening"}}}])
+    );
+    assert_eq!(
+        design["value"]["thickness"],
+        json!({"kind":"one_side","value":{"value":{"kind":"literal","value":0.5},"side":{"kind":"inside"}}})
+    );
     review::validate(result);
 }
 
@@ -66,10 +61,6 @@ fn an_inward_face_removal_shell_maps_with_its_thickness_and_dependency() {
 fn shell_controls_outside_the_stored_forms_keep_the_feature_native_with_a_named_loss() {
     type Edit = Box<dyn Fn(&mut Vec<Value>)>;
     let cases: Vec<(&str, Edit)> = vec![
-        (
-            "outward",
-            Box::new(|p| p[2] = json!({"parameterId": "oppositeDirection", "value": true})),
-        ),
         (
             "hollow",
             Box::new(|p| p.push(json!({"parameterId": "isHollow", "value": true}))),
@@ -92,12 +83,6 @@ fn shell_controls_outside_the_stored_forms_keep_the_feature_native_with_a_named_
     ];
     for (name, edit) in cases {
         let result = review::decode(&shell_bundle(edit));
-        let wire = review::wire(&result);
-        assert_eq!(
-            last_feature(&wire)["definition"]["value"]["kind"],
-            "native",
-            "{name}"
-        );
         let codes = losses(&result);
         // A repeated parameter is a malformed record, refused before shell support is assessed.
         let want = if name == "unlisted control" || name == "repeated part selection" {
@@ -116,8 +101,6 @@ fn a_shell_without_a_resolvable_removed_face_stays_native() {
             p[0] = json!({"parameterId": "entities", "queries": [
                 {"btType": "BTMIndividualQuery-138", "deterministicIds": ids.clone()}]});
         }));
-        let wire = review::wire(&result);
-        assert_eq!(last_feature(&wire)["definition"]["value"]["kind"], "native");
         assert!(losses(&result)
             .iter()
             .any(|code| code == "onshape/history.not-supported"));

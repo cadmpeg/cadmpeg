@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -12,7 +10,6 @@ use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -22,6 +19,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -137,14 +135,14 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
         assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
         assert_eq!(
             result.report().losses.len(),
-            2,
+            1,
             "{:#?}",
             result.report().losses
         );
-        assert_eq!(
-            result.report().losses[0].code,
-            IgesLossCode::GeometryNotProjected.kind()
-        );
+        assert!(crate::test_support::reports(
+            &result.report().losses[0],
+            IgesLossCode::GeometryNotProjected
+        ));
         assert!(
             result.report().losses[0].message.contains(reason),
             "{}",
@@ -171,7 +169,7 @@ fn decode_skips_a_nurbs_surface_over_its_pole_limit() {
 
     assert!(decoded.ir().geometry.surfaces.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("surface pole count exceeds 1000000")
     }));
     crate::test_support::assert_gives_up(decoded.report(), &[("entity", 1)]);
@@ -255,14 +253,12 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: generatrix_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(generatrix)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
@@ -281,13 +277,11 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             id: start_vertex.clone(),
             point: start_point,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.push(Edge {
@@ -299,7 +293,6 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             end_vertex,
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
@@ -387,7 +380,7 @@ fn decode_solves_a_parameter_matched_ruled_surface() {
             0.25,
             0.75
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
     );
     assert!(result
@@ -395,8 +388,7 @@ fn decode_solves_a_parameter_matched_ruled_surface() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -436,7 +428,7 @@ fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
         midpoint.distance(Point3::new(1.5, 0.5, 0.0)) <= EPS_LINEAR_BEZIER_RULED,
         "{midpoint:?}"
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -495,7 +487,7 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
             "{actual:?} vs {expected:?}"
         );
     }
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -621,7 +613,7 @@ fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
         .any(|surface| surface.id.as_str() == "iges:model:surface#D5"));
     assert!(
         result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::GeometryNotProjected.kind()
+            crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
                 && loss.message.contains("MAX_BEZIER_BLENDS")
         }),
         "{:#?}",
@@ -709,7 +701,7 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
         loss.code == IgesLossCode::GeometryNotProjected.kind()
             && loss.message.contains("entity type 118")
     }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -753,7 +745,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    assert!(cadmpeg_ir::validate_neutral(ruled.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(ruled.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -769,7 +761,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         "{:#?}",
         tabulated.report().losses
     );
-    assert!(cadmpeg_ir::validate_neutral(tabulated.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -803,8 +795,7 @@ fn decode_solves_a_surface_of_revolution_as_rational_quadratic_spans() {
     assert!((point.y - expected).abs() < 1.0e-12);
     assert!((point.z - 1.0).abs() < 1.0e-12);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -838,8 +829,7 @@ fn decode_solves_a_surface_of_revolution_from_an_ellipse_carrier() {
     assert!((point.x - 0.5).abs() < 1.0e-12);
     assert!((point.y - 1.5).abs() < 1.0e-12);
     assert!(point.z.abs() < 1.0e-12);
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -910,8 +900,7 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1047,8 +1036,8 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
             "{:#?}",
             result.report().losses
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1122,8 +1111,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1250,6 +1238,30 @@ fn type122_projection_keeps_rational_directrix_weights() {
 }
 
 #[test]
+fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
+    // The Directory section is read in full and holds no D9, so the pointer
+    // breaks the format.
+    let bytes = owned_test_file(&[OwnedTestEntity {
+        entity_type: 122,
+        form: 0,
+        label: "TABULATE".into(),
+        status: "00000000",
+        parameters: "122,9,0,0,2;".into(),
+    }]);
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+                && loss.message.contains("directrix entity is missing")
+        }),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn decode_projects_an_exact_placed_hyperbola_revolution() {
     let result = IgesCodec
         .decode(
@@ -1263,22 +1275,34 @@ fn decode_projects_an_exact_placed_hyperbola_revolution() {
 }
 
 #[test]
-fn nonfinite_placed_carriers_report_a_transform_loss() {
+fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it() {
     for bytes in [
         crate::test_support::test_tabulated_surfaces::placed_tabulated_nurbs_overflow_file(),
         crate::test_support::test_surface_fixtures::placed_overflow_surface_of_revolution_file(),
     ] {
+        IgesCodec
+            .decode(
+                &mut Cursor::new(bytes.clone()),
+                &crate::test_support::strict_options(),
+            )
+            .unwrap();
         let result = IgesCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();
+        let losses = &result.report().losses;
         assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| { loss.code == IgesLossCode::NurbsTransformNonFinite.kind() }),
-            "{:#?}",
-            result.report().losses
+            losses.iter().any(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                    && loss.message.contains("non-finite")
+            }),
+            "{losses:#?}"
+        );
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == IgesLossCode::GeometryNotProjected.kind()
+                    && loss.message.contains("non-finite")
+            }),
+            "{losses:#?}"
         );
     }
 }
@@ -1314,8 +1338,10 @@ fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
         .unwrap();
     assert!(
         result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::NurbsTransformNonFinite.kind()
-                && loss.message == "IGES reversed second rail knots are non-finite"
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss
+                    .message
+                    .contains("reversed second rail knots are non-finite")
         }),
         "{:#?}",
         result.report().losses

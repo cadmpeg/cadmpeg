@@ -4,8 +4,7 @@
 use std::cell::Cell;
 
 use cadmpeg_core::decode::{
-    u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceFailure, ResourceLimit,
-    WorkBudget,
+    u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceLimit, WorkBudget,
 };
 
 use super::EvaluationFailure;
@@ -17,6 +16,7 @@ const INDEPENDENT_EVALUATION_DEPTH: usize = 256;
 /// Model carriers may share a support below two readers, and the cycle check
 /// covers only the active path, so a carrier chain stated by a few records
 /// can request work exponential in its nesting depth.
+// resource-cap: MAX_MODEL_EVALUATION_WORK = 4
 const MAX_MODEL_EVALUATION_WORK: usize = 1 << 24;
 
 /// Local work cap for the model evaluations of one validation pass.
@@ -24,6 +24,7 @@ const MAX_MODEL_EVALUATION_WORK: usize = 1 << 24;
 /// Each evaluation of the pass runs under a slice of at most
 /// [`MAX_MODEL_EVALUATION_WORK`] drawn from this allowance, so many readers of
 /// one costly carrier do not multiply the per-evaluation cap.
+// resource-cap: MAX_MODEL_PASS_EVALUATION_WORK = 4
 const MAX_MODEL_PASS_EVALUATION_WORK: usize = 1 << 30;
 
 /// Why an evaluation work charge was not admitted.
@@ -344,17 +345,13 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
                 .map(|guard| EvaluationDepthGuard::Decode { _guard: guard }),
             None => {
                 if depth.get() >= INDEPENDENT_EVALUATION_DEPTH {
-                    return Err(ResourceLimit {
-                        scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                            ResourceDimension::RecursionDepth,
-                        ),
-                        dimension: ResourceDimension::RecursionDepth,
-                        reason: ResourceFailure::BudgetExceeded,
-                        limit: u64_from_index(INDEPENDENT_EVALUATION_DEPTH),
-                        used: u64_from_index(depth.get()),
-                        additional: 1,
-                        operation: "independent geometry evaluation nesting",
-                    });
+                    return Err(ResourceLimit::budget_exceeded(
+                        ResourceDimension::RecursionDepth,
+                        u64_from_index(INDEPENDENT_EVALUATION_DEPTH),
+                        u64_from_index(depth.get()),
+                        1,
+                        "independent geometry evaluation nesting",
+                    ));
                 }
                 depth.set(depth.get() + 1);
                 Ok(EvaluationDepthGuard::Standard { depth })
@@ -578,7 +575,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -591,7 +587,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let index = crate::index::ModelIndex::build(&ir);
         for route in 0..4 {
@@ -653,7 +648,6 @@ mod tests {
             id: id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -687,8 +681,7 @@ mod tests {
         admission: EvaluationAdmission<'_, '_>,
         levels: usize,
         work: &WorkBudget,
-    ) -> Result<crate::features::geometry::FinitePoint3, EvaluationFailure<crate::math::Point3>>
-    {
+    ) -> Result<crate::units::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
         let (ir, curve) = doubling_model(levels);
         let index = crate::index::ModelIndex::build(&ir);
         admission.within_model_work(work, |admission| {
@@ -803,7 +796,7 @@ mod tests {
     #[test]
     fn validation_reports_a_capped_endpoint_evaluation_as_skipped() {
         let (ir, _) = doubling_model(16);
-        let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+        let report = crate::validate::validate_neutral(&ir).unwrap();
         assert!(report.findings.iter().any(|finding| {
             finding.severity == crate::report::Severity::Warning
                 && finding.message.contains("MAX_MODEL_EVALUATION_WORK")

@@ -2,8 +2,6 @@
 //! Resolution of a write request against the source: the synthesis catalog and
 //! the rows a source outside it is written as.
 
-#![allow(clippy::unwrap_used)]
-
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
 
@@ -286,7 +284,7 @@ fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     let mut ir = CadIr::empty();
     ir.source = Some(
         json::from_value(cadmpeg_core::json!({
-            "identity": {"kind": "unclassified", "format": crate::dialect::FORMAT},
+            "identity": {"kind": "unclassified", "format": crate::dialect::registry_ids::FORMAT},
             "attributes": {},
         }))
         .unwrap(),

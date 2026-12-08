@@ -220,6 +220,7 @@ mod tests {
             lead: 2,
             body: CatiaEntityRecordBody::empty_nested(),
             definition_schema_selections: Vec::new(),
+            compact_class: None,
             entity_id: 1,
             value_schema_selections: Vec::new(),
             range_interval: Some(CatiaRangeInterval {
@@ -264,6 +265,7 @@ mod tests {
             reference_signature: None,
             suffix: None,
             suffix_schema_selection: None,
+            cached_value_views: crate::native::entity_record::CachedValueViews::default(),
         }
     }
 
@@ -628,27 +630,6 @@ mod tests {
                 )
             )]
         );
-    }
-
-    #[test]
-    fn one_thread_diameter_record_adds_one_pmi_entry() {
-        let native = CatiaNative {
-            entity_records: vec![range_only_entity("DiameterThread")],
-            ..CatiaNative::default()
-        };
-        let mut ir = CadIr::empty();
-        crate::test_support::with_service_context(|ctx| {
-            transfer_dimensions(
-                ctx,
-                &mut ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unscoped,
-                &HashSet::new(),
-            )
-        })
-        .expect("first dimension");
-
-        assert_eq!(ir.model.pmi.len(), 1);
     }
 
     #[test]

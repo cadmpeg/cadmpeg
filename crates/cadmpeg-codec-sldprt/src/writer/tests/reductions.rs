@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content from another format that the semantic writer degrades and names
 //! instead of refusing the write.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -67,31 +66,6 @@ fn a_line_edge_range_is_written_bounded_by_its_vertices_and_named() {
     );
 }
 
-fn sketch_feature(id: &str, ordinal: u64) -> cadmpeg_ir::features::Feature {
-    use cadmpeg_ir::features::{
-        evaluation::FeatureEvaluation, selections::DistinctMembers, Feature, FeatureContent,
-        FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
-    };
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal,
-        name: Some(format!("Feature {ordinal}")),
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Unresolved,
-            },
-        )),
-        native_ref: None,
-    }
-}
-
 fn written_cube() -> cadmpeg_ir::CadIr {
     let mut ir = foreign_cube();
     ir.geometry
@@ -99,21 +73,6 @@ fn written_cube() -> cadmpeg_ir::CadIr {
         .iter_mut()
         .for_each(|face| face.name = None);
     ir
-}
-
-#[test]
-fn a_source_tag_that_is_no_xml_name_does_not_refuse_the_write() {
-    let mut ir = written_cube();
-    let mut feature = sketch_feature("other:model:feature#sketch", 0);
-    feature.source_tag = Some("Sketch Feature".into());
-    ir.model.features.push(feature);
-    let losses = plan_losses(&ir);
-    assert!(
-        losses
-            .iter()
-            .all(|loss| !loss.message.contains("invalid source tag")),
-        "{losses:?}"
-    );
 }
 
 #[test]
@@ -157,7 +116,6 @@ fn appearance_fields_beside_name_and_colour_are_named() {
             base_color: cadmpeg_ir::topology::Color::new(0.5, 0.5, 0.5, 1.0),
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     let losses = plan_losses(&ir);
     let note = loss(&losses, "writer.appearance-fields-omitted").unwrap();
@@ -269,12 +227,8 @@ fn a_validation_error_in_the_written_document_is_record_invalid() {
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            at.x + 1.0,
-            at.y,
-            at.z,
-        ))
-        .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
+            .unwrap(),
     );
     let losses = plan_losses(&ir);
     assert!(loss(&losses, "record.invalid").is_some(), "{losses:#?}");
@@ -287,11 +241,12 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     let mut ir = written_cube();
     ir.design.parameters.push(DesignParameter {
-        id: cadmpeg_ir::features::ParameterId::mint("other:design:parameter#unset").unwrap(),
+        id: cadmpeg_ir::design::ids::ParameterId::mint("other:design:parameter#unset").unwrap(),
         scope: cadmpeg_ir::ids::ProductDefinitionId::mint("other:model:definition#part").unwrap(),
         owner: None,
+        position: None,
         name: None,
-        kind: cadmpeg_ir::design::units::ValueKind::Boolean,
+        kind: Some(cadmpeg_ir::design::units::ValueKind::Boolean),
         unit: None,
         definition: ParameterDefinition::Unset,
         value: Some(ParameterValue::Boolean(true)),
@@ -303,7 +258,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         source_settings: std::collections::BTreeMap::default(),
         native_ref: None,
     });
-    let report = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(
         report.findings.iter().any(|finding| {
             finding.severity >= cadmpeg_ir::report::Severity::Error
@@ -342,7 +297,6 @@ fn a_generated_units_member_is_named() {
         target: AttributeTarget::Document.into(),
         name: "source_linear_unit_code".into(),
         values: vec![Some(AttributeValue::Integer(0))],
-        native_ref: None,
     });
     let losses = plan_losses(&ir);
     let note = loss(&losses, "writer.units-member-generated").unwrap();
@@ -368,15 +322,17 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
     assert!(decoded.ir().model.pmi.is_empty());
     let id = "sldprt:model:pmi#added";
     decoded.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
+        unstated: None,
         id: cadmpeg_ir::ids::PmiId::mint(id).unwrap(),
         name: Some("datum A".into()),
         visible: None,
-        targets: vec![cadmpeg_ir::PmiTarget::ShapeAspect {
-            source_id: cadmpeg_core::text::NonBlankString::new("F1").unwrap(),
-        }
+        targets: vec![cadmpeg_ir::PmiTarget::unresolved(
+            cadmpeg_ir::codec_id!("sldprt"),
+            cadmpeg_core::text::NonBlankString::new("F1").unwrap(),
+        )
         .into()],
         definition: cadmpeg_ir::PmiDefinition::Datum {
-            identification: "A".into(),
+            identification: cadmpeg_core::text::NonBlankString::new("A"),
         },
         native_ref: None,
         native_options: cadmpeg_ir::design::options::NativeOptions::new(),
@@ -401,44 +357,6 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
 }
 
 #[test]
-fn a_native_operation_of_another_format_is_dropped_with_its_dependents_and_named() {
-    use cadmpeg_ir::features::{
-        evaluation::FeatureEvaluation, FeatureDefinition, FeatureOperation,
-    };
-    let mut ir = written_cube();
-    let mut insert = sketch_feature("other:model:feature#insert", 0);
-    insert.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: "Component Insert".into(),
-            parameters: std::collections::BTreeMap::new(),
-        },
-    ));
-    let mut dependent = sketch_feature("other:model:feature#dependent", 1);
-    dependent.dependencies.insert(insert.id.clone());
-    let kept = sketch_feature("other:model:feature#kept", 2);
-    ir.model.features.extend([insert, dependent, kept]);
-    let losses = plan_losses(&ir);
-    let note = losses
-        .iter()
-        .find(|loss| {
-            loss.code.local_code() == "writer.features-omitted"
-                && loss.message.contains("other:model:feature#insert")
-        })
-        .unwrap_or_else(|| panic!("{losses:#?}"));
-    assert!(
-        note.message.contains("other:model:feature#dependent")
-            && note.message.contains("native operation of another format"),
-        "{}",
-        note.message
-    );
-    assert!(
-        !note.message.contains("other:model:feature#kept"),
-        "{}",
-        note.message
-    );
-}
-
-#[test]
 fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_record_are_charged() {
     use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
     use cadmpeg_ir::report::check::{Check, Finding};
@@ -450,9 +368,8 @@ fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_recor
         target: AttributeTarget::Document.into(),
         name: "a".into(),
         values: Vec::new(),
-        native_ref: None,
     });
-    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     validation.findings.clear();
     for (entity, message) in [
         (Some(attribute), "attribute finding"),

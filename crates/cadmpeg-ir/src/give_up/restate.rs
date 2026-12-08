@@ -7,8 +7,12 @@
 //! `Unknown`, a curve or surface carrier that names one follows the
 //! carrier's own rule (`CurveGeometry::release`), a name that names one
 //! leaves its entry's native name alone (§5.7), and a collection whose order
-//! carries no meaning loses the member that names one.
+//! carries no meaning loses the member that names one. A record whose type
+//! has the mark `unstated` loses each list entry and each optional value that
+//! names one, and is marked. A value that is one arm of several needs what it
+//! holds, so the mark covers nothing inside it.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
@@ -78,6 +82,37 @@ impl Schema {
                 Some(stated) => typed(stated),
             })
             .collect()
+    }
+
+    /// Whether a record of the arena `field` of `home` can hold a value of a
+    /// definition of the family `definition`, or `None` where the schema
+    /// holds no record of the arena.
+    pub(crate) fn reaches(&self, home: &str, field: &str, definition: &str) -> Option<bool> {
+        let defs = self.0.get("$defs").and_then(Value::as_object);
+        let mut seen = BTreeSet::new();
+        let mut open = vec![self.record(home, field)?];
+        while let Some(node) = open.pop() {
+            match node {
+                Value::Object(map) => {
+                    let target = map
+                        .get("$ref")
+                        .and_then(Value::as_str)
+                        .and_then(|link| link.strip_prefix("#/$defs/"));
+                    if let Some(target) = target {
+                        if family(target) == definition {
+                            return Some(true);
+                        }
+                        if seen.insert(target) {
+                            open.extend(defs.and_then(|defs| defs.get(target)));
+                        }
+                    }
+                    open.extend(map.values());
+                }
+                Value::Array(items) => open.extend(items),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+            }
+        }
+        Some(false)
     }
 
     /// Each name of an id that `lookup` finds in `record`, a record of the
@@ -217,6 +252,14 @@ impl Schema {
 /// The schema definition of an id.
 const IDENTITY: &str = "Identity";
 
+/// The schema definition of the mark of a record that does not state each of
+/// its members, and the property that holds it.
+const UNSTATED: &str = "Unstated";
+const MARK: &str = "unstated";
+
+/// The schema definition family of a topology, whose ids are local to it.
+pub(super) const TOPOLOGY: &str = "Topology";
+
 /// The schema definition families the rewrite gives a partial form or a
 /// collection rule, and the one definition it sorts again.
 pub(super) const PICKED: &str = "Picked";
@@ -232,11 +275,9 @@ pub(super) const NAME_TABLE: &str = "NameTable";
 pub(super) const UNORDERED_PICKS: &str = "UnorderedMembers_Picked";
 
 /// The family of a schema definition: its name without the type argument
-/// after `_` and without the digits that tell apart instances of one
-/// generic type.
+/// after `_`.
 pub(super) fn family(name: &str) -> &str {
-    let base = name.split('_').next().unwrap_or(name);
-    base.trim_end_matches(|c: char| c.is_ascii_digit())
+    name.split('_').next().unwrap_or(name)
 }
 
 /// What a rewrite left of a value.
@@ -265,7 +306,7 @@ fn released<T: serde::Serialize + serde::de::DeserializeOwned>(
 }
 
 /// Whether `value` holds a string of `gone`, as a value or as a key.
-pub(crate) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
+pub(super) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
     match value {
         Value::String(text) => gone.contains(text.as_str()),
         Value::Array(items) => items.iter().any(|item| names(item, gone)),
@@ -297,6 +338,10 @@ pub(crate) struct Restate<'a> {
     dialect: Option<Value>,
     /// The target of a pick restated `Native`.
     native: Value,
+    /// Whether the mark of the record being rewritten covers the value, and
+    /// whether the rewrite removed a member or a value of the record.
+    marks: Cell<bool>,
+    removed: Cell<bool>,
 }
 
 impl<'a> Restate<'a> {
@@ -323,6 +368,8 @@ impl<'a> Restate<'a> {
                 serde::Serialize::serialize(&PickTarget::Native { within: None }, adapter)
             })
             .ok()?,
+            marks: Cell::new(false),
+            removed: Cell::new(false),
         })
     }
 
@@ -339,7 +386,18 @@ impl<'a> Restate<'a> {
         let Some(schema) = self.schema.record(home, field) else {
             return false;
         };
-        self.walk(schema, record) == Fate::Kept && !names(record, self.gone)
+        let mark = self.schema.resolve(schema).0.get("properties");
+        let mark = mark.and_then(|properties| properties.get(MARK));
+        let mark = mark.and_then(|mark| self.schema.resolve(mark).1);
+        self.marks.set(mark == Some(UNSTATED));
+        self.removed.set(false);
+        if self.walk(schema, record) != Fate::Kept || names(record, self.gone) {
+            return false;
+        }
+        if self.marks.get() && self.removed.get() {
+            record[MARK] = Value::from("members");
+        }
+        true
     }
 
     fn walk(&self, schema: &Value, value: &mut Value) -> Fate {
@@ -360,10 +418,13 @@ impl<'a> Restate<'a> {
             .iter()
             .find_map(|key| node.get(*key).and_then(Value::as_array))
         {
-            return match self.branch(branches, value) {
+            let marks = self.marks.replace(false);
+            let fate = match self.branch(branches, value) {
                 Some(branch) => self.walk(branch, value),
                 None => self.opaque(value),
             };
+            self.marks.set(marks);
+            return fate;
         }
         match value {
             Value::String(text) if self.gone.contains(text.as_str()) => Fate::Lost,
@@ -392,7 +453,9 @@ impl<'a> Restate<'a> {
     }
 
     /// An object whose keys are the ids of a map loses the entry whose key
-    /// is a lost id: the map is keyed by its members' own ids.
+    /// is a lost id: the map is keyed by its members' own ids. In a record
+    /// that holds the mark, an object also loses each value that names one
+    /// and that its type does not require.
     fn object(&self, node: &Value, map: &mut Map<String, Value>) -> Fate {
         let properties = node.get("properties").and_then(Value::as_object);
         let patterned = node
@@ -404,7 +467,9 @@ impl<'a> Restate<'a> {
             .get("additionalProperties")
             .filter(|schema| schema.is_object())
             .or(patterned);
+        let required = node.get("required").and_then(Value::as_array);
         let mut fate = Fate::Clean;
+        let mut lost = Vec::new();
         if values.is_some() {
             let before = map.len();
             map.retain(|key, _| {
@@ -413,6 +478,7 @@ impl<'a> Restate<'a> {
             });
             if map.len() != before {
                 fate = Fate::Kept;
+                self.removed.set(true);
             }
         }
         for (key, value) in map.iter_mut() {
@@ -424,10 +490,22 @@ impl<'a> Restate<'a> {
                 None => self.opaque(value),
             };
             match child {
+                Fate::Lost
+                    if self.marks.get()
+                        && !required
+                            .is_some_and(|keys| keys.contains(&Value::from(key.as_str()))) =>
+                {
+                    lost.push(key.clone());
+                }
                 Fate::Lost => return Fate::Lost,
                 Fate::Kept => fate = Fate::Kept,
                 Fate::Clean => {}
             }
+        }
+        if !lost.is_empty() {
+            map.retain(|key, _| !lost.contains(key));
+            fate = Fate::Kept;
+            self.removed.set(true);
         }
         fate
     }
@@ -435,7 +513,9 @@ impl<'a> Restate<'a> {
     /// An array loses a member that names a lost id where its order carries
     /// no meaning: an `Unordered` member list, or a set. A pair of a map
     /// stated as pairs is removed where its key is lost, and a name table
-    /// also releases a key whose entry is lost.
+    /// also releases a key whose entry is lost. In a record that holds the
+    /// mark, every array loses a member that names a lost id. An array left
+    /// with fewer members than its type takes is lost.
     fn array(&self, node: &Value, name: Option<&str>, items: &mut Vec<Value>) -> Fate {
         let family = name.map(family);
         let positions = node.get("prefixItems").and_then(Value::as_array);
@@ -463,10 +543,11 @@ impl<'a> Restate<'a> {
             let pairs = members
                 .is_some_and(|schema| self.schema.resolve(schema).0.get("prefixItems").is_some());
             let removable = |item: &Value| {
-                unordered
-                    && (!pairs
-                        || family == Some(NAME_TABLE)
-                        || item.get(0).is_some_and(|key| names(key, self.gone)))
+                self.marks.get()
+                    || unordered
+                        && (!pairs
+                            || family == Some(NAME_TABLE)
+                            || item.get(0).is_some_and(|key| names(key, self.gone)))
             };
             if items
                 .iter()
@@ -477,6 +558,12 @@ impl<'a> Restate<'a> {
             }
             let mut fates = fates.iter();
             items.retain(|_| fates.next() != Some(&Fate::Lost));
+            let least = node.get("minItems").and_then(Value::as_u64);
+            if least.is_some_and(|least| cadmpeg_core::decode::u64_from_index(items.len()) < least)
+            {
+                return Fate::Lost;
+            }
+            self.removed.set(true);
         }
         if name == Some(UNORDERED_PICKS) && !Self::sort_picks(items) {
             return Fate::Lost;
@@ -546,18 +633,20 @@ impl<'a> Restate<'a> {
             return Fate::Clean;
         }
         match value.get("kind").and_then(Value::as_str) {
-            Some("source") => match value.pointer_mut("/value/tokens") {
-                Some(tokens) => {
-                    *tokens = Value::Array(Vec::new());
-                    Fate::Kept
+            Some("source") => {
+                for list in ["/value/tokens", "/value/unplaced"] {
+                    let Some(list) = value.pointer_mut(list) else {
+                        return Fate::Lost;
+                    };
+                    *list = Value::Array(Vec::new());
                 }
-                None => Fate::Lost,
-            },
+                Fate::Kept
+            }
             Some("neutral") => match &self.dialect {
                 Some(dialect) => {
                     *value = cadmpeg_core::json!({
                         "kind": "source",
-                        "value": {"dialect": dialect, "tokens": []}
+                        "value": {"dialect": dialect, "tokens": [], "unplaced": []}
                     });
                     Fate::Kept
                 }

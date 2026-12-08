@@ -21,6 +21,7 @@ use cadmpeg_ir::math::Point3;
 
 use crate::nurbs::toks::take_knot_table as knots;
 
+// resource-cap: MAX_RECOVERY_SURFACE_POLES = 2
 const MAX_RECOVERY_SURFACE_POLES: u64 = 200_000;
 
 macro_rules! propagate_resource {
@@ -145,20 +146,68 @@ pub(super) fn curve_block(toks: &[Token], marker_pos: usize) -> Option<(NurbsCur
 /// earlier blocks are support surfaces or 2D pcurves), except in a
 /// `comp_spl_sur` compound, whose own cache comes first.
 pub(super) fn surface_cache(toks: &[Token]) -> Option<NurbsSurface> {
+    surface_cache_block(toks).map(|(surface, _)| surface)
+}
+
+/// The face-surface cache of [`surface_cache`] with the fit tolerance that
+/// every spline-surface subtype stores directly after its solved surface.
+fn surface_cache_with_stored_fit(toks: &[Token]) -> Option<NurbsSurface> {
+    let (mut surface, fit) = surface_cache_block(toks)?;
+    if let Some(value) = fit {
+        surface.set_cache_fit_tolerance(
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value).ok(),
+        );
+    }
+    Some(surface)
+}
+
+/// The fit tolerance that follows the face-surface cache chosen by
+/// [`surface_cache`], in millimetres.
+pub fn surface_cache_fit_tolerance(toks: &[Token]) -> Option<f64> {
+    let (_, tolerance) = surface_cache_block(toks)?;
+    tolerance
+}
+
+/// [`surface_cache_fit_tolerance`], following subtype-table references to the
+/// scope that holds the cache.
+pub fn surface_cache_fit_tolerance_resolving_refs(
+    toks: &[Token],
+    table: &toks::SubtypeTable,
+) -> Option<f64> {
+    if surface_cache(toks).is_some() {
+        return surface_cache_fit_tolerance(toks);
+    }
+    cache_from_subtype_refs(toks, table, |scope| {
+        Ok::<_, std::convert::Infallible>(
+            surface_cache_block(scope.tokens()).map_or(CacheLookup::Missing, |(_, tolerance)| {
+                CacheLookup::Found(tolerance)
+            }),
+        )
+    })
+    .and_then(Result::ok)
+    .flatten()
+}
+
+/// The face-surface cache and the double that follows its block.
+fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<f64>)> {
     let scope = toks::cache_scope(toks)?;
     let positions = toks::owned_marker_positions(scope)?;
     let compound = scope.iter().any(|token| {
         matches!(token, Token::Ident(name) | Token::SubIdent(name) if name == "comp_spl_sur")
     });
+    let decode = |pos: usize| {
+        surface_block(scope, pos).map(|(surface, end)| {
+            let tolerance = match scope.get(end) {
+                Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
+                _ => None,
+            };
+            (surface, tolerance)
+        })
+    };
     if compound {
-        positions
-            .into_iter()
-            .find_map(|pos| surface_block(scope, pos).map(|(surface, _)| surface))
+        positions.into_iter().find_map(decode)
     } else {
-        positions
-            .into_iter()
-            .rev()
-            .find_map(|pos| surface_block(scope, pos).map(|(surface, _)| surface))
+        positions.into_iter().rev().find_map(decode)
     }
 }
 
@@ -278,12 +327,32 @@ pub fn surface_cache_resolving_refs(
     toks: &[Token],
     table: &toks::SubtypeTable,
 ) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
+    cache_resolving_refs(ctx, toks, table, surface_cache)
+}
+
+/// The face-surface cache of a spline surface record whose subtype has no
+/// decoded construction, with the fit tolerance stored after the cache. The
+/// cache is then the only carrier of the surface, so its fit is kept on it.
+pub fn untyped_surface_cache_resolving_refs(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &toks::SubtypeTable,
+) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
+    cache_resolving_refs(ctx, toks, table, surface_cache_with_stored_fit)
+}
+
+fn cache_resolving_refs(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    table: &toks::SubtypeTable,
+    cache: fn(&[Token]) -> Option<NurbsSurface>,
+) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
     if let Some((start, _)) =
         toks::find_owned_subtype_marker(toks, crate::nurbs::blend::VARIABLE_BLEND_NAMES)
     {
         return owned_surface_cache(ctx, toks::subtype_span(toks, start)?, Some(table));
     }
-    surface_cache(toks).map(Ok).or_else(|| {
+    cache(toks).map(Ok).or_else(|| {
         cache_from_subtype_refs(toks, table, |scope| {
             if matches!(scope.interior().first(), Some(Token::Ident(name) | Token::SubIdent(name))
                 if crate::nurbs::blend::VARIABLE_BLEND_NAMES.contains(&name.as_str()))
@@ -292,7 +361,7 @@ pub fn surface_cache_resolving_refs(
                     .transpose()
                     .map(|cache| cache.map_or(CacheLookup::Rejected, CacheLookup::Found))
             } else {
-                Ok(surface_cache(scope.tokens()).map_or(CacheLookup::Missing, CacheLookup::Found))
+                Ok(cache(scope.tokens()).map_or(CacheLookup::Missing, CacheLookup::Found))
             }
         })
     })
@@ -689,6 +758,62 @@ mod tests {
             .expect("cache")
             .cache_fit_tolerance()
             .is_none());
+    }
+
+    #[test]
+    fn untyped_spline_surface_cache_keeps_its_stored_fit_in_model_units() {
+        use crate::sab::{Record, Token};
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let mut definition = vec![
+            Token::SubtypeOpen,
+            Token::Ident("undecoded_spl_sur".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+        ];
+        for _ in 0..2 {
+            definition.extend([
+                Token::Double(0.0),
+                Token::Long(1),
+                Token::Double(1.0),
+                Token::Long(1),
+            ]);
+        }
+        for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
+            definition.extend(point.map(Token::Double));
+        }
+        definition.extend([Token::Double(0.025), Token::SubtypeClose]);
+        let table = SubtypeTable::from_records(&[Record {
+            index: 0,
+            name: "spline-surface".into(),
+            tokens: definition.clone().into(),
+            offset: 0,
+            len: 0,
+        }]);
+        let alias = vec![
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ];
+        for record in [definition, alias] {
+            let untyped = super::untyped_surface_cache_resolving_refs(&ctx, &record, &table)
+                .expect("cache")
+                .expect("decoded");
+            assert_eq!(untyped.cache_fit_tolerance().expect("fit").get(), 0.25);
+            let plain = super::surface_cache_resolving_refs(&ctx, &record, &table)
+                .expect("cache")
+                .expect("decoded");
+            assert!(plain.cache_fit_tolerance().is_none());
+        }
     }
 
     #[test]

@@ -7,7 +7,6 @@ use super::super::{
 };
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
-use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -29,7 +28,6 @@ fn extrusions(count: usize) -> CadIr {
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     for ordinal in 0..count {
         let id = ProceduralSurfaceId::mint(format!("test:model:construction#{ordinal}")).unwrap();
@@ -41,7 +39,7 @@ fn extrusions(count: usize) -> CadIr {
                     None,
                     Vector3::new(0.0, 1.0, 0.0),
                     None,
-                    CacheContract::legacy(),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -54,7 +52,6 @@ fn extrusions(count: usize) -> CadIr {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
     }
     ir

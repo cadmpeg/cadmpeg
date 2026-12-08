@@ -8,10 +8,69 @@
         "evaluations": [],
         "features": [],
         "names": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "definition": {
+              "kind": "expression",
+              "value": {
+                "kind": "neutral",
+                "value": {
+                  "measures": [],
+                  "refs": [],
+                  "text": "120[deg]"
+                }
+              }
+            },
+            "id": "nx:om-entry-0:parameter#173",
+            "kind": {
+              "kind": "quantity",
+              "value": {
+                "angle": 1,
+                "length": 0,
+                "mass": 0,
+                "time": 0
+              }
+            },
+            "name": "p8_CircularPattern_pattern_Circular_Dir_offset_angle",
+            "native_options": {
+              "nx:expression-table-marker": {
+                "kind": "text",
+                "value": {
+                  "kind": "literal",
+                  "value": "hostglobalvariables"
+                }
+              }
+            },
+            "native_ref": "nx:om-entry-0:expression#173",
+            "position": 0,
+            "scope": "nx:document:product-definition#root",
+            "source_settings": {},
+            "unit": [
+              {
+                "power": 1,
+                "symbol": "deg"
+              }
+            ],
+            "value": {
+              "kind": "number",
+              "value": 2.0943951023931953
+            }
+          }
+        ],
         "programs": [],
         "publications": [],
-        "scopes": [],
+        "scopes": [
+          {
+            "active_arrangements": [],
+            "current": [],
+            "definition": "nx:document:product-definition#root",
+            "occurrences": {},
+            "roots": [],
+            "unproduced": [
+              "nx:derived:point-body#0"
+            ]
+          }
+        ],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
         "sketch_entities": [],
@@ -163,7 +222,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -175,7 +233,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -183,10 +240,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -379,7 +434,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -494,7 +549,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -535,6 +590,18 @@
             "fields": {},
             "kind": "entity"
           },
+          "nx:om-entry-0:parameter#173": {
+            "fields": {
+              "definition": "derived",
+              "kind": "derived",
+              "native_options": "derived",
+              "native_ref": "derived",
+              "position": "derived",
+              "unit": "derived",
+              "value": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:s0:crv#0": {
             "fields": {
               "geometry": "derived"
@@ -566,25 +633,15 @@
             "stream": "nx:container",
             "tag": "partition"
           },
-          "nx:derived:point-body#0": {
-            "offset": 0,
+          "nx:om-entry-0:parameter#173": {
+            "offset": 249,
             "stream": "nx:container",
-            "tag": "derived_point_topology"
+            "tag": "Number"
           },
-          "nx:derived:point-region#0": {
-            "offset": 0,
+          "nx:om-expression-declarations-0:declaration#1": {
+            "offset": 185,
             "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-shell#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-vertex#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
+            "tag": "EXPRESSION_DECLARATION"
           },
           "nx:om-section-0:record#0": {
             "offset": 150,
@@ -595,6 +652,11 @@
             "offset": 185,
             "stream": "nx:container",
             "tag": "OM_ENTITY_RECORD"
+          },
+          "nx:om-store-headers:store#0": {
+            "offset": 150,
+            "stream": "nx:container",
+            "tag": "OM_STORE_VERSION"
           },
           "nx:s0:crv#0": {
             "offset": 319,

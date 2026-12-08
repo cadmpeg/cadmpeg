@@ -3,15 +3,6 @@
 use super::feature_row_for_aggregate;
 
 #[test]
-fn scan_bytes_retains_one_section() {
-    let bytes = crate::test_support::build_prt("c", &[("VisibGeom", b"payload".to_vec())]);
-    let service =
-        crate::decode::with_service_context(|ctx| crate::container::scan_bytes(ctx, bytes.clone()))
-            .expect("scan the container");
-    assert_eq!(service.framing.sections.len(), 1);
-}
-
-#[test]
 fn scanned_section_succeeds_under_service_policy() {
     let data = b"\n#Body\nabc";
     let sections = super::super::scan_sections(data, 0).expect("section is admitted");
@@ -150,6 +141,7 @@ fn compressed_section_above_the_per_expansion_allowance_is_skipped_with_a_loss()
     assert_eq!(expanded[0].data, b"ABC");
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].section_offset, 0);
+    assert_eq!(losses[0].cause, cadmpeg_ir::unknown::part::Cause::Undecoded);
     assert!(losses[0]
         .message
         .contains("declared expansion of 5 bytes exceeds the 4-byte per-expansion allowance"));

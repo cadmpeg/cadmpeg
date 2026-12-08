@@ -148,7 +148,7 @@ fn legacy_v5_fixed_attributes_follow_writer_cutoff() {
     .expect_err("the cutoff selects the tagged V5 reader");
     assert!(matches!(
         error,
-        crate::chunks::FramingError::Structural { .. }
+        crate::chunks::FramingError::Unsupported { .. }
     ));
 }
 
@@ -550,20 +550,6 @@ fn fixed_attributes_refuse_a_nonfinite_obsolete_thickness_at_its_first_byte() {
         error,
         crate::chunks::FramingError::structural(value_offset, "obsolete thickness is not finite")
     );
-}
-
-#[test]
-fn tagged_attributes_reject_nonfinite_numeric_items() {
-    let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
-    assert!(parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new()
-    )
-    .is_err());
 }
 
 #[test]

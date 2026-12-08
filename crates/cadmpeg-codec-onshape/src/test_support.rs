@@ -59,10 +59,41 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
     }
     zip.finish().unwrap().into_inner()
 }
+/// How a report states a codec code.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Charge {
+    /// A note of the code.
+    Note,
+    /// A give-up of this cause whose text carries the code.
+    GivenUp(cadmpeg_ir::unknown::part::Cause),
+    /// A note or a give-up of either cause: for an assertion that no loss
+    /// states the code.
+    Any,
+}
+/// Whether a loss of kind `kind` and text `message` states the code `code`
+/// as `charge`.
+pub(crate) fn states(code: &str, charge: Charge, kind: &str, message: &str) -> bool {
+    use cadmpeg_ir::unknown::part::Cause;
+    let given_up =
+        |cause: Cause| cause.kind().to_string() == kind && message.contains(&format!("{code}: "));
+    match charge {
+        Charge::Note => kind == code,
+        Charge::GivenUp(cause) => given_up(cause),
+        Charge::Any => kind == code || given_up(Cause::Unreadable) || given_up(Cause::Undecoded),
+    }
+}
 #[derive(Debug)]
 pub(crate) struct Loss {
     pub(crate) code: Option<String>,
     pub(crate) detail: String,
+}
+impl Loss {
+    /// Whether the loss states `code` as `charge`.
+    pub(crate) fn states(&self, code: &str, charge: Charge) -> bool {
+        self.code
+            .as_deref()
+            .is_some_and(|kind| states(code, charge, kind, &self.detail))
+    }
 }
 #[derive(Debug, Default)]
 pub(crate) struct Report {
@@ -96,18 +127,27 @@ pub(crate) fn read_bytes(
             .is_some_and(|n| n.as_str().ends_with("export.step"))
         {
             if let cadmpeg_ir::assets::AssetContent::Embedded { data } = &a.content {
-                return Some(String::from_utf8(data.as_bytes().to_vec()).unwrap());
+                return String::from_utf8(data.as_bytes().to_vec()).ok();
             }
         }
         None
     });
+    let final_step = ir.model.assets.iter().any(|a| {
+        a.name
+            .as_ref()
+            .is_some_and(|n| n.as_str().ends_with("export.step"))
+    }) && !ir.geometry.bodies.is_empty();
     ir.model.assets.clear();
-    let transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(!ir.geometry.bodies.is_empty());
+    let transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        !ir.geometry.bodies.is_empty(),
+    );
     Ok(Model {
         ir,
         body: cadmpeg_ir::codec::DecodeBody::new(transfer),
         source_fidelity,
         source_step,
+        final_step,
     })
 }
 pub(crate) mod assembly;

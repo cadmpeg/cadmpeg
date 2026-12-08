@@ -51,6 +51,38 @@ fn vertex(xmt: u32, node_id: u32) -> Vec<u8> {
     bytes
 }
 
+/// Whether `loss` is a `record.undecoded` give-up whose text states `code`.
+fn gives_up_for(
+    loss: &cadmpeg_ir::report::loss::LossNote,
+    code: &cadmpeg_ir::report::loss::LossKind,
+) -> bool {
+    loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+        && loss.message.contains(&code.to_string())
+}
+
+/// The `(offset, length)` of each part of stream 0 that `decoded` gives up.
+fn given_up_spans(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<(usize, usize)> {
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .filter(|loss| {
+            loss.message.starts_with("part ") && loss.message.contains(" stream=\"nx:parasolid#0:")
+        })
+        .filter_map(|loss| {
+            let field = |name: &str| -> Option<usize> {
+                let (_, rest) = loss.message.split_once(&format!(" {name}="))?;
+                rest.split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()
+            };
+            Some((field("offset")?, field("length")?))
+        })
+        .collect()
+}
+
 /// A first-use base-schema BODY: `highest_node_id`, then pointers, reals,
 /// and bytes.
 fn body(xmt: u32, highest_node_id: u32) -> Vec<u8> {
@@ -227,6 +259,7 @@ fn primary_edge_complete_prefix_survives_a_later_stop() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut bytes = header(13006, false);
     bytes.extend(edge(false, 11, 73, 0.0));
+    let stop = bytes.len();
     bytes.extend([0, 0]);
     bytes.extend(edge(false, 12, 74, 0.0));
     with_decode_context(|_ctx| {
@@ -245,10 +278,11 @@ fn primary_edge_complete_prefix_survives_a_later_stop() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == code)
+            .filter(|loss| gives_up_for(loss, &code))
             .count(),
         1
     );
+    assert_eq!(given_up_spans(&decoded), [(stop, bytes.len() - stop)]);
 }
 
 #[test]
@@ -286,7 +320,14 @@ fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
     bytes.extend(edge(false, 11, 74, f64::NAN));
     bytes.extend(END);
     with_decode_context(|_ctx| {
-        assert_eq!(parse(&bytes).primary_edge_refusals(), [first, second]);
+        assert_eq!(
+            parse(&bytes)
+                .primary_edge_refusals()
+                .iter()
+                .map(|(_, range)| range.start)
+                .collect::<Vec<_>>(),
+            [first, second]
+        );
     });
     let file = crate::test_support::test_prt::prt_with_partition(&bytes);
     let decoded = crate::NxCodec
@@ -298,9 +339,14 @@ fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == code)
+            .filter(|loss| gives_up_for(loss, &code))
             .count(),
         2
+    );
+    let end = bytes.len() - END.len();
+    assert_eq!(
+        given_up_spans(&decoded),
+        [(first, second - first), (second, end - second)]
     );
 }
 
@@ -410,7 +456,14 @@ fn terminated_edge_with_an_inserted_base_field_is_refused() {
         bytes.extend(END);
         let graph = parse(&bytes);
         assert_eq!(graph.kind_count(NodeKind::Edge), 0);
-        assert_eq!(graph.primary_edge_refusals(), [start]);
+        assert_eq!(
+            graph
+                .primary_edge_refusals()
+                .iter()
+                .map(|(_, range)| range.start)
+                .collect::<Vec<_>>(),
+            [start]
+        );
     });
 }
 
@@ -459,7 +512,14 @@ fn terminated_vertex_with_an_edited_base_field_reports_its_unresolved_projection
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
             assert_eq!(graph.kind_count(NodeKind::Vertex), 0);
-            assert_eq!(graph.primary_node_refusals(), [(NodeKind::Vertex, start)]);
+            assert_eq!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .map(|(kind, _, range)| (*kind, range.start))
+                    .collect::<Vec<_>>(),
+                [(NodeKind::Vertex, start)]
+            );
         });
         let file = crate::test_support::test_prt::prt_with_partition(&bytes);
         let decoded = crate::NxCodec
@@ -471,9 +531,13 @@ fn terminated_vertex_with_an_edited_base_field_reports_its_unresolved_projection
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.code == code)
+                .filter(|loss| gives_up_for(loss, &code))
                 .count(),
             1
+        );
+        assert_eq!(
+            given_up_spans(&decoded),
+            [(start, bytes.len() - END.len() - start)]
         );
     }
 }
@@ -490,7 +554,11 @@ fn terminated_vertices_that_share_an_identity_are_both_refused() {
         let graph = parse(&bytes);
         assert_eq!(graph.kind_count(NodeKind::Vertex), 0);
         assert_eq!(
-            graph.primary_node_refusals(),
+            graph
+                .primary_node_refusals()
+                .iter()
+                .map(|(kind, _, range)| (*kind, range.start))
+                .collect::<Vec<_>>(),
             [(NodeKind::Vertex, first), (NodeKind::Vertex, second)]
         );
     });
@@ -541,7 +609,14 @@ fn terminated_query_sense_fin_of_another_form_reports_its_unresolved_projection(
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
             assert_eq!(graph.kind_count(NodeKind::Fin), 0, "{references:?}");
-            assert_eq!(graph.primary_node_refusals(), [(NodeKind::Fin, start)]);
+            assert_eq!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .map(|(kind, _, range)| (*kind, range.start))
+                    .collect::<Vec<_>>(),
+                [(NodeKind::Fin, start)]
+            );
         });
         let file = crate::test_support::test_prt::prt_with_partition(&bytes);
         let decoded = crate::NxCodec
@@ -553,7 +628,7 @@ fn terminated_query_sense_fin_of_another_form_reports_its_unresolved_projection(
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.code == code)
+                .filter(|loss| gives_up_for(loss, &code))
                 .count(),
             1
         );
@@ -594,4 +669,112 @@ fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
             [(2, 1.0e-6)]
         );
     });
+}
+
+/// The PS-25 fields of `form` that a [`declared_body`] can set, each with a
+/// nonzero value.
+///
+/// [`declared_body`]: crate::test_support::test_streams::declared_body
+fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
+    [
+        ("lattice", 36, 35),
+        ("mesh", 34, 34),
+        ("polyline", 34, 34),
+        ("boundary_lattice", 36, 36),
+        ("boundary_mesh", 34, 34),
+        ("boundary_polyline", 34, 34),
+        ("mesh_offset_data", 34, 34),
+        ("child", 12, 29),
+        ("lowest_node_id", 5, 29),
+    ]
+    .into_iter()
+    .filter(|(_, _, first_form)| form >= *first_form)
+    .map(|(name, value, _)| (name, value))
+    .collect()
+}
+
+#[test]
+fn terminated_declared_body_that_a_shell_names_is_admitted_with_its_unprojected_fields() {
+    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
+    for form in [27, 29, 34, 35, 36] {
+        let all = unprojected_fields(form);
+        for set in [&[][..], &all[..]] {
+            let bytes = primary_terminated_declared_body_stream(form, set);
+            with_decode_context(|_ctx| {
+                let graph = parse(&bytes);
+                assert!(graph.primary_node_refusals().is_empty(), "{form} {set:?}");
+                assert!(graph.get(NodeKind::Body, 2).is_some(), "{form} {set:?}");
+                assert_eq!(
+                    graph.body_unprojected_fields(2),
+                    set.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                    "{form} {set:?}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn terminated_declared_body_that_no_shell_names_keeps_the_base_layout_rule() {
+    use crate::test_support::test_streams::declared_body;
+    for form in [27, 29, 34, 35, 36] {
+        let mut bytes = header(13006, true);
+        let start = bytes.len();
+        bytes.extend(declared_body(form, 3, &[]));
+        bytes.extend(END);
+        with_decode_context(|_ctx| {
+            let graph = parse(&bytes);
+            let refused = form >= 34;
+            assert_eq!(
+                graph.kind_count(NodeKind::Body),
+                usize::from(!refused),
+                "{form}"
+            );
+            assert_eq!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .map(|(kind, _, range)| (*kind, range.start))
+                    .collect::<Vec<_>>(),
+                if refused {
+                    vec![(NodeKind::Body, start)]
+                } else {
+                    vec![]
+                },
+                "{form}"
+            );
+        });
+    }
+}
+
+#[test]
+fn terminated_declared_body_with_another_field_name_is_refused() {
+    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
+    for (form, from, to) in [
+        (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
+        (35, b"\x07lattice", b"\x07latticf"),
+        (36, b"\x07lattice", b"\x07latticf"),
+    ] {
+        let mut bytes = primary_terminated_declared_body_stream(form, &[]);
+        let at = bytes
+            .windows(from.len())
+            .position(|window| window == from)
+            .unwrap();
+        bytes.splice(at..at + from.len(), to.iter().copied());
+        let start = bytes
+            .windows(2)
+            .position(|window| window == [0, 12])
+            .unwrap();
+        with_decode_context(|_ctx| {
+            let graph = parse(&bytes);
+            assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");
+            assert!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .any(|(kind, _, range)| *kind == NodeKind::Body && range.start == start),
+                "{form}"
+            );
+        });
+    }
 }

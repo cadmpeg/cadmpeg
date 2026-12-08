@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A CC0 Fusion save whose `Assemble` scope stores associated tail references
+//! and a closing self-reference.
+
+use std::io::Cursor;
+
+use cadmpeg_ir::{Codec, DecodeOptions};
+
+use crate::F3dCodec;
+
+#[test]
+fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
+    let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+            )
+        })
+        .count();
+    assert_eq!(joints, 1);
+
+    // The associated references name the scope and its second connector's
+    // construction.
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let mut joints = native.design_parameter_scopes.iter().filter_map(|scope| {
+        scope.assembly_alignment().and_then(|alignment| {
+            alignment
+                .tail_links
+                .as_ref()
+                .map(|run| (scope, alignment, run))
+        })
+    });
+    let (scope, alignment, links) = joints.next().expect("a scope with associated references");
+    assert!(joints.next().is_none());
+    let operand_frames = alignment.operand_frames().expect("operand frames");
+    let targets = links
+        .references
+        .iter()
+        .map(|reference| reference.value)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        targets,
+        [scope.record_index, operand_frames[1].reference_record_index]
+    );
+
+    // The version-6 joint record states its motion in one lane: a revolute
+    // joint with limits -30 to 60 degrees.
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+    let joints = super::fusion_joint_record_lanes::joint_motions(result.ir());
+    let [(
+        cadmpeg_ir::design::ops::shared::JointMotion::Revolute {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+        },
+        limits,
+    )] = joints.as_slice()
+    else {
+        panic!("one revolute joint: {joints:?}")
+    };
+    let [cadmpeg_ir::design::ops::shared::AxisLimits::Rotation {
+        limits: Some(bounds),
+        ..
+    }] = limits.as_slice()
+    else {
+        panic!("rotation limits: {limits:?}")
+    };
+    let (minimum, maximum) =
+        super::fusion_joint_record_lanes::literal_bounds(bounds, cadmpeg_ir::scalar::Angle::get);
+    assert!((minimum + 30f64.to_radians()).abs() < 1e-12, "{limits:?}");
+    assert!((maximum - 60f64.to_radians()).abs() < 1e-12, "{limits:?}");
+}
+
+#[test]
+fn geometry_depth_charges_omitted_joints() {
+    let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(&bytes[..]),
+            &DecodeOptions {
+                depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "decode/depth.not-delivered"
+            && loss.message.contains("design")));
+}

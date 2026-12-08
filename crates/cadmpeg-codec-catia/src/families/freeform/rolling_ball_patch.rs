@@ -18,17 +18,23 @@ use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 const U_DEGREE: usize = 3;
 const V_DEGREE: usize = 5;
 const HOLDOUT_STEPS: usize = 20;
+// resource-cap: MAX_FIT_ERROR_MM = N
 const MAX_FIT_ERROR_MM: f64 = 0.001;
 const MIN_PIVOT: f64 = 1.0e-12;
 const LOOP_CLOSURE_MM: f64 = 0.001;
 const LOOP_ORIENTATION_SAMPLES: usize = 40;
 const MIN_LOOP_UV_AREA: f64 = 1.0e-10;
+// resource-cap: MAX_PCURVE_CANDIDATES = 4
 const MAX_PCURVE_CANDIDATES: usize = 256;
+// resource-cap: MAX_CHART_ENDPOINT_SLACK = N
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
+// resource-cap: MAX_EDGE_ERROR_MM = N
 const MAX_EDGE_ERROR_MM: f64 = 0.001;
+// resource-cap: MAX_EDGE_SPLIT_DEPTH = 4
 const MAX_EDGE_SPLIT_DEPTH: usize = 12;
+// resource-cap: MAX_EDGE_SPANS = 4
 const MAX_EDGE_SPANS: usize = 128;
 
 fn surface_evaluator<'a>(
@@ -315,12 +321,29 @@ pub(super) fn fit_lifted_edge(
     fit_edge_with_error(range, evaluate, MAX_EDGE_ERROR_MM)
 }
 
+pub(super) fn pcurve_seed_knots(pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry) -> &[f64] {
+    match pcurve {
+        cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots().as_slice(),
+        _ => &[],
+    }
+}
+
 pub(super) fn fit_edge_with_error(
     range: [f64; 2],
     evaluate: impl Fn(f64) -> Option<[f64; 3]>,
     tolerance: f64,
 ) -> Option<NurbsCurve> {
-    let (knots, poles) = fit_bezier_lanes(range, evaluate, tolerance)?;
+    fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
+}
+
+pub(super) fn fit_edge_with_error_seeded(
+    range: [f64; 2],
+    seed_knots: &[f64],
+    evaluate: impl Fn(f64) -> Option<[f64; 3]>,
+    tolerance: f64,
+) -> Option<NurbsCurve> {
+    let initial_spans = seeded_initial_spans(range, seed_knots)?;
+    let (knots, poles) = fit_bezier_lanes_seeded(&initial_spans, evaluate, tolerance)?;
     let points = poles
         .into_iter()
         .map(|[x, y, z]| Point3::new(x, y, z))
@@ -328,8 +351,44 @@ pub(super) fn fit_edge_with_error(
     NurbsCurve::from_lanes(u32::try_from(EDGE_DEGREE).ok()?, knots, points, None, false).ok()
 }
 
+fn seeded_initial_spans([lo, hi]: [f64; 2], seed_knots: &[f64]) -> Option<Vec<[f64; 2]>> {
+    if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+        return None;
+    }
+    let mut interior = Vec::new();
+    let mut cursor = lo;
+    for &knot in seed_knots {
+        if knot.is_finite() && knot > cursor && knot < hi {
+            interior.push(knot);
+            cursor = knot;
+        }
+    }
+    let step = if interior.len() >= MAX_EDGE_SPANS {
+        let max_interior = (MAX_EDGE_SPANS / 2).max(1);
+        interior.len().div_ceil(max_interior)
+    } else {
+        1
+    };
+    let mut spans = Vec::new();
+    let mut span_start = lo;
+    for &knot in interior.iter().step_by(step) {
+        spans.push([span_start, knot]);
+        span_start = knot;
+    }
+    spans.push([span_start, hi]);
+    Some(spans)
+}
+
 pub(super) fn fit_bezier_lanes<const N: usize>(
     range: [f64; 2],
+    evaluate: impl Fn(f64) -> Option<[f64; N]>,
+    tolerance: f64,
+) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
+    fit_bezier_lanes_seeded(&[range], evaluate, tolerance)
+}
+
+fn fit_bezier_lanes_seeded<const N: usize>(
+    initial_spans: &[[f64; 2]],
     evaluate: impl Fn(f64) -> Option<[f64; N]>,
     tolerance: f64,
 ) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
@@ -350,7 +409,7 @@ pub(super) fn fit_bezier_lanes<const N: usize>(
             )
         })
         .collect::<Option<Vec<_>>>()?;
-    let mut spans = vec![range];
+    let mut spans = initial_spans.to_vec();
     for depth in 0..=MAX_EDGE_SPLIT_DEPTH {
         let mut next = Vec::new();
         let mut controls = Vec::new();
@@ -556,6 +615,7 @@ const RECTANGULAR_U_DEGREE: usize = 5;
 const RECTANGULAR_V_DEGREE: usize = 5;
 const RECTANGULAR_U_SPANS: usize = 4;
 const RECTANGULAR_V_SPANS: usize = 2;
+// resource-cap: MAX_NATIVE_FIT_STATIONS = 4
 const MAX_NATIVE_FIT_STATIONS: usize = 64;
 const RECTANGULAR_V_POLES: usize = 9;
 const RECTANGULAR_HOLDOUT_U: usize = 60;

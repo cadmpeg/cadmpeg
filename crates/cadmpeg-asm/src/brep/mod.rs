@@ -19,8 +19,10 @@
 
 pub mod annotations;
 pub mod attributes;
+pub mod carriers;
 pub mod emit;
 pub mod geometry;
+pub mod given_up;
 pub mod key_maps;
 pub mod records;
 pub mod stats;
@@ -28,6 +30,7 @@ mod subsets;
 use stats::Stats;
 mod topology;
 pub mod transfer;
+pub mod units;
 
 use crate::asm_header;
 use crate::ids::IdFormat;
@@ -35,6 +38,7 @@ use crate::nurbs;
 use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::Record;
+use cadmpeg_core::decode::ScratchContext;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -47,7 +51,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use self::annotations::{emit_annotation_records, AnnotationRecord};
+use self::annotations::{charge_annotation_records, emit_annotation_records, AnnotationRecord};
 use self::attributes::attribute_owner;
 use self::emit::{
     count_other_records, emit_attributes, emit_carrier_records, emit_coedges, emit_containers,
@@ -141,7 +145,55 @@ pub struct AsmBrep {
     /// arenas derive from parent pointers instead of storing.
     #[serde(skip)]
     pub chain_order: ChainOrder,
+    /// Topology records the model decode read and left out; the embedding
+    /// codec gives each up as a part (CADIR §3.3).
+    #[serde(skip)]
+    pub withheld: Vec<given_up::WithheldRecord>,
+    /// The pass and record that emitted each row, where a decode by unit
+    /// records them ([`units`]).
+    #[serde(skip)]
+    pub order: Option<Box<units::RowOrder>>,
 }
+
+/// Calls `$callback!` with the name of each row arena of [`AsmBrep`].
+macro_rules! asm_arenas {
+    ($callback:ident) => {
+        $callback! {
+            bodies,
+            regions,
+            shells,
+            faces,
+            loops,
+            coedges,
+            edges,
+            vertices,
+            points,
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves,
+            edge_continuities,
+            edge_ownerships,
+            vertex_ownerships,
+            face_sidedness,
+            face_native_keys,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            mesh_surface_sentinels,
+            transform_hints,
+            body_native_keys,
+            wire_topologies,
+            attributes,
+            unknowns,
+            annotation_records,
+            unbounded_faces,
+            withheld
+        }
+    };
+}
+pub(crate) use asm_arenas;
 
 /// A face record that states no loop on a surface whose domain is unbounded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +222,7 @@ pub struct ChainOrder {
 /// any other. The join maps are not on the wire: they are projections of the
 /// key records, derived on read through [`key_maps`].
 #[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct AsmBrepWire {
     bodies: Vec<Body>,
@@ -201,6 +254,17 @@ struct AsmBrepWire {
     attributes: Vec<SourceAttribute>,
     unknowns: Vec<UnknownRecord>,
     stats: Stats,
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for AsmBrep {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AsmBrep".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        <AsmBrepWire as schemars::JsonSchema>::json_schema(generator)
+    }
 }
 
 impl<'de> Deserialize<'de> for AsmBrep {
@@ -239,6 +303,8 @@ impl<'de> Deserialize<'de> for AsmBrep {
             annotation_records: Vec::new(),
             unbounded_faces: Vec::new(),
             chain_order: ChainOrder::default(),
+            withheld: Vec::new(),
+            order: None,
         })
     }
 }
@@ -248,6 +314,7 @@ impl AsmBrep {
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
         self.chain_order = ChainOrder::default();
+        self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
                 $((self.$field).append(&mut other.$field);)+
@@ -284,8 +351,9 @@ impl AsmBrep {
             unknowns,
             annotation_records,
             unbounded_faces,
+            withheld,
         );
-        self.stats.merge(other.stats);
+        self.stats.merge(&other.stats);
     }
 }
 
@@ -351,7 +419,9 @@ pub struct Reachable {
     curves: HashSet<i64>,
     pcurves: HashSet<i64>,
     unknown_surface_records: HashSet<i64>,
-    cached_unknown_procedural_surfaces: HashSet<i64>,
+    /// Cached spline surfaces whose construction is undecoded, with the fit
+    /// tolerance stored after the cache in millimetres.
+    cached_unknown_procedural_surfaces: HashMap<i64, Option<f64>>,
     undecoded_carriers: HashSet<i64>,
 }
 
@@ -371,6 +441,20 @@ pub enum DecodePurpose {
     Model,
     /// Transfer stable topology plus measurements used by history binding.
     History,
+}
+
+#[derive(Clone, Copy)]
+enum Purpose<'a> {
+    Model(&'a [u8]),
+    /// A model decode whose caller keeps only the neutral geometry and the
+    /// unknown records. It charges what the model decode charges, and builds
+    /// no annotations, withheld records or record-kind counts.
+    State(&'a [u8]),
+    /// A [`Purpose::State`] decode of one unit of a record table, which
+    /// records the pass and record that emit each row ([`units`]).
+    Unit(&'a [u8]),
+    Inspect(Option<&'a [u8]>),
+    History(&'a [u8]),
 }
 
 /// Decode a framed active slice into the ASM B-rep graph.
@@ -482,8 +566,144 @@ pub fn decode_with_table(
     format: IdFormat,
     purpose: DecodePurpose,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    let purpose = match purpose {
+        DecodePurpose::Model => Purpose::Model(bytes),
+        DecodePurpose::History => Purpose::History(bytes),
+    };
+    decode_graph(ctx, records, tables, stream, format, purpose, None)
+}
+
+/// Decode a materialized record table of a stream whose decoded carriers
+/// `carriers` shares between the stream's record tables, as
+/// [`decode_with_table`] decodes it for [`DecodePurpose::Model`], for a
+/// caller that keeps only the neutral geometry and the unknown records.
+///
+/// The decode charges what the model decode charges. The graph holds no
+/// annotation records, no withheld records and no counts of other record
+/// kinds.
+pub fn decode_with_carriers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        ctx,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::State(bytes),
+        Some(carriers),
+    )
+}
+
+/// [`decode_with_carriers`] as the model decode builds the graph, with its
+/// annotation records, withheld records and counts of other record kinds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn decode_model_with_carriers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        ctx,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::Model(bytes),
+        Some(carriers),
+    )
+}
+
+/// Decode a framed slice into a graph that the caller reads and drops, such
+/// as the decode of one history state.
+///
+/// The decode runs on a [`ScratchContext`], which releases the bytes the graph
+/// retains. The caller charges what it keeps. The graph includes shell
+/// membership marks. The Model path supplies source records and annotations.
+pub fn inspect_with_header(
+    scratch: &ScratchContext<'_>,
+    records: &[Record],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    let token_table = nurbs::toks::SubtypeTable::from_records(records)
+        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    inspect_with_table(scratch, records, (header, &token_table), stream, format)
+}
+
+/// [`inspect_with_header`] with the stream subtype ordinals of a materialized
+/// record table.
+pub fn inspect_with_table(
+    scratch: &ScratchContext<'_>,
+    records: &[Record],
+    tables: (
+        Option<&crate::kernel_header::KernelHeader>,
+        &nurbs::toks::SubtypeTable,
+    ),
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        scratch,
+        records,
+        tables,
+        stream,
+        format,
+        Purpose::Inspect(None),
+        None,
+    )
+}
+
+/// Inspect a materialized state with its source bytes and record locations.
+pub fn inspect_with_source(
+    scratch: &ScratchContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    let token_table = nurbs::toks::SubtypeTable::from_records(records)
+        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    decode_graph(
+        scratch,
+        records,
+        (header, &token_table),
+        stream,
+        format,
+        Purpose::Inspect(Some(bytes)),
+        None,
+    )
+}
+
+fn decode_graph(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    tables: (
+        Option<&crate::kernel_header::KernelHeader>,
+        &nurbs::toks::SubtypeTable,
+    ),
+    stream: &str,
+    format: IdFormat,
+    purpose: Purpose<'_>,
+    shared: Option<&carriers::StreamCarriers<'_>>,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
-    let mut out = AsmBrep::default();
+    let mut out = AsmBrep {
+        order: matches!(purpose, Purpose::Unit(_)).then(Box::default),
+        ..AsmBrep::default()
+    };
 
     // Index records by RecordTable index (== position for a framed slice).
     let mut by_index: HashMap<i64, &Record> = HashMap::with_capacity(records.len());
@@ -496,21 +716,39 @@ pub fn decode_with_table(
             record,
         );
     }
-    nurbs::toks::admit_subtype_references(ctx, records, token_table)?;
+    match shared {
+        Some(shared) => {
+            nurbs::toks::admit_subtype_references_with(
+                ctx,
+                records,
+                token_table,
+                &mut shared.reach(),
+            )?;
+        }
+        None => nurbs::toks::admit_subtype_references(ctx, records, token_table)?,
+    }
     let save_format_major = header.and_then(crate::kernel_header::KernelHeader::save_format_major);
     let saved_entity_limit = header
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    let header_scale = header.and_then(|header| header.scale).unwrap_or(1.0);
 
     let (mut carriers, inward_normal_surfaces) = decode_analytic_carriers(records)?;
     let mut reach = Reachable::default();
 
+    let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
+    let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
+        Purpose::Model(bytes) | Purpose::State(bytes) | Purpose::Unit(bytes) => {
+            (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes))
+        }
+        Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
+        Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
+    };
     let topology_context = TopologyContext {
         ctx,
         by_index: &by_index,
         token_table,
-        purpose,
+        shared,
+        purpose: topology,
         format,
     };
     keep_faces_and_carriers(
@@ -583,20 +821,42 @@ pub fn decode_with_table(
         &mut out,
         ContainerInputs {
             records,
-            bytes,
+            shell_bytes,
             by_index: &by_index,
             reach: &reach,
             wire: &wire,
             stream,
-            header_scale,
             format,
         },
     )?;
     let emitted_attributes = emit_attributes(&mut out, records, &by_index, &reach, format)?;
-    if purpose == DecodePurpose::Model {
+    if let Some(bytes) = source_bytes {
         emit_passthrough_unknowns(ctx, &mut out, records, bytes, &reach, format)?;
-        count_other_records(&mut out, records, &reach, &emitted_attributes)?;
-        emit_annotation_records(ctx, &mut out, records, &by_index, &carriers, stream, format)?;
+    }
+    if topology == DecodePurpose::Model {
+        given_up::list_withheld(
+            ctx,
+            &mut out,
+            records,
+            withheld_bytes.map(|bytes| (bytes, keep)),
+            &by_index,
+            &reach,
+            format,
+        )?;
+        if keep {
+            count_other_records(&mut out, records, &reach, &emitted_attributes)?;
+        }
+        if source_bytes.is_some() {
+            if keep {
+                emit_annotation_records(
+                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+                )?;
+            } else {
+                charge_annotation_records(
+                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+                )?;
+            }
+        }
 
         attach_point_edge_carriers(&mut out, records, format);
         let collapsed = collapsed_edges(records, &by_index, &reach.edges, format)?;
@@ -605,6 +865,7 @@ pub fn decode_with_table(
         attach_point_edge_carriers(&mut out, records, format);
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
+    out.mark(units::Pass::End, 0);
 
     Ok(out)
 }

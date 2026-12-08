@@ -7,7 +7,9 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+mod synthesis;
 pub(crate) mod target;
+mod topology;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
@@ -68,12 +70,11 @@ impl Omissions {
     }
 }
 
-/// Pass on a resource refusal (§2.5) and an I/O failure reading retained
-/// source data, which planning reports as `EncodeError::Backend`; any other
-/// failure is the caller's to degrade.
+/// Pass on a resource refusal (§2.5); any other failure is the caller's to
+/// degrade.
 fn recover(error: CodecError) -> Result<(), CodecError> {
     match error {
-        CodecError::ResourceLimit(_) | CodecError::Io(_) => Err(error),
+        CodecError::ResourceLimit(_) => Err(error),
         _ => Ok(()),
     }
 }
@@ -172,7 +173,7 @@ fn write_seekable(
         })?;
     }
     let mut losses = edit_dropped(
-        EntityKind::Feature,
+        EntityKind::DesignFeature,
         "FCStd",
         "holds these records of the retained Document.xml as the source stores them, without \
          their edits",
@@ -823,6 +824,7 @@ fn read_back(
     resolve: bool,
 ) -> Result<Option<Graph>, CodecError> {
     let graph = parse_retained(ctx, xml, DOCUMENT_XML).and_then(|admitted| {
+        let admitted = cadmpeg_core::decode::tree::XmlDocument::original(admitted);
         let mut graph = crate::persistence::parse_document(&admitted, resolution.vocabulary())?;
         if !resolve {
             return Ok(graph);
@@ -842,6 +844,7 @@ fn read_back(
             ctx,
             &mut graph.properties,
             &views,
+            &std::collections::BTreeSet::new(),
             &mut graph.losses,
         )?;
         Ok(graph)

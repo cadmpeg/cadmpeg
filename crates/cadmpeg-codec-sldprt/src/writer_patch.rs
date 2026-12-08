@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
@@ -11,29 +11,21 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::Annotations;
 
-use crate::SourceRecord;
-
 pub(crate) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
-    retained_records: &[SourceRecord<'_>],
+    source: Option<&crate::writer::RetainedImage<'_>>,
     scale: f64,
-    policy: &DecodePolicy,
+    ctx: &DecodeContext<'_>,
 ) -> Result<Option<(String, Vec<u8>)>, CodecError> {
     if !crate::writer::requires_native_partition(ir) {
         return Ok(None);
     }
-    let Some(source) = retained_records
-        .iter()
-        .find(|record| record.id.as_str() == "sldprt:file:source-image#0")
-        .and_then(|record| record.data)
-    else {
+    let Some(image) = source else {
         return Ok(None);
     };
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(source, &arena, policy)?;
-    let scan = crate::container::scan(&ctx, root)?;
-    let Some(selected) = crate::container::select_active_parasolid_site(&scan) else {
+    let scan = &image.scan;
+    let Some(selected) = crate::container::select_active_parasolid_site(scan) else {
         return Ok(None);
     };
     let crate::container::Section::Block(block) = selected.section else {
@@ -48,45 +40,31 @@ pub(crate) fn patch_partition(
     {
         return Ok(None);
     }
-    let site = site_key(block);
+    let key = named_site(block);
     let mut streams = scan
         .blocks
         .iter()
-        .filter(|candidate| site_key(candidate) == site)
+        .filter(|candidate| named_site(candidate) == key)
         .flat_map(|candidate| {
+            let section = crate::container::Section::Block(candidate);
             candidate.ps_streams.iter().filter_map(move |stream| {
-                crate::parasolid::is_body_stream(&stream.header).then_some((
-                    candidate,
-                    &stream.payload,
-                    &stream.header,
-                ))
+                crate::parasolid::is_body_stream(&stream.header).then_some(
+                    crate::container::ActiveParasolidSite {
+                        section,
+                        offset: stream.offset,
+                        payload: &stream.payload,
+                        header: &stream.header,
+                    },
+                )
             })
         })
         .collect::<Vec<_>>();
-    let mut ordered = Vec::new();
-    for (candidate, payload, header) in streams.drain(..) {
-        let section = candidate.section.name().unwrap_or("");
-        let partition = section
-            .as_bytes()
-            .windows(9)
-            .any(|part| part.eq_ignore_ascii_case(b"partition"));
-        let body_partition = header
-            .description
-            .as_bytes()
-            .windows(9)
-            .any(|part| part.eq_ignore_ascii_case(b"partition"));
-        ordered.push(((!partition, !body_partition), (candidate, payload, header)));
-    }
-    ordered.sort_by_key(|left| left.0);
-    let bodies = ordered
-        .iter()
-        .map(|(_, (_, payload, header))| (payload.as_slice(), *header))
-        .collect::<Vec<_>>();
-    let native = crate::brep::graph::decode_bodies(
-        &ctx,
-        &bodies,
-        &cadmpeg_ir::stream_name!("native-patch-baseline"),
-    )?;
+    crate::decode::order_partition_streams(&mut streams);
+    let native = match ctx.run_part(|| image.partition(ctx, &streams))? {
+        Ok(native) => native,
+        Err(error) => return Err(CodecError::malformed(error)),
+    };
+    let native = native.as_ref();
     let colors = crate::writer::face_colors(ir);
     if native
         .faces
@@ -97,20 +75,24 @@ pub(crate) fn patch_partition(
             "SLDPRT native partition patch cannot write changed face colours".into(),
         ));
     }
-    if !same_pcurves(ir, &native) {
+    if !same_pcurves(ir, native) {
         return Err(CodecError::NotImplemented(
             "SLDPRT native partition patch cannot write changed pcurve geometry or metadata".into(),
         ));
     }
-    if !same_graph(ir, &native) {
+    if !same_graph(ir, native) {
         return Ok(None);
     }
-    validate_changed_annotations(
+    if validate_changed_annotations(
         ir,
         annotations,
-        &native,
+        native,
         block.section.source_stream().as_str(),
-    )?;
+    )?
+    .is_none()
+    {
+        return Ok(None);
+    }
 
     let point_values =
         crate::brep::topology::point_value_offsets(&block.payload, header.body_offset);
@@ -118,13 +100,13 @@ pub(crate) fn patch_partition(
     let Some(body) = payload.get_mut(header.body_offset..) else {
         return Ok(None);
     };
-    if patch_points(ir, annotations, &native, &point_values, body, scale)?.is_none() {
+    if patch_points(ir, annotations, native, &point_values, body, scale)?.is_none() {
         return Ok(None);
     }
-    if patch_surfaces(ir, annotations, &native, body, scale)?.is_none() {
+    if patch_surfaces(ir, annotations, native, body, scale)?.is_none() {
         return Ok(None);
     }
-    if patch_curves(ir, annotations, &native, body, scale)?.is_none() {
+    if patch_curves(ir, annotations, native, body, scale)?.is_none() {
         return Ok(None);
     }
     Ok(Some((
@@ -138,7 +120,7 @@ fn validate_changed_annotations(
     annotations: &Annotations,
     native: &crate::brep::graph::Brep,
     section: &str,
-) -> Result<(), CodecError> {
+) -> Result<Option<()>, CodecError> {
     let points = native
         .points
         .iter()
@@ -158,47 +140,54 @@ fn validate_changed_annotations(
         if points
             .get(&point.id)
             .is_some_and(|old| old.position().get() != point.position().get())
+            && annotation_offset(annotations, &point.id, section)?.is_none()
         {
-            annotation_offset(annotations, &point.id, section)?;
+            return Ok(None);
         }
     }
     for surface in &ir.geometry.surfaces {
         if surfaces
             .get(&surface.id)
             .is_some_and(|old| old.geometry != surface.geometry)
+            && annotation_offset(annotations, &surface.id, section)?.is_none()
         {
-            annotation_offset(annotations, &surface.id, section)?;
+            return Ok(None);
         }
     }
     for curve in &ir.geometry.curves {
         if curves
             .get(&curve.id)
             .is_some_and(|old| old.geometry != curve.geometry)
+            && annotation_offset(annotations, &curve.id, section)?.is_none()
         {
-            annotation_offset(annotations, &curve.id, section)?;
+            return Ok(None);
         }
     }
-    Ok(())
+    Ok(Some(()))
 }
 
+/// Where the changed carrier `id` was read in `section`, or `None` where the
+/// decoder holds no position for it (a carrier it built itself): the patch
+/// cannot write it, and the writer rebuilds the BREP instead.
 fn annotation_offset(
     annotations: &Annotations,
     id: impl std::fmt::Display,
     section: &str,
-) -> Result<usize, CodecError> {
+) -> Result<Option<usize>, CodecError> {
     let id = id.to_string();
-    let provenance = annotations.provenance.get(id.as_str()).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "SLDPRT mutation requires provenance annotation for {id}"
-        ))
-    })?;
+    let Some(provenance) = annotations.provenance.get(id.as_str()) else {
+        return Ok(None);
+    };
     let stream = provenance.stream();
     if stream != section {
         return Err(CodecError::malformed(format_args!(
             "SLDPRT mutation provenance for {id} references {stream}, not {section}"
         )));
     }
-    raw_annotation_offset(annotations, &id)
+    if provenance.offset.is_none() {
+        return Ok(None);
+    }
+    raw_annotation_offset(annotations, &id).map(Some)
 }
 
 fn raw_annotation_offset(
@@ -211,14 +200,19 @@ fn raw_annotation_offset(
             "SLDPRT mutation requires provenance annotation for {id}"
         ))
     })?;
-    usize::try_from(provenance.offset).map_err(|_| {
+    let offset = provenance.offset.ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "SLDPRT mutation requires provenance offset for {id}"
+        ))
+    })?;
+    usize::try_from(offset).map_err(|_| {
         CodecError::malformed(format_args!(
             "SLDPRT mutation provenance offset for {id} exceeds address space"
         ))
     })
 }
 
-fn site_key(block: &crate::container::Block) -> String {
+fn named_site(block: &crate::container::Block) -> String {
     let mut key = block.section.source_stream().as_str().to_ascii_lowercase();
     for suffix in ["partition", "deltas"] {
         if let Some(offset) = key.rfind(suffix) {
@@ -226,7 +220,7 @@ fn site_key(block: &crate::container::Block) -> String {
             break;
         }
     }
-    key.trim_end_matches(['-', '/', '_']).to_string()
+    key.trim_end_matches(['-', '/', '_']).to_owned()
 }
 
 fn same_pcurves(ir: &CadIr, native: &crate::brep::graph::Brep) -> bool {

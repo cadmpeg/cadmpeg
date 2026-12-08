@@ -2,53 +2,102 @@
 //! The properties and sketch constraints of a Body's features, and the
 //! properties of the Body, as v11 parameters.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
-    self, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
+    self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as LegacyParameter, ParameterValue as LegacyValue,
-};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
+use cadmpeg_ir::design::spreadsheet::CellAddress;
+
+use crate::design::cell_content::formula::{
+    self, Kind, Origin, Path, Python, Reference, Scope, Unparsed, Value,
+};
+use crate::design::cell_content::{self, CellContent, CellKind};
+use crate::design::stored::{StoredParameter, StoredValue};
 use crate::loss::FreecadLossCode;
+use crate::native::{ObjectRecord, PropertyRecord};
 
 /// The property type of a sketch's constraints, whose values `FreeCAD` stores
 /// in millimetres and radians.
 const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
 
-/// Each parameter the decoder read that one of `features` or a Body owns, in
-/// the scope of `definition`. `containers` maps a Body's feature to its
-/// container, and `carriers` a property record to its type.
+/// The property type of a placement, whose base components the decoder
+/// generates as parameters.
+const PLACEMENT: &str = "App::PropertyPlacement";
+
+/// The property type of a spreadsheet's cells, one parameter each (§5.12).
+const SHEET: &str = "Spreadsheet::PropertySheet";
+
+/// The display attributes of a cell, each kept as `fcstd:<attribute>`.
+const CELL_DISPLAY: [&str; 4] = ["alignment", "style", "foregroundColor", "backgroundColor"];
+
+/// A cell's display unit, kept as `fcstd:displayUnit` where it is no `unit`
+/// of the cell's parameter.
+const DISPLAY_UNIT: &str = "displayUnit";
+
+/// The list a `FreeCAD` object lists a parameter in.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum List {
+    /// The object's property list.
+    Properties,
+    /// A sketch's constraint list.
+    Constraints,
+}
+
+/// Each parameter of `parameters` that one of `features` or a Body owns, in
+/// the scope of `definition`. `parameters` holds the parameters read from the
+/// document and the parameters joint records mint. `containers` maps a Body's
+/// feature to its container.
 pub(super) fn project(
-    ir: &CadIr,
+    parameters: [&[StoredParameter]; 2],
     definition: &ProductDefinitionId,
     containers: &BTreeMap<FeatureId, ContainerId>,
     features: &[Feature],
-    carriers: &HashMap<&str, &str>,
+    objects: &[ObjectRecord],
+    properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Vec<DesignParameter> {
+    let real_angles = objects
+        .iter()
+        .filter(|object| crate::design::has_real_angle(&object.type_name))
+        .map(|object| object.id().as_str())
+        .collect::<HashSet<_>>();
+    let carriers = properties
+        .iter()
+        .map(|property| {
+            (
+                property.id.as_str(),
+                if property.name == "Angle" && real_angles.contains(property.owner.as_str()) {
+                    "App::PropertyAngle"
+                } else {
+                    property.type_name.as_str()
+                },
+            )
+        })
+        .collect::<HashMap<_, _>>();
     let features = features
         .iter()
         .map(|feature| &feature.id)
         .collect::<BTreeSet<_>>();
-    let owners = ir
-        .model
-        .parameters
-        .iter()
+    let [model, minted] = parameters;
+    let all = || model.iter().chain(minted);
+    let owners = all()
         .filter_map(|parameter| {
             let owner = parameter.owner.as_ref()?;
             let owner = containers.get(owner).map_or_else(
@@ -62,45 +111,690 @@ pub(super) fn project(
             Some((&parameter.id, owner))
         })
         .collect::<BTreeMap<_, _>>();
-    let by_id = ir
-        .model
-        .parameters
+    let stage_objects = super::multi_transform_stages(objects, properties);
+    let stage_features = objects
         .iter()
+        .filter(|object| stage_objects.contains(object.id().as_str()))
+        .filter_map(|object| crate::design::feature_id(object).ok())
+        .collect::<BTreeSet<_>>();
+    for parameter in all().filter(|parameter| {
+        parameter
+            .owner
+            .as_ref()
+            .is_some_and(|owner| stage_features.contains(owner))
+            && !owners.contains_key(&parameter.id)
+    }) {
+        losses.push(FreecadLossCode::ParameterStageNotTransferred.note(format!(
+            "{}: composite pattern stage parameter is not stated in design",
+            parameter.id
+        )));
+    }
+    let by_id = all()
         .filter(|parameter| owners.contains_key(&parameter.id))
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
-    let mut parameters = Vec::new();
-    for (id, owner) in &owners {
-        let parameter = by_id[id];
-        let (kind, value) = kind_and_value(parameter.value.as_ref());
-        let parameter_definition = if property(parameter, "is_driving") == Some("0") {
-            ParameterDefinition::Driven
-        } else {
-            ParameterDefinition::Expression(expression(parameter, &by_id, &kind, carriers, losses))
+    let is_cell = |parameter: &StoredParameter| {
+        parameter
+            .native_ref
+            .as_deref()
+            .and_then(|property| carriers.get(property).copied())
+            == Some(SHEET)
+    };
+    let catalog = Catalog::new(&by_id, objects, properties);
+    let mut lists = BTreeMap::<&FeatureId, BTreeSet<List>>::new();
+    let listed = by_id
+        .values()
+        .filter_map(|parameter| {
+            let list = list(parameter, &carriers)?;
+            lists
+                .entry(parameter.owner.as_ref()?)
+                .or_default()
+                .insert(list);
+            Some(&parameter.id)
+        })
+        .collect::<BTreeSet<_>>();
+    let formulas = by_id
+        .values()
+        .filter(|parameter| is_cell(parameter))
+        .filter_map(
+            |parameter| match cell_content::read(&parameter.expression) {
+                CellContent::Formula(text) => Some((&parameter.id, formula::parse(text))),
+                CellContent::Text(_) | CellContent::Value(_) => None,
+            },
+        )
+        .collect::<BTreeMap<_, _>>();
+    let (values, assumed) = cell_values(&by_id, &formulas, &catalog, &is_cell);
+    let mut projected = Vec::new();
+    for parameter in all() {
+        let Some(owner) = owners.get(&parameter.id) else {
+            continue;
         };
-        parameters.push(DesignParameter {
+        if !std::ptr::eq(by_id[&parameter.id], parameter) {
+            continue;
+        }
+        let carrier = parameter
+            .native_ref
+            .as_deref()
+            .and_then(|property| carriers.get(property).copied());
+        let one_list = parameter
+            .owner
+            .as_ref()
+            .and_then(|owner| lists.get(owner))
+            .is_some_and(|kinds| kinds.len() == 1);
+        let position = (one_list && listed.contains(&parameter.id)).then_some(parameter.position);
+        let sheet = carrier == Some(SHEET);
+        let context = Context {
+            catalog: &catalog,
+            values: &values,
+            assumed: &assumed,
+        };
+        let (kind, value, parameter_definition) = if sheet {
+            let (kind, value, expression) =
+                cell(parameter, formulas.get(&parameter.id), &context, losses);
+            (kind, value, ParameterDefinition::Expression(expression))
+        } else {
+            let (kind, value) = kind_and_value(parameter.value.as_ref());
+            let parameter_definition = if property(parameter, "is_driving") == Some("0") {
+                ParameterDefinition::Driven
+            } else {
+                ParameterDefinition::Expression(expression(
+                    parameter,
+                    &context,
+                    kind.as_ref(),
+                    carrier,
+                    losses,
+                ))
+            };
+            (kind, value, parameter_definition)
+        };
+        let (name, unit, native_options, source_settings) = if sheet {
+            let unit = display_unit(parameter, kind.as_ref());
+            let (native_options, source_settings) =
+                cell_settings(parameter, kind.as_ref(), unit.is_none());
+            (
+                property(parameter, "alias")
+                    .and_then(|alias| NonBlankString::new(alias.to_owned())),
+                unit,
+                native_options,
+                source_settings,
+            )
+        } else {
+            (
+                name(parameter, carrier == Some(CONSTRAINT_LIST)),
+                None,
+                shadowed_name(parameter),
+                BTreeMap::default(),
+            )
+        };
+        projected.push(DesignParameter {
             id: parameter.id.clone(),
             scope: definition.clone(),
             owner: Some(owner.clone()),
-            name: name(parameter),
+            position,
+            name,
             kind,
-            unit: None,
+            unit,
             definition: parameter_definition,
             value,
             display: None,
             tolerance: None,
             decimals: None,
             comment: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: parameter.native_ref.clone(),
+            native_options,
+            source_settings,
+            native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
-    parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    parameters
+    projected.sort_by(|a, b| a.id.cmp(&b.id));
+    projected
 }
 
-fn property<'a>(parameter: &'a LegacyParameter, key: &str) -> Option<&'a str> {
+/// The objects, properties, and parameters that a formula's paths name.
+struct Catalog<'a> {
+    parameters: &'a BTreeMap<&'a ParameterId, &'a StoredParameter>,
+    /// Each object by its name.
+    names: HashMap<&'a str, &'a ObjectRecord>,
+    /// Each object by its label, where no other object has the label.
+    labels: HashMap<&'a str, Option<&'a ObjectRecord>>,
+    /// Each object by its feature.
+    objects: HashMap<FeatureId, &'a ObjectRecord>,
+    /// The feature of each object, by the object's id.
+    features: HashMap<&'a str, FeatureId>,
+    properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
+    /// The link properties whose value is a tuple or `None`, by owner's id
+    /// and name: an `XLink` that stores a sub-name, and a link that stores no
+    /// target.
+    refused: HashSet<(&'a str, &'a str)>,
+    /// Each parameter by its owner and a name a path gives it: a
+    /// property's name, `Constraints.<name>`, and a cell's alias and
+    /// address. A name that two parameters share names neither.
+    named: HashMap<(FeatureId, String), Option<&'a ParameterId>>,
+    /// The cells of each sheet, with their addresses.
+    cells: HashMap<FeatureId, Vec<(CellAddress, &'a ParameterId)>>,
+}
+
+/// What a path names.
+enum Target<'a> {
+    /// A parameter, with the Python type of its property where the property
+    /// has a stated type.
+    Parameter(&'a ParameterId, Option<Python>),
+    /// A property that is no parameter, with its value.
+    Property(Value),
+    /// A property of another document or of a sub-object.
+    Outside,
+    Unresolved,
+}
+
+impl<'a> Catalog<'a> {
+    fn new(
+        parameters: &'a BTreeMap<&'a ParameterId, &'a StoredParameter>,
+        objects: &'a [ObjectRecord],
+        properties: &'a [PropertyRecord],
+    ) -> Self {
+        let mut catalog = Self {
+            parameters,
+            names: HashMap::new(),
+            labels: HashMap::new(),
+            objects: HashMap::new(),
+            features: HashMap::new(),
+            properties: HashMap::new(),
+            refused: HashSet::new(),
+            named: HashMap::new(),
+            cells: HashMap::new(),
+        };
+        for object in objects {
+            catalog.names.insert(object.name().as_str(), object);
+            if let Ok(feature) = crate::design::feature_id(object) {
+                catalog.objects.insert(feature.clone(), object);
+                catalog.features.insert(object.id().as_str(), feature);
+            }
+        }
+        let ids = objects
+            .iter()
+            .map(|object| (object.id().as_str(), object))
+            .collect::<HashMap<_, _>>();
+        let mut holders = HashMap::new();
+        for property in properties {
+            holders.insert(property.id.as_str(), property.owner.as_str());
+            catalog
+                .properties
+                .insert((property.owner.as_str(), property.name.as_str()), property);
+            let empty = |tag: &str, key: &str| {
+                property.values().iter().any(|value| {
+                    value.tag == tag && value.attributes.get(key).is_some_and(String::is_empty)
+                })
+            };
+            let refused = match property.type_name.as_str() {
+                "App::PropertyXLink" => {
+                    empty("XLink", "name")
+                        || property.values().iter().any(|value| {
+                            value.tag == "XLink"
+                                && (value.attributes.contains_key("sub")
+                                    || value.attributes.contains_key("count"))
+                        })
+                }
+                "App::PropertyLink"
+                | "App::PropertyLinkChild"
+                | "App::PropertyLinkGlobal"
+                | "App::PropertyLinkHidden" => empty("Link", "value"),
+                _ => false,
+            };
+            if refused {
+                catalog
+                    .refused
+                    .insert((property.owner.as_str(), property.name.as_str()));
+            }
+            if let (Some(label), Some(object)) =
+                (property.label(), ids.get(property.owner.as_str()))
+            {
+                catalog
+                    .labels
+                    .entry(label)
+                    .and_modify(|found| *found = None)
+                    .or_insert(Some(object));
+            }
+        }
+        for parameter in parameters.values() {
+            let Some(owner) = parameter.owner.as_ref() else {
+                continue;
+            };
+            // A feature that is no object's feature id is the feature of the
+            // object that holds the parameter's property.
+            if !catalog.objects.contains_key(owner) {
+                let object = parameter
+                    .native_ref
+                    .as_deref()
+                    .and_then(|property| holders.get(property))
+                    .and_then(|object| ids.get(object));
+                if let Some(object) = object {
+                    catalog.objects.insert(owner.clone(), object);
+                    catalog.features.insert(object.id().as_str(), owner.clone());
+                }
+            }
+            let mut names = vec![parameter.name.clone()];
+            names.extend(property(parameter, "alias").map(str::to_owned));
+            if let Some(address) = property(parameter, "address") {
+                names.push(address.to_owned());
+                if let Some(address) = CellAddress::parse(address) {
+                    catalog
+                        .cells
+                        .entry(owner.clone())
+                        .or_default()
+                        .push((address, &parameter.id));
+                }
+            }
+            names.extend(
+                property(parameter, "source_name").map(|name| format!("Constraints.{name}")),
+            );
+            names.sort();
+            names.dedup();
+            for name in names {
+                catalog
+                    .named
+                    .entry((owner.clone(), name))
+                    .and_modify(|found| *found = None)
+                    .or_insert(Some(&parameter.id));
+            }
+        }
+        catalog
+    }
+
+    /// What `path` names in a formula of `owner`. A path of one component,
+    /// or one that starts with `.`, names a property of `owner`; a longer
+    /// path names a property of the object its first component names, by
+    /// name and then by label, and of `owner` where no object has the name.
+    fn resolve(&self, owner: Option<&FeatureId>, path: &Path) -> Target<'a> {
+        if path.origin == Origin::Outside {
+            return Target::Outside;
+        }
+        let Some(own) = owner.and_then(|owner| self.objects.get(owner)) else {
+            return Target::Unresolved;
+        };
+        let components = path.components.as_slice();
+        let (object, rest) = match components.split_first() {
+            Some((first, rest)) if path.origin != Origin::Own && !rest.is_empty() => {
+                let named = (path.origin != Origin::Label)
+                    .then(|| self.names.get(first.as_str()).copied())
+                    .flatten();
+                match named.or_else(|| self.labels.get(first.as_str()).copied().flatten()) {
+                    Some(object) => (object, rest),
+                    None => (*own, components),
+                }
+            }
+            _ => (*own, components),
+        };
+        let Some((property, _)) = rest.split_first() else {
+            return Target::Unresolved;
+        };
+        if path.indexed {
+            return Target::Unresolved;
+        }
+        let Some(feature) = self.features.get(object.id().as_str()) else {
+            return Target::Unresolved;
+        };
+        let key = std::iter::once(property.replace('$', ""))
+            .chain(rest[1..].iter().cloned())
+            .collect::<Vec<_>>()
+            .join(".");
+        let held = (object.id().as_str(), property.as_str());
+        let stored = self.properties.get(&held).copied();
+        let sub = &rest[1..];
+        if let Some(Some(id)) = self.named.get(&(feature.clone(), key)) {
+            return Target::Parameter(
+                id,
+                stored.map(|property| property_python(&property.type_name, sub)),
+            );
+        }
+        if self.refused.contains(&held) {
+            return Target::Property(Value::new(Kind::Unknown, Python::Refused));
+        }
+        let Some(stored) = stored else {
+            return Target::Unresolved;
+        };
+        let (type_name, sub) = self
+            .linked_property(stored, sub)
+            .map_or((stored.type_name.as_str(), sub), |property| {
+                (property.type_name.as_str(), &[])
+            });
+        Target::Property(Value::new(
+            property_kind(type_name, sub),
+            property_python(type_name, sub),
+        ))
+    }
+
+    fn linked_property(
+        &self,
+        mut property: &'a PropertyRecord,
+        path: &[String],
+    ) -> Option<&'a PropertyRecord> {
+        for name in path {
+            if !matches!(
+                property.type_name.as_str(),
+                "App::PropertyLink"
+                    | "App::PropertyLinkChild"
+                    | "App::PropertyLinkGlobal"
+                    | "App::PropertyLinkHidden"
+                    | "App::PropertyXLink"
+            ) || self
+                .refused
+                .contains(&(property.owner.as_str(), property.name.as_str()))
+            {
+                return None;
+            }
+            let [Some(link)] = property.links() else {
+                return None;
+            };
+            if link.document().is_some() || !link.subelements().is_empty() {
+                return None;
+            }
+            let target = link
+                .object()
+                .filter(|target| *target != property.owner.as_str())?;
+            property = self.properties.get(&(target, name.as_str())).copied()?;
+        }
+        Some(property)
+    }
+
+    /// The cells of the sheet `owner` from `from` to `to`, each an address or
+    /// an alias.
+    fn range(
+        &self,
+        owner: Option<&FeatureId>,
+        from: &str,
+        to: &str,
+    ) -> Option<impl Iterator<Item = &'a ParameterId> + '_> {
+        let owner = owner?;
+        let cells = self.cells.get(owner)?;
+        let (from, to) = (
+            self.range_address(owner, from)?,
+            self.range_address(owner, to)?,
+        );
+        let rows = from.row().min(to.row())..=from.row().max(to.row());
+        let columns = from.col().min(to.col())..=from.col().max(to.col());
+        Some(
+            cells
+                .iter()
+                .filter(move |(address, _)| {
+                    rows.contains(&address.row()) && columns.contains(&address.col())
+                })
+                .map(|(_, id)| *id),
+        )
+    }
+
+    fn range_address(&self, owner: &FeatureId, name: &str) -> Option<CellAddress> {
+        CellAddress::parse(&name.replace('$', "")).or_else(|| {
+            let id = (*self.named.get(&(owner.clone(), name.to_owned()))?)?;
+            CellAddress::parse(property(self.parameters.get(id)?, "address")?)
+        })
+    }
+}
+
+/// The kind of the value of a property of type `type_name`, or of its
+/// component `sub` (§5.12, Kind). A link property's `Label` and `Label2`
+/// are those of the object it names.
+pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
+    let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
+    let quantity = match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
+        (Some("Placement"), ["Base", "x" | "y" | "z"])
+        | (Some("VectorDistance" | "Position"), ["x" | "y" | "z"]) => Quantity::LENGTH,
+        (Some("Placement"), ["Rotation", "Angle"]) => Quantity::ANGLE,
+        (
+            Some("Placement"),
+            ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
+        ) => Quantity::REAL,
+        (Some("Bool"), []) => return Kind::Boolean,
+        (Some("String" | "Enumeration" | "File" | "FileIncluded" | "Font"), [])
+        | (
+            Some("Link" | "LinkChild" | "LinkGlobal" | "LinkHidden" | "XLink"),
+            ["Label" | "Label2"],
+        ) => return Kind::Text,
+        (Some(name), []) => match property_quantity(name) {
+            Some(quantity) => quantity,
+            None => return Kind::Unknown,
+        },
+        _ => return Kind::Unknown,
+    };
+    Kind::Quantity(quantity)
+}
+
+/// The Python type of the value of a property of type `type_name`, or of its
+/// component `sub` (`getPyObject`, `getPyPathValue`): a link with sub-names
+/// and a color are tuples, an integer set is a `set`, and a Python object
+/// property holds an object of any type.
+pub(crate) fn property_python(type_name: &str, sub: &[String]) -> Python {
+    let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
+    match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
+        (Some("Integer" | "IntegerConstraint" | "Percent" | "Bool"), []) => Python::Int,
+        (Some("Float" | "FloatConstraint" | "Precision"), [])
+        | (
+            Some("Placement"),
+            ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
+        ) => Python::Float,
+        (
+            Some(
+                "LinkSub" | "LinkSubChild" | "LinkSubGlobal" | "LinkSubHidden" | "XLinkSub"
+                | "XLinkSubHidden" | "Color" | "IntegerSet",
+            ),
+            [],
+        ) => Python::Refused,
+        (Some("PythonObject"), []) => Python::Opaque,
+        _ => Python::Object,
+    }
+}
+
+/// The quantity of a quantity property `App::Property<name>`.
+pub(crate) fn property_quantity(name: &str) -> Option<Quantity> {
+    Some(match name {
+        "Length" | "Distance" => Quantity::LENGTH,
+        "Angle" => Quantity::ANGLE,
+        "Area" => Quantity::of(2, 0, 0, 0),
+        "Volume" => Quantity::of(3, 0, 0, 0),
+        "Mass" => Quantity::of(0, 1, 0, 0),
+        "Time" => Quantity::of(0, 0, 0, 1),
+        "Frequency" => Quantity::of(0, 0, 0, -1),
+        "Force" => Quantity::of(1, 1, 0, -2),
+        "Pressure"
+        | "Stress"
+        | "ShearModulus"
+        | "YoungsModulus"
+        | "YieldStrength"
+        | "UltimateTensileStrength"
+        | "CompressiveStrength" => Quantity::of(-1, 1, 0, -2),
+        "Speed" | "Velocity" => Quantity::of(1, 0, 0, -1),
+        "Acceleration" => Quantity::of(1, 0, 0, -2),
+        "Power" => Quantity::of(2, 1, 0, -3),
+        "Work" | "Moment" => Quantity::of(2, 1, 0, -2),
+        "Density" => Quantity::of(-3, 1, 0, 0),
+        "InverseLength" => Quantity::of(-1, 0, 0, 0),
+        "InverseArea" => Quantity::of(-2, 0, 0, 0),
+        "InverseVolume" => Quantity::of(-3, 0, 0, 0),
+        "VolumeFlowRate" => Quantity::of(3, 0, 0, -1),
+        "KinematicViscosity" => Quantity::of(2, 0, 0, -1),
+        "DynamicViscosity" => Quantity::of(-1, 1, 0, -1),
+        "SpecificEnergy" => Quantity::of(2, 0, 0, -2),
+        "DissipationRate" => Quantity::of(2, 0, 0, -3),
+        "Float" | "FloatConstraint" | "Precision" | "Integer" | "IntegerConstraint" | "Percent" => {
+            Quantity::REAL
+        }
+        _ => return None,
+    })
+}
+
+/// The values of the cells of each sheet, each formula after the cells it
+/// references, and the formula cells whose kind takes a plain number of
+/// unstated value as an `int`. A value cell's number is an `int` where it is
+/// whole. A formula in a cycle has no kind the file determines.
+fn cell_values<'a>(
+    parameters: &BTreeMap<&'a ParameterId, &'a StoredParameter>,
+    formulas: &BTreeMap<&'a ParameterId, Result<formula::Node<'a>, Unparsed>>,
+    catalog: &Catalog<'a>,
+    is_cell: &dyn Fn(&StoredParameter) -> bool,
+) -> (HashMap<&'a ParameterId, Value>, BTreeSet<&'a ParameterId>) {
+    let text = Value::new(Kind::Text, Python::Object);
+    let mut values = HashMap::new();
+    let mut assumed = BTreeSet::new();
+    for parameter in parameters.values().filter(|parameter| is_cell(parameter)) {
+        let value = match cell_content::read(&parameter.expression) {
+            CellContent::Text(_) => text,
+            CellContent::Value(value) => match value.kind {
+                CellKind::Quantity(Quantity::REAL) => {
+                    Value::new(Kind::Quantity(Quantity::REAL), Python::of(value.number))
+                }
+                CellKind::Quantity(quantity) => {
+                    Value::new(Kind::Quantity(quantity), Python::Object)
+                }
+                CellKind::Native(_) => Value::new(Kind::Unknown, Python::Object),
+            },
+            CellContent::Formula(_) => match formulas.get(&parameter.id) {
+                Some(Err(Unparsed::Syntax)) => text,
+                Some(Ok(_) | Err(Unparsed::Limit)) | None => continue,
+            },
+        };
+        values.insert(&parameter.id, value);
+    }
+    let pending = formulas
+        .iter()
+        .filter_map(|(id, node)| Some((*id, node.as_ref().ok()?)))
+        .collect::<BTreeMap<_, _>>();
+    let mut waiting = BTreeMap::new();
+    let mut dependents = BTreeMap::<&ParameterId, Vec<&ParameterId>>::new();
+    for (id, node) in &pending {
+        let owner = parameters
+            .get(id)
+            .and_then(|parameter| parameter.owner.as_ref());
+        let mut sources = BTreeSet::new();
+        for reference in node.references() {
+            match reference {
+                Reference::Path(path) => {
+                    if let Target::Parameter(target, _) = catalog.resolve(owner, path) {
+                        sources.insert(target);
+                    }
+                }
+                Reference::Range(formula::CellRange {
+                    endpoints: [from, to],
+                    ..
+                }) => {
+                    sources.extend(catalog.range(owner, from, to).into_iter().flatten());
+                }
+            }
+        }
+        sources.retain(|source| pending.contains_key(source));
+        for source in &sources {
+            dependents.entry(*source).or_default().push(*id);
+        }
+        waiting.insert(*id, sources.len());
+    }
+    let mut ready = waiting
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect::<Vec<_>>();
+    while let Some(id) = ready.pop() {
+        let owner = parameters
+            .get(id)
+            .and_then(|parameter| parameter.owner.as_ref());
+        let mut lookup = Lookup {
+            catalog,
+            values: &values,
+            owner,
+            assumed: false,
+        };
+        let value = pending[id].value(&mut lookup);
+        if lookup.assumed {
+            assumed.insert(id);
+        }
+        values.insert(id, Value::new(value.kind, pending[id].stored(value)));
+        for dependent in dependents.get(id).into_iter().flatten() {
+            if let Some(count) = waiting.get_mut(dependent) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(*dependent);
+                }
+            }
+        }
+    }
+    for id in formulas.keys() {
+        values
+            .entry(*id)
+            .or_insert(Value::new(Kind::Unknown, Python::Unsettled));
+    }
+    (values, assumed)
+}
+
+/// The values a formula's paths take: a parameter's from its cell's value
+/// or its stored value, and a property's from its type.
+struct Lookup<'c, 'a> {
+    catalog: &'c Catalog<'a>,
+    values: &'c HashMap<&'a ParameterId, Value>,
+    owner: Option<&'c FeatureId>,
+    /// The formula's kind takes a plain number of unstated value as an
+    /// `int`.
+    assumed: bool,
+}
+
+impl Lookup<'_, '_> {
+    /// The value of parameter `id`, whose property has Python type `typed`
+    /// where the property has a stated type.
+    fn parameter(&self, id: &ParameterId, typed: Option<Python>) -> Value {
+        if let Some(value) = self.values.get(id) {
+            return *value;
+        }
+        let Some(parameter) = self.catalog.parameters.get(id) else {
+            return Value::new(Kind::Unknown, Python::Object);
+        };
+        let (kind, python) = match &parameter.value {
+            Some(StoredValue::Length(_)) => (Kind::Quantity(Quantity::LENGTH), Python::Object),
+            Some(StoredValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
+            Some(StoredValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
+            Some(StoredValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
+            Some(StoredValue::String(_)) => (Kind::Text, Python::Object),
+            None => (Kind::Unknown, Python::Object),
+        };
+        Value::new(kind, typed.unwrap_or(python))
+    }
+}
+
+impl Scope for Lookup<'_, '_> {
+    fn path(&mut self, path: &Path) -> Value {
+        match self.catalog.resolve(self.owner, path) {
+            Target::Parameter(id, typed) => self.parameter(id, typed),
+            Target::Property(value) => value,
+            Target::Outside | Target::Unresolved => Value::new(Kind::Unknown, Python::Object),
+        }
+    }
+
+    fn range(&mut self, from: &str, to: &str) -> Option<Vec<Value>> {
+        let ids = self.catalog.range(self.owner, from, to)?;
+        Some(ids.map(|id| self.parameter(id, None)).collect())
+    }
+
+    fn assume_integer(&mut self) {
+        self.assumed = true;
+    }
+}
+
+/// What the projection of a parameter's expression reads.
+struct Context<'c, 'a> {
+    catalog: &'c Catalog<'a>,
+    values: &'c HashMap<&'a ParameterId, Value>,
+    /// The formula cells whose kind takes a plain number of unstated value
+    /// as an `int`.
+    assumed: &'c BTreeSet<&'a ParameterId>,
+}
+
+/// The list `parameter`'s ordinal places it in: a sketch's constraint list,
+/// or its object's property list for a property the source stores. A
+/// placement's base component is generated, and a spreadsheet cell is placed
+/// by its sheet, so neither has one.
+fn list(parameter: &StoredParameter, carriers: &HashMap<&str, &str>) -> Option<List> {
+    match carriers.get(parameter.native_ref.as_deref()?).copied()? {
+        CONSTRAINT_LIST => Some(List::Constraints),
+        PLACEMENT | SHEET => None,
+        _ => Some(List::Properties),
+    }
+}
+
+fn property<'a>(parameter: &'a StoredParameter, key: &str) -> Option<&'a str> {
     parameter
         .properties
         .iter()
@@ -108,62 +802,235 @@ fn property<'a>(parameter: &'a LegacyParameter, key: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-/// The source's name of the parameter: a named constraint's name, or the
-/// property's name.
-fn name(parameter: &LegacyParameter) -> Option<NonBlankString> {
-    let name = property(parameter, "source_name").unwrap_or(&parameter.name);
+/// The source's name of the parameter: the name of a sketch constraint
+/// (`constraint`) that `FreeCAD` resolves it by, or the property's name
+/// (§5.12).
+fn name(parameter: &StoredParameter, constraint: bool) -> Option<NonBlankString> {
+    let name = property(parameter, "source_name");
+    let name = if constraint {
+        name?
+    } else {
+        name.unwrap_or(&parameter.name)
+    };
     NonBlankString::new(name.to_owned())
 }
 
-fn kind_and_value(value: Option<&LegacyValue>) -> (ValueKind, Option<ParameterValue>) {
+/// The `Name` of a sketch constraint that an earlier constraint of its
+/// sketch also stores, as the native option `fcstd:constraint_name`
+/// (§5.12).
+fn shadowed_name(parameter: &StoredParameter) -> BTreeMap<CodecName, NativeOption> {
+    property(parameter, "shadowed_name")
+        .and_then(|name| NonBlankString::new(name.to_owned()))
+        .map(|name| {
+            (
+                cadmpeg_ir::codec_name!("fcstd:constraint_name"),
+                NativeOption::Text(Dimension::Literal(name)),
+            )
+        })
+        .into_iter()
+        .collect()
+}
+
+/// A cell's kind, value, and expression (§5.12), read as `FreeCAD` reads
+/// its content (`cell_content`). A value of a quantity whose units have
+/// symbols is a neutral literal; another value is the source's text. A
+/// formula that `FreeCAD` does not parse is text. A formula has the kind of
+/// its result, and states none where the file does not determine it, with a
+/// loss.
+fn cell(
+    parameter: &StoredParameter,
+    formula: Option<&Result<formula::Node<'_>, Unparsed>>,
+    context: &Context<'_, '_>,
+    losses: &mut Vec<LossNote>,
+) -> (Option<ValueKind>, Option<ParameterValue>, Expression) {
+    let content = parameter.expression.as_str();
+    let text = match cell_content::read(content) {
+        CellContent::Formula(text) => text,
+        CellContent::Text(text) => return text_cell(text),
+        CellContent::Value(value) => {
+            let kind = match value.kind {
+                CellKind::Quantity(quantity) => ValueKind::Quantity(quantity),
+                CellKind::Native(unit) => ValueKind::Native(unit),
+            };
+            if !value.number.is_finite() {
+                losses.push(FreecadLossCode::ParameterValueNonFinite.note(format!(
+                    "FCStd cell {} holds a number that is not finite; the cell keeps its \
+                     content and has no value",
+                    parameter.id.as_str()
+                )));
+            }
+            let expression = value
+                .neutral
+                .and_then(|text| expr::parse(&text, &[], &[]).ok())
+                .map_or_else(
+                    || source(content, Vec::new()),
+                    |tree| Expression::Neutral(Neutral(tree)),
+                );
+            return (
+                Some(kind),
+                FiniteReal::new(value.number).map(ParameterValue::Number),
+                expression,
+            );
+        }
+    };
+    let node = match formula {
+        Some(Ok(node)) => node,
+        Some(Err(Unparsed::Limit)) => {
+            unkinded(parameter, losses);
+            return (None, None, source(text, Vec::new()));
+        }
+        Some(Err(Unparsed::Syntax)) | None => return text_cell(content),
+    };
+    let kind = context
+        .values
+        .get(&parameter.id)
+        .map_or(Kind::Unknown, |value| value.kind);
+    if kind != Kind::Unknown && context.assumed.contains(&parameter.id) {
+        integer_assumed(parameter, losses);
+    }
+    let expression = translated(parameter, text, node, context, kind, None, losses);
+    match kind {
+        Kind::Quantity(quantity) => {
+            let (stored, value) = kind_and_value(parameter.value.as_ref());
+            let kind = Some(ValueKind::Quantity(quantity));
+            let value = value.filter(|_| stored == kind);
+            (kind, value, expression)
+        }
+        Kind::Boolean => {
+            let (stored, value) = kind_and_value(parameter.value.as_ref());
+            let value = value.filter(|_| stored == Some(ValueKind::Boolean));
+            (Some(ValueKind::Boolean), value, expression)
+        }
+        Kind::Text => (Some(ValueKind::Text), None, expression),
+        Kind::Unknown => {
+            unkinded(parameter, losses);
+            (None, None, expression)
+        }
+    }
+}
+
+fn text_cell(text: &str) -> (Option<ValueKind>, Option<ParameterValue>, Expression) {
+    (
+        Some(ValueKind::Text),
+        Some(ParameterValue::Text(text.to_owned())),
+        Expression::Neutral(Neutral(Node::Text(text.to_owned()))),
+    )
+}
+
+fn unkinded(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
+    losses.push(FreecadLossCode::ParameterKindUnread.note(format!(
+        "FCStd cell {} has a formula whose kind the file does not determine; its parameter \
+         states no kind",
+        parameter.id.as_str()
+    )));
+}
+
+fn integer_assumed(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
+    losses.push(FreecadLossCode::ParameterIntegerAssumed.note(format!(
+        "FCStd parameter {} repeats a string by a plain number whose value the file does not \
+         store; its kind takes that number as an integer",
+        parameter.id.as_str()
+    )));
+}
+
+/// The unit of a cell's display unit, where it has the cell's quantity and
+/// each of its words has a symbol (§5.12, Unit).
+fn display_unit(parameter: &StoredParameter, kind: Option<&ValueKind>) -> Option<Unit> {
+    let Some(ValueKind::Quantity(quantity)) = kind else {
+        return None;
+    };
+    let (found, unit) = cell_content::neutral_unit(property(parameter, DISPLAY_UNIT)?)?;
+    (found == *quantity).then_some(unit)
+}
+
+/// A cell's display attributes, which only a `FreeCAD` writer writes (Rule N
+/// case (b)), and its display unit where `display_unit` is true: a native
+/// option of a number, which another writer charges, and a source setting
+/// of a text. The first map holds the native options.
+fn cell_settings(
+    parameter: &StoredParameter,
+    kind: Option<&ValueKind>,
+    display_unit: bool,
+) -> (NativeOptions, NativeOptions) {
+    let option = |attribute: &str| {
+        let value = NonBlankString::new(property(parameter, attribute)?.to_owned())?;
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), attribute)?;
+        Some((key, NativeOption::Text(Dimension::Literal(value))))
+    };
+    let mut settings = CELL_DISPLAY
+        .iter()
+        .filter_map(|attribute| option(attribute))
+        .collect::<NativeOptions>();
+    let mut native = NativeOptions::default();
+    if let Some((key, value)) = display_unit.then(|| option(DISPLAY_UNIT)).flatten() {
+        if kind == Some(&ValueKind::Text) {
+            settings.insert(key, value);
+        } else {
+            native.insert(key, value);
+        }
+    }
+    (native, settings)
+}
+
+fn kind_and_value(value: Option<&StoredValue>) -> (Option<ValueKind>, Option<ParameterValue>) {
     let quantity = |quantity, number: f64| {
         (
-            ValueKind::Quantity(quantity),
+            Some(ValueKind::Quantity(quantity)),
             FiniteReal::new(number).map(ParameterValue::Number),
         )
     };
     match value {
-        Some(LegacyValue::Length(value)) => quantity(Quantity::LENGTH, value.get()),
-        Some(LegacyValue::Angle(value)) => quantity(Quantity::ANGLE, value.get()),
-        Some(LegacyValue::Real(value)) => quantity(Quantity::REAL, value.get()),
-        Some(LegacyValue::Integer(value)) => {
-            (ValueKind::Integer, Some(ParameterValue::Integer(*value)))
-        }
-        Some(LegacyValue::Boolean(value)) => {
-            (ValueKind::Boolean, Some(ParameterValue::Boolean(*value)))
-        }
-        Some(LegacyValue::String(value)) => {
-            (ValueKind::Text, Some(ParameterValue::Text(value.clone())))
-        }
-        None => (ValueKind::Quantity(Quantity::REAL), None),
+        Some(StoredValue::Length(value)) => quantity(Quantity::LENGTH, value.get()),
+        Some(StoredValue::Angle(value)) => quantity(Quantity::ANGLE, value.get()),
+        Some(StoredValue::Real(value)) => quantity(Quantity::REAL, value.get()),
+        Some(StoredValue::Integer(value)) => (
+            Some(ValueKind::Integer),
+            Some(ParameterValue::Integer(*value)),
+        ),
+        Some(StoredValue::String(value)) => (
+            Some(ValueKind::Text),
+            Some(ParameterValue::Text(value.clone())),
+        ),
+        None => (None, None),
     }
 }
 
-/// The parameter's expression. A stored value is a one-literal expression in
-/// the property's unit; a bound property holds the expression `FreeCAD` binds
-/// to it. A parameter whose expression text is empty is stated with its
-/// stored value and charged a loss.
+/// The parameter's expression. A text that is one finite number is a literal
+/// in the property's unit. Any other text is the expression `FreeCAD` binds,
+/// and each path it resolves to a parameter is a reference. A parameter whose
+/// expression text is empty is stated with its stored value and charged a loss.
 fn expression(
-    parameter: &LegacyParameter,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
-    kind: &ValueKind,
-    carriers: &HashMap<&str, &str>,
+    parameter: &StoredParameter,
+    context: &Context<'_, '_>,
+    kind: Option<&ValueKind>,
+    carrier: Option<&str>,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
     let text = parameter.expression.as_str();
-    let carrier = parameter
-        .native_ref
-        .as_deref()
-        .and_then(|property| carriers.get(property).copied());
     if text.trim().is_empty() {
         return empty_expression(parameter, carrier, losses);
     }
-    if parameter.dependencies.is_empty() {
-        if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
-            return Expression::Neutral(Neutral(literal));
-        }
+    if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
+        return Expression::Neutral(Neutral(literal));
     }
-    translated(parameter, text, parameters, kind)
+    let Ok(node) = formula::parse(text) else {
+        return source(text, Vec::new());
+    };
+    let mut lookup = Lookup {
+        catalog: context.catalog,
+        values: context.values,
+        owner: parameter.owner.as_ref(),
+        assumed: false,
+    };
+    let mut stated = node.kind(&mut lookup);
+    if stated != Kind::Unknown && lookup.assumed {
+        integer_assumed(parameter, losses);
+    }
+    // A parameter that states no kind has no neutral expression (§5.12).
+    if kind.is_none() {
+        stated = Kind::Unknown;
+    }
+    translated(parameter, text, &node, context, stated, kind, losses)
 }
 
 /// The expression of a parameter that stores no expression text: its stored
@@ -171,7 +1038,7 @@ fn expression(
 /// carrier unit, and otherwise a source expression with no token, the
 /// spelling of a text the decoder did not read (interim, gap 20261119-X3-1).
 fn empty_expression(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     carrier: Option<&str>,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
@@ -192,6 +1059,7 @@ fn empty_expression(
         || Expression::Source {
             dialect: ExpressionDialect::FreeCad,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         },
         |literal| Expression::Neutral(Neutral(literal)),
     )
@@ -209,42 +1077,39 @@ struct CarrierUnit {
     from_canonical: fn(f64) -> f64,
 }
 
-fn carrier_unit(value: &LegacyValue, carrier: Option<&str>) -> Option<CarrierUnit> {
+fn carrier_unit(value: &StoredValue, carrier: Option<&str>) -> Option<CarrierUnit> {
     let same = |value| value;
     match value {
-        LegacyValue::Length(_) => Some(CarrierUnit {
+        StoredValue::Length(_) => Some(CarrierUnit {
             symbol: "mm",
             to_canonical: same,
             from_canonical: same,
         }),
-        LegacyValue::Angle(_) if carrier == Some(CONSTRAINT_LIST) => Some(CarrierUnit {
+        StoredValue::Angle(_) if carrier == Some(CONSTRAINT_LIST) => Some(CarrierUnit {
             symbol: "rad",
             to_canonical: same,
             from_canonical: same,
         }),
-        LegacyValue::Angle(_) if carrier.is_some_and(|carrier| carrier.contains("Angle")) => {
+        StoredValue::Angle(_) if carrier.is_some_and(|carrier| carrier.contains("Angle")) => {
             Some(CarrierUnit {
                 symbol: "deg",
                 to_canonical: f64::to_radians,
                 from_canonical: f64::to_degrees,
             })
         }
-        LegacyValue::Real(_) => Some(CarrierUnit {
+        StoredValue::Real(_) => Some(CarrierUnit {
             symbol: "",
             to_canonical: same,
             from_canonical: same,
         }),
-        LegacyValue::Angle(_)
-        | LegacyValue::Integer(_)
-        | LegacyValue::Boolean(_)
-        | LegacyValue::String(_) => None,
+        StoredValue::Angle(_) | StoredValue::Integer(_) | StoredValue::String(_) => None,
     }
 }
 
 /// A stored value's text as a literal in the unit its carrier stores it in.
 fn literal(
     text: &str,
-    value: Option<&LegacyValue>,
+    value: Option<&StoredValue>,
     carrier: Option<&str>,
 ) -> Option<Node<ParameterRef>> {
     let stored = text
@@ -256,13 +1121,13 @@ fn literal(
 }
 
 /// A decoded value as a literal in the unit its carrier stores it in.
-fn stored_literal(value: &LegacyValue, carrier: Option<&str>) -> Option<Node<ParameterRef>> {
+fn stored_literal(value: &StoredValue, carrier: Option<&str>) -> Option<Node<ParameterRef>> {
     let unit = carrier_unit(value, carrier)?;
     let canonical = match value {
-        LegacyValue::Length(value) => value.get(),
-        LegacyValue::Angle(value) => value.get(),
-        LegacyValue::Real(value) => value.get(),
-        LegacyValue::Integer(_) | LegacyValue::Boolean(_) | LegacyValue::String(_) => return None,
+        StoredValue::Length(value) => value.get(),
+        StoredValue::Angle(value) => value.get(),
+        StoredValue::Real(value) => value.get(),
+        StoredValue::Integer(_) | StoredValue::String(_) => return None,
     };
     literal_in((unit.from_canonical)(canonical), &unit)
 }
@@ -280,7 +1145,7 @@ fn literal_in(stored: f64, unit: &CarrierUnit) -> Option<Node<ParameterRef>> {
 /// The shortest decimal whose value in the canonical unit equals that of
 /// `stored` to 15 significant digits (§5.12). `canonical` converts a number
 /// in the literal's unit to the canonical unit.
-fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
+pub(crate) fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
     let fifteen = |value: f64| format!("{:.14e}", canonical(value));
     let target = fifteen(stored);
     (0..17)
@@ -289,129 +1154,195 @@ fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
         .map_or_else(|| format!("{stored}"), |candidate| format!("{candidate}"))
 }
 
-/// A `FreeCAD` expression as a neutral tree where every construct translates
-/// and its quantity is the parameter's kind, and as the source's tokens with
-/// each resolved reference otherwise.
+/// A `FreeCAD` formula of the kind `stated` as a neutral tree where every
+/// construct translates and its quantity is `kind`, or any quantity where
+/// `kind` is `None`, and as the source's tokens with each path that resolves
+/// to a parameter otherwise. A reference to a property that is no parameter
+/// stays the source's text, with a loss.
 fn translated(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     text: &str,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
-    kind: &ValueKind,
+    node: &formula::Node<'_>,
+    context: &Context<'_, '_>,
+    stated: Kind,
+    kind: Option<&ValueKind>,
+    losses: &mut Vec<LossNote>,
 ) -> Expression {
-    let targets = reference_paths(parameter, parameters);
-    let mut tokens = Vec::new();
-    let mut neutral = String::new();
-    let mut refs: Vec<ParameterRef> = Vec::new();
-    let mut translates = true;
-    let mut text_start = 0;
-    let bytes = text.as_bytes();
-    let mut cursor = 0;
-    while cursor < text.len() {
-        let start = cursor;
-        let Some(ch) = text[cursor..].chars().next() else {
-            break;
-        };
-        cursor += ch.len_utf8();
-        if ch.is_ascii_digit() || (ch == '.' && bytes.get(cursor).is_some_and(u8::is_ascii_digit)) {
-            while bytes
-                .get(cursor)
-                .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.')
-            {
-                cursor += 1;
-            }
-            if matches!(bytes.get(cursor), Some(b'e' | b'E'))
-                && bytes
-                    .get(cursor + 1)
-                    .is_some_and(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-'))
-            {
-                cursor += 2;
-                while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-                    cursor += 1;
-                }
-            }
-            let number = &text[start..cursor];
-            let mut after = cursor;
-            while bytes.get(after) == Some(&b' ') {
-                after += 1;
-            }
-            let unit_end = text[after..]
-                .char_indices()
-                .find(|(_, ch)| !(ch.is_alphabetic() || *ch == '°' || *ch == 'µ'))
-                .map_or(text.len(), |(at, _)| after + at);
-            let word = &text[after..unit_end];
-            if word.is_empty() {
-                neutral.push_str(number);
-            } else if let Some(symbol) = unit_symbol(word) {
-                neutral.push_str(number);
-                neutral.push('[');
-                neutral.push_str(symbol);
-                neutral.push(']');
-                cursor = unit_end;
-            } else {
-                translates = false;
-            }
-        } else if ch.is_alphabetic() || ch == '_' {
-            while let Some(next) = text[cursor..].chars().next() {
-                if next.is_alphanumeric() || next == '_' || next == '.' {
-                    cursor += next.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            let path = &text[start..cursor];
-            if let Some(target) = targets.get(path) {
-                let reference = ParameterRef {
-                    target: RefTarget::Parameter((*target).clone()),
+    let mut spans = BTreeMap::new();
+    let mut dropped = Vec::new();
+    let owner = parameter.owner.as_ref();
+    let bind = |spans: &mut BTreeMap<_, _>, span: &std::ops::Range<usize>, id: &ParameterId| {
+        spans.insert(
+            span.start,
+            (
+                span.end,
+                ParameterRef {
+                    target: RefTarget::Parameter(id.clone()),
                     through: None,
-                };
-                if start > text_start {
-                    tokens.push(ExpressionToken::Text(text[text_start..start].to_owned()));
+                },
+            ),
+        );
+    };
+    for reference in node.references() {
+        match reference {
+            Reference::Path(path) => match context.catalog.resolve(owner, path) {
+                Target::Parameter(id, _) => {
+                    bind(&mut spans, &path.span, id);
                 }
-                tokens.push(ExpressionToken::Reference(reference.clone()));
-                text_start = cursor;
-                let index = refs
-                    .iter()
-                    .position(|known| *known == reference)
-                    .unwrap_or_else(|| {
-                        refs.push(reference);
-                        refs.len() - 1
-                    });
-                neutral.push('$');
-                neutral.push_str(&index.to_string());
-            } else {
-                translates = false;
+                Target::Property(_) | Target::Outside => {
+                    dropped.push(&text[path.span.clone()]);
+                }
+                Target::Unresolved => {}
+            },
+            Reference::Range(range) => {
+                let addresses = range
+                    .endpoints
+                    .map(|name| owner.and_then(|owner| context.catalog.range_address(owner, name)));
+                let ids = addresses.map(|address| {
+                    let address = address?;
+                    context
+                        .catalog
+                        .cells
+                        .get(owner?)?
+                        .iter()
+                        .find_map(|(cell, id)| (*cell == address).then_some(*id))
+                });
+                for ((span, address), id) in range.spans.iter().zip(addresses).zip(ids) {
+                    if let Some(id) = id {
+                        bind(&mut spans, span, id);
+                    } else if address.is_none() {
+                        dropped.push(&text[span.clone()]);
+                    }
+                }
+                let [from, to] = range.endpoints;
+                if context
+                    .catalog
+                    .range(owner, from, to)
+                    .is_some_and(|mut members| members.any(|id| !ids.contains(&Some(id))))
+                {
+                    dropped.push(&text[range.spans[0].start..range.spans[1].end]);
+                }
             }
-        } else if matches!(ch, '+' | '-' | '*' | '/' | '(' | ')') {
-            neutral.push(ch);
-        } else if !ch.is_whitespace() {
-            translates = false;
         }
     }
-    if text_start < text.len() {
-        tokens.push(ExpressionToken::Text(text[text_start..].to_owned()));
+    if !dropped.is_empty() {
+        losses.push(FreecadLossCode::ParameterDependencyDropped.note(format!(
+            "FCStd parameter {} has dependencies in {} without source reference tokens",
+            parameter.id.as_str(),
+            dropped.join(", ")
+        )));
     }
-    if translates {
-        if let Ok(tree) = expr::parse(&neutral, &refs, &[]) {
-            let stated = quantity(&tree, parameters);
-            if stated.map(ValueKind::Quantity).as_ref() == Some(kind) {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    for (start, (end, reference)) in &spans {
+        if *start > at {
+            tokens.push(ExpressionToken::Text(text[at..*start].to_owned()));
+        }
+        tokens.push(ExpressionToken::Reference(reference.clone()));
+        at = *end;
+    }
+    if at < text.len() {
+        tokens.push(ExpressionToken::Text(text[at..].to_owned()));
+    }
+    let mut refs = Vec::new();
+    let tree = neutral_text(node, &mut |path| {
+        let (_, reference) = spans.get(&path.span.start)?;
+        let index = refs
+            .iter()
+            .position(|known| known == reference)
+            .unwrap_or_else(|| {
+                refs.push(reference.clone());
+                refs.len() - 1
+            });
+        Some(format!("${index}"))
+    })
+    .and_then(|neutral| Some((expr::parse(&neutral, &refs, &[]).ok()?, neutral)));
+    if let (Some((tree, neutral)), Kind::Quantity(quantity)) = (tree, stated) {
+        let Some(kind) = kind else {
+            return Expression::Neutral(Neutral(tree));
+        };
+        if ValueKind::Quantity(quantity) == *kind {
+            return Expression::Neutral(Neutral(tree));
+        }
+        // FreeCAD takes a dimensionless result in the property's internal
+        // unit (§5.12, Kind).
+        let internal = match kind {
+            ValueKind::Quantity(Quantity::LENGTH) => Some("mm"),
+            ValueKind::Quantity(Quantity::ANGLE) => Some("deg"),
+            _ => None,
+        };
+        if let (Quantity::REAL, Some(unit)) = (quantity, internal) {
+            if let Ok(tree) = expr::parse(&format!("({neutral}) * 1[{unit}]"), &refs, &[]) {
                 return Expression::Neutral(Neutral(tree));
             }
-            // FreeCAD takes a dimensionless result in the property's
-            // internal unit (§5.12, Kind).
-            let internal = match kind {
-                ValueKind::Quantity(Quantity::LENGTH) => Some("mm"),
-                ValueKind::Quantity(Quantity::ANGLE) => Some("deg"),
-                _ => None,
-            };
-            if let (Some(Quantity::REAL), Some(unit)) = (stated, internal) {
-                if let Ok(tree) = expr::parse(&format!("({neutral}) * 1[{unit}]"), &refs, &[]) {
-                    return Expression::Neutral(Neutral(tree));
-                }
-            }
         }
     }
-    // A source token list holds a text token (part 10): a lone reference
-    // stays the source's text.
+    // A source expression holds a text token (part 10): a lone reference is
+    // stated beside the text.
+    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
+        return Expression::Source {
+            dialect: ExpressionDialect::FreeCad,
+            tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: vec![reference.clone()],
+        };
+    }
+    source(text, tokens)
+}
+
+/// The neutral text of a formula of numbers, units, the constants `pi` and
+/// `e`, paths whose text `reference` gives, signs, groups, and `+ - * / ^`.
+/// Each operation is parenthesized, since the neutral syntax binds `^` tighter
+/// than a sign.
+pub(crate) fn neutral_text(
+    node: &formula::Node<'_>,
+    reference: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Option<String> {
+    use formula::{Node as Formula, Operator};
+    Some(match node {
+        Formula::Number { text, unit } => {
+            let number = text.replace(',', ".");
+            let number = if number.starts_with('.') {
+                format!("0{number}")
+            } else {
+                number
+            };
+            match unit {
+                None => number,
+                Some(unit) => format!("{number}[{}]", unit.spelling()?),
+            }
+        }
+        Formula::Constant { name, unit, .. } if matches!(*name, "pi" | "e") => match unit {
+            None => (*name).to_owned(),
+            Some(unit) => format!("({name} * 1[{}])", unit.spelling()?),
+        },
+        Formula::Path(path) => reference(path)?,
+        Formula::Negate(inner) => format!("(-({}))", neutral_text(inner, reference)?),
+        Formula::Plus(inner) | Formula::Group(inner) => {
+            format!("({})", neutral_text(inner, reference)?)
+        }
+        Formula::Binary { op, left, right } => {
+            let symbol = match op {
+                Operator::Add => "+",
+                Operator::Subtract => "-",
+                Operator::Multiply => "*",
+                Operator::Divide => "/",
+                Operator::Power => "^",
+                Operator::Remainder | Operator::Equal | Operator::Order => return None,
+            };
+            let left = neutral_text(left, reference)?;
+            let right = match right.as_ref() {
+                Formula::Unit(unit) => format!("1[{}]", unit.spelling()?),
+                right => neutral_text(right, reference)?,
+            };
+            format!("({left} {symbol} {right})")
+        }
+        _ => return None,
+    })
+}
+
+/// The source's tokens of `text`. A source token list holds a text token
+/// (part 10): a lone reference stays the source's text.
+pub(crate) fn source<R>(text: &str, mut tokens: Vec<ExpressionToken<R>>) -> Expression<R> {
     if !text.is_empty()
         && !tokens
             .iter()
@@ -422,152 +1353,8 @@ fn translated(
     Expression::Source {
         dialect: ExpressionDialect::FreeCad,
         tokens,
+        unplaced: Vec::new(),
     }
-}
-
-/// The paths by which the expression names each parameter it depends on:
-/// `Object.Property` and `Object.Constraints.name`.
-fn reference_paths<'a>(
-    parameter: &LegacyParameter,
-    parameters: &BTreeMap<&ParameterId, &'a LegacyParameter>,
-) -> BTreeMap<String, &'a ParameterId> {
-    let mut paths = BTreeMap::new();
-    for dependency in &parameter.dependencies {
-        let Some(target) = parameters.get(dependency) else {
-            continue;
-        };
-        let Some(object) = target
-            .owner
-            .as_ref()
-            .and_then(|owner| owner.as_str().split_once('#'))
-            .map(|(_, key)| key)
-        else {
-            continue;
-        };
-        let mut names = vec![target.name.clone()];
-        if let Some(name) = property(target, "source_name") {
-            names.push(format!("Constraints.{name}"));
-        }
-        for name in names {
-            paths
-                .entry(format!("{object}.{name}"))
-                .or_insert(&target.id);
-        }
-    }
-    paths
-}
-
-/// The `UnitSymbol` of a `FreeCAD` unit word.
-fn unit_symbol(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "nm" => "nm",
-        "um" | "µm" => "um",
-        "mm" => "mm",
-        "cm" => "cm",
-        "m" => "m",
-        "km" => "km",
-        "in" => "in",
-        "ft" => "ft",
-        "yd" => "yd",
-        "mi" => "mi",
-        "deg" | "°" => "deg",
-        "rad" => "rad",
-        "gon" => "grad",
-        "s" => "s",
-        "min" => "min",
-        "h" => "h",
-        "g" => "g",
-        "kg" => "kg",
-        "lb" => "lb",
-        _ => return None,
-    })
-}
-
-/// The quantity of a tree of literals, references, signs, and the four
-/// arithmetic operators, or `None` where it has none.
-fn quantity(
-    tree: &Node<ParameterRef>,
-    parameters: &BTreeMap<&ParameterId, &LegacyParameter>,
-) -> Option<Quantity> {
-    let mut pending = vec![(tree, false)];
-    let mut values: Vec<Quantity> = Vec::new();
-    while let Some((node, visited)) = pending.pop() {
-        match (node, visited) {
-            (Node::Number { unit, .. }, _) => {
-                let mut quantity = Quantity::REAL;
-                for factor in &unit.0 {
-                    let slot = match factor.symbol.name() {
-                        "rad" | "deg" | "grad" | "arcmin" | "arcsec" | "rev" => &mut quantity.angle,
-                        "s" | "min" | "h" => &mut quantity.time,
-                        "g" | "kg" | "lb" => &mut quantity.mass,
-                        _ => &mut quantity.length,
-                    };
-                    *slot = slot.checked_add(factor.power.get())?;
-                }
-                values.push(quantity);
-            }
-            (
-                Node::Reference(ParameterRef {
-                    target: RefTarget::Parameter(id),
-                    ..
-                }),
-                _,
-            ) => {
-                let target = parameters.get(id)?;
-                let (ValueKind::Quantity(quantity), _) = kind_and_value(target.value.as_ref())
-                else {
-                    return None;
-                };
-                target.value.as_ref()?;
-                values.push(quantity);
-            }
-            (
-                Node::Unary {
-                    op: UnaryOp::Negate,
-                    operand,
-                },
-                false,
-            ) => pending.push((operand, false)),
-            (Node::Sum { .. } | Node::Product { .. }, false) => {
-                pending.push((node, true));
-                let operands: Vec<_> = node.operands().collect();
-                pending.extend(operands.into_iter().rev().map(|operand| (operand, false)));
-            }
-            (Node::Sum { rest, .. }, true) => {
-                let start = values.len().checked_sub(rest.len() + 1)?;
-                let run = values.split_off(start);
-                let (&first, rest) = run.split_first()?;
-                rest.iter()
-                    .all(|quantity| *quantity == first)
-                    .then_some(())?;
-                values.push(first);
-            }
-            (Node::Product { rest, .. }, true) => {
-                let start = values.len().checked_sub(rest.len() + 1)?;
-                let run = values.split_off(start);
-                let (&first, operands) = run.split_first()?;
-                let mut held = first;
-                for ((op, _), right) in rest.iter().zip(operands) {
-                    let combine = |a: i8, b: i8| match op {
-                        MulOp::Multiply => a.checked_add(b),
-                        MulOp::Divide => a.checked_sub(b),
-                    };
-                    held = Quantity {
-                        length: combine(held.length, right.length)?,
-                        mass: combine(held.mass, right.mass)?,
-                        angle: combine(held.angle, right.angle)?,
-                        time: combine(held.time, right.time)?,
-                    };
-                }
-                values.push(held);
-            }
-            _ => return None,
-        }
-    }
-    let [quantity] = values.as_slice() else {
-        return None;
-    };
-    Some(*quantity)
 }
 
 #[cfg(test)]

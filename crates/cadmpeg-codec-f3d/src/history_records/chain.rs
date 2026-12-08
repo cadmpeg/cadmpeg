@@ -533,6 +533,10 @@ impl AsmHistoricalTransition {
                     &old_topology.surface_planes,
                     &new.surface_planes,
                 )?,
+                surface_cones: AsmHistoricalRowDelta::between(
+                    &old_topology.surface_cones,
+                    &new.surface_cones,
+                )?,
                 surface_axes: AsmHistoricalRowDelta::between(
                     &old_topology.surface_axes,
                     &new.surface_axes,
@@ -592,6 +596,10 @@ impl AsmHistoricalTransition {
                 vertex_points: AsmHistoricalRowDelta::between(
                     &old_topology.vertex_points,
                     &new.vertex_points,
+                )?,
+                face_senses: AsmHistoricalRowDelta::between(
+                    &old_topology.face_senses,
+                    &new.face_senses,
                 )?,
                 edge_curves: AsmHistoricalRowDelta::between(
                     &old_topology.edge_curves,
@@ -721,6 +729,9 @@ impl AsmHistoricalTransition {
             .surface_planes
             .apply_inner(&mut topology.surface_planes, trusted_sorted)?;
         self.rows
+            .surface_cones
+            .apply_inner(&mut topology.surface_cones, trusted_sorted)?;
+        self.rows
             .surface_axes
             .apply_inner(&mut topology.surface_axes, trusted_sorted)?;
         self.rows
@@ -765,6 +776,9 @@ impl AsmHistoricalTransition {
         self.rows
             .face_surfaces
             .apply_inner(&mut topology.face_surfaces, trusted_sorted)?;
+        self.rows
+            .face_senses
+            .apply_inner(&mut topology.face_senses, trusted_sorted)?;
         self.rows
             .vertex_points
             .apply_inner(&mut topology.vertex_points, trusted_sorted)?;
@@ -1047,6 +1061,7 @@ impl AsmHistoricalRowsDelta {
         self.edge_envelopes = AsmHistoricalEnvelopeCache::default();
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
+        self.surface_cones = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
         self.region_shells = AsmHistoricalRowDelta::default();
@@ -1058,6 +1073,7 @@ impl AsmHistoricalRowsDelta {
         self.vertex_points = AsmHistoricalRowDelta::default();
         self.point_positions = AsmHistoricalRowDelta::default();
         self.edge_samples = AsmHistoricalRowDelta::default();
+        self.face_senses = AsmHistoricalRowDelta::default();
         self.face_samples = AsmHistoricalRowDelta::default();
     }
 }
@@ -1155,6 +1171,7 @@ fn reserve_topology_prefix(
     reserve_rows!(surface_cylinders);
     reserve_rows!(surface_planes);
     reserve_rows!(surface_axes);
+    reserve_rows!(surface_cones);
     reserve_rows!(curve_axes);
     reserve_rows!(body_regions);
     reserve_rows!(region_shells);
@@ -1167,6 +1184,7 @@ fn reserve_topology_prefix(
     reserve_rows!(coedge_topology);
     reserve_rows!(edge_vertices);
     reserve_rows!(face_surfaces);
+    reserve_rows!(face_senses);
     reserve_rows!(vertex_points);
     reserve_rows!(edge_curves);
     reserve_rows!(coedge_pcurves);
@@ -1409,6 +1427,50 @@ impl AsmHistory {
             })
     }
 
+    /// Visit, oldest first, what [`Self::topology`] gives for each member
+    /// state at an index in `wanted`, holding one materialization at a time
+    /// and caching none.
+    pub(crate) fn visit_topologies(
+        &self,
+        wanted: &BTreeSet<usize>,
+        mut visit: impl FnMut(usize, Option<&AsmHistoricalTopology>),
+    ) {
+        let mut pending = wanted.clone();
+        if let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) {
+            let validity = self.transition_validity(order);
+            let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
+            let mut materialized = Some(AsmHistoricalTopology::default());
+            for &ordinal in newest
+                .map_or(&[][..], |newest| &order[newest..])
+                .iter()
+                .rev()
+            {
+                materialized = materialized
+                    .filter(|_| validity.get(ordinal) == Some(&true))
+                    .and_then(|mut topology| {
+                        let transition = self.states.get(ordinal)?.transition.as_ref()?;
+                        transition.apply_topology_sorted(&mut topology).ok()?;
+                        Some(topology)
+                    });
+                let Some(topology) = &materialized else {
+                    break;
+                };
+                if pending.remove(&ordinal) {
+                    visit(
+                        ordinal,
+                        Some(topology).filter(|topology| {
+                            self.topology_scope != AsmTopologyScope::Retained
+                                || topology.has_retained_rows()
+                        }),
+                    );
+                }
+            }
+        }
+        for ordinal in pending {
+            visit(ordinal, None);
+        }
+    }
+
     /// Requested revisions and entity kinds, in member-state order.
     pub(crate) fn identity_memberships(
         &self,
@@ -1538,8 +1600,7 @@ impl AsmHistory {
         result
     }
 
-    /// Revisions of topology slots for independent reconstruction tests.
-    #[cfg(test)]
+    /// Revisions of topology slots.
     pub(crate) fn entity_versions(&self, state: &AsmDeltaState) -> Vec<AsmEntityVersion> {
         let Some(topology) = self.topology(state) else {
             return Vec::new();
@@ -1580,6 +1641,37 @@ impl AsmHistory {
     /// Borrow the cached record archive and subtype table, when present.
     pub(crate) fn cached_record_archive(&self) -> Option<&CachedRecordArchive> {
         self.materialized.record_archive.get().map(Box::as_ref)
+    }
+
+    /// The native ids of the states that hold a body.
+    pub(crate) fn body_states(&self) -> Vec<&str> {
+        let Some(order) = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+        else {
+            return Vec::new();
+        };
+        let (validity, _) = self.validity_and_retained(order);
+        let mut bodies = HashSet::<i64>::new();
+        let mut held = Vec::new();
+        for &index in order.iter().rev() {
+            let state = &self.states[index];
+            let Some(transition) = state.transition.as_ref().filter(|_| validity[index]) else {
+                break;
+            };
+            for slot in &transition.topology.bodies.deleted {
+                bodies.remove(slot);
+            }
+            bodies.extend(&transition.topology.bodies.inserted);
+            if !bodies.is_empty() {
+                held.push(state.id.as_str());
+            }
+        }
+        held
     }
 
     /// Drop all cached state topology materializations while retaining

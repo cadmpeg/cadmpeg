@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly placement, reference, and bounded-work regressions.
-use crate::test_support::{assembly::*, read_bytes, Report};
+use crate::test_support::{assembly::*, read_bytes, Charge, Report};
 use cadmpeg_core::json;
-use cadmpeg_ir::products::{Occurrence, PlaneSense};
+use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector};
+use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::path::Path;
 
 fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
     let mut report = Report::default();
     let model = read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
     assert!(
         !validation
             .findings
@@ -32,11 +34,8 @@ fn occurrence<'a>(model: &'a crate::reader::Model, name: &str) -> &'a Occurrence
         .find(|occurrence| occurrence.name.as_deref() == Some(name))
         .unwrap()
 }
-fn loss(report: &Report, code: &str) -> bool {
-    report
-        .losses()
-        .iter()
-        .any(|loss| loss.code.as_deref() == Some(code))
+fn loss(report: &Report, code: &str, charge: Charge) -> bool {
+    report.losses().iter().any(|loss| loss.states(code, charge))
 }
 #[test]
 fn rotated_parent_produces_child_local_translation_and_rotation() {
@@ -69,13 +68,14 @@ fn unresolved_subassembly_world_transform_leaves_children_unplaced() {
         assert!(occurrence(&model, "sub").transform.is_none());
         assert!(occurrence(&model, "first").transform.is_none());
         assert!(occurrence(&model, "second").transform.is_none());
-        assert!(loss(&report, "onshape/assembly.record-unsupported"));
-        assert!(model
-            .ir
-            .model
-            .assembly_joints
+        assert!(loss(
+            &report,
+            "onshape/assembly.record-unsupported",
+            Charge::Note
+        ));
+        assert!(joint_features(&model.ir)
             .iter()
-            .all(|joint| joint.frame_sense().is_none()));
+            .all(|feature| joint_of(feature).alignment.is_none()));
     }
 }
 #[test]
@@ -93,21 +93,24 @@ fn nested_mates_and_root_mate_paths_resolve_the_same_children() {
     }
     definition["rootAssembly"]["features"] = json!([root_mate]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
-    let ids: Vec<_> = model
-        .ir
-        .model
-        .assembly_joints
+    let joints = joint_features(&model.ir);
+    assert_eq!(joints.len(), 2);
+    let children: Vec<_> = joints
         .iter()
-        .map(|joint| {
-            joint
-                .connectors()
-                .map(|connector| connector.operand.clone())
-                .collect::<Vec<_>>()
+        .map(|feature| {
+            let joint = joint_of(feature);
+            [
+                connector_path(joint, 0).pop().expect("first child"),
+                connector_path(joint, 1).pop().expect("second child"),
+            ]
         })
         .collect();
-    assert_eq!(ids[0], ids[1]);
-    assert!(loss(&report, "onshape/assembly.mate-frame-assumed"));
+    assert_eq!(children[0], children[1]);
+    assert!(loss(
+        &report,
+        "onshape/assembly.mate-frame-assumed",
+        Charge::Note
+    ));
 }
 #[test]
 fn second_rotated_connector_keeps_millimetres_and_solved_opposed_sense() {
@@ -124,21 +127,44 @@ fn second_rotated_connector_keeps_millimetres_and_solved_opposed_sense() {
         feature["featureData"]["matedEntities"][1]["matedCS"] = json!({"origin":[0.004,0.005,0.006],"xAxis":[-1.,0.,0.],"yAxis":[0.,1.,0.],"zAxis":[0.,0.,-1.]});
         definition["rootAssembly"]["features"] = json!([feature]);
         let (model, report) = read(definition);
-        let joint = model
-            .ir
-            .model
-            .assembly_joints
-            .iter()
-            .find(|joint| joint.connectors().count() == 2)
-            .unwrap();
-        assert_eq!(joint.frame_sense(), Some(PlaneSense::Opposed));
+        let joint = joint_of(joint_features(&model.ir)[0]);
+        assert_eq!(joint.alignment, Some(Alignment::Opposed));
         assert_eq!(
-            joint.connectors().nth(1).unwrap().frame.affine_rows(),
+            connector_frame(joint, 1).affine_rows(),
             [[-1., 0., 0., 4.], [0., 1., 0., 5.], [0., 0., -1., 6.]]
         );
-        assert!(!loss(&report, "onshape/assembly.mate-limits-unresolved"));
+        assert!(!loss(
+            &report,
+            "onshape/assembly.mate-limits-unresolved",
+            Charge::Any
+        ));
     }
 }
+#[test]
+fn a_mate_frame_the_design_check_refuses_states_no_resolved_frame() {
+    // Rigid for the reader, whose bound is 1e-9, and not orthonormal at the
+    // document's 1e-10.
+    let mut definition = definition();
+    let mut feature = mate("skew", "REVOLUTE");
+    feature["featureData"]["matedEntities"][1]["matedCS"] = json!({"origin":[0.004,0.005,0.006],"xAxis":[1.,0.,0.],"yAxis":[5e-10,1.,0.],"zAxis":[0.,0.,1.]});
+    definition["rootAssembly"]["features"] = json!([feature]);
+    let (model, report) = read(definition);
+    let joint = joint_of(joint_features(&model.ir)[0]);
+    let resolved = |index: usize| match &joint.connectors[index] {
+        JointConnector::Frame(frame) => frame.resolved.is_some(),
+        _ => panic!("connector is not a frame"),
+    };
+    assert!(resolved(0));
+    assert!(!resolved(1));
+    assert_eq!(connector_frame(joint, 1).affine_rows()[0][1], 5e-10);
+    assert!(!connector_path(joint, 1).is_empty());
+    assert!(loss(
+        &report,
+        "onshape/assembly.mate-frame-unresolved",
+        Charge::Note
+    ));
+}
+
 #[test]
 fn planar_without_solved_world_sense_keeps_its_native_response() {
     let mut definition = definition();
@@ -148,8 +174,13 @@ fn planar_without_solved_world_sense_keeps_its_native_response() {
         .remove("transform");
     definition["rootAssembly"]["features"] = json!([mate("planar", "PLANAR")]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 1);
-    assert!(loss(&report, "onshape/assembly.mate-frame-unresolved"));
+    assert!(joint_features(&model.ir).is_empty());
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
+    assert!(loss(
+        &report,
+        "onshape/assembly.mate-frame-unresolved",
+        Charge::Note
+    ));
 }
 #[test]
 fn hidden_and_inherited_suppression_reach_children_and_mates() {
@@ -163,12 +194,9 @@ fn hidden_and_inherited_suppression_reach_children_and_mates() {
     }
     assert_eq!(occurrence(&model, "first").visible, Some(false));
     assert_eq!(occurrence(&model, "second").visible, Some(true));
-    assert!(model
-        .ir
-        .model
-        .assembly_joints
-        .iter()
-        .all(|joint| joint.suppressed));
+    assert!(joint_features(&model.ir).iter().all(|feature| {
+        feature.suppressed == Some(cadmpeg_ir::design::dimension::Dimension::Literal(true))
+    }));
 }
 #[test]
 fn missing_definition_or_root_and_duplicate_instances_remain_partial() {
@@ -180,10 +208,18 @@ fn missing_definition_or_root_and_duplicate_instances_remain_partial() {
     });
     let (model, report) = decode(&missing);
     assert_eq!(model.ir.geometry.bodies.len(), 1);
-    assert!(loss(&report, "onshape/assembly.record-unsupported"));
+    assert!(loss(
+        &report,
+        "onshape/assembly.record-unsupported",
+        Charge::Note
+    ));
     let (model, report) = read(json!({"parts":[],"subAssemblies":[]}));
     assert!(model.ir.model.occurrences.is_empty());
-    assert!(loss(&report, "onshape/assembly.record-unsupported"));
+    assert!(loss(
+        &report,
+        "onshape/assembly.record-unsupported",
+        Charge::GivenUp(Cause::Unreadable)
+    ));
     let mut definition = definition();
     let first = definition["rootAssembly"]["instances"][0].clone();
     definition["rootAssembly"]["instances"]
@@ -192,7 +228,11 @@ fn missing_definition_or_root_and_duplicate_instances_remain_partial() {
         .push(first);
     let (model, report) = read(definition);
     assert_eq!(model.ir.model.occurrences.len(), 2);
-    assert!(loss(&report, "onshape/assembly.record-repeated"));
+    assert!(loss(
+        &report,
+        "onshape/assembly.record-repeated",
+        Charge::Note
+    ));
 }
 #[test]
 fn repeated_subassembly_has_distinct_paths_and_local_joints() {
@@ -217,22 +257,12 @@ fn repeated_subassembly_has_distinct_paths_and_local_joints() {
     }
     let (model, _) = read(definition);
     assert_eq!(model.ir.model.occurrences.len(), 6);
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
+    let joints = joint_features(&model.ir);
+    assert_eq!(joints.len(), 2);
+    assert_ne!(joints[0].id, joints[1].id);
     assert_ne!(
-        model.ir.model.assembly_joints[0].id,
-        model.ir.model.assembly_joints[1].id
-    );
-    assert_ne!(
-        model.ir.model.assembly_joints[0]
-            .connectors()
-            .next()
-            .unwrap()
-            .operand,
-        model.ir.model.assembly_joints[1]
-            .connectors()
-            .next()
-            .unwrap()
-            .operand
+        connector_path(joint_of(joints[0]), 0),
+        connector_path(joint_of(joints[1]), 0)
     );
 }
 #[test]
@@ -254,7 +284,11 @@ fn non_default_configuration_and_microversion_mismatch_remain_unbound() {
             .unwrap()
             .bodies
             .is_empty());
-        assert!(loss(&report, "onshape/assembly.reference-unresolved"));
+        assert!(loss(
+            &report,
+            "onshape/assembly.reference-unresolved",
+            Charge::Note
+        ));
         assert!(report
             .losses()
             .iter()
@@ -310,8 +344,37 @@ fn assembly_root_forms_and_element_characters_are_explicit() {
         });
         let (model, report) = decode(&bytes);
         assert!(model.ir.model.occurrences.is_empty());
-        assert!(loss(&report, "onshape/assembly.record-unsupported"));
+        assert!(loss(
+            &report,
+            "onshape/assembly.record-unsupported",
+            Charge::GivenUp(Cause::Unreadable)
+        ));
     }
+}
+/// The give-up of the root is the one entry for an invalid root assembly id.
+#[test]
+fn an_invalid_root_assembly_id_has_one_entry() {
+    let bytes = edited(definition(), |members| {
+        let manifest = &mut members["manifest.json"];
+        manifest.as_object_mut().unwrap().remove("root_element");
+        for element in manifest["elements"].as_array_mut().unwrap() {
+            if element["type"] == "ASSEMBLY" {
+                element["id"] = json!("bad.id");
+            }
+        }
+    });
+    let (model, report) = decode(&bytes);
+    assert!(model.ir.model.occurrences.is_empty());
+    let code = "onshape/assembly.record-unsupported";
+    let named = |charge| {
+        report
+            .losses()
+            .iter()
+            .filter(|loss| loss.states(code, charge))
+            .count()
+    };
+    assert_eq!(named(Charge::Any), 1, "{:?}", report.losses());
+    assert_eq!(named(Charge::GivenUp(Cause::Unreadable)), 1);
 }
 #[test]
 fn non_mate_features_have_one_specific_loss_and_plain_mates_have_no_limit_loss() {
@@ -324,7 +387,8 @@ fn non_mate_features_have_one_specific_loss_and_plain_mates_have_no_limit_loss()
         mate("plain","REVOLUTE")
     ]);
     let (model, report) = read(definition);
-    assert_eq!(model.ir.model.assembly_joints.len(), 2);
+    assert_eq!(joint_features(&model.ir).len(), 1);
+    assert_eq!(grounded_ids(&model.ir).len(), 1);
     assert_eq!(
         report
             .losses()
@@ -333,7 +397,11 @@ fn non_mate_features_have_one_specific_loss_and_plain_mates_have_no_limit_loss()
             .count(),
         4
     );
-    assert!(!loss(&report, "onshape/assembly.mate-limits-unresolved"));
+    assert!(!loss(
+        &report,
+        "onshape/assembly.mate-limits-unresolved",
+        Charge::Any
+    ));
     assert!(!report
         .losses()
         .iter()
@@ -365,10 +433,22 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
             members["assemblies/assembly/features.json"]["features"] =
                 json!([{"featureId":"nativeMate","parameters":parameters}]);
         });
-        let (_, report) = decode(&bytes);
+        let (model, report) = decode(&bytes);
         assert_eq!(
-            loss(&report, "onshape/assembly.mate-limits-unresolved"),
+            loss(
+                &report,
+                "onshape/assembly.mate-limits-unresolved",
+                Charge::Note
+            ),
             expected.is_some()
+        );
+        // A quantity that is not read, or a list that is no array, leaves
+        // the joint unstated in part.
+        assert_eq!(
+            joint_features(&model.ir)[0].unstated,
+            (expected.is_some() || !parameters.is_array())
+                .then_some(cadmpeg_ir::topology::Unstated::Members),
+            "{parameters}"
         );
         if let Some(id) = expected {
             assert!(report.losses().iter().any(|loss| loss.detail.contains(id)));
@@ -394,7 +474,11 @@ fn depth_limit_preserves_the_reference_at_the_last_supported_level() {
     }
     let (model, report) = read(definition);
     assert_eq!(model.ir.model.occurrences.len(), 64);
-    assert!(loss(&report, "onshape/assembly.reference-unresolved"));
+    assert!(loss(
+        &report,
+        "onshape/assembly.reference-unresolved",
+        Charge::Note
+    ));
     assert_eq!(occurrence(&model, "sub-63").name.as_deref(), Some("sub-63"));
 }
 #[test]
@@ -562,7 +646,11 @@ fn unresolved_intermediate_placement_does_not_use_a_rotated_grandparent() {
         for name in ["sub", "first", "second"] {
             assert!(occurrence(&model, name).transform.is_none());
         }
-        assert!(loss(&report, "onshape/assembly.record-unsupported"));
+        assert!(loss(
+            &report,
+            "onshape/assembly.record-unsupported",
+            Charge::Note
+        ));
     }
 }
 #[test]
@@ -572,16 +660,7 @@ fn solved_mate_sense_uses_the_occurrence_rotation() {
         json!([1., 0., 0., 0., 0., -1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 1.]);
     definition["rootAssembly"]["features"] = json!([mate("world-opposed", "PLANAR")]);
     let (model, _) = read(definition);
-    let joint = model
-        .ir
-        .model
-        .assembly_joints
-        .iter()
-        .find(|joint| joint.connectors().count() == 2)
-        .unwrap();
-    assert_eq!(joint.frame_sense(), Some(PlaneSense::Opposed));
-    assert_eq!(
-        joint.connectors().next().unwrap().frame,
-        joint.connectors().nth(1).unwrap().frame
-    );
+    let joint = joint_of(joint_features(&model.ir)[0]);
+    assert_eq!(joint.alignment, Some(Alignment::Opposed));
+    assert_eq!(connector_frame(joint, 0), connector_frame(joint, 1));
 }
