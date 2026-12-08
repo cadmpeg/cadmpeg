@@ -994,6 +994,28 @@ fn a_suppressed_only_product_does_not_become_a_root() {
     );
 }
 
+/// STEP holds no bill-of-materials exclusion, so only a stated exclusion is
+/// omitted metadata.
+#[test]
+fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
+    let mut ir = placed_subassembly();
+    for (state, reported) in [(Some(true), 1), (Some(false), 0), (None, 0)] {
+        ir.model.occurrences[0].excluded_from_bom = state;
+        let report = write_step(
+            &ir,
+            &mut Vec::new(),
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("write a bill-of-materials exclusion");
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+            reported,
+            "{state:?}"
+        );
+    }
+}
+
 /// The path names the component below the other product, which owns no
 /// occurrence.
 #[test]

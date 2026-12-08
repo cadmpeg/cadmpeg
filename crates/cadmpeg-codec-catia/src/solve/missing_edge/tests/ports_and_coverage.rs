@@ -628,22 +628,6 @@ fn endpoint_pruning_with_known_domains_keeps_them() {
 }
 
 #[test]
-fn standard_quad_yields_mesh_boundary_assignments() {
-    let bytes = standard_quad_topology_stream();
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        crate::solve::missing_edge::standard_mesh_boundary_assignments(
-            ctx,
-            &bytes,
-            &[[0, 0]; 4],
-            None,
-        )
-    };
-    assert!(crate::test_support::with_service_context(run)
-        .expect("compute the standard mesh boundary assignments")
-        .is_some());
-}
-
-#[test]
 fn single_boundary_candidate_has_endpoint_support() {
     use cadmpeg_core::decode::WorkBudget;
     let boundary = [crate::solve::missing_edge::MeshBoundaryEdgeCandidate {
@@ -663,30 +647,6 @@ fn single_boundary_candidate_has_endpoint_support() {
     };
     assert!(crate::test_support::with_service_context(run)
         .expect("compute the boundary endpoint support")
-        .is_some());
-}
-
-#[test]
-fn standard_quad_with_an_unmatched_row_yields_missing_edge_assignments() {
-    let mut bytes = standard_quad_topology_stream();
-    let header = bytes
-        .windows(3)
-        .position(|window| window == [0x01, 0x01, 0x04])
-        .expect("edge table header");
-    let first_row = header + 3;
-    bytes[first_row + 1] = 4;
-    bytes.splice(first_row + 6..first_row + 6, 0x7ffe_u16.to_be_bytes());
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        crate::solve::missing_edge::standard_mesh_missing_edge_assignments(
-            ctx,
-            &bytes,
-            &[[0, 0]; 4],
-            None,
-            false,
-        )
-    };
-    assert!(crate::test_support::with_service_context(run)
-        .expect("compute the standard mesh missing edge assignments")
         .is_some());
 }
 

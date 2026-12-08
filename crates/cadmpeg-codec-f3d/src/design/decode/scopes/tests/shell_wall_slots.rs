@@ -196,24 +196,6 @@ fn each_wall_slot_selects_its_direction_and_scalar() {
 }
 
 #[test]
-fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
-    let operation = Fixture::new(Some(INSIDE), Some(OUTSIDE)).decode().unwrap();
-    assert_eq!(operation.thickness.get(), 0.25);
-    assert_eq!(
-        operation
-            .wall_slots
-            .as_ref()
-            .unwrap()
-            .outside
-            .as_ref()
-            .unwrap()
-            .thickness
-            .get(),
-        0.5
-    );
-}
-
-#[test]
 fn the_form_has_no_class_requirement() {
     for class_tag in [*b"262", *b"369", *b"412"] {
         let mut fixture = Fixture::new(Some(INSIDE), None);

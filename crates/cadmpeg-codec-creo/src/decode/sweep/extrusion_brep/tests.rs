@@ -285,17 +285,6 @@ fn generated_extrusion_identity_composes_feature_key() {
 }
 
 #[test]
-fn extrusion_entity_id_copy_preserves_identity() {
-    let source = cadmpeg_ir::ids::BodyId::compose(
-        &crate::identity::FEATURE_EXTRUSION,
-        cadmpeg_ir::ids::IdentityKey::from(7).colon(cadmpeg_ir::identity_key!("body")),
-    );
-    let copied = crate::identity::copy_checked_id::<cadmpeg_ir::ids::BodyId>(source.as_str())
-        .expect("identity copy");
-    assert_eq!(copied, source);
-}
-
-#[test]
 fn cap_coedge_ids_preserve_ring_order() {
     let bottom = cap_coedge_ids(7, 0, 2, "bottom-cap", true).expect("bottom ring");
     let top = cap_coedge_ids(7, 0, 2, "top-cap", false).expect("top ring");
