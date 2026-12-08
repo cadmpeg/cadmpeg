@@ -42,6 +42,7 @@ pub(super) struct NativeAssembly {
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+    root_instances: Vec<super::mirror::RootInstance>,
 }
 
 /// The document and configuration of a sub-assembly definition, which
@@ -103,6 +104,10 @@ impl NativeAssembly {
 
     pub(super) fn push_placement(&mut self, placement: NativePlacement) {
         self.placements.push(placement);
+    }
+
+    pub(super) fn push_root_instance(&mut self, instance: super::mirror::RootInstance) {
+        self.root_instances.push(instance);
     }
 
     pub(super) fn push_loss(&mut self, loss: LossNote) {
@@ -197,6 +202,7 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.excluded_from_bom = placement.excluded_from_bom;
             occurrence.suppressed = placement.suppressed;
             occurrences.push(occurrence);
         }
@@ -209,6 +215,8 @@ impl NativeAssembly {
             mates: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
+            root_instances: self.root_instances,
+            mirrors: Vec::new(),
         }
     }
 
@@ -251,6 +259,24 @@ impl NativeDefinition {
         );
         Some(Self {
             id,
+            kind: ProductDefinitionKind::Assembly,
+            root: false,
+            source_name,
+            bodies_site: None,
+        })
+    }
+
+    /// The definition of the `swModel` `model` that holds the placements
+    /// solved for the occurrence `occurrence`, or `None` when the model
+    /// identity is not a valid identity key.
+    pub(super) fn solved_model(
+        model: &str,
+        occurrence: &IdentityKey,
+        source_name: Option<String>,
+    ) -> Option<Self> {
+        let key = IdentityKey::try_new(model).ok()?.dash(occurrence.clone());
+        Some(Self {
+            id: ProductDefinitionId::compose(&solved_definition_namespace(), key),
             kind: ProductDefinitionKind::Assembly,
             root: false,
             source_name,
@@ -331,6 +357,7 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    excluded_from_bom: Option<bool>,
     suppressed: Option<bool>,
 }
 
@@ -342,6 +369,18 @@ impl NativePlacement {
     pub(super) fn tree_occurrence_id(reference: &str) -> Option<(IdentityKey, OccurrenceId)> {
         let key = IdentityKey::try_new(reference).ok()?;
         let occurrence = OccurrenceId::compose(&occurrence_namespace(), key.clone());
+        Some((key, occurrence))
+    }
+
+    /// The key and identity of a component instance in the definition that
+    /// only the occurrence `owner` places. One `swReference` places such an
+    /// instance and the instance of its model's definition.
+    pub(super) fn solved_occurrence_id(
+        reference: &str,
+        owner: &IdentityKey,
+    ) -> Option<(IdentityKey, OccurrenceId)> {
+        let key = IdentityKey::try_new(reference).ok()?.dash(owner.clone());
+        let occurrence = OccurrenceId::compose(&solved_occurrence_namespace(), key.clone());
         Some((key, occurrence))
     }
 
@@ -360,6 +399,7 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            excluded_from_bom: None,
             suppressed: None,
         }
     }
@@ -376,6 +416,13 @@ impl NativePlacement {
         self.transform = transform;
         self.name = Some(name);
         self.visible = visible;
+        self
+    }
+
+    /// Set whether the source leaves the occurrence out of the bill of
+    /// materials.
+    pub(super) fn with_bom_exclusion(mut self, excluded_from_bom: Option<bool>) -> Self {
+        self.excluded_from_bom = excluded_from_bom;
         self
     }
 
@@ -428,6 +475,14 @@ impl NativePlacement {
 
 fn definition_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
     cadmpeg_ir::identity_namespace!("sldprt", "assembly", "model")
+}
+
+fn solved_definition_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
+    cadmpeg_ir::identity_namespace!("sldprt", "assembly", "solved-model")
+}
+
+fn solved_occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
+    cadmpeg_ir::identity_namespace!("sldprt", "assembly", "solved-occurrence")
 }
 
 fn external_namespace() -> cadmpeg_ir::ids::IdentityNamespace {

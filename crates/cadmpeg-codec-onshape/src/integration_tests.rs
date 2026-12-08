@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic bundle parity and admission tests.
+mod admission;
 mod assembly;
 mod assembly_bodies;
 mod assembly_design;
@@ -12,6 +13,7 @@ mod design_layer;
 mod ellipse_regions;
 mod face_frames;
 mod face_sketch;
+mod loft;
 mod member_isolation;
 mod native_constraints;
 mod permissive;
@@ -25,6 +27,7 @@ mod rollback;
 mod second_review;
 mod shell;
 mod source_operands;
+mod split;
 mod surface;
 mod sweep;
 mod thin_scope;
@@ -32,3 +35,4 @@ mod thin_wall;
 mod up_to_next;
 
 mod sketch_region_safety;
+mod solid_ops;
