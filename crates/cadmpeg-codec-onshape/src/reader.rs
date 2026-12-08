@@ -887,6 +887,20 @@ fn studio_in(
                 Ok(operation)
             })
         };
+        if dependencies.is_empty()
+            && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
+            && sweep::validate_record(feature).is_ok()
+        {
+            if let Ok(resolved) = features::validate_dependencies(
+                feature,
+                &Operation::Sweep,
+                ordinal,
+                &inputs,
+                &history,
+            ) {
+                dependencies = resolved;
+            }
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
@@ -1047,14 +1061,14 @@ fn studio_in(
 /// Project the design layer of the Part Studio `ir` as one part. A thin
 /// extrude whose design feature the projection refuses keeps its family, and
 /// its note names the refusal.
-fn project_design(
+fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut Report,
     bar: &RollbackBar,
-    sources: &design::Sources<'_>,
+    sources: &design::Sources<'a>,
     history: &history::History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
     cadmpeg_ir::design::projection::project_layer(

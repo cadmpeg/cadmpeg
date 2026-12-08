@@ -481,14 +481,14 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
 /// # Errors
 ///
 /// A resource refusal, or a design record the IR refuses.
-pub(super) fn project(
+pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     notes: &mut Vec<LossNote>,
     bar: &RollbackBar,
-    sources: &Sources<'_>,
+    sources: &Sources<'a>,
     history: &History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<Vec<(String, String)>, CodecError> {
     let mut thin_refused = Vec::new();
     if sources.features.is_empty() {

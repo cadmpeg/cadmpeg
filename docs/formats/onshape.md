@@ -666,7 +666,10 @@ sets the radius and the axial origin. `pathType=TURNS_PITCH` stores
 `revolutions` and `helicalPitch`; their product gives the height.
 `TURNS` with `endType=HEIGHT` stores turns and height; height divided by
 turns gives pitch. `PITCH` with `endType=HEIGHT` stores pitch and height;
-height divided by pitch gives turns. `handedness` selects `CW` or `CCW`.
+height divided by pitch gives turns. `handedness=CW` turns clockwise when
+viewed from the start along the advance axis; it maps to IR `Hand::Right`.
+`CCW` maps to `Hand::Left`. The right-hand rule fixes the IR turn as the
+helix advances along its placement z axis.
 A following solid sweep can use this helix with its selected profile.
 The design IR stores the two driven quantities in the helical sweep law.
 The standalone feature retains its native parameters because the IR has

@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+
+use super::{picks, Context};
+use crate::reader::design::Source;
+use crate::reader::features;
+use crate::reader::refusal::Reading;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
     HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart,
 };
 use cadmpeg_ir::design::options::Hand;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SolidOutput};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 pub(super) fn standalone(
     source: &Source<'_>,
@@ -162,6 +174,25 @@ pub(super) fn sweep(
     }) else {
         return Ok(None);
     };
+    for query in features::queries(source.record, "path")? {
+        for leaf in crate::reader::query::resolved_leaves(query)? {
+            let expected = format!(
+                "{}.wireOp",
+                helix
+                    .record
+                    .get("featureId")
+                    .and_then(Value::as_str)
+                    .ok_or("helix feature id is missing")?
+            );
+            let operations = leaf.get("operationId").and_then(Value::as_array);
+            if leaf.get("entityType").and_then(Value::as_str) != Some("EDGE")
+                || !operations
+                    .is_some_and(|ids| ids.len() == 1 && ids[0].as_str() == Some(expected.as_str()))
+            {
+                return Err("helix sweep path requires an edge selection".into());
+            }
+        }
+    }
     if source.flag("pathOppositeDirection")?
         || source.flag("hasTwist")?
         || source.flag("hasScale")?
