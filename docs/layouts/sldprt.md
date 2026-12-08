@@ -5855,6 +5855,19 @@ Parsed by:
 | 56 | 8 | `edge_y` | `f64` | little | spec | Metres. |
 | 64 | 8 | `edge_z` | `f64` | little | spec | Metres. |
 
+## `extrusion_drafted_compact_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 20 | `leading_zeros` | `bytes[20]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
+| 20 | 4 | `flag` | `u32` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes · value `1` |
+| 24 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

@@ -1426,9 +1426,9 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Which native field states whether the draft angle of an extrusion tapers its sides outward, and whether the offset of its end from a face lies before or beyond the face?
 
-**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
+**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The drafted block can hold an additional display pointer before its tail, at `swVersion` 10000 and at 16000; which version or second-direction state decides it is not established. At `swVersion` 10000, the compact tail holds 20 zero bytes, u32 `1` and eight zero bytes. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
 
-**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
+**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid. Save a two-direction extrusion after a change to only its second draft angle, and compare the display pointers and the tail flag.
 
 ### EV-44. Object layouts of a stream whose `swVersion` is below 10000
 
@@ -1907,6 +1907,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-160. Extrusion termination without a decoded end spec
+
+**Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
+
+**Known.** An extrusion without an `EndCondition` property, an owned `Depth` or `D1` scalar, or a decoded compact end spec retains an unread end limit (§2). Compact end specs carry a class identity, direction count, reversal flag and termination codes. A face or vertex end also requires a reference child. The decoder reports this limit with `design.extrude-termination-unread` and retains the independent profile, direction and Boolean operation.
+
+**Need.** Save a cut extrusion with each end condition in turn. Compare its archive object references, end-spec children and compact selection vectors. For face and vertex ends, compare the selected topology identity with the referenced feature result.
 
 ### EV-180. Construction order outside the resolved object roster
 
