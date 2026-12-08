@@ -940,6 +940,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "POINT" => Definition::Datum(DatumKind::Point),
         "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
         "BRIDGE_CURVE" => Definition::BridgeCurve,
+        "LINE" => Definition::AssociativeLine,
         "EXTRACT_BODY" => Definition::ExtractBody {
             source: BodyOperand::Unread,
         },

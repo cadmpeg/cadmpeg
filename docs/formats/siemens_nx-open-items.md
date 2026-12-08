@@ -726,6 +726,14 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The operation label, input blocks, and body-write relation identify the family, but the bounded block and payload lanes do not assign unique input, objective, or result-mode roles.
 
+### OM-69. `LINE` construction roles
+
+**Question.** Which serialized fields define the start and end references, their placement modes, and the limits of an associative `LINE` operation?
+
+**Known.** `siemens_nx.md` §7.1 defines the `LINE` label as an associative line. The decoder states the operation as a constructed curve whose construction inputs are unread; the operation carries the construction-incomplete loss.
+
+**Need.** We must identify the start and end references, their modes, and the limits to construct the neutral line and its resolved segment.
+
 ### OM-60. `RMFastLoad` physical words and active membership
 
 **Question.** Which complete physical word arrays carry active topology membership when the membership-table admission does not select them?

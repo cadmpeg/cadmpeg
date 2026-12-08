@@ -114,6 +114,8 @@ pub(crate) enum Definition {
         parameters: BTreeMap<NonBlankString, String>,
     },
     IntersectionCurve,
+    /// A line segment that a construction builds from references.
+    AssociativeLine,
     /// The outlines of a text.
     TextCurve {
         content: NonBlankString,

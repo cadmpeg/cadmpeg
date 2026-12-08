@@ -905,6 +905,44 @@ fn a_text_operation_is_a_text_curve_of_unread_placement() {
 }
 
 #[test]
+fn an_associative_line_is_a_constructed_curve_of_unread_references() {
+    let (stated, marked) = operation_of(operation("line", "LINE", Definition::AssociativeLine));
+    assert!(!marked);
+    let FeatureOperation::Curve(curve) = stated else {
+        panic!("a curve feature");
+    };
+    let cadmpeg_ir::design::ops::surface::CurveDefinition::Constructed(construction) =
+        curve.definition
+    else {
+        panic!("a constructed curve");
+    };
+    assert_eq!(construction.resolved, None);
+    let [input] = construction.inputs.as_slice() else {
+        panic!("one construction input");
+    };
+    assert_eq!(input.role, None);
+    assert!(matches!(
+        &input.reference,
+        Some(cadmpeg_ir::design::construction::InputReference::Picks(selection))
+            if selection.picks == Picks::Unread
+    ));
+
+    let mut ir = CadIr::empty();
+    let losses = project_history(
+        &mut ir,
+        &history(vec![operation("line", "LINE", Definition::AssociativeLine)]),
+    );
+    let [incomplete] = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one operation of unread operands: {losses:?}");
+    };
+    assert!(incomplete.message.contains("LINE"), "{incomplete:?}");
+}
+
+#[test]
 fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
     for (definition, family) in [
         (Definition::Loft, OperationFamily::Loft),

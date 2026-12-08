@@ -244,6 +244,9 @@ pub(super) fn state(
                 nearest: None,
             }))
         }
+        Definition::AssociativeLine => {
+            Stated::input_unread(curve(CurveDefinition::Constructed(unread_construction())))
+        }
         Definition::IntersectionCurve => {
             Stated::input_unread(curve(CurveDefinition::Intersection {
                 first: unread(),
