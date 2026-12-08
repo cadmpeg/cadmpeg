@@ -18,6 +18,8 @@ use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 
+const EPS_COORDINATE: f64 = 1.0e-9;
+
 mod joints;
 mod native_values;
 mod operations;
@@ -690,7 +692,7 @@ fn a_body_placement_is_its_container_placement() {
         actual
             .iter()
             .zip(expected)
-            .all(|(actual, expected)| (actual - expected).abs() < 1e-9)
+            .all(|(actual, expected)| (actual - expected).abs() < EPS_COORDINATE)
     };
     let origin = frame.origin.get();
     assert!(near([origin.x, origin.y, origin.z], [10.0, 0.0, 5.0]));

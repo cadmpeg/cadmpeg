@@ -52,4 +52,10 @@ fn lane_kinds_need_lanes_without_limits() {
     ));
     assert!(kind(&[3, 4, 5], &[true, false, false], 1).is_err());
     assert!(kind(&[3, 4, 5], &[], 0).is_err());
+    // A lane states the code that a motion record states, so one lane of
+    // code `6` is a slider along the joint's local x axis.
+    assert!(matches!(
+        kind(&[6], &[false], 0),
+        Ok(crate::design::assembly::JointMotionKind::Slider { turn_x_to_z: true })
+    ));
 }
