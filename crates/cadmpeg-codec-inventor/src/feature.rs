@@ -5771,7 +5771,7 @@ pub(crate) mod tests {
                 (6, 5),
                 (7, 6),
                 (
-                    if class_id == sheet_cut::CLASS_ID {
+                    if class_id == super::sheet_cut::CLASS_ID {
                         1
                     } else {
                         23
