@@ -2301,7 +2301,7 @@
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "__elided_authoring_path_sha256:a5fccab6942217b6880d94e60e8a3d0a8721c21259dc7e6d06a506947c836292"
+                "value": "cc0_template.svg"
               }
             }
           },
@@ -2778,24 +2778,24 @@
       },
       "__arena_sha256": {
         "fcstd": {
-          "annotations": "c74391f48553a73d9607242a8ae4bfa2021edce975741f27e19161c667c4c93f",
-          "applications": "a2d4b4b0e1c220308225fbc8a6e95ea222d7e598cad139b610c75f7c296cdc74",
-          "byte_coverage": "a80605792f4defd0bd2bf8417b540530e553c202041b23b3c4c48b8e78c828f3",
+          "annotations": "9f53598b85362bb2efbd3dd5eaa50b3bac34cc91fb367bd0b21b97466320d159",
+          "applications": "4d6b5e4bf84b6ba4ef2ae1fc7aa1e43ada5e4b57e3adb3814a380955b344be8d",
+          "byte_coverage": "e1f648ae76bcd28bdcc9fb39ed79b076f7894bd680271b4140bf703bca603e6e",
           "carrier_census": "efa84ccb5acbee7f3408b19c2d98278e5324cb914eae7422f6137782c9f45aec",
           "document": "49c32df2c71ab8d28178fc633c063765d5d41f35656d27686d0fabd47fb26485",
           "drawings": "ff1cc29b303e56020fa1ca4aba911864ec6b42ec20f32ff67fe436d4fefe8688",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "79f225f6b4969c8724282d6fb640a39df0b9a9e2c3db7677359d9281314fb219",
+          "entries": "f3c4bcd7edef6acd2928784cbd8d2841eb3ef159bd30549183e169c0c0d4d58d",
           "extensions": "591c321408a3afc92e72ad67590a489a98ea5d23662a7b93757493b8310b095f",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_view_providers": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "joints": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "logical_ledger": "ae6dc42c0dc8de36661733550307086f878ae8f8e8225ff20627b1d5d61fd03e",
-          "objects": "958927243c96567f3f526b0c4935392329d1a127ef1967d04f56ffd896696566",
-          "physical_ledger": "a5a34d2f8a4dd4692f975cbd1448c63c5225d6ca8b3f1c860827d2a68e6096f2",
+          "logical_ledger": "4813d3c352cd89b34d01b482fd9890bf3f6c338cdbf0411e9a98ba71766f9cb0",
+          "objects": "5f24547d3180d446e198e44c7bc27d43261514a4dd2cba64fa62c04c6c8899bc",
+          "physical_ledger": "c782c18801d740a0d1a0bbed0512c2e001e279b88e776f5722602531e1bbc174",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "properties": "1ccacf02cb538308289c10b9137703cf90d4a460a81bf8d359860f0d67ff61ff",
+          "properties": "c8b7762ff98dd7174f31f1b30cedd286bc914d723b6757f54e632788f17c49c9",
           "shape_payloads": "f0f267eb5382396b2bc292e9f88e5ca3b8b4d8dcea81903bc96040fb0fe44593",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
@@ -3029,7 +3029,7 @@
       "fcstd_uncarried_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "6bc4c0e639b8055640c0bb02e2828a63184c787d42bda85d661707de3db84317",
+    "decode_digest": "d2b54108dbd453b1e7b05efdd156dd69c6fa32f6bed29a83f7c74fd8577e38ae",
     "file_digests": {},
     "retained_records": {},
     "unrepresented": []

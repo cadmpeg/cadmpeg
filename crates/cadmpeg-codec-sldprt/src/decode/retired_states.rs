@@ -125,6 +125,11 @@ pub(super) fn drop_unstated(
                     .flat_map(|entry| &entry.bodies),
             )
         })
+        .chain(
+            // The root definition lists the unproduced bodies of a design
+            // scope once the design is final, so such a body stays.
+            ir.design.scopes.iter().flat_map(|scope| &scope.unproduced),
+        )
         .collect::<HashSet<_>>();
     let stated = ir
         .design
