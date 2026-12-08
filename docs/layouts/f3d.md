@@ -15828,7 +15828,7 @@ Record 163.
 
 Spec §Records of a Base Feature design · layout: byte offsets · size: 153 B
 
-Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the `HOME` camera fields depend on the body.
+Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the fields of the fitted form depend on the body.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -16311,7 +16311,7 @@ Record 1 with one appearance (`a = 1`) and a basename of 57 code units.
 
 Spec §Records of a Base Feature design · layout: byte offsets · size: 494 B
 
-Record 0. Values are stated where every design agrees; the view block and the scene fields depend on the body.
+Record 0. Values are stated where every design agrees; the view block and the scene fields of the fitted form depend on the body.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

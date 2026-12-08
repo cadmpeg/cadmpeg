@@ -54470,7 +54470,7 @@ kind = "byte"
 section = "Records of a Base Feature design"
 anchor = "`base_feature_camera`"
 size = 153
-note = "Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the `HOME` camera fields depend on the body."
+note = "Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the fields of the fitted form depend on the body."
 
 [[record.field]]
 name = "header"
@@ -56533,7 +56533,7 @@ kind = "byte"
 section = "Records of a Base Feature design"
 anchor = "`base_feature_asset_settings`"
 size = 494
-note = "Record 0. Values are stated where every design agrees; the view block and the scene fields depend on the body."
+note = "Record 0. Values are stated where every design agrees; the view block and the scene fields of the fitted form depend on the body."
 
 [[record.field]]
 name = "header"
