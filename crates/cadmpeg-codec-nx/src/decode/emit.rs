@@ -353,6 +353,16 @@ pub(super) fn emit_topology(
             scope.id_from_display(&cadmpeg_ir::identity_component!("body"), body_xmt)?;
         if let Some(node) = graph.get(NodeKind::Body, body_xmt) {
             annotate_node(annotations, &id, source_stream, node, "BODY");
+            let unprojected = graph.body_unprojected_fields(body_xmt);
+            if !unprojected.is_empty() {
+                let fields = unprojected.join(", ");
+                topology_losses.push(crate::loss::NxLossCode::TopologyBodyFieldsUnprojected.note(
+                    format!(
+                        "parasolid#{stream_index} BODY {body_xmt} stores {fields} with no \
+                         projected role; the values are not transferred."
+                    ),
+                ));
+            }
         } else {
             annotations.note(
                 &id,

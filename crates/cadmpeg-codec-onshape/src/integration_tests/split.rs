@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::test_support::{fixture, projection, review};
+use cadmpeg_core::json;
+use serde_json::Value;
+
+fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
+    review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            value["features"][2]["featureType"] = json!(kind);
+            value["features"][2]["parameters"] = parameters.clone();
+        }
+    })
+}
+
+fn expression_bundle(kind: &str, parameters: &Value) -> Vec<u8> {
+    projection::with_variables(
+        &bundle(kind, parameters),
+        &[projection::variable(
+            "pattern-factor",
+            "factor",
+            "NUMBER",
+            "numberValue",
+            "1",
+        )],
+        |response| {
+            for row in response["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap()
+            {
+                if let Some(expression) = row.get_mut("expression") {
+                    *expression = json!(format!("{} * #factor", expression.as_str().unwrap()));
+                }
+            }
+        },
+    )
+}
+
+fn query(key: &str, id: &str) -> Value {
+    json!({"parameterId":key,"queries":[{"btType":"BTMIndividualQuery-138","deterministicIds":[id]}]})
+}
+
+#[test]
+fn delete_face_maps_gap_closure_and_validates() {
+    for (mode, heal) in [("HEAL", "extend"), ("LEAVE_OPEN", "open"), ("CAP", "fill")] {
+        let result = review::decode(&bundle(
+            "deleteFace",
+            &json!([
+                query("entities", "opening"), {"parameterId":"deleteFaceType","value":mode}
+            ]),
+        ));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "delete_faces");
+        assert_eq!(operation["value"]["heal"]["kind"], heal);
+        review::validate(result);
+    }
+}
+
+#[test]
+fn split_maps_retained_intersection_tool_and_validates() {
+    for kind in ["split", "splitPart"] {
+        let result = review::decode(&bundle(
+            kind,
+            &json!([
+                query("targets", "target"), query("tool", "cutter"),
+                {"parameterId":"splitType","value":"PART"},
+                {"parameterId":"keepTools","value":true}
+            ]),
+        ));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "split");
+        assert_eq!(operation["value"]["mode"]["kind"], "by_tools");
+        assert_eq!(operation["value"]["mode"]["kept"]["kind"], "all");
+        review::validate(result);
+    }
+}
+
+#[test]
+fn circular_pattern_maps_pitch_and_validates() {
+    let result = review::decode(&expression_bundle(
+        "circularPattern",
+        &json!([
+            query("entities", "opening"), query("axis", "upright"),
+            {"parameterId":"patternType","value":"FACE"},
+            {"parameterId":"angle","expression":"30 deg"},
+            {"parameterId":"instanceCount","expression":"4"},
+            {"parameterId":"equalSpace","value":false}
+        ]),
+    ));
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "pattern");
+    assert_eq!(operation["value"]["seeds"]["kind"], "faces");
+    assert_eq!(
+        operation["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
+        "pitch"
+    );
+    let spacing = &operation["value"]["layout"]["value"]["angular"]["spacing"]["value"];
+    assert_eq!(spacing["count"]["kind"], "parameter");
+    assert_eq!(spacing["pitch"]["kind"], "parameter");
+    review::validate(result);
+}
+
+#[test]
+fn circular_pattern_requires_explicit_equal_spacing() {
+    for equal_space in [None, Some(true)] {
+        let mut parameters = json!([
+            query("entities", "opening"), query("axis", "upright"),
+            {"parameterId":"patternType","value":"FACE"},
+            {"parameterId":"angle","expression":"30 deg"},
+            {"parameterId":"instanceCount","expression":"4"}
+        ]);
+        if let Some(value) = equal_space {
+            parameters.as_array_mut().unwrap().push(json!({
+                "parameterId":"equalSpace", "value":value
+            }));
+        }
+        let result = review::decode(&bundle("circularPattern", &parameters));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(
+            operation["kind"],
+            if equal_space.is_some() {
+                "pattern"
+            } else {
+                "unresolved"
+            }
+        );
+        if equal_space.is_none() {
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("equalSpace is absent")));
+        }
+        review::validate(result);
+    }
+}
+
+fn pattern() -> Value {
+    json!([
+        query("entities", "opening"), query("axis", "upright"), query("direction", "upright"),
+        {"parameterId":"patternType","value":"PART"},
+        {"parameterId":"operationType","value":"NEW"},
+        {"parameterId":"distance","expression":"8 mm"},
+        {"parameterId":"angle","expression":"30 deg"},
+        {"parameterId":"instanceCount","expression":"4"},
+        {"parameterId":"equalSpace","value":false}
+    ])
+}
+
+fn set(parameters: &mut Value, key: &str, value: &Value) {
+    let rows = parameters.as_array_mut().unwrap();
+    rows.retain(|row| row["parameterId"] != key);
+    rows.push(json!({"parameterId":key,"value":value.clone()}));
+}
+
+#[test]
+fn unsupported_controls_keep_the_complete_native_form() {
+    let mut parameters = pattern();
+    set(&mut parameters, "unmappedControl", &json!(true));
+    let result = review::decode(&bundle("circularPattern", &parameters));
+    assert_eq!(
+        review::design_operation(result.ir(), "Corner round")["kind"],
+        "pattern"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(
+            |loss| loss.code.to_string() == "onshape/history.parameter-not-projected"
+                && loss.message.contains("unmappedControl")
+        ));
+    review::validate(result);
+}
+
+#[test]
+fn pattern_refusal_controls() {
+    for (key, value, reason) in [
+        ("operationType", json!("ADD"), "PART ADD"),
+        ("operationType", json!("REMOVE"), "PART REMOVE"),
+        ("operationType", json!("INTERSECT"), "PART INTERSECT"),
+        ("isCentered", json!(true), "centered pattern"),
+        ("patternType", json!("UNKNOWN"), "unknown patternType"),
+    ] {
+        for kind in ["linearPattern", "circularPattern"] {
+            let mut parameters = pattern();
+            set(&mut parameters, key, &value);
+            let result = review::decode(&bundle(kind, &parameters));
+            assert_eq!(
+                review::design_operation(result.ir(), "Corner round")["kind"],
+                "unresolved"
+            );
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(reason)));
+        }
+    }
+}
+
+#[test]
+fn pattern_requires_stored_defaults() {
+    for key in ["patternType", "operationType", "equalSpace"] {
+        let mut parameters = pattern();
+        parameters
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["parameterId"] != key);
+        let result = review::decode(&bundle("circularPattern", &parameters));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(&format!("{key} is absent"))));
+    }
+}
+
+#[test]
+fn malformed_parameter_lists_keep_unresolved_code() {
+    for kind in ["linearPattern", "circularPattern", "split", "deleteFace"] {
+        let mut parameters = pattern();
+        parameters
+            .as_array_mut()
+            .unwrap()
+            .push(query("entities", "duplicate"));
+        let result = review::decode(&bundle(kind, &parameters));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "unresolved");
+        let losses: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.ends_with("; subject: Corner round"))
+            .collect();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code.to_string(), "onshape/history.not-supported");
+        assert!(losses[0].message.contains("feature parameter keys repeat"));
+    }
+}
+
+#[test]
+fn split_controls_and_extension() {
+    for (key, value, accepted, reason) in [
+        ("inactiveTrim", json!(false), true, "inactiveTrim"),
+        ("activeTrim", json!(true), false, "activeTrim"),
+        ("keepTools", json!(false), false, "consuming"),
+        ("splitType", json!("FACE"), false, "only body"),
+        ("extendToCompletion", json!(true), true, ""),
+    ] {
+        let mut parameters = json!([query("targets", "target"), query("tool", "cutter"), {"parameterId":"splitType","value":"PART"}, {"parameterId":"keepTools","value":true}]);
+        set(&mut parameters, key, &value);
+        let result = review::decode(&bundle("splitPart", &parameters));
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], if accepted { "split" } else { "unresolved" });
+        if key == "extendToCompletion" {
+            assert_eq!(op["value"]["mode"]["tools"]["extend"]["kind"], "extended");
+        } else {
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(reason)));
+        }
+    }
+    let result = review::decode(&bundle(
+        "deleteFace",
+        &json!([query("entities", "opening"), {"parameterId":"deleteFaceType","value":"HEAL"}, {"parameterId":"includeFillet","value":true}]),
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("adjacent fillet")));
+}
+
+#[test]
+fn feature_pattern_seeds_require_projected_unsuppressed_timeline_members() {
+    for mode in ["outside", "suppressed", "refused", "reapply"] {
+        let mut parameters = pattern();
+        set(&mut parameters, "patternType", &json!("FEATURE"));
+        set(
+            &mut parameters,
+            "reapplyFeatures",
+            &json!(mode == "reapply"),
+        );
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            let seed = if mode == "outside" {
+                json!("outside")
+            } else {
+                value["features"][0]["featureId"].clone()
+            };
+            if mode == "suppressed" {
+                value["features"][0]["suppressed"] = json!(true);
+            }
+            if mode == "refused" {
+                value["features"][0]["featureType"] = json!("unknownFeature");
+            }
+            let mut rows = parameters.clone();
+            rows.as_array_mut()
+                .unwrap()
+                .push(json!({"parameterId":"instanceFunction","featureIds":[seed]}));
+            value["features"][2]["featureType"] = json!("linearPattern");
+            value["features"][2]["parameters"] = rows;
+        });
+        let result = review::decode(&bytes);
+        assert_eq!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "unresolved"
+        );
+        let reason = if mode == "reapply" {
+            "reapplyFeatures"
+        } else {
+            "outside the preceding timeline"
+        };
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(reason)),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn a_suppressed_profile_sketch_still_precedes_its_extrude() {
+    for flag in ["suppressed", "parentSuppressed"] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][0][flag] = json!(true);
+            }
+        });
+        let result = review::decode(&bytes);
+        assert_eq!(
+            review::design_operation(result.ir(), "Plate")["kind"],
+            "extrude",
+            "{flag}"
+        );
+        assert!(
+            !result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("does not precede")),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
+    for kind in ["linearPattern", "circularPattern"] {
+        for reversed in [false, true] {
+            let mut parameters = pattern();
+            set(&mut parameters, "oppositeDirection", &json!(reversed));
+            set(&mut parameters, "hasSecondDir", &json!(true));
+            set(&mut parameters, "oppositeDirectionTwo", &json!(reversed));
+            parameters.as_array_mut().unwrap().extend([
+                query("directionTwo", "upright"),
+                json!({"parameterId":"distanceTwo","expression":"16 mm"}),
+                json!({"parameterId":"instanceCountTwo","expression":"2"}),
+            ]);
+            let result = review::decode(&expression_bundle(kind, &parameters));
+            let op = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(op["kind"], "pattern");
+            let layout = &op["value"]["layout"]["value"];
+            if kind == "linearPattern" {
+                for name in ["first", "second"] {
+                    let run = &layout[name];
+                    assert_eq!(run["direction"]["inputs"][0]["reversed"], reversed);
+                    assert_eq!(run["run"]["spacing"]["value"]["pitch"]["kind"], "parameter");
+                    assert_eq!(run["run"]["spacing"]["value"]["count"]["kind"], "parameter");
+                    assert_eq!(run["run"]["sides"]["kind"], "one");
+                    let parameters =
+                        cadmpeg_core::serde_erase::json::to_value(&result.ir().design.parameters)
+                            .unwrap();
+                    let parameters = parameters.as_array().unwrap();
+                    for (field, text) in [
+                        (
+                            "pitch",
+                            if name == "first" {
+                                "8[mm] * $0"
+                            } else {
+                                "16[mm] * $0"
+                            },
+                        ),
+                        ("count", if name == "first" { "4 * $0" } else { "2 * $0" }),
+                    ] {
+                        let id = &run["run"]["spacing"]["value"][field]["value"];
+                        let parameter = parameters.iter().find(|p| &p["id"] == id).unwrap();
+                        assert_eq!(parameter["definition"]["value"]["value"]["text"], text);
+                        if field == "pitch" {
+                            assert_eq!(parameter["unit"], json!([{"symbol":"mm","power":1}]));
+                        }
+                    }
+                }
+                assert_ne!(
+                    layout["first"]["run"]["spacing"]["value"]["pitch"],
+                    layout["second"]["run"]["spacing"]["value"]["pitch"]
+                );
+            } else {
+                assert_eq!(layout["axis"]["inputs"][0]["reversed"], reversed);
+                assert_eq!(
+                    layout["angular"]["spacing"]["value"]["pitch"]["kind"],
+                    "parameter"
+                );
+            }
+            review::validate(result);
+        }
+    }
+}
