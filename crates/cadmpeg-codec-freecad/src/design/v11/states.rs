@@ -276,7 +276,12 @@ pub(crate) fn state(
     if moving.is_empty() {
         return Ok(());
     }
+    let carriers = carrier_index(&ir.geometry);
     let mut drained = drain(&mut ir.geometry, &moving);
+    close_carriers(ctx, &mut ir.geometry, &carriers)?;
+    for records in drained.values_mut() {
+        close_carriers(ctx, records, &carriers)?;
+    }
 
     let mut evaluations = Vec::new();
     // Each body a state holds, by its id in the payload, and its id in the
@@ -303,7 +308,7 @@ pub(crate) fn state(
                     ir,
                     ir.design.scopes[0].current[body.current].at.clone(),
                     bodies,
-                )))
+                )?))
             };
             let mut base = if matches!(current.at, Position::After(Member::Feature(_))) {
                 None
@@ -709,35 +714,86 @@ struct Base {
 
 impl Base {
     /// The extent of the current state at `at`: its bodies and the records
-    /// of the payloads that hold them.
-    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Self {
-        let keys = bodies
-            .iter()
-            .filter_map(|body| id_key(body.as_str()).rsplit_once(':'))
-            .map(|(key, _)| key)
-            .collect::<HashSet<_>>();
-        let mut records = Topology::default();
-        macro_rules! select {
-            ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-                records.$arena = ir
-                    .geometry
-                    .$arena
-                    .iter()
-                    .filter(|record| payload_of(record.id.as_str(), |key| keys.contains(key)).is_some())
-                    .cloned()
-                    .collect();
-            )*};
-        }
-        with_arenas!(select);
+    /// reached from those bodies.
+    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Result<Self, CodecError> {
+        let scope = ir
+            .design
+            .scopes
+            .first()
+            .ok_or_else(|| CodecError::malformed("missing design scope"))?;
+        let state = ir
+            .resolved_current_state(&scope.definition, &at)
+            .map_err(CodecError::malformed)?;
+        let mut records = state.records().clone();
         records.finalize();
-        Self {
+        Ok(Self {
             reference: StateBase::Current(at),
             resolved: Resolved {
                 records,
                 bodies: bodies.iter().map(|body| body.as_str().to_owned()).collect(),
             },
-        }
+        })
     }
+}
+
+fn carrier_index(topology: &Topology) -> Topology {
+    let mut carriers = Topology::default();
+    macro_rules! copy {
+        ($($arena:ident),*) => {$( carriers.$arena = topology.$arena.clone(); )*};
+    }
+    copy!(
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+    carriers.finalize();
+    carriers
+}
+
+fn close_carriers(
+    ctx: &DecodeContext<'_>,
+    topology: &mut Topology,
+    carriers: &Topology,
+) -> Result<(), CodecError> {
+    let mut held = record_ids(topology).into_iter().collect::<HashSet<_>>();
+    let mut pending = Vec::new();
+    macro_rules! names {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
+            for record in &topology.$arena {
+                record.visit_identity_references(ctx, &mut |id| { pending.push(id.to_owned()); Ok(()) })?;
+            }
+        )*};
+    }
+    with_arenas!(names);
+    let owners = Owners::of(carriers, &str::to_owned);
+    while let Some(id) = pending.pop() {
+        if !held.insert(id.clone()) {
+            continue;
+        }
+        macro_rules! append {
+            ($($arena:ident),*) => {$(
+                if let Some((_, record)) = find(&carriers.$arena, &id) {
+                    named(ctx, record, &owners, &mut pending)?;
+                    topology.$arena.push(record.clone());
+                }
+            )*};
+        }
+        append!(
+            points,
+            surfaces,
+            curves,
+            subds,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves
+        );
+    }
+    topology.finalize();
+    Ok(())
 }
 
 /// A state as a delta on its base.
