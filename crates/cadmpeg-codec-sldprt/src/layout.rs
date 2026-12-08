@@ -4464,6 +4464,42 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const WORD: usize = 24;
 }
 
+/// Byte offsets for the `draft_addressed_face_reference` record.
+///
+/// Spec §2. Record length 128 B.
+pub(crate) mod draft_addressed_face_reference {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 128;
+    /// Offset of `zero` (`bytes[20]`). Spec §2.
+    pub(crate) const ZERO: usize = 63;
+    /// Offset of `address` (`u32`, little-endian). Spec §2.
+    pub(crate) const ADDRESS: usize = 83;
+    /// Offset of `zero_tail` (`u8`). Spec §2.
+    pub(crate) const ZERO_TAIL: usize = 87;
+    /// Offset of `instance_token` (`u16`, little-endian). Spec §2.
+    pub(crate) const INSTANCE_TOKEN: usize = 88;
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 110;
+}
+
+/// Byte offsets for the `draft_addressed_normal_frame` record.
+///
+/// Spec §2. Record length 128 B.
+pub(crate) mod draft_addressed_normal_frame {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 128;
+    /// Offset of `sentinel` (`u32`, little-endian). Spec §2.
+    pub(crate) const SENTINEL: usize = 28;
+    /// Offset of `bounds` (`f64[4]`, little-endian). Spec §2.
+    pub(crate) const BOUNDS: usize = 32;
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const ORIGIN: usize = 64;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const NORMAL: usize = 88;
+    /// Offset of `zero_tail` (`bytes[16]`). Spec §2.
+    pub(crate) const ZERO_TAIL: usize = 112;
+}
+
 /// Byte offsets for the `from_end_spec_stamped_start` record.
 ///
 /// Spec §Extrusion feature objects. Record length 20 B.
