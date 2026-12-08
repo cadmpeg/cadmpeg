@@ -473,7 +473,6 @@ pub(crate) fn project<'a>(
             })
             .cloned()
             .collect(),
-        unstated: None,
     });
     ir.design.containers.push(container);
     ir.design.features.extend(features);
