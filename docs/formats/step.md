@@ -2945,8 +2945,13 @@ item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
 its description, the text that ISO 10303-41 gives such an item, is the name
 of the part's material. For `density of part` the item is a
 `MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
-unit. The property name `material property` and the quantity descriptions
-are case-insensitive; material names compare exactly.
+unit. Either item may be a complex instance. The name is the last attribute
+of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
+unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
+where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
+partial. The property name
+`material property` and the quantity descriptions are case-insensitive;
+material names compare exactly.
 
 The decoder reads a material property of a product definition whose shape the
 product structure reads, or of such a shape. It reads a density whose unit is

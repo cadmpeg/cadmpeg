@@ -153,6 +153,63 @@ fn a_part_states_its_material_name_and_density() {
     assert!((density_kg_per_mm3(&ir) - 7.85e-6).abs() < 1e-18);
 }
 
+/// The material name and the density as complex instances, each attribute
+/// in its declaring partial: the item name in `REPRESENTATION_ITEM`, the
+/// description in the descriptive partial, and the value and unit in
+/// `MEASURE_WITH_UNIT`.
+#[test]
+fn complex_material_items_state_their_name_and_density() {
+    let part = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{KG_PER_M3}{}{}",
+        property(
+            &part,
+            920,
+            6,
+            "material name",
+            "(DESCRIPTIVE_REPRESENTATION_ITEM('Steel') REPRESENTATION_ITEM('material name'))"
+        ),
+        property(
+            &part,
+            930,
+            6,
+            "density of part",
+            "(MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_RATIO_MEASURE(7850.0),#905) REPRESENTATION_ITEM('density measure'))"
+        ),
+    ));
+    assert!(unread.is_empty(), "{unread:?}");
+    assert_eq!(material_name(&ir), Some("Steel"));
+    assert!((density_kg_per_mm3(&ir) - 7.85e-6).abs() < 1e-18);
+}
+
+/// A complex descriptive partial that keeps the inherited name before the
+/// description, and a complex measure partial that keeps the value and unit
+/// beside an empty `MEASURE_WITH_UNIT` partial, are read from where they are.
+#[test]
+fn complex_material_items_with_attributes_in_their_own_partial_are_read() {
+    let part = part(&[CUBE]);
+    let (ir, unread) = decode(&format!(
+        "{KG_PER_M3}{}{}",
+        property(
+            &part,
+            920,
+            6,
+            "material name",
+            "(DESCRIPTIVE_REPRESENTATION_ITEM('material name','Steel') REPRESENTATION_ITEM('material name'))"
+        ),
+        property(
+            &part,
+            930,
+            6,
+            "density of part",
+            "(MEASURE_REPRESENTATION_ITEM('density measure',POSITIVE_RATIO_MEASURE(7850.0),#905) MEASURE_WITH_UNIT() REPRESENTATION_ITEM('density measure'))"
+        ),
+    ));
+    assert!(unread.is_empty(), "{unread:?}");
+    assert_eq!(material_name(&ir), Some("Steel"));
+    assert!((density_kg_per_mm3(&ir) - 7.85e-6).abs() < 1e-18);
+}
+
 #[test]
 fn a_density_converts_by_its_derived_unit() {
     for (unit, value, expected) in [
@@ -301,6 +358,29 @@ fn a_property_of_another_form_stays_unread() {
         (
             format!("{KG_PER_M3}{}", density_property(&part, 930, 6, 0.0)),
             "its density is not a positive number",
+        ),
+        (
+            property(
+                &part,
+                920,
+                6,
+                "material name",
+                "(DESCRIPTIVE_REPRESENTATION_ITEM('') REPRESENTATION_ITEM('material name'))",
+            ),
+            "its item states no material name in its description",
+        ),
+        (
+            format!(
+                "{KG_PER_M3}{}",
+                property(
+                    &part,
+                    930,
+                    6,
+                    "density of part",
+                    "(MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_RATIO_MEASURE(7850.),$) REPRESENTATION_ITEM('density measure'))"
+                )
+            ),
+            "its measure states no number and unit",
         ),
     ] {
         let (ir, unread) = decode(&extra);

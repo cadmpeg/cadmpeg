@@ -307,7 +307,8 @@ fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRec
 }
 
 /// The material name that a `DESCRIPTIVE_REPRESENTATION_ITEM` states in its
-/// description.
+/// description, the last attribute of its descriptive partial in the simple
+/// form and in a complex instance alike.
 fn material_name(
     exchange: &Exchange,
     id: u64,
@@ -318,7 +319,7 @@ fn material_name(
         .partial("DESCRIPTIVE_REPRESENTATION_ITEM")
         .ok_or("its item is not a descriptive representation item")?;
     item.parameters
-        .get(1)
+        .last()
         .and_then(|value| {
             decode_text(
                 exchange,
@@ -339,7 +340,10 @@ type DensityRead = Result<(Value, Option<u64>, Vec<u64>), &'static str>;
 
 /// The density in kilograms per cubic millimetre that a
 /// `MEASURE_REPRESENTATION_ITEM` states in its unit, with that unit's record
-/// and the records of the conversion-based units under it.
+/// and the records of the conversion-based units under it. The value and unit
+/// follow the item name in the measure partial; where that partial holds
+/// none, as in a complex instance, they are those of its `MEASURE_WITH_UNIT`
+/// partial.
 fn density(
     exchange: &Exchange,
     record: &RawRecord,
@@ -348,10 +352,17 @@ fn density(
     let Some(item) = record.partial("MEASURE_REPRESENTATION_ITEM") else {
         return Ok(Err("its item is not a measure representation item"));
     };
-    let (Some(value), Some(unit)) = (
-        item.parameters.get(1).and_then(ValueExt::typed_number),
-        item.parameters.get(2).and_then(ValueExt::reference),
-    ) else {
+    let stated = |partial: &crate::parse::PartialRecord, first: usize| {
+        Some((
+            partial.parameters.get(first)?.typed_number()?,
+            partial.parameters.get(first + 1)?.reference()?,
+        ))
+    };
+    let Some((value, unit)) = stated(item, 1).or_else(|| {
+        record
+            .partial("MEASURE_WITH_UNIT")
+            .and_then(|measure| stated(measure, 0))
+    }) else {
         return Ok(Err("its measure states no number and unit"));
     };
     let mut records = Vec::new();
