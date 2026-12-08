@@ -154,7 +154,7 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
-### Drawing view frame and document reference (ID allocation pending)
+### DR-1252. Drawing view frame and document reference
 
 **Question.** Which fields store view scale, sheet position, direction,
 x direction, projection angle, derivation, sheet ownership and model reference?
