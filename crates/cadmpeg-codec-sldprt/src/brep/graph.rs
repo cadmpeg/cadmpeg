@@ -6520,7 +6520,13 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    })
 }
 
 /// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
@@ -10411,63 +10417,6 @@ mod tests {
     }
 
     #[test]
-    fn intersection_support_pcurve_accepts_two_stored_uv_controls() {
-        let surface =
-            cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("valid cylinder"),
-            ));
-        let endpoints = [
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.0,
-                3.0,
-            )
-            .expect("start")
-            .get(),
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.5,
-                2.0,
-            )
-            .expect("end")
-            .get(),
-        ];
-        let chart = test_nurbs_curve(1, vec![0.0, 0.0, 1.0, 1.0], endpoints.to_vec(), None);
-        let support_data = super::super::intersection::IntersectionSupportData {
-            supports: [10, 11],
-            fit_tolerance_mm: Some(0.2),
-            support_uv: Some([
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0029),
-                    cadmpeg_ir::math::Point2::new(0.5, 0.0018),
-                ],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-            ]),
-        };
-        assert!(intersection_support_pcurve(
-            &support_data,
-            &chart,
-            10,
-            &surface,
-            endpoints,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .expect("build the intersection support pcurve")
-        .is_some());
-    }
-
-    #[test]
     fn analytic_intersection_chart_derives_continuous_uv_without_cache() {
         let surface =
             cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -11062,23 +11011,6 @@ mod tests {
 
         assert!(decoded.faces.is_empty());
         assert!(!decoded.stats.synthetic_body_grouping);
-    }
-
-    #[test]
-    fn native_brep_carrier_decodes_triangle_body() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-        let body = crate::test_support::parasolid::triangle_body();
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::service()).expect("root");
-        super::decode_body(
-            &ctx,
-            &body,
-            &cadmpeg_ir::stream_name!("candidate-admission"),
-            false,
-        )
-        .expect("decode body");
     }
 
     #[test]

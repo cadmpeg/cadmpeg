@@ -6,6 +6,8 @@ const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
 
+const EPS_DOMAIN_PAD: f64 = 1.0e-8;
+
 #[test]
 fn numerical_0922_interior_trim_is_preserved() {
     for domain in [1., SMALL_PARAMETER_DOMAIN] {
@@ -133,8 +135,8 @@ fn native_nonperiodic_cubic_edge_ranges_snap_only_exterior_rounding_noise() {
             )
             .is_ok());
         }
-        let outside =
-            [domain[0] - 1.0e-8, domain[1] + 1.0e-8].map(|value| FiniteReal::new(value).unwrap());
+        let outside = [domain[0] - EPS_DOMAIN_PAD, domain[1] + EPS_DOMAIN_PAD]
+            .map(|value| FiniteReal::new(value).unwrap());
         assert_eq!(
             normalize_occt_curve_range(&geometry, Some(outside)),
             Some(outside)
