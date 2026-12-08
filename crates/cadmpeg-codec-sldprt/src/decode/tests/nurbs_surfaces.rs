@@ -682,3 +682,51 @@ fn compact_carriers_reject_zero_direction_frames() {
     let cylinder = cylinder_carrier(6, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 1.0);
     assert!(parse_carrier(&cylinder, 0).is_none());
 }
+
+fn surface_reading_conflict_messages(body: &[u8]) -> Vec<String> {
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == crate::loss::SldprtLossCode::GeometrySurfaceCarrierAmbiguous.kind()
+                && loss
+                    .message
+                    .contains("two different analytic or B-surface readings")
+        })
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn two_different_plane_records_of_one_face_support_are_withheld_and_named() {
+    let mut body = triangle_body();
+    body.extend(crate::test_support::parasolid::plane_carrier(
+        100,
+        [0.0, 0.0, 0.5],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let messages = surface_reading_conflict_messages(&body);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].starts_with("1 node index(es)"));
+    assert!(messages[0].contains("attr 100"));
+}
+
+#[test]
+fn a_repeated_identical_plane_record_is_one_surface_reading() {
+    let mut body = triangle_body();
+    body.extend(crate::test_support::parasolid::plane_carrier(
+        100,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    assert!(surface_reading_conflict_messages(&body).is_empty());
+}

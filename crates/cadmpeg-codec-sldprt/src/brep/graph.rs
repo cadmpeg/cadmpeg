@@ -3725,6 +3725,18 @@ fn decode_graph_inner(
             "Multiple surface carrier categories claim one node index; conflicting typed surfaces remain untransferred.",
         ));
     }
+    let surface_reading_conflicts = carriers.surface_reading_conflicts();
+    if !surface_reading_conflicts.is_empty() {
+        let names: Vec<_> = surface_reading_conflicts
+            .iter()
+            .map(|attr| format!("attr {attr}"))
+            .collect();
+        out.losses.push(crate::loss::SldprtLossCode::GeometrySurfaceCarrierAmbiguous.note(format!(
+            "{} node index(es) carry two different analytic or B-surface readings in one stream; their typed surfaces remain untransferred: {}.",
+            names.len(),
+            crate::loss::named(&names),
+        )));
+    }
     let mut annotations = AnnotationBuilder::new();
     let source_stream = StreamHandle::new(stream.clone());
     if t.bridges().is_empty() {

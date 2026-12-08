@@ -3338,7 +3338,7 @@ loop.
 
 ## 7. Geometry carriers
 
-A `FACE.surface` pointer names one stream-local XT node index. The target node type selects its surface family. Analytic, B-surface, offset, rolling-ball, swept, and spun surfaces do not have separate index namespaces or a family-precedence rule. Conflicting complete node types at one index do not define a unique typed surface.
+A `FACE.surface` pointer names one stream-local XT node index. The target node type selects its surface family. Analytic, B-surface, offset, rolling-ball, swept, and spun surfaces do not have separate index namespaces or a family-precedence rule. Conflicting complete node types at one index do not define a unique typed surface. This holds also for two analytic or B-surface records of one index in one stream whose geometry or sense fields are different, of the same family or of two families: the index has no typed surface, and the loss `geometry.surface-carrier-ambiguous` names it. Two such records with equal geometry and sense fields are one surface. A partition surface record supplies the surface of its index; a deltas record supplies only an index that the partition does not hold, and a conflict among deltas records does not change a partition surface.
 
 All length fields are metres. Directions, normals, axes, reference directions, knots, and weights are dimensionless.
 

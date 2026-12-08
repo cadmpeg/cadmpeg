@@ -70,6 +70,9 @@ pub(super) struct CarrierIndex {
     /// Compact curves whose records share one attribute and geometry but not
     /// one orientation marker (spec §7.2).
     marker_conflicts: HashSet<u32>,
+    /// Indexes that two different analytic or B-surface readings of one
+    /// stream claim (spec §7, GC-09).
+    surface_conflicts: HashSet<u32>,
     /// Blend-boundary records naming one side of a rolling-ball construction.
     blend_bounds: HashMap<u32, blend::BlendBoundCarrier>,
     /// Intersection records whose chart is absent, with their supports.
@@ -105,6 +108,14 @@ impl CarrierIndex {
                     .insert(carrier.attr, IndexedCurve::Exact(carrier));
             }
             Carrier::Surface(carrier) => {
+                if let Some(known) = self.surfaces.get(&carrier.attr) {
+                    if known.geometry != carrier.geometry
+                        || known.orientation_reversed != carrier.orientation_reversed
+                        || known.marker_reversed != carrier.marker_reversed
+                    {
+                        self.surface_conflicts.insert(carrier.attr);
+                    }
+                }
                 self.surfaces.insert(carrier.attr, carrier);
             }
         }
@@ -134,6 +145,10 @@ impl CarrierIndex {
     }
 
     fn surface_category_ambiguous(&self, attr: u32) -> bool {
+        self.surface_conflicts.contains(&attr) || self.surface_categories_conflict(attr)
+    }
+
+    fn surface_categories_conflict(&self, attr: u32) -> bool {
         usize::from(self.surfaces.contains_key(&attr))
             + usize::from(self.sweeps.contains_key(&attr))
             + usize::from(self.blends.contains_key(&attr))
@@ -147,7 +162,15 @@ impl CarrierIndex {
             .chain(self.sweeps.keys())
             .chain(self.blends.keys())
             .chain(self.offsets.keys())
-            .any(|attr| self.surface_category_ambiguous(*attr))
+            .any(|attr| self.surface_categories_conflict(*attr))
+    }
+
+    /// Indexes that two different analytic or B-surface readings of one
+    /// stream claim, in ascending order.
+    pub(super) fn surface_reading_conflicts(&self) -> Vec<u32> {
+        let mut attrs: Vec<_> = self.surface_conflicts.iter().copied().collect();
+        attrs.sort_unstable();
+        attrs
     }
 
     pub(super) fn surface(&self, attr: u32) -> Option<&SurfaceCarrier> {
@@ -675,6 +698,7 @@ impl CarrierIndex {
         let keep = |attr: &u32| !attrs.contains(attr);
         self.curves.retain(|attr, _| keep(attr));
         self.surfaces.retain(|attr, _| keep(attr));
+        self.surface_conflicts.retain(keep);
         self.sp_curves.retain(|attr, _| keep(attr));
         self.surface_curves.retain(|attr, _| keep(attr));
         self.sweeps.retain(|attr, _| keep(attr));
@@ -691,6 +715,11 @@ impl CarrierIndex {
         for attr in other.marker_conflicts {
             if !self.curves.contains_key(&attr) {
                 self.marker_conflicts.insert(attr);
+            }
+        }
+        for attr in other.surface_conflicts {
+            if !self.surfaces.contains_key(&attr) {
+                self.surface_conflicts.insert(attr);
             }
         }
         merge_missing_map(&mut self.curves, other.curves);
@@ -727,8 +756,8 @@ fn merge_missing_map<K: Eq + Hash, V>(target: &mut HashMap<K, V>, source: HashMa
 }
 
 /// Scan the whole stream body for compact analytic carriers, keyed by attribute
-/// id. A later occurrence in one stream replaces an earlier occurrence at the
-/// same identity. Cross-stream precedence is applied by [`CarrierIndex::merge_missing`]:
+/// id. Two different surface readings of one identity in one stream define no
+/// surface at that identity. Cross-stream precedence is applied by [`CarrierIndex::merge_missing`]:
 /// the partition carrier remains authoritative and a deltas carrier fills only
 /// an absent identity.
 pub(super) fn scan_carriers(
@@ -1276,6 +1305,57 @@ mod tests {
             .blend_geometry(&ctx, 22, &[], &memo)
             .unwrap()
             .is_none());
+    }
+
+    fn plane_at(attr: u32, height: f64) -> crate::brep::Carrier {
+        use cadmpeg_ir::geometry::analytic::PlaneSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        crate::brep::Carrier::Surface(crate::brep::SurfaceCarrier {
+            attr,
+            offset: 0,
+            end: 0,
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, height),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("plane fixture"),
+            )),
+            orientation_reversed: false,
+            marker_reversed: false,
+        })
+    }
+
+    #[test]
+    fn two_different_surface_readings_of_one_index_define_no_surface() {
+        let mut index = CarrierIndex::default();
+        index.insert(plane_at(7, 0.0));
+        index.insert(plane_at(7, 1.0));
+        index.insert(plane_at(8, 0.0));
+        index.insert(plane_at(8, 0.0));
+        assert!(index.surface(7).is_none());
+        assert!(index.surface(8).is_some());
+        assert_eq!(index.surface_reading_conflicts(), [7]);
+        assert!(!index.has_surface_category_conflict());
+    }
+
+    #[test]
+    fn a_surface_reading_conflict_merges_only_where_the_base_has_no_surface() {
+        let mut base = CarrierIndex::default();
+        base.insert(plane_at(7, 0.0));
+        let mut delta = CarrierIndex::default();
+        for attr in [7, 9] {
+            delta.insert(plane_at(attr, 0.0));
+            delta.insert(plane_at(attr, 1.0));
+        }
+        base.merge_missing(delta);
+        assert!(base.surface(7).is_some());
+        assert!(base.surface(9).is_none());
+        assert_eq!(base.surface_reading_conflicts(), [9]);
+        base.remove_attrs(&std::collections::HashSet::from([9]));
+        assert!(base.surface_reading_conflicts().is_empty());
     }
 
     #[test]
