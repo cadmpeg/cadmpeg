@@ -20,9 +20,9 @@ legacy consistency convention. A consistent bundle has one document
 microversion across all responses that declare a microversion.
 
 A root manifest that states `"consistent": false` charges `record.malformed`.
-The decoder decodes the bundle: each response uses its own pinned
-microversion for admission, and a member whose `sourceMicroversion` differs
-from its owning manifest's pin is given up with `member.unreadable`. A
+The decoder decodes the bundle. Each response is admitted against the pin of
+the manifest that owns it, and a member whose `sourceMicroversion` or
+`microversionId` differs from that pin is given up with `member.unreadable`. A
 `consistent` value that is not Boolean makes the manifest malformed.
 
 The decoder refuses an intact bundle that it does not decode as an

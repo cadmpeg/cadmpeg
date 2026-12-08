@@ -425,7 +425,7 @@ pub(super) fn read(
         Some(Value::Bool(false)) => report.push_coded(
             "manifest.json",
             OnshapeLossCode::RecordMalformed,
-            "bundle consistency is false; each response uses its pinned microversion for admission",
+            "bundle consistency is false; each response is admitted against the pin of its owning manifest",
         ),
         Some(Value::Bool(true)) | None => {}
         Some(_) => {
