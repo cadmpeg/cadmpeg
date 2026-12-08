@@ -150,6 +150,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 3. Container metadata
 
+### DR-1242. Storage version equality
+
+**Question.** Must all `_MO_VERSION_<v>/...` section names state one number, and must that number equal the `swSolidWorks` XML attribute `swVersion`?
+
+**Known.** The section-name form carries a decimal version token. The XML envelope carries `swVersion`. The decoder compares the tokens, reports disagreements, and gives the envelope precedence. Synthetic tests cover tokens 5300 and 6100 together and tokens that disagree with `swVersion` on either side of the 12000 padding boundary. Equality is not established as a format invariant.
+
+**Need.** Save a model before and after a release change. Compare all section-name tokens and the envelope attribute in each save.
+
 ### CM-01. Cache-cell prefix
 
 **Question.** Which producer rule generates a new cache cell's opaque prefix values when no source bytes are available?
@@ -750,7 +758,6 @@ with a neutral sketch profile.
 
 **Need.** We must read these handles to complete the sketch geometry and its profiles.
 
-
 ### DI-47. Relation-table framing
 
 **Question.** Which fields frame a sketch block's relation table: the row count, the start of the table, and the length of each row's trailer?
@@ -897,7 +904,6 @@ with a neutral sketch profile.
 
 **Note.** The hole pattern has four direct applied compound-hole children. Each child references the same supporting plane and its own cylinder and counterbore geometry. The presentation text for the `.415` callout uses the `<COUNT=#X >` placeholder; the adjacent counterbore text supplies `.625` and `.500`. A history text parameter displays `4X` with the same hole, counterbore and depth values. Its link to the pattern remains unresolved. The direct child list has no two-child subgroup to select either pair, and the placeholder requires its count source to establish the displayed multiplier. The geometric-tolerance display with that dimension parameter has a two-entry feature path, the hole pattern and its first compound-hole child, and depicts the position record. Its frame template is `<COUNT=#X >` followed by `<Gtol>`.
 
-
 ### DI-63. SWIFT `IGTOL` characteristic tokens
 
 **Question.** What does the `IGTOL-` prefix of a SWIFT frame-row characteristic token, such as `<IGTOL-FLAT>` or `<IGTOL-PARA>`, select?
@@ -907,7 +913,6 @@ with a neutral sketch profile.
 **Need.** Establish the prefix's general role and the remaining `IGTOL-` characteristic meanings.
 
 **Note.** The decoder associates an `IGTOL-FLAT` display with its flatness annotations when the owner or face references select the complete set of at least two rows and all positive row magnitudes agree through one common unit factor. It reports `pmi.swift-internal-flatness-symbol-assumed` for that reading. Other internal symbols remain unresolved.
-
 
 ### DI-64. End of the last SWIFT geometric-tolerance display
 
@@ -1627,6 +1632,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### EV-120. Split-body operands
+
+**Question.** Which records identify the source bodies, tools, and retained pieces of `moSplitBody_c`?
+
+**Known.** The single-input feature body head stores *h* `1`, *n* `1`, *f* `0`, *m* `1`, and *t*, *g*, *e*, *x* `0`. One short object pointer and one *M* value precede eighteen state bytes and the terminal u32 `1`. A class reference follows the head. Objects after the head declare `moCompSplitFeatBody_c`, `moContextUnitComponent_c`, `moCompBodyFeature_c`, and `moExtObject_c`. An inline `moExtObject_c` begins with a `moCStringHandle_c` for a part path. These fields do not establish the source bodies or retained pieces.
+
+**Need.** A body split by one plane, with one resulting body saved as a derived part; compare the split and derived-part records before and after a change to the retained body and source link.
+
 ### EV-70. Thin revolve wall placement and end controls
 
 **Question.** Which fields select the wall placement and end treatment of
@@ -1655,6 +1668,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-210. Intersection chart with null chordal bound
+
+**Question.** Which record bounds the positional error of a chart whose `chordal_error` is null?
+
+**Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
+
+**Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
 
 ### EV-240. Hole placement support selection roles
 

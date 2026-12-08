@@ -548,6 +548,7 @@ fn validation_accepts_malformed_rest_with_retained_limits() {
         .design_joint_motions
         .push(DesignJointMotion {
             id: "f3d:Design/BulkStream.dat:design-joint-motion#12".into(),
+            activation: None,
             joint_record_index: 10,
             joint_byte_offset: 0,
             motion_record_index: 12,

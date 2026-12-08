@@ -31,6 +31,7 @@ fn lane_kinds_need_lanes_without_limits() {
             rest: None,
             rest_malformed: false,
         }),
+        activation: None,
     };
     let kind = |codes: &[u32], lanes: &[bool], flags: u8| {
         crate::design::assembly::joint_motion_kind(&motion(codes, lanes, flags))

@@ -1083,6 +1083,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     let mut malformed_rest_joints = 0_usize;
     let mut native_angular_limits = 0_usize;
     let mut assumed_active = 0_usize;
+    let mut native_states = 0_usize;
     let mut assumed_connector_operands = 0_usize;
     let mut assumed_additional_owner_motion = 0_usize;
     let mut assumed_extended_tails = 0_usize;
@@ -1188,10 +1189,18 @@ pub(crate) fn project_assembly_joints_with_paths(
                 joints.entry(joint.id.as_str().to_owned()).or_insert(joint);
                 let members =
                     rigid_group_member_joints(scope, stream, &occurrences, scopes, inserts, paths);
+                let activation = assemble_joint_activation(scope, motion);
                 if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
                     || compact_placement_as_built_scope(scope)
                 {
-                    assumed_active += 1 + members.joints.len();
+                    assumed_active += usize::from(activation.is_none()) + members.joints.len();
+                }
+                if activation.is_some_and(|activation| {
+                    activation.suppressed.value
+                        || activation.locked.value
+                        || !activation.light_bulb.value
+                }) {
+                    native_states += 1;
                 }
                 paired_joints += members.paired;
                 unprojected_members += members.unprojected;
@@ -1294,7 +1303,12 @@ pub(crate) fn project_assembly_joints_with_paths(
     assumed_active += linked;
     if assumed_active != 0 {
         losses.push(F3dLossCode::AssemblyJointActivationAssumed.note(format!(
-            "{assumed_active} projected Design assembly joint(s) are assumed active: the activation meaning of their scope-tail booleans is unknown."
+            "{assumed_active} projected Design assembly joint(s) are assumed active: no suppression byte of their motion records was read."
+        )));
+    }
+    if native_states != 0 {
+        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
+            "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes."
         )));
     }
     if assumed_path_words != 0 {
@@ -1337,6 +1351,16 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
     (minimum <= maximum)
         .then(|| Some((FiniteReal::new(minimum)?, FiniteReal::new(maximum)?)))
         .flatten()
+}
+
+/// The activation bytes of the motion record of an `Assemble` scope's joint.
+pub(crate) fn assemble_joint_activation(
+    scope: &DesignParameterScope,
+    motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
+) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
+    motion
+        .and_then(|motion| motion.activation)
+        .filter(|_| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble)
 }
 
 /// The decoded motion of an `Assemble` scope's joint: the one motion of
@@ -3091,6 +3115,7 @@ mod tests {
         scopes.push(assemble(0.0));
         let motion = |codes: &[u32], flags: [u8; 2]| DesignJointMotion {
             id: "f3d:Design/BulkStream.dat:design-joint-motion#900".into(),
+            activation: None,
             joint_record_index: 9,
             joint_byte_offset: 800,
             motion_record_index: 20,
@@ -3194,6 +3219,30 @@ mod tests {
             crate::test_support::loss_codes(&limited.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
+
+        let stated = |suppressed: bool, locked: bool, light_bulb: bool| {
+            let flag = |value, offset| crate::records::identity::Located { value, offset };
+            let mut stated = motion(&[2], [1, 1]);
+            stated.activation = Some(
+                crate::records::feature::joint_motion::DesignJointActivation {
+                    locked: flag(locked, 933),
+                    suppressed: flag(suppressed, 974),
+                    light_bulb: flag(light_bulb, 979),
+                },
+            );
+            crate::test_support::loss_codes(&project(&[stated]).losses)
+        };
+        assert!(stated(false, false, true).is_empty());
+        for (suppressed, locked, light_bulb) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            assert_eq!(
+                stated(suppressed, locked, light_bulb),
+                [crate::loss::F3dLossCode::AssemblyJointStateNative.kind()]
+            );
+        }
 
         // Below the design depth, where no joint feature states it, an enabled
         // rest is charged; a rest value without the flag is not reported.

@@ -359,6 +359,44 @@ pub(super) fn project(
     }
 }
 
+/// Give each `Assemble` feature of `stored` the suppression its joint's
+/// motion record stores, where its scope tail or the active configuration
+/// states none.
+pub(super) fn motion_suppression(
+    stored: &mut [crate::design::features::Feature<'_>],
+    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    losses: &mut Vec<LossNote>,
+) {
+    for feature in stored {
+        let Some(stream) = crate::ids::native_stream(&feature.scope.id) else {
+            continue;
+        };
+        let Some(activation) = crate::design::assembly::assemble_joint_activation(
+            feature.scope,
+            crate::design::assembly::scope_joint_motion(feature.scope, stream, motions),
+        ) else {
+            continue;
+        };
+        let motion = activation.suppressed.value;
+        match feature
+            .scope
+            .stated_suppression()
+            .or(feature.scope.configured_suppression)
+        {
+            Some(stated) => {
+                if stated != motion {
+                    losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
+                        "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
+                        feature.scope.id, activation.suppressed.offset
+                    )));
+                }
+                feature.suppressed = stated;
+            }
+            None => feature.suppressed = motion,
+        }
+    }
+}
+
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
 pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossNote> {

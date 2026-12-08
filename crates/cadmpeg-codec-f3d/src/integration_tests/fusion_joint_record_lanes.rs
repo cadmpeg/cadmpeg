@@ -41,8 +41,7 @@ pub(super) fn literal_bounds<Q: Copy + std::fmt::Debug>(
 fn joint_record_lanes_select_the_joint_kind_and_limits() {
     let result =
         decode(include_bytes!("../../../../corpus/f3d/joint_record_freedom_lanes.f3d").to_vec());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let joints = joint_motions(result.ir());
     let motions = joints
