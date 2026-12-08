@@ -288,12 +288,12 @@ impl StateReader {
                     return;
                 };
                 let at_head = held.projected() && state_id == *head_id;
-                let plain = at_head
-                    && !(held.unnamed && !found.unnamed.is_empty())
-                    && !held
-                        .unconsumed
-                        .iter()
-                        .any(|key| found.consumed.contains_key(key));
+                let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
+                let keeps_unconsumed = held
+                    .unconsumed
+                    .iter()
+                    .any(|key| found.consumed.contains_key(key));
+                let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
                 for want in wanted
                     .iter()
                     .filter(|want| want.state == state_id)
