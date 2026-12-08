@@ -29,7 +29,8 @@ fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
     assert_eq!(design_kinds(&model)[2], "native", "{:?}", report.losses());
     let operation = crate::test_support::review::design_operation(&model.ir, "Derived");
     assert_eq!(operation["kind"], "native");
-    let [loss] = native(&report).as_slice() else {
+    let losses = native(&report);
+    let [loss] = losses.as_slice() else {
         panic!("one {NATIVE} loss: {:?}", report.losses());
     };
     assert!(
@@ -57,7 +58,8 @@ fn a_derived_feature_without_a_part_studio_parameter_stays_native_with_a_loss() 
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(design_kinds(&model)[2], "native", "{:?}", report.losses());
-    let [loss] = native(&report).as_slice() else {
+    let losses = native(&report);
+    let [loss] = losses.as_slice() else {
         panic!("one {NATIVE} loss: {:?}", report.losses());
     };
     assert!(

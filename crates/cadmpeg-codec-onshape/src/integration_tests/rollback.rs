@@ -102,7 +102,8 @@ fn unread_subjects(result: &DecodeResult) -> Vec<&str> {
 fn an_unread_rollback_index_names_the_feature_response() {
     for index in [None, Some(json!(3))] {
         let result = barred(index.as_ref());
-        let [message] = unread_subjects(&result).as_slice() else {
+        let subjects = unread_subjects(&result);
+        let [message] = subjects.as_slice() else {
             panic!("one rollback-unread loss for {index:?}");
         };
         assert!(

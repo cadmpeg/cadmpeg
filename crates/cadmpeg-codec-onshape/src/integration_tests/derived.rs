@@ -102,8 +102,6 @@ fn a_consumed_intermediate_part_name_is_reported() {
     }
 }
 
-const PART_NAME_CODE: &str = "onshape/history.intermediate-part-name-untransferred";
-
 #[test]
 fn an_intermediate_part_name_without_a_current_body_is_charged_to_its_feature() {
     let bytes = changed(&fixture("derived"), |path, value| {
@@ -116,7 +114,7 @@ fn an_intermediate_part_name_without_a_current_body_is_charged_to_its_feature() 
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code.as_deref() == Some(PART_NAME_CODE))
+        .filter(|loss| crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss))
         .collect();
     assert_eq!(charged.len(), 1, "{:?}", result.report().losses);
     assert!(
@@ -134,7 +132,7 @@ fn an_intermediate_part_name_that_matches_a_current_body_is_not_charged() {
             .report()
             .losses
             .iter()
-            .all(|loss| loss.code.as_deref() != Some(PART_NAME_CODE)),
+            .all(|loss| !crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss)),
         "{:?}",
         result.report().losses
     );
