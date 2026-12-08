@@ -497,9 +497,6 @@ pub(crate) enum SldprtLossCode {
     /// not transferred: the document is absent, its section gives no decoded
     /// body, or its section shares a name with another.
     AssemblyVirtualComponentsNotTransferred,
-    /// Suppressed component instances, and the instances below them, are
-    /// omitted from the occurrence tree.
-    AssemblySuppressedComponentsOmitted,
     /// A component instance has no valid identity, placement, or component
     /// model; the instance is omitted.
     AssemblyPlacementUnresolved,
@@ -885,7 +882,6 @@ impl SldprtLossCode {
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
             }
-            Self::AssemblySuppressedComponentsOmitted => "assembly.suppressed-components-omitted",
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
@@ -1173,7 +1169,6 @@ impl SldprtLossCode {
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
@@ -1254,7 +1249,6 @@ impl SldprtLossCode {
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred => {
@@ -1789,7 +1783,6 @@ mod tests {
                 "assembly.mate-flip-assumed",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
-                "assembly.suppressed-components-omitted",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",

@@ -235,6 +235,12 @@ fn transfer(
             stats.unknown_surface_faces()
         )));
     }
+    if stats.helix_axes_assumed > 0 {
+        losses.push(IronCadLossCode::HelixAxisAssumed.note(format!(
+            "{} helix curve record(s) store the zero vector as the axis; stored center, major, minor and pitch vectors, apex factor and interval retained; axis stated as the unit vector of the stored major x minor",
+            stats.helix_axes_assumed
+        )));
+    }
     if !unknowns.is_empty() {
         losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
             "{} ACIS record(s) have no typed projection; source records retained",
