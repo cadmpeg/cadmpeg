@@ -3792,6 +3792,9 @@ Spec §2.3 · layout: byte offsets · size: 64 B
 
 Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes; the last two u32 fields are optional.
 
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
@@ -3805,6 +3808,83 @@ Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes;
 | 54 | 2 | `two` | `u16` | little | spec | \| +54 \| little-endian u16 `2` \| |
 | 56 | 4 | `word_56` | `u32` | little | spec | \| +56 \| little-endian u32 \| |
 | 60 | 4 | `word_60` | `u32` | little | spec | \| +60 \| optional little-endian u32 \| |
+
+## `feature_object_block_tail_short`
+
+Spec §2.3 · layout: byte offsets · size: 60 B
+
+Offsets from the block tail marker. The body head follows the word at +56.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/mod.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 5 | 1 | `slot` | `u8` | little | spec | \| +5 \| one byte, `01` or `03` \| |
+| 6 | 8 | `all_ones` | `bytes[8]` | little | spec | \| +6 \| eight `ff` bytes \| |
+| 14 | 4 | `minus_one` | `f32` | little | spec | \| +14 \| little-endian f32 `-1` \| |
+| 18 | 24 | `words_18` | `bytes[24]` | little | spec | \| +18 \| six little-endian u32 \| |
+| 42 | 4 | `word_42` | `u32` | little | spec | \| +42 \| little-endian u32 \| |
+| 46 | 4 | `filetime_high` | `u32` | little | spec | FILETIME, its high u32 first and then its low u32 |
+| 50 | 4 | `filetime_low` | `u32` | little | spec | FILETIME, its high u32 first and then its low u32 |
+| 54 | 2 | `two` | `u16` | little | spec | \| +54 \| little-endian u16 `2` \| |
+| 56 | 4 | `word_56` | `u32` | little | spec | \| +56 \| little-endian u32 \| |
+
+## `feature_object_block_tail_compact`
+
+Spec §2.3 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/mod.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+
+Unstated regions:
+
+- `5..38` (33 B): Uninterpreted compact-tail fields before the body head.
+
+## `feature_body_head_compact_end`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `first_one` | `u16` | little | spec | little-endian u16 `1`, eighteen bytes · value `1` |
+| 2 | 10 | `data` | `bytes[10]` | little | spec | A compact base-body head has ten bytes |
+| 12 | 4 | `last_one` | `u32` | little | spec | and little-endian u32 `1` · value `1` |
+
+## `atom_compact_null_header`
+
+Spec §Configuration objects · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `name_tag` | `u16` | little | spec | has a null name pointer · value `0` |
+
+Unstated regions:
+
+- `2..16` (14 B): Uninterpreted compact atom header fields.
+
+## `atom_data`
+
+Spec §Configuration objects · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/writer/native/config.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 64 | `data` | `bytes[64]` | little | spec | An atom's data region is 64 bytes |
 
 ## `ref_plane_body`
 
@@ -4947,6 +5027,50 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `mate_list_compact_header`
+
+Spec §11.3 · layout: byte offsets · size: 2 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `mate_count` | `u16` | little | spec | The compact list header holds only the u16 number of mates |
+
+## `net_blend_controls`
+
+Spec §Native net-blend inputs · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `first` | `u16` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 2 | 4 | `second` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 6 | 4 | `third` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 10 | 4 | `fourth` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 14 | 4 | `fifth` | `u32` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+| 18 | 2 | `sixth` | `u16` | little | spec | a u16, four u32 cells, and a u16, all little-endian |
+
+## `net_blend_reference_prefix`
+
+Spec §Native net-blend inputs · layout: byte offsets · size: 18 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zero` | `u16` | little | spec | A zero u16 precedes two reference · value `0` |
+| 2 | 4 | `first_marker` | `bytes[4]` | n/a | spec | four-byte marker `01 00 00 00` · value `[1, 0, 0, 0]` |
+| 6 | 2 | `first_tag` | `u16` | little | spec | little-endian u16 `1` · value `1` |
+| 8 | 2 | `first_reference` | `u16` | little | spec | positive little-endian u16 archive back-reference |
+| 10 | 4 | `second_marker` | `bytes[4]` | n/a | spec | four-byte marker `01 00 00 00` · value `[1, 0, 0, 0]` |
+| 14 | 2 | `second_tag` | `u16` | little | spec | little-endian u16 `1` · value `1` |
+| 16 | 2 | `second_reference` | `u16` | little | spec | positive little-endian u16 archive back-reference |
+
 ## `cam_box_geometry`
 
 Spec §13 · layout: byte offsets · size: 48 B
@@ -5768,6 +5892,19 @@ Parsed by:
 | 48 | 8 | `edge_x` | `f64` | little | spec | Metres. |
 | 56 | 8 | `edge_y` | `f64` | little | spec | Metres. |
 | 64 | 8 | `edge_z` | `f64` | little | spec | Metres. |
+
+## `extrusion_drafted_compact_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 20 | `leading_zeros` | `bytes[20]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
+| 20 | 4 | `flag` | `u32` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes · value `1` |
+| 24 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
 
 ## Not tabulated
 

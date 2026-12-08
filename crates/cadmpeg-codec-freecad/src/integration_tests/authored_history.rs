@@ -327,6 +327,12 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
             })
         })
         .expect("the Pocket state holds the edge Fillet.Edge1 names");
+    let resolved = fillet["value"]["sets"][0]["edges"]["picks"]["value"][0]["resolved"]
+        .as_array()
+        .expect("Fillet.Edge1 resolves to its Pocket state edge");
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0]["kind"], "edge");
+    assert_eq!(resolved[0]["value"], edge.id.as_str());
     let curve_id = edge.curve().unwrap();
     let curve = geometry
         .curves

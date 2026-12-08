@@ -148,6 +148,15 @@ resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+A feature with a nonblank `namespace` is a custom feature. Its stored
+parameters do not state the operation it performs. The decoder states it as
+`Native` of kind `onshape:<featureType>`, or as `Unresolved` of the family that
+a reused built-in `featureType` names, with every stored parameter, and charges
+`history.not-supported`. A custom feature that is not suppressed, and whose
+rollback response after it (`bodydetails/<n + 1>.json`) holds solid bodies,
+also keeps that response as the text option `onshape:bodydetails` of the same
+operation.
+
 ### 3.1 Referenced Part Studios
 
 An `importDerived` feature inserts the bodies of another Part Studio. Its
@@ -590,6 +599,14 @@ later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
 
+An `assignVariable` feature with `mode` `ASSIGNED` stores its identifier in
+`name`. `variableType` selects `lengthValue` for `LENGTH`, `angleValue` for
+`ANGLE`, `numberValue` for `NUMBER`, and `anyValue` for `ANY`. Each selected
+quantity stores an `expression`; a numeric cache uses `value` and `units`.
+`ANY` can state a scalar, a length, an angle, or a value of another type.
+A `#name` term reads the preceding assignment of that name. Arithmetic
+operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
+
 ### Face edit controls
 
 `moveFace` stores `outputType` (`MOVE`, default; `CREATE`) and
@@ -645,7 +662,9 @@ angle. `oppositeDirection` reverses the offset distance.
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
 
-A linear pattern stores `direction`, `distance`, and `instanceCount`.
+A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
+Older stored features use `direction` for the first direction.
+When both parameters are present, `directionOne` selects the first direction.
 `hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
 `oppositeDirection` and `isCentered` control the first run.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
@@ -732,3 +751,32 @@ result Boolean.
 `enclose` stores its boundary query in `entities`, its result Boolean in
 `operationType`, `defaultScope`, and `booleanScope`, and tool retention
 in `keepTools`.
+
+## Sheet-metal controls
+
+`sheetMetalStart` selects its construction with `process`. `THICKEN` uses
+`regions`, `thickness`, and `oppositeDirection`. `EXTRUDE` uses `sketchCurves`
+and the extrusion bounds. `CONVERT` selects existing parts. `radius`,
+`kFactor`, and `minimalClearance` carry shared sheet-metal settings.
+The radius is the inside bend radius. The K-factor sets the neutral layer
+within the thickness. The minimal clearance supplies the gap for hems that
+select a minimal-gap control.
+
+`sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
+`angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
+`flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
+`MIDDLE` places the bend tangent to the side face.
+`useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
+
+`sheetMetalHem` selects `edges`. `hemType = STRAIGHT` uses `length` and
+`useMinimalGapForStraight`; an explicit inner radius gives half the gap.
+`ROLLED` uses `innerRadius` and `angle`. `TEAR_DROP` uses `innerRadius`,
+`length`, and `tipGap` when `useMinimalGapForTipGap` is false.
+`useMinimalGapForStraight` and `useMinimalGapForTipGap` select
+`minimalClearance` as the gap.
+`hemAlignment` places the fold: `OUTER` starts the fold at the selected edge,
+and `IN_PLACE` keeps the fold tangent to the edge's side face. The decoder
+refuses a hem with no `hemAlignment` or another value as a native form.
+`oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
+negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
+from `oppositeExtrudeDirection`, as for an extrude.
