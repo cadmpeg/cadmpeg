@@ -7,6 +7,7 @@ use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOff
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
+    derived_instance_prefix_flagged as flagged_layout,
     derived_instance_reference as reference_layout, derived_instance_reference_pair as pair_layout,
     derived_instance_source_entry_prefix as entry_layout,
     derived_instance_suffix_prefix as suffix_layout, indexed_design_record_header as header_layout,
@@ -71,10 +72,7 @@ fn read_construction(
     .map_err(|_| ReadError::Form)?;
     let frame = bytes.get(origin..end).ok_or(ReadError::Form)?;
     let prefix = frame.get(..reference_at).ok_or(ReadError::Form)?;
-    if prefix.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
-        return Err(ReadError::Form);
-    }
-    let mut at = prefix_layout::REFERENCE_MARKER;
+    let mut at = prologue_start(prefix)?;
     let reference = read_reference(ctx, prefix, &mut at)?;
     let count = read_count(prefix, &mut at, entry_layout::LEN)?;
     let mut placements = members(
@@ -208,6 +206,27 @@ fn read_construction(
         trailer_guid,
         sources,
     })
+}
+
+/// The offset of the marked prologue reference of a counted prefix: after ten
+/// zero bytes, or after nine zero bytes, the extension flag and four zero bytes.
+fn prologue_start(prefix: &[u8]) -> ReadResult<usize> {
+    let zeros = prefix
+        .get(header_layout::LEN..flagged_layout::EXTENSION_FLAG)
+        .ok_or(ReadError::Form)?;
+    if zeros.iter().any(|byte| *byte != 0) {
+        return Err(ReadError::Form);
+    }
+    match prefix.get(flagged_layout::EXTENSION_FLAG) {
+        Some(0) => Ok(prefix_layout::REFERENCE_MARKER),
+        Some(1)
+            if prefix.get(flagged_layout::EXTENSION_FLAG + 1..flagged_layout::REFERENCE_MARKER)
+                == Some(&[0; 4]) =>
+        {
+            Ok(flagged_layout::REFERENCE_MARKER)
+        }
+        _ => Err(ReadError::Form),
+    }
 }
 
 fn members<T: Clone>(

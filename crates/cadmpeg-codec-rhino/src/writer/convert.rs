@@ -868,11 +868,9 @@ fn face_surface(surface: &SurfaceGeometry, splines: &[Spline]) -> Result<FaceSur
 struct CoedgePcurve {
     /// The pcurve record the coedge keeps.
     id: String,
-    /// The written pcurve in the stated surface parameters, `None` where the
-    /// record is written as it is.
+    /// The written pcurve in the stated surface parameters, running the
+    /// coedge's way, `None` where the record is written as it is.
     spline: Option<Spline>,
-    /// Whether the coedge runs `spline` backwards.
-    against: bool,
 }
 
 /// How the face's surface takes its pcurves.
@@ -911,7 +909,6 @@ fn coedge_pcurve(
             return Ok(Some(CoedgePcurve {
                 id: pcurve.id.as_str().to_owned(),
                 spline: None,
-                against: false,
             }));
         }
     }
@@ -959,7 +956,6 @@ fn coedge_pcurve(
     Ok(Some(CoedgePcurve {
         id: first.id.as_str().to_owned(),
         spline: joined,
-        against,
     }))
 }
 
@@ -1674,6 +1670,7 @@ pub(super) fn convert_scope(
     let unjoined = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;
+    analytic_pcurves::state(ctx, &mut unshared)?;
     let ir = &unshared;
     let geometry = &ir.geometry;
     let curves = geometry
@@ -1890,7 +1887,7 @@ pub(super) fn convert_scope(
     }
     let mut kept_pcurves = BTreeSet::new();
     let mut new_pcurves = BTreeMap::<String, PcurveGeometry>::new();
-    let mut coedge_pcurves = BTreeMap::<String, Option<(String, bool)>>::new();
+    let mut coedge_pcurves = BTreeMap::<String, Option<String>>::new();
     let mut new_surfaces = BTreeMap::<String, SolvedSurfaceGeometry>::new();
     for face in &out.faces {
         let Some(plan) = plans.remove(face.id.as_str()) else {
@@ -1930,7 +1927,7 @@ pub(super) fn convert_scope(
                     }
                 }
             }
-            coedge_pcurves.insert(coedge, Some((pcurve.id, pcurve.against)));
+            coedge_pcurves.insert(coedge, Some(pcurve.id));
         }
     }
     let late = dropped
@@ -1948,21 +1945,12 @@ pub(super) fn convert_scope(
     }
     for coedge in &mut out.coedges {
         match coedge_pcurves.get(coedge.id.as_str()) {
-            Some(Some((id, against))) => {
+            Some(Some(id)) => {
                 coedge.pcurves.retain(|use_| use_.pcurve.as_str() == id);
                 coedge.pcurves.truncate(1);
-                if let Some(geometry) = new_pcurves.get(id) {
+                if new_pcurves.contains_key(id) {
                     if let Some(use_) = coedge.pcurves.first_mut() {
-                        use_.parameter_range = if *against {
-                            pcurve_knot_domain(geometry).and_then(|[lo, hi]| {
-                                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                    [hi, lo],
-                                )
-                                .ok()
-                            })
-                        } else {
-                            None
-                        };
+                        use_.parameter_range = None;
                     }
                 }
             }
@@ -2009,6 +1997,8 @@ pub(super) fn convert_scope(
         },
     })
 }
+
+mod analytic_pcurves;
 
 #[cfg(test)]
 mod tests;

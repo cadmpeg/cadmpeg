@@ -142,3 +142,19 @@ fn copied_body_can_be_history_only_but_not_unsolved() {
     native.design_body_bindings.push(unsolved(1, false));
     assert!(invalid(&native));
 }
+
+#[test]
+fn copied_body_is_a_bodies_root_member_or_a_bound_body() {
+    let mut native = native();
+    native.design_body_members.extend([member(11), member(13)]);
+    native.design_body_bindings.clear();
+    // Neither copied body is bound or listed.
+    assert!(invalid(&native));
+    // Listed copies need no binding of their own.
+    let mut listed = native.clone();
+    listed.design_body_members.extend([member(12), member(14)]);
+    assert!(!invalid(&listed));
+    // One listed copy and one copy that is neither bound nor listed.
+    native.design_body_members.push(member(12));
+    assert!(invalid(&native));
+}

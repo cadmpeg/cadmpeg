@@ -532,7 +532,7 @@ pub(super) fn parse_thread_payload(
             | ThreadTrailerKind::CompactOwnersTrailing => thread_tail::STANDARD_TRAILER,
         };
         let trailer_offset = after_profile.checked_add(trailer_at)?;
-        let right_handed = match trailer_kind {
+        let mut right_handed = match trailer_kind {
             ThreadTrailerKind::ExtendedStandard => {
                 match bytes.get(trailer_offset + extended_standard::RIGHT_HANDED)? {
                     0 => Some(false),
@@ -605,9 +605,16 @@ pub(super) fn parse_thread_payload(
                     offset: u64::try_from(reference_offset).ok()?,
                 };
                 if extended.is_some() || trailer_kind == ThreadTrailerKind::CompactWithOwners {
-                    (bytes.get(trailer_offset + extended_compact::END_FLAG)
-                        == Some(&extended_compact::END_FLAG_VALUE))
-                    .then_some(())?;
+                    let right = match bytes.get(trailer_offset + extended_compact::RIGHT_HANDED)? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    };
+                    if extended.is_some() {
+                        right_handed = Some(right);
+                    } else if !right {
+                        return None;
+                    }
                     DesignThreadForm::CompactExtended(reference)
                 } else {
                     DesignThreadForm::Compact(Some(reference))

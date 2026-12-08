@@ -8,6 +8,7 @@ use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{f64s_at, finite_reals_at};
+use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::sketch::next_indexed_record_offset;
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::relaxed_guid_end;
@@ -20,6 +21,7 @@ use crate::records::feature::patterns::DesignRectangularPatternConstruction;
 use crate::records::feature::patterns::DesignRectangularPatternInstances;
 use crate::records::feature::patterns::RectangularPatternSearchCap;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::identity::Located;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -29,6 +31,9 @@ use std::collections::HashMap;
 const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
 
 const EPS_SCOPES_SAME_TRANSFORM_BASIS_E10: f64 = 1.0e-10;
+
+const DIRECTION_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
 
 pub(super) fn exact_rectangular_pattern_construction(
     bytes: &[u8],
@@ -97,7 +102,8 @@ pub(super) fn exact_rectangular_pattern_construction(
     let Some(mut construction) = parsed else {
         return Ok(None);
     };
-    let stored_directions = exact_rectangular_pattern_directions(bytes, records, scope);
+    let stored_directions =
+        exact_rectangular_pattern_directions(bytes, records, scope, stream_types);
     let directions = active_direction_records(&construction, stored_directions.clone());
     let secondary = exact_rectangular_pattern_secondary_direction(
         bytes,
@@ -195,6 +201,7 @@ fn exact_rectangular_pattern_directions(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    stream_types: &HashMap<u64, (&str, u32)>,
 ) -> Vec<patterns::DesignRectangularPatternDirection> {
     let mut directions = Vec::new();
     for (record_index, selection_record_index) in scope
@@ -211,11 +218,42 @@ fn exact_rectangular_pattern_directions(
                 *selection_record_index,
                 scope.record_index,
             ) {
-                directions.push(direction);
+                directions.push(patterns::DesignRectangularPatternDirection {
+                    selection_identity: selection_identity(
+                        bytes,
+                        records,
+                        stream_types,
+                        *selection_record_index,
+                    ),
+                    ..direction
+                });
             }
         }
     }
     directions
+}
+
+/// The compact identity of the persistent entity selection at `record`, the
+/// selection operand of a direction record.
+fn selection_identity(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    stream_types: &HashMap<u64, (&str, u32)>,
+    record: u32,
+) -> Option<Located<u64>> {
+    if stream_types.get(&u64::from(record)) != Some(&(DIRECTION_SELECTION_TYPE_GUID, 1))
+        || stream_types.get(&u64::from(record.checked_add(3)?))
+            != Some(&(TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
+    {
+        return None;
+    }
+    let start = *records.offsets(record).first()?;
+    let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
+    let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
+    frame.secondary.is_none().then_some(Located {
+        value: frame.primary_identity,
+        offset: frame.primary_identity_offset,
+    })
 }
 
 fn exact_rectangular_pattern_direction(
@@ -247,6 +285,7 @@ fn exact_pattern_direction_frame(
     circular_axis: bool,
 ) -> Option<patterns::DesignRectangularPatternDirection> {
     use crate::layout::circular_pattern_axis_record as circular;
+    use crate::layout::circular_pattern_linked_axis_record as linked_circular;
     use crate::layout::rectangular_pattern_compact_extent_direction_record as compact_extent;
     use crate::layout::rectangular_pattern_compact_spacing_direction_record as compact;
     use crate::layout::rectangular_pattern_direction_record as frame;
@@ -259,6 +298,11 @@ fn exact_pattern_direction_frame(
     let shift = match (length, distance_type) {
         (frame::LEN, 8) => 0,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
+        (linked_circular::LEN, circular::CONTROL_VALUE)
+            if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) =>
+        {
+            1
+        }
         (spacing::LEN, 7 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
@@ -266,13 +310,18 @@ fn exact_pattern_direction_frame(
         | (linked_extent::LEN, 8) => 0,
         _ => return None,
     };
+    let circular_links = circular_axis && length == linked_circular::LEN;
     let compact_spacing = length == compact::LEN;
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
     let at = |offset| {
         start
-            + if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
+            + if circular_links && offset >= frame::AUXILIARY_COUNT {
+                offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
+            } else if circular_links && offset >= frame::NEGATIVE_ONES {
+                offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
+            } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
                 offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
             } else if linked_record && offset >= frame::AUXILIARY_COUNT {
                 offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
@@ -305,10 +354,17 @@ fn exact_pattern_direction_frame(
         || View::u32_le_at(bytes, at(frame::SELECTION_COUNT)) != Some(1)
         || marked_record_reference(bytes, at(frame::SELECTION_REFERENCE))
             != Some(selection_record_index)
-        || if linked_record {
-            [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
-                .into_iter()
-                .any(|offset| marked_record_reference(bytes, start + offset).is_none())
+        || if linked_record || circular_links {
+            if circular_links {
+                [
+                    linked_circular::SELECTION_LINK_ONE,
+                    linked_circular::SELECTION_LINK_TWO,
+                ]
+            } else {
+                [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
+            }
+            .into_iter()
+            .any(|offset| marked_record_reference(bytes, start + offset).is_none())
         } else {
             bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
         }
@@ -361,6 +417,7 @@ fn exact_pattern_direction_frame(
         origin_offset: u64::try_from(start.checked_add(frame::ORIGIN)?).ok()?,
         displacement: finite_reals_at(bytes, start + frame::DISPLACEMENT)?,
         displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
+        selection_identity: None,
     };
     direction.direction().is_some().then_some(direction)
 }
@@ -1406,13 +1463,14 @@ fn exact_extended_circular_pattern_axis(
     scope_record_index: u32,
 ) -> Option<patterns::DesignCircularPatternAxis> {
     use crate::layout::circular_pattern_axis_record as circular;
+    use crate::layout::circular_pattern_linked_axis_record as linked_circular;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
 
     match paired_at.checked_sub(start)? {
         circular::LEN
             if View::u32_le_at(bytes, start + circular::CONTROL)
                 == Some(circular::CONTROL_VALUE) => {}
-        spacing::LEN => {}
+        spacing::LEN | linked_circular::LEN => {}
         _ => return None,
     }
     let record = exact_pattern_direction_frame(

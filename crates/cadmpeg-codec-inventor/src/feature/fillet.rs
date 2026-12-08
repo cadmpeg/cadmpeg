@@ -52,6 +52,9 @@ pub(crate) fn native_loss(
     (corner || reason != NativeReason::EmptyItems).then(|| reason.note())
 }
 
+/// The property-vector length of a segment-major-10 fillet.
+const FORMLESS_SLOTS: usize = 10;
+
 pub(crate) struct Operand<'a> {
     pub(crate) set: &'a PmDcFeatureProperty,
     pub(crate) collection: &'a PmDcFeatureProperty,
@@ -66,20 +69,35 @@ pub(crate) fn operands<'a>(
     length: impl Fn(PmDcReference) -> Option<Length>,
 ) -> Result<Vec<Operand<'a>>, NativeReason> {
     let slots = source.properties.references();
-    if slots.len() < 16 {
+    let major = source.save_version_major();
+    // Segment major version 10 stores ten slots and no fillet-form property:
+    // its fillets are constant-radius. Segment major version 13 stores no
+    // slot-15 result collection.
+    let formless = major == super::FILLET_EDGE_SET_NO_CONTINUITY_MAJOR;
+    let minimum = if formless {
+        FORMLESS_SLOTS
+    } else if crate::pmdc::class_offsets::stores_class_offsets(major) {
+        15
+    } else {
+        16
+    };
+    if slots.len() < minimum || (formless && slots.len() != FORMLESS_SLOTS) {
         return Err(NativeReason::Slots);
     }
-    if !matches!(
-        property(slots[11]).map(|p| &p.kind),
-        Some(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::Fillet,
-            type_value: 2,
-            value: 0,
-        })
-    ) {
+    if !formless
+        && !matches!(
+            property(slots[11]).map(|p| &p.kind),
+            Some(PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Fillet,
+                type_value: 2,
+                value: 0,
+            })
+        )
+    {
         return Err(NativeReason::Law);
     }
-    for slot in [1, 10] {
+    let null_slots: &[usize] = if formless { &[1, 9] } else { &[1, 10] };
+    for &slot in null_slots {
         if slots[slot].index() != 0 {
             return Err(NativeReason::Slot(slot));
         }
@@ -118,7 +136,7 @@ pub(crate) fn operands<'a>(
             }) => false,
             _ => return Err(NativeReason::Selection),
         };
-        let continuity_admitted = (corner && continuity.index() == 0)
+        let continuity_admitted = ((corner || formless) && continuity.index() == 0)
             || matches!(
                 property(*continuity).map(|p| &p.kind),
                 Some(PmDcFeaturePropertyKind::Boolean { value: false, .. })

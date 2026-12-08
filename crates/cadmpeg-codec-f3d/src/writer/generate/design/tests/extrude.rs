@@ -1026,6 +1026,7 @@ fn planned<'a>(
         owner: id,
         kept: false,
         sketch,
+        name: None,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
         points,
@@ -1124,6 +1125,7 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         owner: sketch.owner,
         kept: sketch.kept,
         sketch: sketch.sketch,
+        name: sketch.name,
         support: sketch.support,
         mirrored: sketch.mirrored,
     };
@@ -1185,6 +1187,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
         owner: &id,
         kept: false,
         sketch: &sketch,
+        name: None,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
         points: vec![[0.0, 0.0]],

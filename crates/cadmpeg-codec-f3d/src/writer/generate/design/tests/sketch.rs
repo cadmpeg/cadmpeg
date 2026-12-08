@@ -1621,3 +1621,150 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
         .count();
     assert_eq!(decoded_tangents, 2, "{:#?}", report.losses);
 }
+
+/// A sketch feature's name is written as the sketch display name and reads
+/// back as the name of the sketch feature; a name with a control character
+/// keeps Fusion's default name and is reported.
+#[test]
+fn sketch_names_are_written_as_display_names() {
+    let (mut ir, _) = scoped_sketches();
+    let sketches = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    assert!(sketches.len() >= 2, "{sketches:?}");
+    let names = ["Profile A", "Bad\tName"];
+    for (feature, name) in ir
+        .design
+        .features
+        .iter_mut()
+        .filter(|feature| sketches.contains(&feature.id))
+        .zip(names)
+    {
+        feature.name = Some(name.to_owned());
+    }
+    let (report, decoded) = write(&ir);
+    let read: Vec<&str> = decoded
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .filter_map(|feature| feature.name.as_deref())
+        .collect();
+    assert!(read.contains(&"Profile A"), "{read:?}");
+    assert!(!read.contains(&"Bad\tName"), "{read:?}");
+    let omitted = report
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("without its name"))
+        .collect::<Vec<_>>();
+    assert_eq!(omitted.len(), 1, "{:#?}", report.losses);
+    assert!(omitted[0].message.contains("Bad\tName"), "{omitted:#?}");
+}
+
+/// Sets the feature name and the sketch name of the `index`th sketch feature
+/// of `ir`.
+fn name_sketch(ir: &mut CadIr, index: usize, feature: Option<&str>, sketch: Option<&str>) {
+    let owner = ir
+        .design
+        .features
+        .iter_mut()
+        .filter(|candidate| matches!(candidate.definition.operation, FeatureOperation::Sketch(_)))
+        .nth(index)
+        .expect("a sketch feature");
+    owner.name = feature.map(str::to_owned);
+    let FeatureOperation::Sketch(id) = &owner.definition.operation else {
+        unreachable!("filtered to sketch features");
+    };
+    let id = id.clone();
+    ir.design
+        .sketches
+        .iter_mut()
+        .find(|candidate| candidate.id == id)
+        .expect("the feature's sketch")
+        .name = sketch.map(str::to_owned);
+}
+
+/// The slot holds one name of 1 to 256 UTF-16 code units: a longer name
+/// keeps Fusion's default name and is reported; a sketch with no feature
+/// name takes its own name; of a feature name and another sketch name, the
+/// feature name is written and the sketch name reported.
+#[test]
+fn one_sketch_name_is_written_and_the_others_are_reported() {
+    let (mut ir, _) = scoped_sketches();
+    let long = "A".repeat(257);
+    name_sketch(&mut ir, 0, Some(&long), None);
+    name_sketch(&mut ir, 1, None, Some("Profile"));
+    let (report, decoded) = write(&ir);
+    let read: Vec<&str> = decoded
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .filter_map(|feature| feature.name.as_deref())
+        .collect();
+    assert!(read.contains(&"Profile"), "{read:?}");
+    assert!(!read.contains(&long.as_str()), "{read:?}");
+    let omitted = |name: &str| {
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains(&format!("its name {name}")))
+            .count()
+    };
+    assert_eq!(omitted(&long), 1, "{:#?}", report.losses);
+    assert_eq!(omitted("Profile"), 0, "{:#?}", report.losses);
+
+    let (mut ir, _) = scoped_sketches();
+    name_sketch(&mut ir, 0, Some("Sketch A"), Some("Profile"));
+    let (report, decoded) = write(&ir);
+    assert!(decoded
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.name.as_deref() == Some("Sketch A")));
+    assert_eq!(
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("its name Profile"))
+            .count(),
+        1,
+        "{:#?}",
+        report.losses
+    );
+}
+
+/// A feature name with a control character over a sketch name that the slot
+/// holds: the sketch name is written, and the feature name is reported with
+/// the reason that the writer stores the other name.
+#[test]
+fn an_unstorable_feature_name_gives_way_to_the_sketch_name() {
+    let (mut ir, _) = scoped_sketches();
+    name_sketch(&mut ir, 0, Some("B\t"), Some("A"));
+    let (report, decoded) = write(&ir);
+    assert!(
+        decoded
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.name.as_deref() == Some("A")),
+        "{:#?}",
+        report.losses
+    );
+    let reported = report
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("its name B\t"))
+        .collect::<Vec<_>>();
+    assert_eq!(reported.len(), 1, "{:#?}", report.losses);
+    assert!(
+        reported[0]
+            .message
+            .contains("so the writer stores the other name"),
+        "{reported:#?}"
+    );
+}

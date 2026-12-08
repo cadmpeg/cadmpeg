@@ -61,6 +61,7 @@ pub(super) fn family(kind: &Kind) -> Family {
         Kind::Chamfer => OperationFamily::Chamfer,
         Kind::Shell => OperationFamily::Shell,
         Kind::Thicken => OperationFamily::Thicken,
+        Kind::Rib | Kind::Web => OperationFamily::Rib,
         Kind::Draft => OperationFamily::Draft,
         Kind::Hole => OperationFamily::Hole,
         Kind::Thread => OperationFamily::Thread,
@@ -105,6 +106,7 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Modify
         | Kind::OffsetFaces
         | Kind::MotionLink
+        | Kind::GeometricRelationship
         | Kind::CopyPaste
         | Kind::CopyPasteBodies
         | Kind::BaseFeature

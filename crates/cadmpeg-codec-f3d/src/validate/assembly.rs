@@ -758,3 +758,49 @@ pub(super) fn valid_component_pattern_occurrences(
                 })
         })
 }
+
+/// A joint motion's activation bytes belong to a record of one to three
+/// word-`3` freedom entries and sit where its layout places them: the lock
+/// byte inside the first entry, and the suppression and light-bulb bytes in
+/// one suffix after the last entry.
+pub(super) fn joint_activation_offsets_hold(
+    motion: &records::feature::joint_motion::DesignJointMotion,
+) -> bool {
+    use crate::layout::{assembly_freedom_entry as entry, assembly_motion_suffix as suffix};
+    let Some(activation) = motion.activation else {
+        return true;
+    };
+    if !motion.entry_words.is_empty() || motion.freedoms.len() > 3 {
+        return false;
+    }
+    let (Some(first), Some(last)) = (motion.freedoms.first(), motion.freedoms.last()) else {
+        return false;
+    };
+    let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
+    let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
+    let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
+    activation.locked.offset.checked_add(lock_to_code) == Some(first.offset)
+        && activation
+            .suppressed
+            .offset
+            .checked_add(suppressed_to_light_bulb)
+            == Some(activation.light_bulb.offset)
+        && last
+            .offset
+            .checked_add(code_to_entry_end)
+            .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+}
+
+/// Validate the activation offsets of each joint motion.
+pub(super) fn validate_joint_activations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
+    for motion in &ctx.native.design_joint_motions {
+        if !joint_activation_offsets_hold(motion) {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "joint motion activation bytes lie outside its motion record layout",
+                Some(motion.id.clone()),
+            );
+        }
+    }
+}

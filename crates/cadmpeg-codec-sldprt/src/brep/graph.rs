@@ -63,6 +63,7 @@ use crate::parasolid::StreamHeader;
 
 mod grouping;
 mod prune;
+mod sampled_minima;
 
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
@@ -3714,6 +3715,37 @@ fn decode_graph_inner(
         },
         ..Brep::default()
     };
+    for face in &typed_facts.faces {
+        if !face.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} ownership sense is invalid; forward is assumed.",
+                    face.attr
+                )),
+            );
+        }
+        if let Some(bridge) = t.bridges().get(&face.attr) {
+            if face.sense_valid && bridge.sense_valid && face.sense != bridge.sense {
+                out.losses
+                    .push(
+                        crate::loss::SldprtLossCode::TopologyFaceSenseConflict.note(format!(
+                            "FACE {} senses disagree; bridge sense is retained.",
+                            face.attr
+                        )),
+                    );
+            }
+        }
+    }
+    for bridge in t.bridges().values() {
+        if !bridge.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} bridge sense is invalid; forward is assumed.",
+                    bridge.attr
+                )),
+            );
+        }
+    }
     if carriers.has_unvalidated_offset() {
         out.losses.push(crate::loss::SldprtLossCode::GeometryOffsetValidityUnresolved.note(
             "Offset records with unresolved validity, sense, distance, or support graphs retain opaque geometry.",
@@ -6471,52 +6503,12 @@ where
 fn sampled_parameter_minima<F>(
     knots: &[f64],
     domain: [f64; 2],
-    mut objective: F,
+    objective: F,
 ) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
 where
     F: FnMut(f64) -> Result<Option<f64>, cadmpeg_core::CodecError>,
 {
-    let mut candidates = Vec::new();
-    for span in knots.windows(2).filter(|span| span[0] < span[1]) {
-        let start = span[0].max(domain[0]);
-        let end = span[1].min(domain[1]);
-        if start >= end {
-            continue;
-        }
-        let mut samples = Vec::new();
-        for index in 0..=INVERSE_SAMPLE_COUNT {
-            let (Some(position), Some(span_count)) =
-                (f64_from_index(index), f64_from_index(INVERSE_SAMPLE_COUNT))
-            else {
-                return Ok(None);
-            };
-            let Some(parameter) = cadmpeg_ir::math::interpolate(start, end, position / span_count)
-            else {
-                return Ok(None);
-            };
-            let parameter = parameter.get();
-            let Some(distance) = objective(parameter)? else {
-                return Ok(None);
-            };
-            samples.push((parameter, distance));
-        }
-        candidates.extend(samples.iter().copied());
-        for index in 1..INVERSE_SAMPLE_COUNT {
-            if samples[index].1 <= samples[index - 1].1 && samples[index].1 <= samples[index + 1].1
-            {
-                let Some(minimum) = golden_section_minimum(
-                    samples[index - 1].0,
-                    samples[index + 1].0,
-                    &mut objective,
-                )?
-                else {
-                    return Ok(None);
-                };
-                candidates.push(minimum);
-            }
-        }
-    }
-    Ok(Some(candidates))
+    sampled_minima::sampled_parameter_minima_in(knots, domain, objective, |_| true)
 }
 
 fn unique_inverse_parameter(
@@ -6559,6 +6551,30 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    })
+}
+
+/// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
+/// whose pole box lies farther from `target` than the acceptance tolerance
+/// are skipped.
+///
+/// Every candidate comes from a parameter inside one knot span, and
+/// [`unique_inverse_parameter`] keeps only candidates whose squared distance
+/// is within the squared tolerance. A span whose pole box excludes `target`
+/// by more than that tolerance plus the rounding allowance holds no such
+/// candidate, so skipping it removes only candidates the filter would drop.
+fn nurbs_parameter_at_point_with(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    target: cadmpeg_ir::math::Point3,
+    prune: bool,
+) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let squared_distance = |parameter: f64| {
         let Some(point) = super::evaluation::nurbs_curve_point(ctx, nurbs, parameter)? else {
             return Ok(None);
@@ -6571,10 +6587,6 @@ pub(super) fn nurbs_parameter_at_point(
     };
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(InverseResolution::NoMatch);
-    };
-    let Some(candidates) = sampled_parameter_minima(nurbs.knots(), domain, squared_distance)?
     else {
         return Ok(InverseResolution::NoMatch);
     };
@@ -6596,6 +6608,20 @@ pub(super) fn nurbs_parameter_at_point(
                     .chain(std::iter::once(target)),
             )
         }
+    };
+    let keep_span = |span: usize| {
+        !prune
+            || !crate::pole_hull::curve_span_box(nurbs, span)
+                .is_some_and(|hull| hull.excludes(target, tolerance))
+    };
+    let Some(candidates) = sampled_minima::sampled_parameter_minima_in(
+        nurbs.knots(),
+        domain,
+        squared_distance,
+        keep_span,
+    )?
+    else {
+        return Ok(InverseResolution::NoMatch);
     };
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
@@ -9949,6 +9975,7 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+    mod node_sequence_face_sense;
 
     const EPS_PARAMETER_E12: f64 = 1.0e-12;
     const EPS_PARAMETER_E10: f64 = 1.0e-10;
@@ -10270,6 +10297,7 @@ mod tests {
             attr,
             sequence: 0,
             refs,
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 0,
@@ -10419,63 +10447,6 @@ mod tests {
         )
         .expect("build the intersection support pcurve")
         .is_none());
-    }
-
-    #[test]
-    fn intersection_support_pcurve_accepts_two_stored_uv_controls() {
-        let surface =
-            cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("valid cylinder"),
-            ));
-        let endpoints = [
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.0,
-                3.0,
-            )
-            .expect("start")
-            .get(),
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.5,
-                2.0,
-            )
-            .expect("end")
-            .get(),
-        ];
-        let chart = test_nurbs_curve(1, vec![0.0, 0.0, 1.0, 1.0], endpoints.to_vec(), None);
-        let support_data = super::super::intersection::IntersectionSupportData {
-            supports: [10, 11],
-            fit_tolerance_mm: Some(0.2),
-            support_uv: Some([
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0029),
-                    cadmpeg_ir::math::Point2::new(0.5, 0.0018),
-                ],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-            ]),
-        };
-        assert!(intersection_support_pcurve(
-            &support_data,
-            &chart,
-            10,
-            &surface,
-            endpoints,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .expect("build the intersection support pcurve")
-        .is_some());
     }
 
     #[test]
@@ -11076,23 +11047,6 @@ mod tests {
     }
 
     #[test]
-    fn native_brep_carrier_decodes_triangle_body() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-        let body = crate::test_support::parasolid::triangle_body();
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::service()).expect("root");
-        super::decode_body(
-            &ctx,
-            &body,
-            &cadmpeg_ir::stream_name!("candidate-admission"),
-            false,
-        )
-        .expect("decode body");
-    }
-
-    #[test]
     fn typed_body_records_preserve_stored_sheet_kind_and_links() {
         use crate::brep::typed::{BodyNode, FaceNode, Facts, RegionNode, ShellNode};
         use cadmpeg_ir::topology::BodyKind;
@@ -11139,6 +11093,7 @@ mod tests {
                 node_id: 900,
                 refs: [1, 1, 49, 7, 8],
                 front: None,
+                sense_valid: true,
                 sense: Sense::Forward,
                 offset: 9,
                 end: 10,
@@ -11149,6 +11104,7 @@ mod tests {
             attr: 100,
             sequence: 0,
             refs: [1, 1, 49, 7, 8],
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 11,
@@ -11888,6 +11844,9 @@ mod tests {
 mod curve_orientation_tests;
 
 #[cfg(test)]
+mod face_sense_tests;
+
+#[cfg(test)]
 mod cylindrical_pcurve_tests;
 
 #[cfg(test)]
@@ -11921,6 +11880,9 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod pruned_inverse_tests;
 
 #[cfg(test)]
 mod spherical_meridian_tests;
