@@ -3,6 +3,8 @@ use super::*;
 use crate::test_support::parasolid::sequence::{sequence_of, F, NULL_REAL};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 fn prefix(sense: u8) -> Vec<F> {
     vec![
         F::I(1),
@@ -112,6 +114,22 @@ fn point(ir: &cadmpeg_ir::CadIr, surface: &SurfaceId, u: f64, v: f64) -> cadmpeg
 }
 
 #[test]
+fn valid_zero_offsets_keep_the_support_parameterization() {
+    for distance in [0.0, -0.0] {
+        let mut plane = prefix(b'+');
+        plane.extend([F::V([0.0; 3]), F::V([0.0, 0.0, 1.0]), F::V([1.0, 0.0, 0.0])]);
+        let mut fields = offset(20, distance);
+        fields[7] = F::C(b'V');
+        let (ir, surface) = emit_support(&[(60, 3, fields), (50, 20, plane)], None);
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+        assert_eq!(
+            point(&ir, &surface, 0.25, 0.75),
+            cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)
+        );
+    }
+}
+
+#[test]
 fn unchecked_offsets_preserve_both_distance_polarities_and_nested_supports() {
     for distance in [-0.0025, 0.0025] {
         let mut plane = prefix(b'+');
@@ -163,7 +181,8 @@ fn hidden_swept_offset_support_keeps_native_travel_units_and_normal_side() {
         assert_eq!(ir.geometry.curves.len(), 1);
         let actual = point(&ir, &surface, 0.25, 0.002);
         assert!(
-            actual.distance(cadmpeg_ir::math::Point3::new(1.0, -distance * 1000.0, 2.0)) < 1.0e-12
+            actual.distance(cadmpeg_ir::math::Point3::new(1.0, -distance * 1000.0, 2.0))
+                < EPS_SAME_POINT
         );
     }
 }
@@ -185,7 +204,7 @@ fn unchecked_cylinder_offset_radius_follows_the_stored_distance_sign() {
                 7.25 + distance * 1000.0,
                 0.0,
                 3.0
-            )) < 1.0e-12
+            )) < EPS_SAME_POINT
         );
     }
 }
@@ -301,3 +320,5 @@ fn offset_support_alias_keeps_a_resolved_sweep_with_chart_boundaries() {
     face.loops = vec![(6, vec![7])];
     assert!(sweep_face_can_alias(&ctx, &face, &tables, &carriers, &HashSet::from([8])).unwrap());
 }
+
+mod zero_offset_tests;

@@ -54,17 +54,38 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         [scope.record_index, operand_frames[1].reference_record_index]
     );
 
-    // The version-6 joint record's motion is not read; the joint takes the
-    // fixed fallback and the report says so.
+    // The version-6 joint record states its motion in one lane: a revolute
+    // joint with limits -30 to 60 degrees.
     assert!(
         result
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
+            .all(|loss| loss.code != crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
         "{:#?}",
         result.report().losses
     );
+    let joints = super::fusion_joint_record_lanes::joint_motions(result.ir());
+    let [(
+        cadmpeg_ir::design::ops::shared::JointMotion::Revolute {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+        },
+        limits,
+    )] = joints.as_slice()
+    else {
+        panic!("one revolute joint: {joints:?}")
+    };
+    let [cadmpeg_ir::design::ops::shared::AxisLimits::Rotation {
+        limits: Some(bounds),
+        ..
+    }] = limits.as_slice()
+    else {
+        panic!("rotation limits: {limits:?}")
+    };
+    let (minimum, maximum) =
+        super::fusion_joint_record_lanes::literal_bounds(bounds, cadmpeg_ir::scalar::Angle::get);
+    assert!((minimum + 30f64.to_radians()).abs() < 1e-12, "{limits:?}");
+    assert!((maximum - 60f64.to_radians()).abs() < 1e-12, "{limits:?}");
 }
 
 #[test]

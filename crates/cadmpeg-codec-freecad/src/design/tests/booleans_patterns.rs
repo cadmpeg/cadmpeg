@@ -8,6 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 const EPS_PATTERN_ANGLE: f64 = 1.0e-12;
 
 fn pattern_scalar(name: &str, value: f64) -> PropertyRecord {
@@ -442,8 +444,8 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
     };
     assert!(matches!(&polar.angular.spacing, Spacing::List(gaps)
         if matches!(gaps.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b)), Some(_)]
-            if (a.get().to_degrees() - 10.0).abs() < 1.0e-12 && (b.get().to_degrees() - 20.0).abs() < 1.0e-12)));
-    assert!((parameter("PolarCustom", "Offset").to_degrees() - 30.0).abs() < 1.0e-12);
+            if (a.get().to_degrees() - 10.0).abs() < EPS_PATTERN_ANGLE && (b.get().to_degrees() - 20.0).abs() < EPS_PATTERN_ANGLE)));
+    assert!((parameter("PolarCustom", "Offset").to_degrees() - 30.0).abs() < EPS_PATTERN_ANGLE);
     let PatternLayout::Linear(native) = &pattern("NativeDirection").layout else {
         panic!("native direction")
     };
@@ -573,7 +575,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             })
             .unwrap();
         assert!(
-            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(actual)) if (actual.get() - value).abs() < 1e-12)
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(actual)) if (actual.get() - value).abs() < EPS_PARAMETER_VALUE)
         );
     }
     assert!(absent.report().losses.is_empty());

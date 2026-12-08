@@ -238,6 +238,26 @@ fn line_pcurve(id: &str, direction: [f64; 2]) -> Pcurve {
     }
 }
 
+/// A line along u placed by a quarter turn holds u constant, so it is
+/// isoparametric as the line u = 0 is.
+#[test]
+fn a_placed_line_along_a_parameter_is_isoparametric() {
+    let basis = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            cadmpeg_ir::math::Point2::new(0.0, 0.0),
+            cadmpeg_ir::math::Point2::new(1.0, 0.0),
+        )
+        .expect("a line"),
+    );
+    let transform = cadmpeg_ir::transform::Transform2::affine([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]])
+        .expect("a rigid motion");
+    let placed = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
+        cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(Box::new(basis), transform)
+            .expect("a placed line"),
+    );
+    assert!(super::holds_one_parameter_constant(&placed));
+}
+
 #[test]
 fn type_508_writes_the_stated_isoparametric_flag_else_derives_it() {
     let mut ir = CadIr::empty();

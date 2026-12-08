@@ -373,7 +373,6 @@ fn driven_parameters_are_bound() {
             .any(|finding| finding.message.contains("bound by no dimension")),
         "{findings:#?}"
     );
-    assert_finding(&ir, "a positive real dimension is `negated`");
     assert_finding(&ir, "binds test:design:parameter#measured, whose kind is");
 }
 
@@ -423,7 +422,10 @@ fn a_feature_dimension_binds_a_parameter_of_its_value_type() {
     ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
         Dimension::Negated(id("parameter", "width")),
     ));
-    assert_finding(&ir, "a positive length dimension is `negated`");
+    assert_warning(
+        &ir,
+        "a positive length dimension binds test:design:parameter#width, whose cached value",
+    );
     let mut ir = with_width();
     ir.design.parameters[0].definition = expression("-2[mm]", &[]);
     ir.design.parameters[0].value = Some(number(-2.0));
@@ -433,6 +435,23 @@ fn a_feature_dimension_binds_a_parameter_of_its_value_type() {
     assert_warning(
         &ir,
         "a positive length dimension binds test:design:parameter#width, whose cached value",
+    );
+}
+
+#[test]
+fn a_positive_dimension_binds_a_negative_parameter_through_negated() {
+    let mut ir = with_width();
+    ir.design.parameters[0].definition = expression("-2[mm]", &[]);
+    ir.design.parameters[0].value = Some(number(-2.0));
+    ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
+        Dimension::Negated(id("parameter", "width")),
+    ));
+    let findings = design_findings(&ir);
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.message.contains("width")),
+        "{findings:#?}"
     );
 }
 

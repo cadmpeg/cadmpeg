@@ -7,6 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -18,13 +19,23 @@ use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
+/// Property that marks a net blend whose reference cells were read.
+const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
+
+/// Sketch block instances by native record id: those the design states, and
+/// those whose insertion, angle and scale are all stated.
+pub(super) struct BlockInstances<'a> {
+    pub(super) stated: HashSet<&'a str>,
+    pub(super) complete: HashSet<&'a str>,
+}
+
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
     histories: &[FeatureHistory],
+    parameter_histories: &[FeatureHistory],
     entries: &Entries<'_>,
-    stated_instances: &HashSet<&str>,
-    complete_instances: &HashSet<&str>,
+    instances: &BlockInstances<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut records = BTreeMap::new();
@@ -38,11 +49,27 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let mut parameter_records = BTreeMap::new();
+    for record in parameter_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|record| crate::history::classify::is_thin_revolve(record))
+    {
+        parameter_records
+            .entry(record.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(record));
+    }
     let mut retained = Vec::new();
     for feature in features {
-        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
-        else {
-            continue;
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::SheetMetal(sheet)
+                if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
+            {
+                &mut sheet.native_options
+            }
+            _ => continue,
         };
         let record = feature
             .native_ref
@@ -51,7 +78,52 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
-        for name in record.parameters.keys() {
+        if record.input_class.as_deref() == Some("moNetBlend_c") {
+            let kept = record
+                .properties
+                .keys()
+                .any(|name| name.as_str() == NET_BLEND_FIRST_CELL);
+            let cells = if kept {
+                "net blend reference cells and controls remain native"
+            } else {
+                "net blend reference cells and controls were not found and are dropped"
+            };
+            losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
+            )));
+        } else if record.input_class.is_none()
+            && record.xml_tag.eq_ignore_ascii_case("Feature")
+            && record.parameters.is_empty()
+            && record.properties.is_empty()
+            && record.content.is_empty()
+            && record.text.is_none()
+            && classify(record).is_none()
+        {
+            losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
+                "feature {}: the classless native record has no resolved tree role.",
+                feature.id
+            )));
+        }
+        if record.input_class.as_deref() == Some("moSplitBody_c") {
+            losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
+                "feature {}: moSplitBody_c source bodies, tools and retained pieces are unread.",
+                feature.id
+            )));
+        }
+        if crate::history::classify::is_thin_revolve(record) {
+            losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
+                "feature {}: unitless D3 and D4 displays use millimetres and their length \
+                 scalars use metres; the thin revolve keeps its native operation because wall \
+                 placement and end controls are unread \
+                 (sldprt-open-items.md EV-70).",
+                feature.id
+            )));
+        }
+        let values = parameter_records
+            .get(record.id.as_str())
+            .and_then(|record| *record)
+            .unwrap_or(record);
+        for name in values.parameters.keys() {
             let option = entries
                 .owned(&feature.id, name.as_str())
                 .and_then(|id| parameters.get(id).copied())
@@ -70,12 +142,12 @@ pub(super) fn project(
         let missing = match classify(record) {
             Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
             Some(FeatureClass::SketchBlockInstance)
-                if complete_instances.contains(record.id.as_str()) =>
+                if instances.complete.contains(record.id.as_str()) =>
             {
                 None
             }
             Some(FeatureClass::SketchBlockInstance)
-                if stated_instances.contains(record.id.as_str()) =>
+                if instances.stated.contains(record.id.as_str()) =>
             {
                 Some("the full instance placement")
             }
@@ -112,6 +184,21 @@ pub(super) fn project(
                     feature.id, name
                 )));
             }
+        }
+        let native_loss = match record.kind.as_str() {
+            "Attribute" => Some(SldprtLossCode::FeatureAttributeNativeRetained),
+            "Sketch Picture" => Some(SldprtLossCode::FeatureSketchPictureNativeRetained),
+            "Annotations" => Some(SldprtLossCode::FeatureAnnotationsNativeRetained),
+            "Weldment" => Some(SldprtLossCode::FeatureWeldmentNativeRetained),
+            "Coincident" => Some(SldprtLossCode::FeatureCoincidentNativeRetained),
+            "Surface-Imported" => Some(SldprtLossCode::FeatureImportedSurfaceNativeRetained),
+            _ => None,
+        };
+        if let Some(code) = native_loss {
+            losses.push(code.note(format!(
+                "feature {}: {} retains its native values; the design operation is incomplete.",
+                feature.id, record.kind
+            )));
         }
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
         let holds_values = !native_options.is_empty() || !record.content.is_empty();

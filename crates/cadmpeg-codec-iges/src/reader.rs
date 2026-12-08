@@ -21,15 +21,6 @@ use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-#[cfg(test)]
-fn source_meta(
-    global: &global::GlobalRecord,
-    representation: Representation,
-    primary: cadmpeg_core::dialect::DialectMatch,
-) -> SourceMeta {
-    source_meta_with_losses(global, representation, primary).0
-}
-
 fn source_meta_with_losses(
     global: &global::GlobalRecord,
     representation: Representation,

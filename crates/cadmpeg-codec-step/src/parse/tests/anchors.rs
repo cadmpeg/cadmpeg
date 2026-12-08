@@ -43,7 +43,7 @@ fn standalone_relative_reference_has_no_implicit_transport_base() {
         exchange.records()[&4].partials[0].parameters.as_slice(),
         vec![
             crate::parse::Value::Reference(3),
-            crate::parse::Value::String(b"parts/document.p21#target".to_vec()),
+            crate::parse::Value::String(b"parts/document.p21#target".to_vec().into()),
         ]
     );
 }
@@ -245,7 +245,7 @@ fn parser_resolves_anchor_before_repairing_omitted_entity_names() {
     assert_eq!(
         exchange.records()[&4].partials[0].parameters.as_slice(),
         vec![
-            crate::parse::Value::String(b"anchored line".to_vec()),
+            crate::parse::Value::String(b"anchored line".to_vec().into()),
             crate::parse::Value::Reference(1),
             crate::parse::Value::Reference(3),
         ]
@@ -268,15 +268,15 @@ fn parser_resolves_anchor_and_reference_chain_before_name_recovery() {
     ));
     assert_eq!(
         exchange.records()[&1].partials[0].parameters[0],
-        crate::parse::Value::String(b"literal".to_vec())
+        crate::parse::Value::String(b"literal".to_vec().into())
     );
     assert_eq!(
         exchange.records()[&2].partials[0].parameters[0],
-        crate::parse::Value::String(b"anchored line".to_vec())
+        crate::parse::Value::String(b"anchored line".to_vec().into())
     );
     assert_eq!(
         exchange.records()[&3].partials[0].parameters[0],
-        crate::parse::Value::String(b"anchored line".to_vec())
+        crate::parse::Value::String(b"anchored line".to_vec().into())
     );
     assert_eq!(
         exchange.records()[&4].partials[0].parameters[0],
@@ -296,7 +296,7 @@ fn local_fragment_resources_resolve_while_relative_resources_keep_their_identity
     assert!(diagnostics.is_empty());
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
-        [crate::parse::Value::String(b"local".to_vec())]
+        [crate::parse::Value::String(b"local".to_vec().into())]
     );
     assert_eq!(
         exchange.anchors()[2].value,

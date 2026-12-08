@@ -145,3 +145,24 @@ fn face_source_identity_uses_registration_and_segment_instead_of_class_literals(
     );
     assert!(!matches(&types, source, "256"));
 }
+
+#[test]
+fn base_face_projects_a_registered_source_and_owned_rule() {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    for version in [3, 4, 7] {
+        let registration = SegmentTypeData {
+            byte_offset: 10,
+            type_guid: "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            type_guid_offset: 14,
+            base_type_guid: BaseTypeGuid::Absent,
+            version,
+            version_offset: 50,
+            module: "Fusion".into(),
+            entities: crate::records::identity::ReferenceRun::unlocated(vec![10]),
+        };
+        assert!(FaceSourceType::Scope.matches(&registration));
+    }
+}

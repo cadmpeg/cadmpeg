@@ -17,7 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::DecodeParts;
 
 use crate::autograph::Autograph;
-use crate::container::{AlibreContainer, AUTOGRAPH_STREAM, SAB_STREAM, STEP_STREAM};
+use crate::container::{AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, SAB_STREAM, STEP_STREAM};
 use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
@@ -34,8 +34,26 @@ use cadmpeg_asm::nurbs::reader::LEN_TO_MM as HEADER_SCALE_TO_MM;
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
-    let digest = Sha256Digest::digest(root.window());
     let container = AlibreContainer::open(ctx, root)?;
+    match container.kind() {
+        DocumentKind::Part => decode_part(ctx, root, &container),
+        DocumentKind::Assembly => crate::expand::decode_assembly(
+            ctx,
+            root,
+            &container,
+            None,
+            &mut crate::expand::Expansion::default(),
+        ),
+    }
+}
+
+/// Decodes a part: the ACIS body of `SAB_DATA`.
+pub(crate) fn decode_part<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    container: &AlibreContainer<'a>,
+) -> Result<Decoded, CodecError> {
+    let digest = Sha256Digest::digest(root.window());
     let sab = container.stream(ctx, SAB_STREAM)?;
     let bytes = sab.window();
     let kernel = kernel_stream(bytes);
@@ -287,6 +305,12 @@ fn from_kernel(
             stats.undecoded_pcurve_refs()
         )));
     }
+    if stats.helix_axes_assumed > 0 {
+        losses.push(AlibreLossCode::GeometryHelixAxisAssumed.note(format!(
+            "{} helix curve record(s) store the zero vector as the axis; stored center, major, minor and pitch vectors, apex factor and interval retained; axis stated as the unit vector of the stored major x minor",
+            stats.helix_axes_assumed
+        )));
+    }
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     coverage.record(crate::coverage::UNKNOWN_RECORDS, unknowns.len());
     coverage.record(
@@ -392,7 +416,10 @@ fn unresolved_tolerance(name: &str, value: f64) -> LossNote {
 
 #[cfg(test)]
 mod tests {
-    use super::unknown_record_loss;
+    use super::{
+        classify, decode_kernel_stream, from_kernel, kernel_stream, unknown_record_loss,
+        AlibreContainer, DecodeContext, Sha256Digest, SAB_STREAM,
+    };
     use crate::loss::AlibreLossCode;
 
     /// Each retained-record class the shared decoder reports maps to its own
@@ -426,5 +453,39 @@ mod tests {
             assert_eq!(note.severity, code.note("").severity, "{id}");
         }
         assert!(unknown_record_loss("alibre:brep:lump#2").is_none());
+    }
+
+    /// The decode charges one note for the helix axes the shared decoder
+    /// states, and none when it states none.
+    #[test]
+    fn assumed_helix_axes_are_charged() {
+        use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+        let bytes: &[u8] = include_bytes!("../../../corpus/alibre/box.AD_PRT");
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+        let container = AlibreContainer::open(&ctx, root).unwrap();
+        let sab = container.stream(&ctx, SAB_STREAM).unwrap();
+        let kernel = kernel_stream(sab.window()).unwrap();
+        for (assumed, reported) in [(0, false), (3, true)] {
+            let (mut brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
+            brep.stats.helix_axes_assumed = assumed;
+            let decoded = from_kernel(
+                &ctx,
+                classify(Some(&kernel)),
+                &kernel,
+                brep,
+                Vec::new(),
+                Sha256Digest::digest(bytes),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                decoded.body.losses.iter().any(|loss| loss.code
+                    == AlibreLossCode::GeometryHelixAxisAssumed.kind()
+                    && loss.message.starts_with("3 helix curve record(s) ")),
+                reported
+            );
+        }
     }
 }

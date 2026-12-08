@@ -380,6 +380,50 @@ fn two_distances_give_the_two_ends_of_the_span() {
 }
 
 #[test]
+fn signed_distance_lanes_on_opposite_sides_project_two_sides() {
+    for (along, against, first_length, second_length, back) in [
+        (4.4, 3.7, 44.0, 37.0, false),
+        (-4.4, -3.7, 44.0, 37.0, true),
+    ] {
+        let mut record = stored(to(DesignExtrudeExtent::TwoSidedDistance));
+        record.fixed_extrude_parameters = Some(
+            json::from_value(cadmpeg_core::json!({
+                "along_distance": {
+                    "carrier": "fixed_scalar",
+                    "scalar": { "value": along, "record_index": 11, "value_offset": 0 }
+                },
+                "against_distance": { "value": against, "record_index": 17, "value_offset": 0 }
+            }))
+            .unwrap(),
+        );
+        let stated = with(extrusion(record)).stated();
+        assert!(stated.complete());
+        assert_eq!(reversed(&stated), Some(back));
+        assert_eq!(
+            limits(&stated),
+            (&literal(second_length), &literal(first_length))
+        );
+    }
+}
+
+#[test]
+fn zero_first_side_takes_its_direction_from_the_second_side_sign() {
+    for (against, back) in [(-3.7, false), (3.7, true)] {
+        let document = document(to(DesignExtrudeExtent::TwoSidedDistance));
+        let document = length(document, "AlongDistance", 0.0);
+        let stated = length(document, "AgainstDistance", against).stated();
+        assert!(stated.complete());
+        assert_eq!(reversed(&stated), Some(back));
+        let end = if back { parameter(1) } else { negated(1) };
+        let start = if back { parameter(0) } else { negated(0) };
+        assert_eq!(
+            limits(&stated),
+            (&Limit::Amount(start), &Limit::Amount(end))
+        );
+    }
+}
+
+#[test]
 fn a_symmetric_distance_is_the_stored_number_without_a_measure() {
     let document = document(to(DesignExtrudeExtent::SymmetricDistance));
     let stated = length(document, "AlongDistance", 8.0).stated();
@@ -687,11 +731,161 @@ fn the_taper_of_a_cut_is_an_option_and_a_zero_taper_is_none() {
     assert!(!extrude(&stated(0.0)).native_options.contains_key(&key));
 }
 
+/// A wall-thickness parameter whose owner record is `owner`.
+fn wall(document: Document, role: &str, owner: u32, value: f64) -> Document {
+    let mut document = length(document, role, value);
+    let native = format!("{STREAM}:design-parameter#{}", owner - 1);
+    let index = document.parameters.len() - 1;
+    document.parameters[index].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), crate::design_v11::body::tests::SCOPE),
+            ordinal: 0,
+            owner_index: owner,
+            evaluated: FiniteReal::new(value / 10.0).unwrap(),
+        },
+    );
+    document
+}
+
+/// An extrusion of `form` with the thin-wall block `thin` and the location
+/// and the wall owner of each side.
+fn walled(
+    form: Form,
+    thin: bool,
+    sides: [(DesignExtrudeWallLocation, Option<u32>); 2],
+) -> Document {
+    let mut stored = stored(form);
+    stored.extrude_walls = Some(DesignExtrudeWalls {
+        thin,
+        thin_offset: 0,
+        sides: sides.map(
+            |(location, owner)| crate::records::feature::extrude::DesignExtrudeWall {
+                location,
+                location_offset: 0,
+                owner,
+            },
+        ),
+    });
+    with(extrusion(stored))
+}
+
+fn body(stated: &Stated) -> Option<&BodyForm> {
+    extrude(stated).output.body.as_ref()
+}
+
+#[test]
+fn a_thin_extrusion_states_its_wall_and_keeps_the_side_of_a_native_profile() {
+    use DesignExtrudeWallLocation::{Center, Side1, Side2};
+    let one = length(
+        walled(DISTANCE, true, [(Side1, Some(20)), (Side1, None)]),
+        "AlongDistance",
+        8.0,
+    );
+    let stated = wall(one, "Side1WallThickness", 20, 1.0).stated();
+    assert!(
+        !stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+        "{:?}",
+        stated.losses
+    );
+    assert_eq!(
+        body(&stated),
+        Some(&BodyForm::Thin(ThinWall::new(Thickness::OneSide {
+            value: Some(parameter(1)),
+            side: Some(WallSide::Native(cadmpeg_core::nonblank_literal!(
+                "f3d:side1_wall_location"
+            ))),
+        })))
+    );
+    assert_eq!(
+        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:side1_wall_location")],
+        NativeOption::Integer(Dimension::Literal(0))
+    );
+
+    let symmetric = length(
+        walled(
+            to(DesignExtrudeExtent::SymmetricDistance),
+            true,
+            [(Center, Some(20)), (Side1, None)],
+        ),
+        "AlongDistance",
+        8.0,
+    );
+    let stated = wall(symmetric, "Side1WallThickness", 20, 1.0).stated();
+    assert_eq!(
+        body(&stated),
+        Some(&BodyForm::Thin(ThinWall::new(Thickness::Symmetric(
+            parameter(1)
+        ))))
+    );
+
+    let two = walled(
+        to(DesignExtrudeExtent::TwoSidedDistance),
+        true,
+        [(Center, Some(20)), (Side2, Some(30))],
+    );
+    let two = length(length(two, "AlongDistance", 5.0), "AgainstDistance", 3.0);
+    let two = wall(
+        wall(two, "Side1WallThickness", 20, 1.0),
+        "Side2WallThickness",
+        30,
+        2.0,
+    );
+    let stated = two.stated();
+    let Some(BodyForm::Thin(thin)) = body(&stated) else {
+        panic!("expected a thin wall: {:?}", body(&stated))
+    };
+    assert_eq!(thin.thickness, Thickness::Symmetric(parameter(2)));
+    assert!(matches!(
+        &thin.start,
+        Some(Thickness::OneSide { value: Some(value), side: Some(WallSide::Native(_)) })
+            if *value == parameter(3)
+    ));
+}
+
+#[test]
+fn a_wall_that_its_slot_does_not_name_is_not_stated() {
+    let document = walled(
+        DISTANCE,
+        true,
+        [
+            (DesignExtrudeWallLocation::Side1, Some(21)),
+            (DesignExtrudeWallLocation::Side1, None),
+        ],
+    );
+    let document = length(document, "AlongDistance", 8.0);
+    let stated = wall(document, "Side1WallThickness", 20, 1.0).stated();
+    assert!(stated.lost("the wall thickness"));
+    assert_eq!(body(&stated), None);
+}
+
+#[test]
+fn an_extrusion_with_no_wall_is_solid_whatever_its_wall_location() {
+    let document = walled(
+        DISTANCE,
+        false,
+        [
+            (DesignExtrudeWallLocation::Center, None),
+            (DesignExtrudeWallLocation::Side2, None),
+        ],
+    );
+    let stated = length(document, "AlongDistance", 8.0).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert_eq!(body(&stated), Some(&BodyForm::Solid));
+}
+
 #[test]
 fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
     assert!(stated.marked && stated.lost("the wall thickness"));
+    assert_eq!(
+        body(&stated),
+        Some(&BodyForm::Thin(ThinWall::new(Thickness::Native(
+            cadmpeg_core::nonblank_literal!("f3d:wall")
+        ))))
+    );
     assert!(!stated.losses.iter().any(|loss| {
         loss.code == F3dLossCode::FeatureDesignOperandNative.kind()
             && loss.message.contains("f3d:Side1WallThickness")
