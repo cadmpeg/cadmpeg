@@ -317,7 +317,7 @@ pub(super) fn decode(
     } = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
     let design_body_members = crate::design::decode::body::decode_body_members(scan)?;
     let mut xref_unread = Vec::new();
-    let xref = match crate::xref::decode_with_scopes(
+    let mut xref = match crate::xref::decode_with_scopes(
         ctx,
         scan,
         &design_parameter_scopes,
@@ -344,6 +344,12 @@ pub(super) fn decode(
                 .and_then(Option::as_ref)
                 .map_or(&[], |table| table.references.as_slice()),
         )?;
+    if let Ok(Some(table)) = &mut xref {
+        crate::design::decode::hidden_occurrences::record_contained(
+            &mut table.references,
+            &design_hidden_occurrences,
+        );
+    }
     Ok(ProductPrereqs {
         given_up,
         construction_recipes,

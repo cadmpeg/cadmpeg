@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::unknown::part::Cause;
 
 fn sketch_frame(model: &Model) -> Value {
     let id = crate::reader::id("sketch", "Base sketch");

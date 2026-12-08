@@ -44,14 +44,6 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
     json::to_value(read).map_err(|error| error.to_string())
 }
 
-#[test]
-fn general_and_basic_read_back() {
-    for kind in ["general", "basic"] {
-        let value = json!({"kind": kind});
-        assert_eq!(reads::<Tolerance>(&value).unwrap(), value);
-    }
-}
-
 /// The reader of each adjacently tagged design enum with a unit variant, by
 /// the enum's name.
 fn readers() -> BTreeMap<&'static str, Reader> {

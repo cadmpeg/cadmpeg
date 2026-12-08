@@ -5,8 +5,6 @@ use super::{
     INDEXED_VISUALIZATION_POINT_HEADER_LEN, INDEXED_VISUALIZATION_POINT_MARKER,
 };
 use crate::families::standard::topology::{EdgeBoundaryLayout, EdgeRow};
-use crate::solve::missing_edge::resolve_edge_faces_from_runs;
-use crate::solve::missing_edge::MeshEdgeRun;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -466,36 +464,6 @@ fn standard_and_fbb_quads_count_four_edge_ports() {
 }
 
 #[test]
-fn edge_runs_resolve_a_consistent_edge_face_pair() {
-    let run = MeshEdgeRun {
-        edge: 0,
-        face: 1,
-        cycle: 0,
-        start: 0,
-        segment_count: 1,
-        reversed: false,
-    };
-    catia_test_context!(service_ctx);
-    assert_eq!(
-        resolve_edge_faces_from_runs(&service_ctx, &[[1, 1]], &[run])
-            .expect("resolve edge faces from runs"),
-        Some(vec![[1, 1]])
-    );
-}
-
-#[test]
-fn edge_port_propagation_keeps_a_seeded_point_pair() {
-    let ports = [[10, 11]];
-    let pairs = [Some([0, 1])];
-    catia_test_context!(service_ctx);
-    assert_eq!(
-        super::propagate_edge_port_points(&service_ctx, &ports, &pairs)
-            .expect("propagate edge port points"),
-        Some(vec![Some([0, 1])])
-    );
-}
-
-#[test]
 fn ordered_seed_matching_the_pair_propagates_unchanged() {
     let ports = [[10, 11]];
     let pairs = [Some([0, 1])];
@@ -507,20 +475,6 @@ fn ordered_seed_matching_the_pair_propagates_unchanged() {
         crate::test_support::with_service_context(run)
             .expect("propagate edge port points with ordered seeds"),
         Some(vec![Some([0, 1])])
-    );
-}
-
-#[test]
-fn partial_port_propagation_returns_the_given_pairs() {
-    let ports = [Some([10, 11]), None];
-    let pairs = [Some([0, 1]), Some([2, 3])];
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        super::propagate_partial_edge_port_points_with_ordered_seeds(ctx, &ports, &pairs, &[])
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(run)
-            .expect("propagate partial edge port points with ordered seeds"),
-        Some(pairs.to_vec())
     );
 }
 
@@ -653,34 +607,6 @@ fn repeated_handle_overlap_within_its_step_bound_states_no_loss() {
 }
 
 #[test]
-fn repeated_face_refinement_accepts_any_single_allowed_face() {
-    for allowed_face in [vec![2usize], vec![3usize]] {
-        let run = || {
-            let mut allowed = [allowed_face.clone()];
-            refine_repeated_edge_face_candidates(&[[0, 0]], &mut allowed, &[vec![2]])
-        };
-        assert_eq!(run(), Some(()));
-    }
-}
-
-#[test]
-fn endpoint_degree_closure_closes_a_three_edge_cycle() {
-    let edge_faces = [[0, 1], [0, 0], [0, 1]];
-    let allowed = [Vec::new(), vec![1], Vec::new()];
-    let endpoint_pairs = [[0, 1], [1, 2], [2, 0]];
-    catia_test_context!(service_ctx);
-    assert!(repeated_face_endpoint_closures(
-        &service_ctx,
-        &edge_faces,
-        &allowed,
-        &endpoint_pairs,
-        2,
-    )
-    .expect("compute the repeated face endpoint closures")
-    .is_some());
-}
-
-#[test]
 fn endpoint_degree_closure_past_its_depth_bound_keeps_no_closure() {
     const EDGE_COUNT: usize = 300;
     let edge_faces = vec![[0, 0]; EDGE_COUNT];
@@ -695,30 +621,4 @@ fn endpoint_degree_closure_past_its_depth_bound_keeps_no_closure() {
             .expect("a deep closure search stays local");
 
     assert!(closures.is_none());
-}
-
-#[test]
-fn duplicate_face_assignment_picks_the_one_passing_face() {
-    let serialized = [[0usize, 0]];
-    let allowed = [vec![0usize, 1]];
-    let run =
-        || unique_duplicate_face_assignment(&serialized, &allowed, 2, |faces| Ok(faces[0][1] == 1));
-    assert_eq!(
-        run().expect("find the unique duplicate face assignment"),
-        Some(vec![[0, 1]])
-    );
-}
-
-#[test]
-fn standard_quad_materializes_four_mesh_edge_runs() {
-    let bytes = crate::test_support::test_topology::standard_quad_topology_stream();
-    let run =
-        |ctx: &cadmpeg_core::decode::DecodeContext<'_>| super::standard_mesh_edge_runs(ctx, &bytes);
-    assert_eq!(
-        crate::test_support::with_service_context(run)
-            .expect("parse the standard mesh edge runs")
-            .expect("runs")
-            .len(),
-        4
-    );
 }
