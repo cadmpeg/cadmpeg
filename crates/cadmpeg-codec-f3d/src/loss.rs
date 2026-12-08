@@ -586,6 +586,7 @@ pub(crate) enum F3dLossCode {
     HistoricalFilletEdgeCovering,
     /// Sketch relations retain native operands; no unique neutral relation.
     SketchRelationNativeRetained,
+    SketchEqualEllipsesNative,
     /// Sketch dimensions retain native operands; no unique neutral dimension.
     SketchDimensionNativeRetained,
     /// Decoded Sketch placements have no neutral sketch.
@@ -1581,6 +1582,7 @@ impl F3dLossCode {
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
             Self::HistoricalFilletEdgeCovering => "history.fillet-edge-covering",
             Self::SketchRelationNativeRetained => "sketch.relation-native",
+            Self::SketchEqualEllipsesNative => "sketch.equal-ellipses-native",
             Self::SketchDimensionNativeRetained => "sketch.dimension-native",
             Self::SketchPlacementUnprojected => "sketch.placement-unprojected",
             Self::SketchPointUnprojected => "sketch.point-unprojected",
@@ -2363,6 +2365,7 @@ impl F3dLossCode {
             | Self::HistoricalFilletEdgeAmbiguous
             | Self::HistoricalFilletEdgeCovering
             | Self::SketchRelationNativeRetained
+            | Self::SketchEqualEllipsesNative
             | Self::SketchDimensionNativeRetained
             | Self::SketchPlacementUnprojected
             | Self::SketchPointUnprojected
@@ -2919,6 +2922,7 @@ impl F3dLossCode {
             | Self::HistoricalFilletEdgeAmbiguous
             | Self::HistoricalFilletEdgeCovering
             | Self::SketchRelationNativeRetained
+            | Self::SketchEqualEllipsesNative
             | Self::SketchDimensionNativeRetained
             | Self::SketchPlacementUnprojected
             | Self::SketchPointUnprojected
@@ -3593,6 +3597,7 @@ mod tests {
                 "history.fillet-edge-ambiguous",
                 "history.fillet-edge-covering",
                 "sketch.relation-native",
+                "sketch.equal-ellipses-native",
                 "sketch.dimension-native",
                 "sketch.placement-unprojected",
                 "sketch.point-unprojected",
