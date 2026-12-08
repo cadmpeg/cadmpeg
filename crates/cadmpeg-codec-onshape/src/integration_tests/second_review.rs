@@ -215,7 +215,7 @@ fn explicit_provenance_agrees_with_the_selected_stored_topology_revision() {
 }
 
 #[test]
-fn superseded_unrelated_and_unproved_explicit_producers_refuse_history() {
+fn unrelated_and_unproved_explicit_producers_refuse_history() {
     for compact in [false, true] {
         for producer in ["independent", "Base sketch"] {
             let result = decode(&changed_edge(Some(producer), compact));
