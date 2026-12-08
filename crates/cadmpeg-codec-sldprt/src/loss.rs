@@ -681,6 +681,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeOffsetSenseUnread,
     /// Extrude through-next limits without an equivalent neutral limit.
     DesignExtrudeThroughNextUnmapped,
+    /// Extrude end limits that no end condition, depth or compact end spec
+    /// states.
+    DesignExtrudeTerminationUnread,
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
@@ -1050,6 +1053,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
@@ -1314,6 +1318,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
@@ -1476,6 +1481,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
@@ -2078,6 +2084,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
+                "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.operand-native",
                 "design.hole-start-assumed",
