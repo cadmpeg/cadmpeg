@@ -192,32 +192,43 @@ pub(super) fn project(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+    let mut projected = read(source, context);
     if let Read::Frozen(snapshot) = &source.read {
-        use cadmpeg_ir::design::dimension::Dimension;
-        use cadmpeg_ir::design::feature::StoredOrigin;
-        use cadmpeg_ir::design::names::CodecName;
-        use cadmpeg_ir::design::options::NativeOption;
-        let mut options = source.stored();
-        if let (Some(key), Some(value)) = (
-            CodecName::new(
-                &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-                "bodydetails",
-            ),
-            cadmpeg_core::text::NonBlankString::new(snapshot.to_string()),
-        ) {
-            options.insert(key, NativeOption::Text(Dimension::Literal(value)));
-        }
-        return Ok((
-            FeatureOperation::Stored {
-                bodies: None,
-                tessellations: Vec::new(),
-                origin: StoredOrigin::Snapshot {},
-                native_options: options,
-                source_settings: NativeOptions::new(),
-            },
-            None,
-        ));
+        let operation = match &mut projected {
+            Ok((operation, _)) => operation,
+            Err(fallback) => &mut fallback.operation,
+        };
+        keep_snapshot(operation, snapshot);
     }
+    projected
+}
+
+/// Add the rollback state a custom feature left to the native options of its
+/// operation, under `onshape:bodydetails`.
+fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
+    let (FeatureOperation::Native { native_options, .. }
+    | FeatureOperation::Unresolved { native_options, .. }) = operation
+    else {
+        return;
+    };
+    if let (Some(key), Some(value)) = (
+        cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+            "bodydetails",
+        ),
+        cadmpeg_core::text::NonBlankString::new(snapshot.to_string()),
+    ) {
+        native_options.insert(
+            key,
+            cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(value)),
+        );
+    }
+}
+
+fn read(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)

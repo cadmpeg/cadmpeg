@@ -22,12 +22,16 @@ fn custom_features_keep_the_named_loss_with_or_without_a_snapshot() {
         let names = ["Base sketch", "Plate", "Corner round"];
         let name = names[ordinal];
         let operation = crate::test_support::review::design_operation(&model.ir, name);
+        assert_eq!(operation["kind"], "unresolved");
         if ordinal == 1 {
-            assert_eq!(operation["kind"], "stored");
-            assert_eq!(operation["value"]["origin"]["kind"], "snapshot");
+            assert_eq!(operation["value"]["family"], "extrude");
+            assert_eq!(
+                operation["value"]["native_options"]["onshape:bodydetails"]["kind"],
+                "text"
+            );
         } else {
-            assert_eq!(operation["kind"], "unresolved");
             assert_eq!(operation["value"]["family"], "fillet");
+            assert!(operation["value"]["native_options"]["onshape:bodydetails"].is_null());
         }
         let suffix = format!("; subject: {name}");
         let unsupported: Vec<_> = report
@@ -187,11 +191,11 @@ fn custom_first_keeps_the_face_sketch_and_extrude() {
     let (model, report) = read(&output.finish().unwrap().into_inner()).unwrap();
     assert_eq!(
         super::bundle::design_kinds(&model),
-        ["stored", "sketch", "extrude"]
+        ["native", "sketch", "extrude"]
     );
     let operation = crate::test_support::review::design_operation(&model.ir, "custom-base");
-    assert_eq!(operation["value"]["origin"]["kind"], "snapshot");
-    assert!(operation["value"]["bodies"].is_null());
+    assert_eq!(operation["kind"], "native");
+    assert_eq!(operation["value"]["kind"], "onshape:customSolid");
     let stored = &operation["value"]["native_options"]["onshape:bodydetails"];
     assert_eq!(stored["kind"], "text");
     assert_eq!(stored["value"]["kind"], "literal");

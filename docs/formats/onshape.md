@@ -123,6 +123,15 @@ resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+A feature with a nonblank `namespace` is a custom feature. Its stored
+parameters do not state the operation it performs. The decoder states it as
+`Native` of kind `onshape:<featureType>`, or as `Unresolved` of the family that
+a reused built-in `featureType` names, with every stored parameter, and charges
+`history.not-supported`. A custom feature that is not suppressed, and whose
+rollback response after it (`bodydetails/<n + 1>.json`) holds solid bodies,
+also keeps that response as the text option `onshape:bodydetails` of the same
+operation.
+
 ### 3.1 Referenced Part Studios
 
 An `importDerived` feature inserts the bodies of another Part Studio. Its
