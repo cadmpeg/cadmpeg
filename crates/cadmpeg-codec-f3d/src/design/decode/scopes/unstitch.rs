@@ -7,7 +7,7 @@ use crate::layout::{unstitch_group_tail as tail, unstitch_prologue_extended as h
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::unstitch::DesignUnstitchOperation;
 use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 
 const MARKED_REFERENCE_LEN: usize = 11;
 const COUNT_LEN: usize = 4;
@@ -67,11 +67,12 @@ pub(super) fn decode(
 
 /// The counted run of marked references at `cursor`, which moves past it.
 fn references(bytes: &[u8], cursor: &mut usize) -> Option<Vec<Located<u32>>> {
-    let count = usize::try_from(View::u32_le_at(bytes, *cursor)?).ok()?;
     let mut at = cursor.checked_add(COUNT_LEN)?;
-    if count.checked_mul(MARKED_REFERENCE_LEN)? > bytes.len().checked_sub(at)? {
-        return None;
-    }
+    let count = bounded_len(
+        u64::from(View::u32_le_at(bytes, *cursor)?),
+        MARKED_REFERENCE_LEN,
+        bytes.len().checked_sub(at)?,
+    )?;
     let mut run = Vec::new();
     for _ in 0..count {
         run.push(reference(bytes, at)?);

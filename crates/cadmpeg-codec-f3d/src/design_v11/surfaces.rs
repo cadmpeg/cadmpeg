@@ -86,36 +86,46 @@ pub(super) fn unstitch(
             "the frame is assumed not to change the separation of the faces",
         );
     }
-    let mut native_options = NativeOptions::new();
-    match stored.filter(|stored| group.is_some_and(|group| separates_group(stored, group))) {
-        Some(stored) => {
-            native_options.insert(
+    let mut source_settings = NativeOptions::new();
+    match (stored, group) {
+        (Some(stored), Some(group)) if separates_group(stored, group) => {
+            source_settings.insert(
                 cadmpeg_ir::codec_name!("f3d:chain_selection"),
                 NativeOption::Bool(Dimension::Literal(stored.chain_selection.value)),
             );
         }
-        None => source.assume(
+        (Some(stored), group) => source.assume(
+            F3dLossCode::UnstitchPrologueControlsAssumed,
+            format_args!(
+                "the prologue names {} separated faces, chain selection {}, and {} consumed bodies, which disagree with the {} members of the face group; the members are assumed to be the separated faces",
+                stored.separated_bodies.len(),
+                stored.chain_selection.value,
+                usize::from(stored.consumed_body.is_some()),
+                group.map_or(0, |group| group.members().len()),
+            ),
+        ),
+        (None, _) => source.assume(
             F3dLossCode::UnstitchPrologueControlsAssumed,
             "the flags and the identity runs of the prologue are assumed to separate exactly the faces of the group",
         ),
     }
     FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
         faces: source.members(group, "the separated faces"),
-        native_options,
-        source_settings: NativeOptions::new(),
+        native_options: NativeOptions::new(),
+        source_settings,
     }))
 }
 
-/// The prologue separates the faces of `group`: one face for each member, or
-/// every face of the one body that the group names and the operation consumes.
+/// The prologue separates the member faces of `group`: it names the group,
+/// one separated face for each member, and the consumed body that chain
+/// selection implies.
 fn separates_group(
     stored: &DesignUnstitchOperation,
     group: &DesignConstructionOperandGroup,
 ) -> bool {
-    let members = group.members().len();
     stored.face_group.value == group.record_index
-        && (stored.separated_bodies.len() == members
-            || (members == 1 && stored.consumed_body.is_some()))
+        && stored.separated_bodies.len() == group.members().len()
+        && (!stored.chain_selection.value || stored.consumed_body.is_some())
 }
 
 pub(super) fn extend(

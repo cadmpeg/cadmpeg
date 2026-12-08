@@ -3695,7 +3695,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** For a compact or marked prologue and for a source run of more than one reference, the decoder separates the member faces of the face group and records `feature.unstitch-prologue-controls-assumed`.
+**Note.** The decoder separates the member faces of the face group. It records `feature.unstitch-prologue-controls-assumed` when it reads no extended prologue, and when the extended prologue names another face group, names a separated face count other than the member count, or stores chain selection with an empty source run. A body selection takes the second path.
 
 ### DR-488. UnStitch frames outside the three prologue forms and incomplete face groups
 

@@ -115,7 +115,7 @@ fn chain_selection(stated: &Stated) -> Option<&NativeOption> {
         panic!("expected an unsewing of faces")
     };
     unsew
-        .native_options
+        .source_settings
         .get(&cadmpeg_ir::codec_name!("f3d:chain_selection"))
 }
 
@@ -123,7 +123,7 @@ fn chain_selection(stated: &Stated) -> Option<&NativeOption> {
 fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_selection() {
     for chain in [false, true] {
         let stated = unstitched(
-            unstitch_prologue(chain, &[201, 202], None, 100),
+            unstitch_prologue(chain, &[201, 202], chain.then_some(300), 100),
             &[101, 102],
         );
         assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
@@ -139,13 +139,13 @@ fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_sele
 }
 
 #[test]
-fn an_unstitch_prologue_that_consumes_the_one_body_of_its_group_separates_every_face() {
+fn an_unstitch_prologue_of_a_body_selection_keeps_the_assumption() {
     let stated = unstitched(
         unstitch_prologue(false, &[201, 202, 203], Some(300), 100),
         &[101],
     );
-    assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-    assert!(chain_selection(&stated).is_some());
+    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+    assert_eq!(chain_selection(&stated), None);
 }
 
 #[test]
@@ -153,7 +153,8 @@ fn an_unstitch_prologue_that_disagrees_with_its_group_keeps_the_assumption() {
     for (separated, consumed, face_group, members) in [
         (&[201, 202, 203][..], None, 100, &[101, 102][..]),
         (&[201, 202, 203][..], Some(300), 100, &[101, 102][..]),
-        (&[201, 202][..], None, 110, &[101, 102][..]),
+        (&[201, 202][..], Some(300), 110, &[101, 102][..]),
+        (&[201, 202][..], None, 100, &[101, 102][..]),
     ] {
         let stated = unstitched(
             unstitch_prologue(true, separated, consumed, face_group),

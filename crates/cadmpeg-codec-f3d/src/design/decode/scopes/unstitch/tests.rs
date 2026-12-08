@@ -96,7 +96,11 @@ fn decoded(bytes: &[u8], table: Vec<u32>) -> Option<DesignUnstitchOperation> {
 }
 
 fn prologue(prologue: &Prologue) -> Option<DesignUnstitchOperation> {
-    decoded(&prologue.bytes(), vec![prologue.group, 550, 554])
+    let members = (550..).step_by(4).take(prologue.separated.len());
+    decoded(
+        &prologue.bytes(),
+        std::iter::once(prologue.group).chain(members).collect(),
+    )
 }
 
 #[test]
