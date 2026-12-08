@@ -899,6 +899,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     };
                     lines.push((entity_id, curve, vertex, start, end));
                 }
+                let mut crossing = false;
                 let profile = if let Some(profile) =
                     complete_ordered_compact_line_profile(ctx, &lines, markers.len())?
                 {
@@ -906,7 +907,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                         .iter()
                         .map(|line| (line.3, line.4))
                         .collect::<Vec<_>>();
-                    let admitted = compact_segments_are_simple(&segments);
+                    let shape = compact_loop(&segments);
                     let projected_start = sketch_entities.len();
                     for (entity_id, marker, vertex, start, end) in lines {
                         let Ok(geometry) =
@@ -922,7 +923,10 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                             Some([marker.id(), vertex.id()]),
                         ));
                     }
-                    if admitted && sketch_entities.len() - projected_start == segments.len() {
+                    if shape != CompactLoop::Rejected
+                        && sketch_entities.len() - projected_start == segments.len()
+                    {
+                        crossing = shape == CompactLoop::Crossing;
                         profile
                     } else {
                         Vec::new()
@@ -956,7 +960,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                         .enumerate()
                         .map(|(index, start)| (*start, corners[(index + 1) % corners.len()]))
                         .collect::<Vec<_>>();
-                    let admitted = compact_segments_are_simple(&segments);
+                    let shape = compact_loop(&segments);
                     let mut profile = Vec::new();
                     for (index, start) in corners.iter().enumerate() {
                         let end = corners[(index + 1) % corners.len()];
@@ -996,8 +1000,10 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                         ));
                         continue;
                     }
-                    if profile.len() != corners.len() || !admitted {
+                    if profile.len() != corners.len() || shape == CompactLoop::Rejected {
                         profile.clear();
+                    } else {
+                        crossing = shape == CompactLoop::Crossing;
                     }
                     profile
                 };
@@ -1009,6 +1015,13 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                         )),
                     );
                 } else {
+                    if crossing {
+                        losses.push(
+                            crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
+                                "Sketch {sketch_id} profile crosses itself and is kept"
+                            )),
+                        );
+                    }
                     sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
                 sketches.push(sketch);
@@ -1049,7 +1062,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 .enumerate()
                 .map(|(index, (_, start))| (*start, points[(index + 1) % points.len()].1))
                 .collect::<Vec<_>>();
-            let admitted = compact_segments_are_simple(&segments);
+            let shape = compact_loop(&segments);
             let mut profile = Vec::new();
             for (index, (marker, start)) in points.iter().enumerate() {
                 let end = points[(index + 1) % points.len()].1;
@@ -1073,13 +1086,20 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 sketch_entities.push(entity);
             }
             let mut sketch = sketch;
-            if profile.len() != points.len() || !admitted {
+            if profile.len() != points.len() || shape == CompactLoop::Rejected {
                 losses.push(
                     crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
                         "Sketch {sketch_id} profile is not a simple closed line loop"
                     )),
                 );
             } else {
+                if shape == CompactLoop::Crossing {
+                    losses.push(
+                        crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
+                            "Sketch {sketch_id} profile crosses itself and is kept"
+                        )),
+                    );
+                }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
             sketches.push(sketch);
@@ -1091,7 +1111,18 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
     Ok(plane_bindings)
 }
 
-fn compact_segments_are_simple(segments: &[(Point2, Point2)]) -> bool {
+/// How a closed compact line loop reads from its stored segments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactLoop {
+    /// Fewer than three segments, or a segment without finite length.
+    Rejected,
+    Simple,
+    /// A closed loop whose stored coordinates cross; the record states the
+    /// segments and their order, so the profile is kept.
+    Crossing,
+}
+
+fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
     const CROSSING_DISTANCE_TOLERANCE: f64 = 1.0e-8;
     let side = |a: Point2, b: Point2, p: Point2| {
         let du = b.u - a.u;
@@ -1103,16 +1134,25 @@ fn compact_segments_are_simple(segments: &[(Point2, Point2)]) -> bool {
         (a > CROSSING_DISTANCE_TOLERANCE && b < -CROSSING_DISTANCE_TOLERANCE)
             || (b > CROSSING_DISTANCE_TOLERANCE && a < -CROSSING_DISTANCE_TOLERANCE)
     };
-    segments.len() >= 3
-        && segments.iter().enumerate().all(|(index, &(a, b))| {
+    if segments.len() < 3
+        || !segments.iter().all(|&(a, b)| {
             let (_, length) = side(a, b, a);
-            length.is_finite()
-                && length > CROSSING_DISTANCE_TOLERANCE
-                && segments[index + 1..].iter().all(|&(c, d)| {
-                    !opposite(side(a, b, c).0, side(a, b, d).0)
-                        || !opposite(side(c, d, a).0, side(c, d, b).0)
-                })
+            length.is_finite() && length > CROSSING_DISTANCE_TOLERANCE
         })
+    {
+        return CompactLoop::Rejected;
+    }
+    let crossing = segments.iter().enumerate().any(|(index, &(a, b))| {
+        segments[index + 1..].iter().any(|&(c, d)| {
+            opposite(side(a, b, c).0, side(a, b, d).0)
+                && opposite(side(c, d, a).0, side(c, d, b).0)
+        })
+    });
+    if crossing {
+        CompactLoop::Crossing
+    } else {
+        CompactLoop::Simple
+    }
 }
 
 fn profile_entity(

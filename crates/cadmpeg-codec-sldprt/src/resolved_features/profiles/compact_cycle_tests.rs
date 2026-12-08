@@ -62,7 +62,7 @@ fn compact_cycle_projection_orders_closed_cycle() {
 }
 
 #[test]
-fn compact_cycle_projection_keeps_crossing_curves_without_a_profile() {
+fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
     let (history, mut lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
     lane.native_payload.extend(b"moSketchRegion_c");
@@ -113,11 +113,14 @@ fn compact_cycle_projection_keeps_crossing_curves_without_a_profile() {
     let expected = (features, sketches, entities, losses);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
-    assert!(expected.1[0].profiles.is_empty());
+    // The record states the segments and their join order; the crossing is a
+    // property of the stored coordinates, so the profile is kept with a note.
+    assert_eq!(expected.1[0].profiles.len(), 1);
+    assert_eq!(expected.1[0].profiles[0].len(), 4);
     assert_eq!(expected.3.len(), 1);
     assert_eq!(
         expected.3[0].code,
-        crate::loss::SldprtLossCode::SketchProfileRejected.kind()
+        crate::loss::SldprtLossCode::SketchProfileCrossingKept.kind()
     );
 }
 

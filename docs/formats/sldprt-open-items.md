@@ -1743,6 +1743,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### DI-112. Crossing segments of a compact line profile
+
+**Question.** Does a closed compact line profile whose stored segments cross state a different profile, or does the record state a profile that crosses?
+
+**Known.** The segments and their join order are what the record states. A closed loop of at least three segments whose segments cross keeps its profile in that join order, and the decoder charges `sketch.profile-crossing-kept`. Two segments cross when each has endpoints on opposite sides of the other at a perpendicular distance greater than `1e-8` mm. The dimensioned-rectangle path and the marker profile reader also state loops that cross as profiles. No sample states a crossing profile, and the specification gives no rule that two segments must not cross.
+
+**Need.** A compact sketch with a crossing loop, saved, with its sketch shown in the application, to settle whether the stored coordinates or the join order are the intended reading.
+
 ### EV-125. End-face class cells without an inline identity
 
 **Question.** How does an end-face class declaration bind its repeated cell when nested objects precede its first surface identity?
