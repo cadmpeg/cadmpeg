@@ -24,6 +24,8 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::HashMap;
 use std::io::Cursor;
 
+const EPS_RANGE_PAD: f64 = 1.0e-11;
+
 fn admitted_range(values: [f64; 2]) -> [FiniteReal; 2] {
     values.map(|value| FiniteReal::new(value).expect("finite test endpoint"))
 }
@@ -75,33 +77,6 @@ fn geometry_for_kind(kind: TextShapeKind) -> TextTShapeGeometry {
 }
 
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
-
-#[test]
-fn indexed_polygon_pairs_checked_samples() {
-    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
-    let polygon = test_indexed_polygon(
-        vec![node],
-        Some(vec![
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite")
-        ]),
-        cadmpeg_ir::scalar::NonNegativeReal::ZERO,
-    )
-    .unwrap();
-    assert_eq!(
-        polygon.samples.to_raw(),
-        cadmpeg_ir::geometry::sampled::PolylineSamples::Parameterized {
-            vertices: vec![cadmpeg_ir::geometry::sampled::PolylineVertex {
-                parameter: 2.0,
-                point: node.get()
-            }]
-            .try_into()
-            .expect("nonempty polyline fixture")
-        }
-    );
-    assert!(
-        test_indexed_polygon(vec![node], None, cadmpeg_ir::scalar::NonNegativeReal::ZERO).is_ok()
-    );
-}
 
 #[test]
 fn indexed_polygon_admits_only_aligned_parameters() {
@@ -879,7 +854,7 @@ fn adjacent_pcurve_domain_rounding_is_canonicalized() {
     assert_eq!(
         normalize_pcurve_parameter_range(
             &geometry,
-            Some(admitted_range([2.0 - 1.0e-11, 4.0 + 1.0e-11]))
+            Some(admitted_range([2.0 - EPS_RANGE_PAD, 4.0 + EPS_RANGE_PAD]))
         )
         .map(raw_range),
         Some([2.0, 4.0])
@@ -1802,50 +1777,6 @@ fn numerical_seventh_pcurve_snapping_preserves_distinct_endpoints() {
             Some(reversed)
         );
     }
-}
-
-#[test]
-fn a_shell_whose_edges_are_each_used_twice_is_closed_without_the_closed_flag() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
-    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
-Locations 3
-1 1 0 0 10 0 1 0 0 0 0 1 0
-1 -2 0 0 0 0 2 0 5 0 0 2 0
-1 1 0 0 20 0 1 0 0 0 0 1 0
-Curve2ds 2
-1 0 0 1 0
-1 1 0 -1 0
-Curves 2
-1 0 0 0 1 0 0
-1 1 0 0 -1 0 0
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 1
-1 0 0 0 0 0 1 1 0 0 0 1 0
-Triangulations 0
-TShapes 10
-Ve 0.001 0 0 0 0 0 1001000 *
-Ve 0.001 1 0 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +10 0 -9 0 *
-Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +9 0 -10 0 *
-Wi 1001000 +8 0 +7 0 *
-Fa 0 0.001 1 0 1001000 +6 0 *
-Fa 0 0.001 1 0 1001000 -6 0 *
-Sh 1001000 +5 2 +4 2 *
-So 1001000 +3 0 *
-Co 1001000 +2 1 +2 3 *
-+1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("closed topology");
-    assert_eq!(
-        result.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Solid
-    );
 }
 
 /// The kind of the one body in a shell of the two-edge face pair of

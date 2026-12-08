@@ -50,7 +50,7 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
         let (ctx, _) = DecodeContext::from_root_bytes(config, &arena, &DecodePolicy::desktop())
             .expect("context");
         let count = crate::archive::resolved_count(resolved).expect("map count");
-        let map = crate::archive::class_index_map(config, count, &ctx)
+        let map = crate::archive::class_index_map(config, count, resolved, &ctx)
             .expect("class map")
             .expect("the Config-0 map reaches the ResolvedFeatures count");
         assert_eq!(map.get(&2).map(String::as_str), Some("moPart_c"));
@@ -290,7 +290,7 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let (ctx, _) = DecodeContext::from_root_bytes(resolved, &arena, &DecodePolicy::desktop())
         .expect("context");
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, &ctx)
+    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
     let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
@@ -343,7 +343,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
     let (ctx, _) = DecodeContext::from_root_bytes(resolved, &arena, &DecodePolicy::desktop())
         .expect("context");
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, &ctx)
+    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
     let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
@@ -485,7 +485,7 @@ fn class_map(streams: &[(String, Vec<u8>)]) -> std::collections::BTreeMap<u32, S
     let (ctx, _) =
         DecodeContext::from_root_bytes(config, &arena, &DecodePolicy::desktop()).expect("context");
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    crate::archive::class_index_map(config, count, &ctx)
+    crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count")
 }
@@ -504,7 +504,7 @@ fn a_sheet_body_takes_the_surface_body_class() {
         DecodeContext::from_root_bytes(config, &arena, &DecodePolicy::desktop()).expect("context");
     let version = crate::carchive::walk_version(None, config);
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, &ctx)
+    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
     let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])

@@ -114,12 +114,18 @@ pub(crate) enum Definition {
         parameters: BTreeMap<NonBlankString, String>,
     },
     IntersectionCurve,
+    /// A line segment that a construction builds from references.
+    AssociativeLine,
     /// The outlines of a text.
     TextCurve {
         content: NonBlankString,
         font: Option<NonBlankString>,
     },
     Loft,
+    /// A revolution whose profile, axis and extent are unread.
+    Revolve,
+    /// A sweep whose profile and path are unread.
+    Sweep,
     CurveMesh,
     FreeformSurface,
     Draft,
@@ -128,6 +134,7 @@ pub(crate) enum Definition {
     MoveObject,
     DeleteFace,
     MirrorFace,
+    MirrorFeature,
     Subdivision,
     TopologyOptimization,
     Rib,
