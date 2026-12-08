@@ -47296,7 +47296,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The extended UnStitch prologue"
 size = 34
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs"
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs", "crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs"]
 
 [[record.field]]
 name = "indexed_header"
@@ -47349,6 +47349,43 @@ offset = 30
 type = "u32"
 source = "spec"
 anchor = "stores `N` at offset 30"
+
+[[record]]
+name = "unstitch_group_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "u32 `1` with the face-group reference"
+size = 94
+
+[[record.field]]
+name = "one_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `1` with the face-group reference"
+value = 1
+
+[[record.field]]
+name = "face_group"
+offset = 4
+type = "bytes[11]"
+source = "spec"
+anchor = "the face-group reference"
+
+[[record.field]]
+name = "link_guid"
+offset = 15
+type = "bytes[76]"
+source = "spec"
+anchor = "The 36-code-unit LP-UTF16 GUID `00000000-0000-0000-0000-000000000000`"
+
+[[record.field]]
+name = "zero_tail"
+offset = 91
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes follow"
 
 [[record]]
 name = "surface_delete_face_wide_prologue"
