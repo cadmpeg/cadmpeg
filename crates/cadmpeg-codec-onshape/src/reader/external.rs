@@ -30,7 +30,7 @@ fn component(text: &str) -> Option<String> {
             b'%' => {
                 let high = char::from(source.next()?).to_digit(16)?;
                 let low = char::from(source.next()?).to_digit(16)?;
-                (high * 16 + low) as u8
+                u8::try_from(high * 16 + low).ok()?
             }
             other => other,
         });
