@@ -9,10 +9,10 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepSection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
 
 use crate::extents::{output, profile_selection, slot, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
@@ -27,7 +27,7 @@ const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 /// `end` names, where the feature `owner` owns it.
 fn sketch_at(
     ir: &CadIr,
-    owner: &cadmpeg_ir::features::FeatureId,
+    owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
     after: usize,
@@ -38,7 +38,7 @@ fn sketch_at(
 
 fn sweep(
     ir: &CadIr,
-    owner: &cadmpeg_ir::features::FeatureId,
+    owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
 ) -> Result<FeatureOperation, String> {
