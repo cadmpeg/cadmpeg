@@ -1401,6 +1401,10 @@ enum JointMotionKind {
     /// Translation along the connector z axis; `turn_x_to_z` when the freedom
     /// is along the joint's local x axis.
     Slider { turn_x_to_z: bool },
+    /// Rotation about and translation along the connector z axis.
+    Cylindrical,
+    /// Rotation about the connector origin.
+    Ball,
 }
 
 pub(crate) fn zero_lane_rotation_limits(
@@ -1417,10 +1421,21 @@ pub(crate) fn zero_lane_rotation_limits(
             .is_some_and(|lanes| lanes.first_flag == 1 && lanes.second_flag == 1)
 }
 
+/// Whether a motion comes from joint-record lanes none of which sets a limit
+/// or rest flag. A motion record has no lanes.
+pub(crate) fn unlimited_lanes(
+    motion: &crate::records::feature::joint_motion::DesignJointMotion,
+) -> bool {
+    !motion.lane_limits.is_empty() && motion.lane_limits.iter().all(|limited| !limited)
+}
+
 /// The joint kind a decoded motion selects.
 fn joint_motion_kind(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> Result<JointMotionKind, String> {
+    if motion.lanes_malformed {
+        return Err("malformed freedom lane".to_owned());
+    }
     let codes = motion
         .freedoms
         .iter()
@@ -1455,6 +1470,14 @@ fn joint_motion_kind(
                 turn_x_to_z: *code == 6,
             })
         }
+        // Joint-record lanes: rotation about z, then translation along it.
+        // Limits are read for single-lane joints only: a cylindrical joint
+        // with a limited lane is not confirmed.
+        [2, 8] if unlimited_lanes(motion) => Ok(JointMotionKind::Cylindrical),
+        // Joint-record lanes: the three rotations of a ball.
+        // Only joint-record lanes confirm the ball's codes; a motion record
+        // has no lanes.
+        [3, 4, 5] if unlimited_lanes(motion) => Ok(JointMotionKind::Ball),
         codes => Err(format!("freedom codes {codes:?}")),
     }
 }
@@ -1661,6 +1684,33 @@ fn project_assembly_joint(
                     FrameTurn::None
                 };
                 (JointForm::Revolute { angle }, turn, None)
+            }
+        }
+        Some(Ok(JointMotionKind::Cylindrical)) => {
+            if alignment.offset()[..2].iter().any(|value| *value != 0.0) {
+                (
+                    fixed,
+                    FrameTurn::None,
+                    Some("cylindrical with an offset across its axis".to_owned()),
+                )
+            } else {
+                (
+                    JointForm::Cylindrical { angle, offset },
+                    FrameTurn::None,
+                    None,
+                )
+            }
+        }
+        Some(Ok(JointMotionKind::Ball)) => {
+            if alignment.angle().abs() > 0.0 || alignment.offset().iter().any(|value| *value != 0.0)
+            {
+                (
+                    fixed,
+                    FrameTurn::None,
+                    Some("ball with an offset".to_owned()),
+                )
+            } else {
+                (JointForm::Ball, FrameTurn::None, None)
             }
         }
         Some(Ok(JointMotionKind::Slider { turn_x_to_z })) => {
@@ -2000,6 +2050,7 @@ mod tests {
 
     use crate::records::feature::scope_joint::{JointForm, OperandContainer};
 
+    mod lane_kinds;
     mod placement_owner_run;
 
     /// A linear limit owner stores centimetres and an angular one radians
@@ -3130,6 +3181,8 @@ mod tests {
                 })
                 .collect(),
             entry_words: Vec::new(),
+            lane_limits: Vec::new(),
+            lanes_malformed: false,
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 811,
                 first_flag: flags[0],
@@ -3153,6 +3206,8 @@ mod tests {
             JointForm::Fixed { .. } => "fixed",
             JointForm::Revolute { .. } => "revolute",
             JointForm::Slider { .. } => "slider",
+            JointForm::Cylindrical { .. } => "cylindrical",
+            JointForm::Ball => "ball",
             JointForm::Gears { .. } => "gears",
         };
 
@@ -3350,6 +3405,12 @@ mod tests {
             motion(&[2, 7], [0, 0]),
             motion(&[2], [1, 0]),
             motion(&[8], [0, 1]),
+            // Readable lanes of a record with a malformed lane: code `2`
+            // alone would be revolute.
+            DesignJointMotion {
+                lanes_malformed: true,
+                ..motion(&[2], [0, 0])
+            },
         ] {
             let mut projection = project(&[undecoded]);
             assert_eq!(kind(&projection), "fixed");
