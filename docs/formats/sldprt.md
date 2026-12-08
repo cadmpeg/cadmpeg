@@ -1495,6 +1495,10 @@ Before that, an angle whose value in the active configuration's snapshot is a ro
 
 A legacy-prefix 140-byte relation-display profile curve has native code `1`, profile locus `04 00 02 00`, role and state u16 `1` at marker +27 and +29, selector `00 00 80 bf 00 00 04 00` at marker +31, f64 `1` at marker +48, distinct u16 endpoint ordinals at marker +56 and +58, u32 `1` at marker +60, f64 `-1` at marker +64, and zero bytes from marker +72 through +119. Its header at marker +5 is eight `ff` bytes and its shared selector at marker +13 is `00 00 80 bf`. Its typed relation continuation stores a nonzero, non-null u16 at marker +120, a nonzero, non-null two-byte selector at marker +122, four zero bytes at marker +124, two distinct nonzero, non-null two-byte selector tags at marker +128, and `ff fe ff 02 44 00 31 00` at marker +132. The endpoint ordinals are zero-based positions in the complete feature-local marker roster. A selected relation marker makes the curve a display carrier; selected coordinate-bearing points are required before the same layout can define a neutral line.
 
+### Wrap scalar records
+
+The `moEmboss_c` object carries a named feature and a scalar record after the UTF-16 name. The scalar record starts with f64 `2`. Its compact form has a scalar at +55, a high-bit u16 class token at +63, u32 `30` at +65, and an empty Unicode CString at +69. Its expanded form has the scalar at +63, the token at +71, the marker at +73, and the empty text at +77. The scalar is finite.
+
 ### 2.1 SWIFT semantic PMI
 
 A `SWIFT/ConfigN-SchemaM` stream contains one GDT-analysis part object. The
@@ -3828,7 +3832,7 @@ An `.sldasm` assembly document uses the container of §1. A document is an assem
 
 - `swHeader/swFile` lists documents. `id` is the file identity, `swDocType` is `ASSEMBLY` or `PART`, and `swPath` is the absolute path that the saving system used. The first `swFile` is the assembly document itself.
 - `swModelList/swModel` is one model of one document in one configuration. `id` is the model identity, `swFileRef` is the `swFile` identity and `swConfigurationName` is the configuration name. The `swName` of a sub-assembly model is the name of the top assembly, not of the sub-assembly; the document name comes from the `swFile` path.
-- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. An instance with `swExcludeFromBOM="YES"` states `excluded_from_bom` (CADIR §8.1). A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance.
+- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. An instance with `swExcludeFromBOM="YES"` states `excluded_from_bom` (CADIR §8.1). A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance; the display data holds those (§11.6).
 - A suppressed instance (`swSuppressed="YES"`) keeps its `id`, `swModelRef`, and `swTransform`. The model of a suppressed sub-assembly keeps its `swReference` children, also when every instance of that model is suppressed. Each child states its own `swSuppressed` value; the suppression of a parent instance does not change it.
 - `swConfigurationList/swConfiguration` lists the configurations of the assembly document. Exactly one has `swMostRecentConfiguration="YES"`; its `swModelRef` is the root model of the active configuration. Other configurations can have other root models, for example the generated `<name>-_flexible<n>` configuration of a flexible sub-assembly.
 
@@ -3885,6 +3889,24 @@ A distance mate record ends with a 16-byte distance tail: the u16 distance flip 
 ### 11.5 Virtual components
 
 A virtual component (`swIsVirtualComponent="YES"`) has its document stored in the assembly document that places it. The document of a virtual component model has a file stem `<name>^<assembly>`, where `<assembly>` is the stem of the assembly document that holds the section. Its section is `VirtualComp/<name>-sldprt`, where `<name>` matches without ASCII case. The section holds a complete part document of the container of §1, with the partition of each of that document's configurations. The Parasolid streams of the section belong only to the virtual component's document. A virtual component of a sub-assembly is stored in the sub-assembly's document.
+
+### 11.6 Display instance placements
+
+`Contents/DisplayLists` of an assembly document holds one object for each placed instance of the active configuration. The class is `uoTempSubAssemblySHDData_c` for a sub-assembly instance and `uoTempAssemblySHDData_c` for a part instance. A class declaration (§2.2) or a class reference, a u16 LE tag with bit 15 set, opens the object. An instance record follows:
+
+| Field | Form |
+| --- | --- |
+| Instance path | Framed string (§2): `<instance name>@<assembly name>` segments, from the root, joined by `/` |
+| Rotation flag | u8, `0` or `1` |
+| Rotation | Present when the flag is `1`: nine f64 LE. Each of the three triples is the image of one local axis, in x, y, z order, so it is one column of the column-vector rotation |
+| Translation | Three f64 LE, in metres |
+| Scale | f64 LE `1` |
+
+With flag `0`, the rotation is the identity. The names before `@` on a path are the instance names of §11.1 from the root model of the active configuration. The name after `@` is not part of the identity.
+
+The placement is relative to the root assembly. For an instance outside each flexible instance, and for a flexible instance that no flexible instance contains, it equals the world placement of §11.2. For an instance in a flexible instance, the placement relative to the containing instance is the inverse of the containing instance's record placement times its own record placement. This also holds for each instance in a flexible sub-assembly that a rigid sub-assembly contains. It is the solved placement, which the `swTransform` of the shared sub-assembly model does not state.
+
+The reader uses the records below a flexible instance when the record of the outermost flexible instance on the path agrees with its world placement within 1e-6 mm in translation and 1e-9 in each rotation coefficient. An instance path with exactly one record has a record placement. An assembly instance with a solved placement below it that differs from the `swTransform` by more than these limits has its own product definition; other instances of the model share the model's definition. A component without a record placement keeps its `swTransform`, as do the components that it contains, and the loss `assembly.flexible-placements-not-transferred` names the flexible instance. When no record names an instance below a rigid sub-assembly instance that contains a flexible instance, the loss names the rigid instance.
 
 ### 11.7 Component mirrors
 

@@ -208,6 +208,8 @@ pub(crate) enum SldprtLossCode {
     FeatureSplitSurfacePrefixAssumed,
     /// Configuration lanes read different Split prefixes; the fields they disagree on are dropped.
     FeatureSplitSurfacePrefixConflict,
+    FeatureWrapScalarRetained,
+    FeatureWrapInputsUnread,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -525,8 +527,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyPlacementUnresolved,
     /// Assembly configurations other than the active one are not transferred.
     AssemblyConfigurationsNotTransferred,
-    /// The placements that the assembly solves inside a flexible occurrence are
-    /// not transferred.
+    /// The display data does not give each placement that the assembly solves
+    /// inside a flexible occurrence.
     AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
@@ -768,6 +770,8 @@ impl SldprtLossCode {
             Self::FeatureSplitSurfacePrefixAssumed => "feature.split-surface-prefix-assumed",
             Self::FeatureSplitSurfacePrefixConflict => "feature.split-surface-prefix-conflict",
             Self::FeatureSplitOperandsUnread => "feature.split-operands-unread",
+            Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
+            Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -1090,6 +1094,8 @@ impl SldprtLossCode {
             | Self::FeatureSplitSurfacePrefixAssumed
             | Self::FeatureSplitSurfacePrefixConflict
             | Self::FeatureSplitOperandsUnread
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1467,6 +1473,8 @@ impl SldprtLossCode {
             | Self::FeatureSplitSurfacePrefixAssumed
             | Self::FeatureSplitSurfacePrefixConflict
             | Self::FeatureSplitOperandsUnread
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1750,6 +1758,8 @@ mod tests {
                 "feature.split-operands-unread",
                 "feature.split-surface-prefix-assumed",
                 "feature.split-surface-prefix-conflict",
+                "feature.wrap-scalar-retained",
+                "feature.wrap-inputs-unread",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",

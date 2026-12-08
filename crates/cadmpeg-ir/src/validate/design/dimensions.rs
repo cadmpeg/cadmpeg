@@ -331,18 +331,18 @@ fn design_targets(wire: &Json) -> Vec<String> {
 pub(super) trait Bound: DeserializeOwned {
     /// The value type's name in a finding.
     const NAME: &'static str;
-    /// Whether the value type is a signed quantity, a Boolean, or an
-    /// integer, which `Negated` may bind.
-    const SIGNED: bool;
+    /// Whether the value type is a quantity, a Boolean, or an integer, which
+    /// `Negated` may bind.
+    const NEGATABLE: bool;
     /// The kind a bound parameter has.
     fn kind() -> ValueKind;
 }
 
 macro_rules! bound {
-    ($($type:ty => $name:literal, $signed:literal, $kind:expr;)*) => {$(
+    ($($type:ty => $name:literal, $negatable:literal, $kind:expr;)*) => {$(
         impl Bound for $type {
             const NAME: &'static str = $name;
-            const SIGNED: bool = $signed;
+            const NEGATABLE: bool = $negatable;
             fn kind() -> ValueKind {
                 $kind
             }
@@ -353,16 +353,16 @@ macro_rules! bound {
 bound! {
     Length => "length", true, ValueKind::Quantity(Quantity::LENGTH);
     NonZeroLength => "nonzero length", true, ValueKind::Quantity(Quantity::LENGTH);
-    PositiveLength => "positive length", false, ValueKind::Quantity(Quantity::LENGTH);
-    NonNegativeLength => "nonnegative length", false, ValueKind::Quantity(Quantity::LENGTH);
+    PositiveLength => "positive length", true, ValueKind::Quantity(Quantity::LENGTH);
+    NonNegativeLength => "nonnegative length", true, ValueKind::Quantity(Quantity::LENGTH);
     Angle => "angle", true, ValueKind::Quantity(Quantity::ANGLE);
     SlopeAngle => "slope angle", true, ValueKind::Quantity(Quantity::ANGLE);
-    InteriorAngle => "interior angle", false, ValueKind::Quantity(Quantity::ANGLE);
+    InteriorAngle => "interior angle", true, ValueKind::Quantity(Quantity::ANGLE);
     FiniteReal => "real", true, ValueKind::Quantity(Quantity::REAL);
     NonZeroReal => "nonzero real", true, ValueKind::Quantity(Quantity::REAL);
-    PositiveReal => "positive real", false, ValueKind::Quantity(Quantity::REAL);
-    Fraction => "fraction", false, ValueKind::Quantity(Quantity::REAL);
-    PositiveArea => "positive area", false, ValueKind::Quantity(Quantity::AREA);
+    PositiveReal => "positive real", true, ValueKind::Quantity(Quantity::REAL);
+    Fraction => "fraction", true, ValueKind::Quantity(Quantity::REAL);
+    PositiveArea => "positive area", true, ValueKind::Quantity(Quantity::AREA);
     bool => "Boolean", true, ValueKind::Boolean;
     i64 => "integer", true, ValueKind::Integer;
     u32 => "count", false, ValueKind::Integer;
@@ -374,24 +374,25 @@ bound! {
 /// A dimension's value type, with the dimension's type parameter erased.
 pub(super) struct ValueType {
     name: &'static str,
-    signed: bool,
+    negatable: bool,
     kind: ValueKind,
-    admits: fn(&ParameterValue) -> bool,
+    admits: fn(&ParameterValue, bool) -> bool,
 }
 
 /// The value type of a `Dimension<T>`.
 pub(super) fn value_type<T: Bound>() -> ValueType {
     ValueType {
         name: T::NAME,
-        signed: T::SIGNED,
+        negatable: T::NEGATABLE,
         kind: T::kind(),
         admits: admits::<T>,
     }
 }
 
-/// Whether `T` admits `value`: whether `value` deserializes as a `T`.
-fn admits<T: Bound>(value: &ParameterValue) -> bool {
-    from_cache::<T>(value, false).is_some()
+/// Whether `T` admits `value`, with the opposite sign or the complement where
+/// `negated`.
+fn admits<T: Bound>(value: &ParameterValue, negated: bool) -> bool {
+    from_cache::<T>(value, negated).is_some()
 }
 
 /// The value of a dimension of type `T` that binds a parameter whose cache is
@@ -411,9 +412,9 @@ pub(super) fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Opt
 }
 
 /// A bound dimension's parameter has the kind its value type takes, a cached
-/// value it admits (Warning), and `Negated` binds only a signed quantity, a
-/// Boolean, or an integer. A parameter of a `Native` kind states no kind to
-/// compare.
+/// value it admits with the sign of the binding (Warning), and `Negated` binds
+/// only a quantity, a Boolean, or an integer. A parameter of a `Native` kind
+/// states no kind to compare.
 pub(super) fn check_bound_dimensions(
     index: &DesignRecords<'_>,
     held: &[Held<'_>],
@@ -435,13 +436,13 @@ fn check_bound(
 ) {
     let value = &dimension.value;
     let id = dimension.parameter.as_str();
-    if dimension.negated && !value.signed {
+    if dimension.negated && !value.negatable {
         super::error(
             findings,
             holder,
             crate::rule!(
-                "design.dimension-negated-only-signed-quantity-boolean",
-                "a {} dimension is `negated`; only a signed quantity or a Boolean is",
+                "design.dimension-negated-only-quantity-boolean",
+                "a {} dimension is `negated`; only a quantity or a Boolean is",
                 value.name
             ),
         );
@@ -467,7 +468,7 @@ fn check_bound(
         return;
     }
     if let Some(cached) = &record.value {
-        if !(value.admits)(cached) {
+        if !(value.admits)(cached, dimension.negated) {
             super::warning(
                 findings,
                 holder,
