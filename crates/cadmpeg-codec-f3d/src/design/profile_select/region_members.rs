@@ -69,11 +69,6 @@ fn resolve_with_bridge(
         }
         rings.push(members);
     }
-<<<<<<< HEAD
-    let selected = crate::design::geometry::arrangement_regions_matching_counted_rings(
-||||||| ff43740acf
-    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
-=======
     if let Some(bridge) = bridge {
         let [ring] = rings.as_mut_slice() else {
             return Ok(None);
@@ -81,7 +76,6 @@ fn resolve_with_bridge(
         ring.push((bridge, [1, 1]));
     }
     let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
->>>>>>> origin/main
         sketch,
         entities,
         &rings,
@@ -89,28 +83,18 @@ fn resolve_with_bridge(
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
-    )?;
-    let Some(selected) = selected else {
-        if let Some(regions) = crate::design::geometry::member_loop_union::resolve_rings(
+    )?
+    else {
+        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
             &rings,
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,
-<<<<<<< HEAD
-        )? {
-            return Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok());
-        }
-        return Ok(None);
-||||||| ff43740acf
-        )?
-        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
-=======
             allow_assumptions,
         )?
         .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
->>>>>>> origin/main
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
@@ -330,7 +314,6 @@ fn assign_region(
     }
     false
 }
-<<<<<<< HEAD
 
 pub(super) fn resolve_named(
     stream: &str,
@@ -404,8 +387,6 @@ pub(super) fn resolve_named(
     }
     Ok(result)
 }
-||||||| ff43740acf
-=======
 
 /// Close a counted member ring that lists every curve of a region except one
 /// arc, by adding that arc to the ring.
@@ -522,4 +503,3 @@ pub(super) fn resolve_arc_bridges(
 
 #[cfg(test)]
 mod tests;
->>>>>>> origin/main
