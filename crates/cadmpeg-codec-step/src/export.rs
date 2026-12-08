@@ -44,6 +44,7 @@ mod drawing;
 mod edge_split;
 mod implicit_outer;
 mod instances;
+mod item_names;
 mod non_manifold;
 mod ownership;
 mod pmi;
@@ -438,6 +439,8 @@ pub(crate) struct Builder<'a> {
     scaffolding: usize,
     pmi_step_refs: HashMap<String, Ref>,
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
+    /// The source attributes written as item names.
+    written_attributes: HashSet<String>,
     conflicted_appearance_bindings: BTreeSet<AppearanceBindingId>,
     appearance_binding_target_conflicts: BTreeMap<(String, String), BTreeSet<AppearanceBindingId>>,
     hidden_appearance_items: Vec<Ref>,
@@ -697,6 +700,7 @@ impl<'a> Builder<'a> {
             scaffolding: 0,
             pmi_step_refs: HashMap::new(),
             written_appearance_bindings: BTreeSet::new(),
+            written_attributes: HashSet::new(),
             conflicted_appearance_bindings: BTreeSet::new(),
             appearance_binding_target_conflicts: BTreeMap::new(),
             hidden_appearance_items: Vec::new(),
@@ -1571,6 +1575,17 @@ impl<'a> Builder<'a> {
                     StepLossCode::OccurrenceMetadataOmitted,
                     format!(
                         "visibility of occurrence '{}' was not represented in STEP",
+                        occurrence.id
+                    ),
+                );
+            }
+        }
+        for occurrence in &graph.occurrences {
+            if occurrence.excluded_from_bom == Some(true) {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "bill-of-materials exclusion of occurrence '{}' was not represented in STEP",
                         occurrence.id
                     ),
                 );
@@ -3087,7 +3102,7 @@ impl<'a> Builder<'a> {
                     ),
                     None => reference,
                 };
-                members.push(reference);
+                members.push(self.name_member(&surface_id, reference));
                 has_surfaces = true;
             } else {
                 self.unwritten_geometry_carriers.insert(surface_id);
@@ -3125,7 +3140,7 @@ impl<'a> Builder<'a> {
                 if self.drawn.curves.contains(curve_id.as_str()) {
                     self.drawn_curve_refs.insert(curve_id, reference);
                 } else {
-                    members.push(reference);
+                    members.push(self.name_member(&curve_id, reference));
                 }
             } else {
                 self.unwritten_geometry_carriers.insert(curve_id);
@@ -3153,6 +3168,7 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let reference = geometry::point(&mut self.emitter, point.position().get());
+            let reference = self.name_member(&point_id, reference);
             self.point_refs.insert(point_id, reference);
             members.push(reference);
         }
@@ -6024,12 +6040,18 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        if !self.ir.model.attributes.is_empty() {
+        let unwritten_attributes = self
+            .ir
+            .model
+            .attributes
+            .iter()
+            .filter(|attribute| !self.written_attributes.contains(attribute.id.as_str()))
+            .count();
+        if unwritten_attributes > 0 {
             self.loss(
                 StepLossCode::SourceAttributeNotWritten,
                 format!(
-                    "{} source attribute record(s) were not written to STEP",
-                    self.ir.model.attributes.len()
+                    "{unwritten_attributes} source attribute record(s) were not written to STEP"
                 ),
             );
         }

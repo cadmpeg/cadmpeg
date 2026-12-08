@@ -138,6 +138,15 @@ const SURFACE_OPERATION: u16 = 5;
 /// Largest departure of the travel direction from the profile-plane normal,
 /// as a cosine deficit, that still counts as perpendicular to the profile plane.
 const EPS_TRAVEL_NORMAL: f64 = 1e-9;
+/// Smallest cosine between the travel direction and a face-plane normal for
+/// the travel to cross the plane. It is a cosine bound, not a distance.
+const EPS_TRAVEL_CROSSING: f64 = 1e-6;
+/// Largest departure of the cosine between two face-plane normals from 1, in
+/// absolute value, that still counts as parallel planes.
+const EPS_PLANE_PARALLEL: f64 = 1e-9;
+/// Smallest distance in millimetres, along the travel direction, between the
+/// start face plane and the end face plane.
+const EPS_FACE_GAP: f64 = 1e-6;
 /// Smallest distance in millimetres by which a work point lies ahead of the
 /// profile plane.
 const EPS_POINT_AHEAD: f64 = 1e-6;
@@ -344,7 +353,11 @@ pub(super) fn indexed_operands(
         }
         (_, false, false) => Extent::One(first),
     };
-    if output == Output::Surface && !surface_extent(&origin, &extent) {
+    if output == Output::Surface
+        && !surface_extent(&origin, &extent, &direction, || {
+            profile_corners(source, label, index)
+        })
+    {
         return None;
     }
     // The solid body of slot 14 bounds a through-all extent; no other extent
@@ -373,21 +386,164 @@ pub(super) fn indexed_operands(
     })
 }
 
+/// The sketches, by record key, that hold a record which is not a construction
+/// line and has no neutral entity: a native line, a block instance, an arc
+/// whose end is off its circle or an entity whose id cannot be minted. The
+/// neutral curves of such a sketch do not bound its profile.
+pub(crate) fn incomplete_sketches<'a>(
+    raw: &'a [crate::sketch::PmDcSketchEntity],
+    neutral: &[crate::sketch::read::ReadEntity],
+) -> HashSet<(&'a str, u32)> {
+    let projected = neutral
+        .iter()
+        .filter_map(|entity| entity.native_ref.as_deref())
+        .collect::<HashSet<_>>();
+    raw.iter()
+        .filter(|entity| {
+            !crate::sketch::marks_construction(entity) && !projected.contains(entity.id().as_str())
+        })
+        .filter_map(|entity| {
+            Some((
+                entity.identity.segment_token.as_str(),
+                entity.sketch.index().checked_sub(1)?,
+            ))
+        })
+        .collect()
+}
+
+/// The model-space corners of the bounding boxes of the non-construction
+/// curves of the profile sketch. Every point of the profile lies inside the
+/// hull of these corners. `None` when the sketch is unplaced, holds a record
+/// without a neutral entity (see [`incomplete_sketches`]), or holds a curve
+/// kind whose box this function does not evaluate (points, lines, circles and
+/// arcs).
+fn profile_corners(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    index: &ProjectionIndex<'_>,
+) -> Option<Vec<Vector3>> {
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
+    let [participant] = label.participants.references() else {
+        return None;
+    };
+    let token = source.identity.segment_token.as_str();
+    let sketch = index
+        .sketches
+        .get(&(token, participant.record_ordinal()?))?
+        .as_ref()?;
+    let sketch_key = (token, participant.record_ordinal()?);
+    if index.incomplete_sketches.contains(&sketch_key) {
+        return None;
+    }
+    let neutral = index.sketch_ids.get(sketch.id().as_str())?;
+    let crate::sketch::read::SketchAxes {
+        origin,
+        normal,
+        u_axis,
+    } = crate::sketch::project_placement(sketch, &index.transforms, &index.directions)?;
+    let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
+    let v_axis = normal.cross(u_axis);
+    let at = |u: f64, v: f64| {
+        let point = origin.translated(u_axis, u).translated(v_axis, v);
+        Vector3::new(point.x, point.y, point.z)
+    };
+    let mut corners = Vec::new();
+    for entity in index.neutral_entities.values() {
+        if entity.sketch != *neutral || entity.construction {
+            continue;
+        }
+        match entity.curve.planar.as_ref()? {
+            Curve::Point(position) => {
+                let position = position.get();
+                corners.push(at(position.u, position.v));
+            }
+            Curve::Line { start, end } => {
+                let (start, end) = (start.get(), end.get());
+                corners.push(at(start.u, start.v));
+                corners.push(at(end.u, end.v));
+            }
+            // The box of the full circle contains every arc of it.
+            Curve::Circle { center, radius } | Curve::Arc { center, radius, .. } => {
+                let center = center.get();
+                let reach = radius.get();
+                for (du, dv) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                    corners.push(at(center.u + du * reach, center.v + dv * reach));
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(corners)
+}
+
 /// The surface extrusion extents that the format model defines: one side from
-/// the profile plane, through all or to a plane face.
-fn surface_extent(origin: &ExtrudeOrigin, extent: &Extent) -> bool {
-    matches!(origin, ExtrudeOrigin::ProfilePlane)
-        && matches!(
-            extent,
-            Extent::One(Side {
-                termination: Termination::ThroughAll
-                    | Termination::ToPlane(PlaneTarget {
-                        source: PlaneSource::FaceSurface,
-                        ..
-                    }),
+/// the profile plane, through all or to a plane face; or from a start face to
+/// an end face, where the travel direction crosses both planes and the travel
+/// line through every profile point meets the start plane before the end
+/// plane by more than [`EPS_FACE_GAP`]. The distance between the two meeting
+/// points is affine in the profile point, so the corners of the profile
+/// curve boxes bound it. Without profile corners, parallel planes are ordered
+/// at the start plane origin, where their point-independent gap is exact.
+fn surface_extent(
+    origin: &ExtrudeOrigin,
+    extent: &Extent,
+    travel: &UnitVector3,
+    profile_corners: impl FnOnce() -> Option<Vec<Vector3>>,
+) -> bool {
+    let Extent::One(Side { termination, .. }) = extent else {
+        return false;
+    };
+    match (origin, termination) {
+        (
+            ExtrudeOrigin::ProfilePlane,
+            Termination::ThroughAll
+            | Termination::ToPlane(PlaneTarget {
+                source: PlaneSource::FaceSurface,
                 ..
+            }),
+        ) => true,
+        (
+            ExtrudeOrigin::Plane(PlaneTarget {
+                plane: from,
+                source: PlaneSource::FaceSurface,
+                ..
+            }),
+            Termination::ToPlane(PlaneTarget {
+                plane: to,
+                source: PlaneSource::FaceSurface,
+                ..
+            }),
+        ) => {
+            let travel = *travel.as_raw();
+            let (from_normal, to_normal) = (from.normal.get(), to.normal.get());
+            let (from_origin, to_origin) = (from.origin.get(), to.origin.get());
+            let (from_toward, to_toward) = (from_normal.dot(travel), to_normal.dot(travel));
+            if from_toward.abs() <= EPS_TRAVEL_CROSSING || to_toward.abs() <= EPS_TRAVEL_CROSSING {
+                return false;
+            }
+            let parallel = from_normal.dot(to_normal).abs() >= 1.0 - EPS_PLANE_PARALLEL;
+            let points = match profile_corners() {
+                Some(corners) if !corners.is_empty() => corners,
+                _ if parallel => {
+                    vec![Vector3::new(from_origin.x, from_origin.y, from_origin.z)]
+                }
+                _ => return false,
+            };
+            // Travel from the point to each plane; the planes are met in the
+            // order start, end when the end distance exceeds the start distance.
+            let meets =
+                |origin: cadmpeg_ir::math::Point3, normal: Vector3, toward: f64, p: Vector3| {
+                    Vector3::new(origin.x - p.x, origin.y - p.y, origin.z - p.z).dot(normal)
+                        / toward
+                };
+            points.iter().all(|point| {
+                meets(to_origin, to_normal, to_toward, *point)
+                    - meets(from_origin, from_normal, from_toward, *point)
+                    > EPS_FACE_GAP
             })
-        )
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn native_profile(
