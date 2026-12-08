@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Schema-4 export from neutral bodies and product structure.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::{
+    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
+    ExportBody, NativeDispositions,
+};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
+
+use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
+use crate::dialect::FcstdDialect;
+use crate::loss::FreecadLossCode;
+
+fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
+    losses.push(
+        FreecadLossCode::WriterRecordOmitted.note(format!("FCStd export omits {id}: {reason}")),
+    );
+}
+
+fn value(
+    tag: &str,
+    attributes: &[(&str, String)],
+    children: Vec<FcstdPropertyValue>,
+) -> FcstdPropertyValue {
+    FcstdPropertyValue::element(
+        tag,
+        attributes
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect(),
+        children,
+    )
+}
+
+fn label(builder: &mut FcstdDocumentBuilder, object: &str, text: &str) -> Result<(), CodecError> {
+    builder.add_property(
+        object,
+        "Label",
+        "App::PropertyString",
+        vec![FcstdPropertyValue::attribute("String", "value", text)],
+    )?;
+    Ok(())
+}
+
+fn group(
+    builder: &mut FcstdDocumentBuilder,
+    object: &str,
+    children: &[String],
+) -> Result<(), CodecError> {
+    builder.add_property(
+        object,
+        "Group",
+        "App::PropertyLinkList",
+        vec![value(
+            "LinkList",
+            &[("count", children.len().to_string())],
+            children
+                .iter()
+                .map(|name| FcstdPropertyValue::attribute("Link", "value", name))
+                .collect(),
+        )],
+    )?;
+    Ok(())
+}
+
+fn placement(
+    builder: &mut FcstdDocumentBuilder,
+    object: &str,
+    property: &str,
+    transform: Transform,
+) -> Result<(), CodecError> {
+    if !transform.is_proper_rigid() {
+        return Err(CodecError::NotImplemented(
+            "FCStd placement requires a proper rigid transform".to_owned(),
+        ));
+    }
+    let rows = transform.affine_rows();
+    let trace = rows[0][0] + rows[1][1] + rows[2][2];
+    let quaternion = if trace > 0.0 {
+        let scale = (trace + 1.0).sqrt() * 2.0;
+        [
+            (rows[2][1] - rows[1][2]) / scale,
+            (rows[0][2] - rows[2][0]) / scale,
+            (rows[1][0] - rows[0][1]) / scale,
+            scale / 4.0,
+        ]
+    } else {
+        let dominant = if rows[0][0] > rows[1][1] && rows[0][0] > rows[2][2] {
+            0
+        } else if rows[1][1] > rows[2][2] {
+            1
+        } else {
+            2
+        };
+        let next = (dominant + 1) % 3;
+        let last = (dominant + 2) % 3;
+        let scale =
+            (1.0 + rows[dominant][dominant] - rows[next][next] - rows[last][last]).sqrt() * 2.0;
+        let mut quaternion = [0.0; 4];
+        quaternion[dominant] = scale / 4.0;
+        quaternion[next] = (rows[next][dominant] + rows[dominant][next]) / scale;
+        quaternion[last] = (rows[last][dominant] + rows[dominant][last]) / scale;
+        quaternion[3] = (rows[last][next] - rows[next][last]) / scale;
+        quaternion
+    };
+    let attributes = ["Px", "Py", "Pz", "Q0", "Q1", "Q2", "Q3"]
+        .into_iter()
+        .zip([
+            rows[0][3],
+            rows[1][3],
+            rows[2][3],
+            quaternion[0],
+            quaternion[1],
+            quaternion[2],
+            quaternion[3],
+        ])
+        .map(|(key, number)| (key, number.to_string()))
+        .collect::<Vec<_>>();
+    builder.add_property(
+        object,
+        property,
+        "App::PropertyPlacement",
+        vec![value("PropertyPlacement", &attributes, vec![])],
+    )?;
+    Ok(())
+}
+
+pub(super) fn plan(
+    input: EncodeInput<'_>,
+    resolved: &ResolvedWrite<'_>,
+) -> Result<ExportBody, CodecError> {
+    if *resolved.target_id() != FcstdDialect::Schema4.id() {
+        return Err(resolved.unavailable(
+            "topology construction writes schema 4; other rows require a retained document",
+        ));
+    }
+    let ir = input.ir;
+    let mut builder = FcstdDocumentBuilder::new("Model");
+    let mut losses = Vec::new();
+    let mut held = BTreeSet::new();
+    let mut bodies = BTreeMap::new();
+    let mut gui = String::new();
+    for (index, body) in ir.geometry.bodies.iter().enumerate() {
+        let (bytes, ids) = match super::topology::body(ir, body) {
+            Ok(result) => result,
+            Err(error) => {
+                dropped(&mut losses, body.id.as_str(), &error.to_string());
+                continue;
+            }
+        };
+        held.extend(ids);
+        let name = format!("Body{index}");
+        builder.add_object(&name, "Part::Feature")?;
+        label(&mut builder, &name, body.name.as_deref().unwrap_or(&name))?;
+        let file = format!("{name}.brp");
+        builder.add_property(
+            &name,
+            "Shape",
+            "Part::PropertyPartShape",
+            vec![FcstdPropertyValue::attribute("Part", "file", &file)],
+        )?;
+        builder.add_side_entry(file, bytes)?;
+        if let Some(transform) = body.transform {
+            placement(&mut builder, &name, "Placement", transform)?;
+        }
+        let color = body
+            .color
+            .unwrap_or(cadmpeg_ir::topology::Color::from_rgba8(204, 204, 204, 255));
+        let mut channels = [0_u32; 3];
+        for (target, source) in
+            channels
+                .iter_mut()
+                .zip([color.r.get(), color.g.get(), color.b.get()])
+        {
+            *target = u32::from(
+                cadmpeg_core::convert::truncate_f64_to_u8((source * 255.0).round()).ok_or_else(
+                    || CodecError::Malformed("color channel exceeds byte range".to_owned()),
+                )?,
+            );
+            if f64::from(*target) / 255.0 != source {
+                dropped(
+                    &mut losses,
+                    body.id.as_str(),
+                    "color component precision below one byte",
+                );
+            }
+        }
+        let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,body.visible.unwrap_or(true)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        bodies.insert(body.id.clone(), name);
+    }
+    let definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .enumerate()
+        .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
+        .collect::<BTreeMap<_, _>>();
+    let occurrences = ir
+        .model
+        .occurrences
+        .iter()
+        .enumerate()
+        .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
+        .collect::<BTreeMap<_, _>>();
+    for definition in &ir.model.product_definitions {
+        let name = &definitions[&definition.id];
+        builder.add_object(name, "App::Part")?;
+        label(
+            &mut builder,
+            name,
+            definition
+                .label
+                .as_deref()
+                .or(definition.source_name.as_deref())
+                .unwrap_or(name),
+        )?;
+        let children = definition
+            .bodies
+            .iter()
+            .filter_map(|id| bodies.get(id).cloned())
+            .chain(
+                definition
+                    .occurrences
+                    .iter()
+                    .filter_map(|id| occurrences.get(id).cloned()),
+            )
+            .collect::<Vec<_>>();
+        group(&mut builder, name, &children)?;
+        dropped(
+            &mut losses,
+            definition.id.as_str(),
+            "product fields other than label, body membership and occurrence membership",
+        );
+    }
+    for occurrence in &ir.model.occurrences {
+        let name = &occurrences[&occurrence.id];
+        let Some(prototype) = definitions.get(&occurrence.prototype) else {
+            return Err(CodecError::Malformed(
+                "occurrence prototype is absent".to_owned(),
+            ));
+        };
+        builder.add_object(name, "App::Link")?;
+        label(
+            &mut builder,
+            name,
+            occurrence.name.as_deref().unwrap_or(name),
+        )?;
+        builder.add_property(
+            name,
+            "LinkedObject",
+            "App::PropertyXLink",
+            vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
+        )?;
+        if let Some(transform) = occurrence.transform {
+            placement(&mut builder, name, "LinkPlacement", transform)?;
+        }
+        dropped(
+            &mut losses,
+            occurrence.id.as_str(),
+            "occurrence fields other than name, prototype and placement",
+        );
+    }
+    builder.add_side_entry("GuiDocument.xml",format!("<?xml version=\"1.0\"?><Document SchemaVersion=\"1\"><ViewProviderData Count=\"{}\">{gui}</ViewProviderData></Document>",bodies.len()).into_bytes())?;
+    let mut coverage = ArenaDispositions {
+        bodies: ArenaDisposition::Omitted,
+        regions: ArenaDisposition::Omitted,
+        shells: ArenaDisposition::Omitted,
+        faces: ArenaDisposition::Omitted,
+        loops: ArenaDisposition::Omitted,
+        coedges: ArenaDisposition::Omitted,
+        edges: ArenaDisposition::Omitted,
+        vertices: ArenaDisposition::Omitted,
+        points: ArenaDisposition::Omitted,
+        surfaces: ArenaDisposition::Omitted,
+        curves: ArenaDisposition::Omitted,
+        subds: ArenaDisposition::Omitted,
+        pcurves: ArenaDisposition::Omitted,
+        procedural_surfaces: ArenaDisposition::Omitted,
+        procedural_curves: ArenaDisposition::Omitted,
+        assets: ArenaDisposition::Omitted,
+        product_definitions: ArenaDisposition::Omitted,
+        occurrences: ArenaDisposition::Omitted,
+        drawings: ArenaDisposition::Omitted,
+        tessellations: ArenaDisposition::Omitted,
+        point_clouds: ArenaDisposition::Omitted,
+        appearances: ArenaDisposition::Omitted,
+        appearance_bindings: ArenaDisposition::Omitted,
+        attributes: ArenaDisposition::Omitted,
+        pmi: ArenaDisposition::Omitted,
+        presentation_layers: ArenaDisposition::Omitted,
+        physical_materials: ArenaDisposition::Omitted,
+        mass_properties: ArenaDisposition::Omitted,
+        rigid_bodies: ArenaDisposition::Omitted,
+        colliders: ArenaDisposition::Omitted,
+        articulations: ArenaDisposition::Omitted,
+        physics_scenes: ArenaDisposition::Omitted,
+        solver_settings: ArenaDisposition::Omitted,
+        declared_measures: ArenaDisposition::Omitted,
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(
+            ArenaDisposition::Omitted,
+        ),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(
+            ArenaDisposition::Omitted,
+        ),
+    };
+    macro_rules! topology_coverage {
+        ($($arena:ident),*) => {$({
+            coverage.$arena = ArenaDisposition::Reported;
+            for record in &ir.geometry.$arena {
+                if !held.contains(record.id.as_str()) { dropped(&mut losses,record.id.as_str(),"record is outside the written B-rep"); }
+            }
+        })*};
+    }
+    topology_coverage!(
+        bodies, regions, shells, faces, loops, coedges, edges, vertices, points, curves, surfaces
+    );
+    for edge in &ir.geometry.edges {
+        if held.contains(edge.id.as_str()) && edge.carrier.param_range().is_none() {
+            losses.push(FreecadLossCode::WriterIntervalAssumed.note(format!(
+                "FCStd export uses a full turn for closed conic edge {} without a stated interval",
+                edge.id
+            )));
+        }
+    }
+    for curve in &ir.geometry.curves {
+        if curve.parameter_range.is_some() || curve.source_object.is_some() {
+            dropped(
+                &mut losses,
+                curve.id.as_str(),
+                "carrier source association and independent carrier interval",
+            );
+        }
+    }
+    for surface in &ir.geometry.surfaces {
+        if surface.source_object.is_some() {
+            dropped(
+                &mut losses,
+                surface.id.as_str(),
+                "surface source association",
+            );
+        }
+    }
+    for point in &ir.geometry.points {
+        if point.source_object.is_some() {
+            dropped(&mut losses, point.id.as_str(), "point source association");
+        }
+    }
+    for face in &ir.geometry.faces {
+        if face.color.is_some() || face.name.is_some() {
+            dropped(&mut losses, face.id.as_str(), "face name and face color");
+        }
+    }
+    coverage.product_definitions = ArenaDisposition::Reported;
+    coverage.occurrences = ArenaDisposition::Reported;
+    let mut body = ExportBody::synthesized(
+        builder.archive_bytes()?,
+        ir,
+        ArenaCoverage::Declared(coverage),
+        NativeDispositions::dropped("which topology-only FCStd construction does not write"),
+    );
+    body.losses = losses;
+    body.notes = vec!["schema-4 FCStd document constructed from neutral topology".to_owned()];
+    Ok(body)
+}

@@ -169,6 +169,13 @@ impl<'a> Source<'a> {
                         | "deleteFace"
                         | "linearPattern"
                         | "circularPattern"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
                         | "offsetSurface"
                         | "extendSurface"
                         | "fill"
@@ -326,6 +333,17 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("instanceCountTwo", "SecondCount", Count),
         ],
         Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
+        Some("transform") => &[
+            ("dx", "TranslationX", Length),
+            ("dy", "TranslationY", Length),
+            ("dz", "TranslationZ", Length),
+            ("angle", "AlongAngle", Angle),
+        ],
+        Some("thicken") => &[
+            ("thickness", "MidplaneThickness", Length),
+            ("thickness1", "FirstWallThickness", Length),
+            ("thickness2", "SecondWallThickness", Length),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
         Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
@@ -397,6 +415,12 @@ impl Source<'_> {
                 features::tapped_standard(self.record)
                     && features::tap_through(self.record) != Ok(true)
             }
+            (Some("transform"), "dx" | "dy" | "dz") => {
+                tag("transformType") == Some("TRANSLATION_3D")
+            }
+            (Some("transform"), "angle") => tag("transformType") == Some("ROTATION"),
+            (Some("thicken"), "thickness") => flag("midplane"),
+            (Some("thicken"), "thickness1" | "thickness2") => !flag("midplane"),
             (Some("sweep"), "scaleFactor") => flag("hasScale"),
             (Some("sweep"), "turns" | "angle" | "pitch") => {
                 flag("hasTwist")

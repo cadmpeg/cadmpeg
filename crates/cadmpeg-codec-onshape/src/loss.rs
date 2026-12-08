@@ -10,6 +10,13 @@ pub(super) enum OnshapeLossCode {
     PatternCenteredUnresolved,
     PatternDefaultMissing,
     SplitDeleteFaceNotSupported,
+    DraftFormUnsupported,
+    RibFormUnsupported,
+    EncloseCellsUnresolved,
+    DeleteBodiesFormUnsupported,
+    TransformFormUnsupported,
+    MirrorFormUnsupported,
+    ThickenFormUnsupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
     VariableEvaluated,
@@ -51,6 +58,13 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::DraftFormUnsupported => "draft.form-unsupported",
+            Self::RibFormUnsupported => "rib.form-unsupported",
+            Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
+            Self::DeleteBodiesFormUnsupported => "delete-bodies.form-unsupported",
+            Self::TransformFormUnsupported => "transform.form-unsupported",
+            Self::MirrorFormUnsupported => "mirror.form-unsupported",
+            Self::ThickenFormUnsupported => "thicken.form-unsupported",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
             Self::PatternDefaultMissing => "pattern.default-missing",

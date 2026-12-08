@@ -554,3 +554,38 @@ distance controls. `cornerType` selects the corner treatment.
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
 `defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+### Solid feature parameter forms
+
+`deleteBodies` stores its body query in `entities`. The
+`compositePartOption` value `DELETE` removes the selected bodies;
+`DISSOLVE` is a distinct composite-part operation. `nonCompositeEntities`
+is a separate query list.
+
+`transform` stores its body query in `entities` and its mode in
+`transformType`. `TRANSLATION_3D` stores the three length components in
+`dx`, `dy`, and `dz`. `ROTATION` stores the axis query in
+`transformAxis` and the angle in `angle`; `oppositeDirection` reverses
+the angle. `makeCopy` leaves the selected bodies and adds one transformed
+copy.
+
+`mirror` stores `patternType` as `PART` or `FACE`. The seed query is
+`entities` for parts and `faces` for faces. `mirrorPlane` selects the
+reflection plane. A part mirror with `operationType=NEW` creates separate
+bodies.
+
+`thicken` stores its surface query in `entities`. With `midplane=true`,
+`thickness` is the total symmetric thickness. Otherwise `thickness1`
+and `thickness2` are the normal and opposite-normal offsets;
+`oppositeDirection` exchanges their sides. `keepTools` retains the source
+sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
+result Boolean.
+
+`draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
+`pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
+`rib` stores `profiles`, `parts`, `thickness`,
+`ribExtrusionDirection`, `oppositeDirection`, `hasDraft`,
+`draftAngle`, `draftOpposite`, `extendProfilesUpToPart`, and `mergeRibs`.
+`enclose` stores its boundary query in `entities`, its result Boolean in
+`operationType`, `defaultScope`, and `booleanScope`, and tool retention
+in `keepTools`.

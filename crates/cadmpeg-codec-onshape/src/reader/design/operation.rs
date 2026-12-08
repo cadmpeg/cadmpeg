@@ -42,6 +42,7 @@ use crate::reader::topology::InputState;
 mod dressup;
 mod patterns;
 pub(in crate::reader::design) mod picks;
+mod solid;
 mod split;
 mod surface;
 
@@ -129,6 +130,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "replaceFace" => OperationFamily::ReplaceFaces,
         "fill" => OperationFamily::Patch,
         "extendSurface" => OperationFamily::Extend,
+        "enclose" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
         _ => return None,
     })
@@ -220,6 +222,11 @@ pub(super) fn project(
                 return Err(surface::native(source));
             }
             Some("booleanBodies") => Some(combine(source, context)),
+            Some("deleteBodies") => Some(solid::delete(source)),
+            Some("transform") => Some(solid::transform(source, context)),
+            Some("mirror") => Some(solid::mirror(source)),
+            Some("thicken") => Some(solid::thicken(source, context)),
+            Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),
             _ => None,
         };
@@ -317,6 +324,8 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         OnshapeLossCode::PatternNotSupported
     } else if matches!(source.kind(), Some("split" | "splitPart" | "deleteFace")) {
         OnshapeLossCode::SplitDeleteFaceNotSupported
+    } else if let Some(code) = solid::loss(source.kind()).filter(|_| refusal.cause == Cause::Form) {
+        code
     } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {
