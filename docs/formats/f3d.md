@@ -1097,7 +1097,7 @@ The Component Insert generation map is:
 | dynamic / 259 | 399 | matrix at +50 | 57 | role GUID, zero separator, equal matrix |
 | dynamic / 261 | 381 | matrix at +49 | 57 | role GUID, zero separator, equal matrix; class 288 also supplies the legacy carrier |
 | dynamic / 258 | 395 | matrix at +46 | 57 | role GUID, zero separator, equal matrix |
-| dynamic / any | 404 | matrix at +54 | 58 | equal matrix, role GUID, placement marker |
+| dynamic / any | 404 | matrix at +54 | 58 | equal matrix, role GUID, placement marker; or attributed legacy placement with equal matrix, or with the insertion matrix followed by the current pose |
 | 296 / 263 | 261 | implicit identity | 57 | grouped class 382 identity carrier |
 | 410 / 261 | 261 | implicit identity | 57 | grouped class 380 identity carrier |
 | 426 / 258 | 261 | implicit identity | 57 (class 345 / 258 relation plus 58-byte class 393 child) | grouped class 369 identity carrier |
