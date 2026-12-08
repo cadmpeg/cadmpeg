@@ -7,9 +7,20 @@
 
 use std::fmt::Write;
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
+use cadmpeg_ir::design::selection::Picks;
+
 use cadmpeg_core::decode::{Companion, Companions};
 
-use super::assembly::{count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO};
+use super::assembly::{
+    assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO,
+};
 use crate::loss::AlibreLossCode;
 
 /// The GUID of the document `asm_box`.
@@ -74,6 +85,34 @@ impl Inc {
 
 struct Config {
     name: String,
+    /// The position written at attribute 1; the list index where `None`.
+    position: Option<u32>,
+}
+
+/// One constraint of a synthetic assembly: a `DESIGNMATING` over a mate
+/// operation whose two operands name the own member of an inclusion.
+#[derive(Clone)]
+struct Mating {
+    name: String,
+    /// The mate operation entity.
+    entity: &'static str,
+    /// The inclusion number and the topology signature of each operand.
+    first: (usize, String),
+    second: (usize, String),
+    /// The distance in centimetres, or the angle in radians.
+    value: f64,
+}
+
+impl Mating {
+    fn new(entity: &'static str, first: (usize, &str), second: (usize, &str)) -> Self {
+        Self {
+            name: "Mate".to_owned(),
+            entity,
+            first: (first.0, first.1.to_owned()),
+            second: (second.0, second.1.to_owned()),
+            value: 0.0,
+        }
+    }
 }
 
 /// A synthetic assembly.
@@ -92,6 +131,8 @@ struct Synth {
     /// The `Default Units` of the workspace; `None` writes no workspace.
     units: Option<String>,
     datums: Datums,
+    /// The constraints, listed at attribute 21 of the assembly.
+    mates: Vec<Mating>,
 }
 
 /// The origin datums of a synthetic assembly.
@@ -111,6 +152,7 @@ impl Synth {
             inclusions,
             configurations: vec![Config {
                 name: "Config<1>".to_owned(),
+                position: None,
             }],
             active: Some(0),
             entities: Vec::new(),
@@ -118,6 +160,7 @@ impl Synth {
             broken: false,
             units: Some("cm".to_owned()),
             datums: Datums::Origin,
+            mates: Vec::new(),
         }
     }
 
@@ -135,6 +178,7 @@ impl Synth {
         let mut inclusion_ids = Vec::new();
         let mut references = std::collections::BTreeMap::new();
         let mut config_ids = Vec::new();
+        let mut own_members: Vec<Option<u32>> = Vec::new();
         for _ in &self.configurations {
             config_ids.push(id());
         }
@@ -152,8 +196,10 @@ impl Synth {
             };
             writeln!(
                 out,
-                "#{}=DESIGNASSEMBLYCONFIGURATION('{}',0,0,2,3326,1,-1,-1,({suppressed}),(),());",
-                config_ids[at], config.name
+                "#{}=DESIGNASSEMBLYCONFIGURATION('{}',{},0,2,3326,1,-1,-1,({suppressed}),(),());",
+                config_ids[at],
+                config.name,
+                config.position.unwrap_or(u32::try_from(at).unwrap())
             )
             .unwrap();
         }
@@ -171,9 +217,13 @@ impl Synth {
                     reference
                 });
             let mut members = Vec::new();
+            own_members.push(None);
             for (hidden, nested) in [(inc.own, false), (inc.nested, true)] {
                 if let Some(hidden) = hidden {
                     let member = id();
+                    if !nested {
+                        own_members[at] = Some(member);
+                    }
                     let flag = if hidden { "T" } else { "F" };
                     let link = if nested {
                         "'A1B2C3D4-0000-4000-8000-000000000001'"
@@ -245,6 +295,62 @@ impl Synth {
             .unwrap();
             inclusion_ids.push(reserved[at]);
         }
+        let mut mating_ids = Vec::new();
+        for mate in &self.mates {
+            let mut proxies = Vec::new();
+            for (at, signature) in [&mate.first, &mate.second] {
+                let signature_id = id();
+                writeln!(out, "#{signature_id}=TOPOLOGYSIGNATURE('{signature}');").unwrap();
+                let proxy = id();
+                let member = own_members[*at].expect("an inclusion with an own member");
+                writeln!(
+                    out,
+                    "#{proxy}=OPERATIONTARGETPROXY(#{member},#{signature_id},0,0,3,0);"
+                )
+                .unwrap();
+                proxies.push(proxy);
+            }
+            let (a, b) = (proxies[0], proxies[1]);
+            let operation = id();
+            match mate.entity {
+                "COINCIDENTMATEOPERATION" => writeln!(
+                    out,
+                    "#{operation}=COINCIDENTMATEOPERATION((),#{a},(#{b}),.F.,.T.,.F.,.F.,1,.F.);"
+                )
+                .unwrap(),
+                "CONCENTRICMATEOPERATION" => writeln!(
+                    out,
+                    "#{operation}=CONCENTRICMATEOPERATION((),#{a},(#{b}),.T.,.T.,.T.,.F.,4,.T.);"
+                )
+                .unwrap(),
+                "DISTANCEMATEOPERATION" => {
+                    let parameter = id();
+                    writeln!(
+                        out,
+                        "#{parameter}=DOUBLEPARAMETER('Mate','',$,'',0,0,'',$,.F.,.F.,.F.,{:?},0);\n\
+                         #{operation}=DISTANCEMATEOPERATION((),#{a},(#{b}),.F.,.T.,.F.,.F.,2,.F.,#{parameter},.F.,2,$);",
+                        mate.value
+                    )
+                    .unwrap();
+                }
+                "ANGLEMATEOPERATION" => {
+                    let parameter = id();
+                    let angle = id();
+                    writeln!(
+                        out,
+                        "#{angle}=ANGLEUV({:?});\n\
+                         #{parameter}=ANGLEPARAMETER('Angle','',$,'',0,1,'',$,.F.,.F.,.F.,#{angle},0);\n\
+                         #{operation}=ANGLEMATEOPERATION((),#{a},(#{b}),.T.,.T.,.F.,.F.,8,.F.,#{parameter},$,2,$);",
+                        mate.value
+                    )
+                    .unwrap();
+                }
+                other => panic!("no synthetic operation {other}"),
+            }
+            let mating = id();
+            writeln!(out, "#{mating}=DESIGNMATING('{}',#{operation});", mate.name).unwrap();
+            mating_ids.push(mating);
+        }
         for line in &self.entities {
             writeln!(out, "{line}").unwrap();
         }
@@ -252,6 +358,7 @@ impl Synth {
             out.push_str("#8001=DESIGNINCLUSION(());\n#8002=PRODUCT('q','x','','',());\n");
             inclusion_ids.push(8001);
             config_ids.push(8002);
+            mating_ids.push(8002);
         }
         let list = |ids: &[u32]| {
             ids.iter()
@@ -293,8 +400,9 @@ impl Synth {
         let nulls = vec!["$"; 16].join(",");
         writeln!(
             out,
-            "#9000=DESIGNASSEMBLY($,{datums},{nulls},#{product},$,({}),(),(),(),$,({}),{active});",
+            "#9000=DESIGNASSEMBLY($,{datums},{nulls},#{product},$,({}),({}),(),(),$,({}),{active});",
             list(&inclusion_ids),
+            list(&mating_ids),
             list(&config_ids)
         )
         .unwrap();
@@ -459,10 +567,11 @@ fn a_record_that_does_not_read_is_reported_and_the_rest_decodes() {
     let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
-        losses[0].starts_with("2 assembly record(s)"),
+        losses[0].starts_with("3 assembly record(s)"),
         "{}",
         losses[0]
     );
+    assert!(losses[0].contains("is not a DESIGNMATING"), "{}", losses[0]);
     assert_eq!(result.ir().model.occurrences.len(), 1);
     // The active configuration is the first, which still reads.
     assert_eq!(named(result.ir(), "asm_box<1>").suppressed, Some(false));
@@ -520,20 +629,106 @@ fn the_configuration_loss_names_only_what_is_lost() {
         losses[0]
     );
 
-    // Configurations beyond the active one, counted by the active index.
+    // Configurations are read when one of them is active, and counted when
+    // none is.
     let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
     synth.configurations.push(Config {
         name: "Config<2>".to_owned(),
+        position: None,
     });
     synth.active = Some(1);
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConfigurationUnmapped),
+        0
+    );
+    synth.active = None;
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyConfigurationUnmapped);
     assert_eq!(losses.len(), 1);
     assert!(
-        losses[0].contains("1 assembly configuration(s) beyond the active one"),
+        losses[0].contains("2 assembly configuration(s) are not read"),
         "{}",
         losses[0]
     );
+}
+
+#[test]
+fn a_configuration_takes_its_position_from_attribute_1_not_its_place_in_the_list() {
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    synth.configurations[0].position = Some(1);
+    synth.configurations.push(Config {
+        name: "Config<2>".to_owned(),
+        position: Some(0),
+    });
+    synth.active = Some(1);
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, "positions out of list order");
+    let positions: Vec<_> = result
+        .ir()
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| configuration.position)
+        .collect();
+    assert_eq!(positions, [Some(1), Some(0)]);
+}
+
+#[test]
+fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
+    // The first configuration suppresses the second inclusion; the second
+    // configuration is active and suppresses nothing.
+    let mut synth = Synth::new(vec![
+        Inc::new("a/asm_box", BOX_GUID),
+        Inc::new("a/asm_box", BOX_GUID),
+    ]);
+    synth.suppressed = vec![1];
+    synth.configurations.push(Config {
+        name: "Config<2>".to_owned(),
+        position: None,
+    });
+    synth.active = Some(1);
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, "two configurations");
+    let ir = result.ir();
+    assert_eq!(named(ir, "asm_box<2>").suppressed, Some(false));
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one scope, found {:?}", ir.design.scopes);
+    };
+    assert!(ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| definition.is_root() && definition.id == scope.definition));
+    let configurations = &ir.design.configurations;
+    assert_eq!(configurations.len(), 2);
+    assert_eq!(
+        configurations[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Config<1>")
+    );
+    assert_eq!(
+        configurations[1]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Config<2>")
+    );
+    assert_eq!(configurations[0].position, Some(0));
+    assert_eq!(
+        scope.active_configuration.as_ref(),
+        Some(&configurations[1].id)
+    );
+    assert!(configurations[1].overrides.occurrences.is_empty());
+    let overrides = &configurations[0].overrides.occurrences;
+    assert_eq!(overrides.len(), 1, "{overrides:?}");
+    let state = overrides
+        .get(&named(ir, "asm_box<2>").id)
+        .expect("an override of the second occurrence");
+    assert_eq!(state.suppressed, Some(true));
+    assert_eq!(state.visible, None);
 }
 
 #[test]
@@ -770,4 +965,151 @@ fn a_component_with_other_tolerances_than_the_assembly_is_reported() {
     // The component is merged once.
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].starts_with("component asm_box: states the document tolerances"));
+}
+
+/// The GUID of the datum of `asm_box` of this kind whose direction is `direction`.
+fn box_datum(kind: crate::assembly::DatumKind, direction: [f64; 3]) -> String {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(ASM_BOX, &arena, &policy).unwrap();
+    let container = crate::container::AlibreContainer::open(&ctx, root).unwrap();
+    let step = container
+        .stream(&ctx, crate::container::STEP_STREAM)
+        .unwrap();
+    let part = crate::part21::parse(&ctx, step.window()).unwrap();
+    let datums = crate::assembly::datums(&part);
+    let found = datums
+        .iter()
+        .find(|(_, datum)| datum.kind == kind && datum.direction == direction)
+        .map(|(guid, _)| guid.clone());
+    ctx.finish_session().unwrap();
+    found.unwrap_or_else(|| panic!("no {kind:?} datum of asm_box toward {direction:?}"))
+}
+
+#[test]
+fn constraints_on_datums_state_joints_and_the_others_are_reported() {
+    use crate::assembly::DatumKind;
+    let axis = box_datum(DatumKind::Axis, [0.0, 0.0, 1.0]);
+    let plane = box_datum(DatumKind::Plane, [0.0, 0.0, 1.0]);
+    let mut second = Inc::new("a/asm_box", BOX_GUID);
+    second.origin = [0.0, 0.0, 1.0];
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID), second]);
+    let distance = |value: f64, second: &str| {
+        let mut mate = Mating::new("DISTANCEMATEOPERATION", (0, plane.as_str()), (1, second));
+        mate.value = value;
+        mate
+    };
+    let mut angle = Mating::new(
+        "ANGLEMATEOPERATION",
+        (0, plane.as_str()),
+        (1, plane.as_str()),
+    );
+    angle.value = 0.5;
+    synth.mates = vec![
+        Mating::new(
+            "CONCENTRICMATEOPERATION",
+            (0, axis.as_str()),
+            (1, axis.as_str()),
+        ),
+        distance(1.0, plane.as_str()),
+        Mating::new(
+            "COINCIDENTMATEOPERATION",
+            (0, plane.as_str()),
+            (1, "[{512,0,1,0,3,FF}]"),
+        ),
+        Mating::new(
+            "COINCIDENTMATEOPERATION",
+            (0, plane.as_str()),
+            (1, "00000000-0000-4000-8000-000000000000"),
+        ),
+        Mating::new(
+            "CONCENTRICMATEOPERATION",
+            (0, axis.as_str()),
+            (1, plane.as_str()),
+        ),
+        angle,
+        distance(2.0, plane.as_str()),
+        Mating::new(
+            "COINCIDENTMATEOPERATION",
+            (0, plane.as_str()),
+            (1, "[{512,0,1,0,3,F[{513,0,0[#0][#2]}]}]"),
+        ),
+    ];
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, "datum constraints");
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(&**joint),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(joints.len(), 2, "{joints:?}");
+    let [axes] = joints
+        .iter()
+        .filter(|joint| joint.kind == JointKind::Concentric)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one concentric joint, found {joints:?}");
+    };
+    for connector in &axes.connectors {
+        let JointConnector::Axis(construction) = connector else {
+            panic!("an axis connector, found {connector:?}");
+        };
+        let Some(InputReference::Picks(selection)) = construction.inputs[0].reference.as_ref()
+        else {
+            panic!("a pick of the datum");
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("named picks");
+        };
+        let native = members.as_slice()[0]
+            .native
+            .as_ref()
+            .expect("a native name");
+        assert_eq!(
+            native.value,
+            NativeNameValue::Text(NonBlankString::new(axis.as_str()).unwrap())
+        );
+    }
+    let [planes] = joints
+        .iter()
+        .filter(|joint| matches!(joint.kind, JointKind::Coincident { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one coincident joint, found {joints:?}");
+    };
+    assert_eq!(planes.alignment, Some(Alignment::Aligned));
+    let JointKind::Coincident {
+        offset: Some(Dimension::Literal(offset)),
+    } = &planes.kind
+    else {
+        panic!("a coincident joint with an offset, found {:?}", planes.kind);
+    };
+    assert!((offset.get() - 10.0).abs() < 1e-9);
+    let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintUnresolved);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].starts_with("6 of 8 constraint(s) state no joint"),
+        "{}",
+        losses[0]
+    );
+    for reason in [
+        "put the planes 10 mm apart, and a coincident mate holds them together",
+        "names no datum of asm_box",
+        "names a plane of asm_box, where the mate needs one of the kind axis",
+        "put the plane normals 0 rad apart, and the mate states 0.5 rad",
+        "is neither the GUID of a datum nor the face record of a face",
+        "put the planes 10 mm apart, and the mate states 20 mm",
+    ] {
+        assert!(losses[0].contains(reason), "{reason}: {}", losses[0]);
+    }
+    assert!(losses[0].contains("(angle 0.5 rad)"), "{}", losses[0]);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
+        1
+    );
 }
