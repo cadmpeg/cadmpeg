@@ -2404,3 +2404,267 @@ offset = 283
 type = "f64"
 source = "spec"
 anchor = "offsets 267, 275 and 283 have unresolved meanings"
+
+[[record]]
+name = "drawing_view_detail_prefix"
+kind = "byte"
+size = 168
+section = "14.4"
+anchor = "The detail prefix stores"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 1
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "kind"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "The detail prefix stores"
+value = 5
+
+[[record.gap]]
+offset = 2
+size = 7
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "related_kind"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "The detail prefix stores"
+value = 7
+
+[[record.gap]]
+offset = 13
+size = 17
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "label_bytes"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "The detail prefix stores"
+value = 14
+
+[[record.field]]
+name = "label"
+offset = 34
+type = "bytes[14]"
+source = "spec"
+anchor = "The detail prefix stores"
+value = [68, 0, 69, 0, 84, 0, 65, 0, 73, 0, 76, 0, 0, 0]
+
+[[record.field]]
+name = "scale_text_bytes"
+offset = 48
+type = "u32"
+source = "spec"
+anchor = "The detail prefix stores"
+value = 8
+
+[[record.field]]
+name = "scale_text"
+offset = 52
+type = "bytes[8]"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record.gap]]
+offset = 60
+size = 4
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "diagonal_x"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "diagonal_y"
+offset = 96
+type = "f64"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record.gap]]
+offset = 104
+size = 24
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "diagonal_z"
+offset = 128
+type = "f64"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record.field]]
+name = "x"
+offset = 136
+type = "f64"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record.field]]
+name = "y"
+offset = 144
+type = "f64"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record.gap]]
+offset = 152
+size = 8
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "scale"
+offset = 160
+type = "f64"
+source = "spec"
+anchor = "The detail prefix stores"
+
+[[record]]
+name = "drawing_view_section_prefix"
+kind = "byte"
+size = 170
+section = "14.4"
+anchor = "The section prefix stores"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 1
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "kind"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "The section prefix stores"
+value = 4
+
+[[record.gap]]
+offset = 2
+size = 7
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "related_kind"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "The section prefix stores"
+value = 6
+
+[[record.gap]]
+offset = 13
+size = 17
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "label_bytes"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "The section prefix stores"
+value = 16
+
+[[record.field]]
+name = "label"
+offset = 34
+type = "bytes[16]"
+source = "spec"
+anchor = "The section prefix stores"
+value = [83, 0, 69, 0, 67, 0, 84, 0, 73, 0, 79, 0, 78, 0, 0, 0]
+
+[[record.field]]
+name = "scale_text_bytes"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "The section prefix stores"
+value = 8
+
+[[record.field]]
+name = "scale_text"
+offset = 54
+type = "bytes[8]"
+source = "spec"
+anchor = "The section prefix stores"
+
+[[record.gap]]
+offset = 62
+size = 4
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "diagonal_x"
+offset = 66
+type = "f64"
+source = "spec"
+anchor = "The section prefix stores"
+
+[[record.gap]]
+offset = 74
+size = 24
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "diagonal_y"
+offset = 98
+type = "f64"
+source = "spec"
+anchor = "The section prefix stores"
+
+[[record.gap]]
+offset = 106
+size = 24
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "diagonal_z"
+offset = 130
+type = "f64"
+source = "spec"
+anchor = "The section prefix stores"
+
+[[record.field]]
+name = "x"
+offset = 138
+type = "f64"
+source = "spec"
+anchor = "The section prefix stores"
+
+[[record.field]]
+name = "y"
+offset = 146
+type = "f64"
+source = "spec"
+anchor = "The section prefix stores"
+
+[[record.gap]]
+offset = 154
+size = 8
+note = "Unresolved view properties."
+
+[[record.field]]
+name = "scale"
+offset = 162
+type = "f64"
+source = "spec"
+anchor = "The section prefix stores"

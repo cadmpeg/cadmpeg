@@ -1168,7 +1168,7 @@ The drawing view class is `CLSID_JDrawingView3d`.
 
 The unshifted view prefix stores identity diagonal values at body offsets
 50, 82 and 114. These values select the most likely unshifted reading;
-the prefix selector before the matrix is unresolved.
+the shifted prefixes use counted UTF-16LE strings.
 The unshifted view body stores little-endian `f64` sheet x and y positions
 in metres at body offsets 122 and 130. The scale factor at body offset 146
 is drawing size divided by model size. The later numeric fields at body
@@ -1176,3 +1176,22 @@ offsets 267, 275 and 283 have unresolved meanings and can differ from the
 position and scale fields.
 These offsets exclude the eight-byte PSM frame. Sheet positions use the
 sheet coordinate frame. The scale factor is dimensionless.
+
+The view header stores a kind byte at body offset 1 and a related kind
+word at offset 9. Ordinary and auxiliary views use kind 1 or 2 and word 0.
+Detail views use kind 5 and word 7; section views use kind 4 and word 6.
+The byte at offset 29 varies with the view and does not select the shift.
+A little-endian u32 at offset 30 counts label bytes, including the UTF-16LE
+terminator. The label starts at offset 34. Its byte count is 0 for the
+unshifted prefix, 14 for `DETAIL` and 16 for `SECTION`. A second u32 follows
+the label and counts the scale-text bytes, including the terminator. The
+scale text has 8 bytes. Four bytes separate its end from the matrix.
+Thus the matrix starts at 42 plus the two string byte counts. The shift
+comes from the label length; the kind fields describe the view kind.
+
+The detail prefix stores identity diagonal values at offsets 64, 96 and 128,
+sheet x and y at offsets 136 and 144, and scale at offset 160.
+The section prefix stores identity diagonal values at offsets 66, 98 and 130,
+sheet x and y at offsets 138 and 146, and scale at offset 162.
+The shifted numeric fields have the same units as the unshifted fields.
+The prefix body length does not select the label or the numeric offsets.

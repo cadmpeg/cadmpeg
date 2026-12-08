@@ -150,7 +150,58 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
 }
 
-use crate::layout::drawing_view_623_prefix as fixed_view;
+use crate::layout::{
+    drawing_view_623_prefix as fixed_view, drawing_view_detail_prefix as detail_view,
+    drawing_view_section_prefix as section_view,
+};
+
+fn shifted_view(body: &[u8]) -> Option<[usize; 6]> {
+    for (kind, related, count, label, text_count, diagonal, x, y, scale) in [
+        (
+            detail_view::KIND_VALUE,
+            detail_view::RELATED_KIND_VALUE,
+            detail_view::LABEL_BYTES_VALUE,
+            detail_view::LABEL_VALUE.as_slice(),
+            detail_view::SCALE_TEXT_BYTES,
+            [
+                detail_view::DIAGONAL_X,
+                detail_view::DIAGONAL_Y,
+                detail_view::DIAGONAL_Z,
+            ],
+            detail_view::X,
+            detail_view::Y,
+            detail_view::SCALE,
+        ),
+        (
+            section_view::KIND_VALUE,
+            section_view::RELATED_KIND_VALUE,
+            section_view::LABEL_BYTES_VALUE,
+            section_view::LABEL_VALUE.as_slice(),
+            section_view::SCALE_TEXT_BYTES,
+            [
+                section_view::DIAGONAL_X,
+                section_view::DIAGONAL_Y,
+                section_view::DIAGONAL_Z,
+            ],
+            section_view::X,
+            section_view::Y,
+            section_view::SCALE,
+        ),
+    ] {
+        if body.get(detail_view::KIND).copied() == Some(kind)
+            && View::u32_le_at(body, detail_view::RELATED_KIND) == Some(related)
+            && View::u32_le_at(body, detail_view::LABEL_BYTES) == Some(count)
+            && body.get(detail_view::LABEL..text_count) == Some(label)
+            && View::u32_le_at(body, text_count) == Some(detail_view::SCALE_TEXT_BYTES_VALUE)
+            && diagonal
+                .into_iter()
+                .all(|at| View::f64_le_at(body, at) == Some(1.0))
+        {
+            return Some([diagonal[0], diagonal[1], diagonal[2], x, y, scale]);
+        }
+    }
+    None
+}
 
 fn views(
     cluster: &Cluster<'_>,
@@ -175,21 +226,33 @@ fn views(
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
         let mut position = None;
-        if [
+        let unshifted = [
             fixed_view::DIAGONAL_X,
             fixed_view::DIAGONAL_Y,
             fixed_view::DIAGONAL_Z,
         ]
         .into_iter()
-        .all(|at| View::f64_le_at(body, at) == Some(1.0))
-        {
+        .all(|at| View::f64_le_at(body, at) == Some(1.0));
+        let offsets = if unshifted {
+            Some([
+                fixed_view::DIAGONAL_X,
+                fixed_view::DIAGONAL_Y,
+                fixed_view::DIAGONAL_Z,
+                fixed_view::X,
+                fixed_view::Y,
+                fixed_view::SCALE,
+            ])
+        } else {
+            shifted_view(body)
+        };
+        if let Some([_, _, _, x, y, scale]) = offsets {
             losses.push(
                 Loss::DrawingViewPrefixAssumed
-                    .note("identity diagonal selects the unshifted view prefix"),
+                    .note("identity diagonal selects the view numeric prefix"),
             );
-            view.scale = View::f64_le_at(body, fixed_view::SCALE).and_then(PositiveReal::new);
-            position = View::f64_le_at(body, fixed_view::X)
-                .zip(View::f64_le_at(body, fixed_view::Y))
+            view.scale = View::f64_le_at(body, scale).and_then(PositiveReal::new);
+            position = View::f64_le_at(body, x)
+                .zip(View::f64_le_at(body, y))
                 .and_then(|(x, y)| FiniteVector::new([x * 1000.0, y * 1000.0]));
             if view.scale.is_none() {
                 losses.push(Loss::DrawingViewScaleUnread.note("view scale is invalid"));

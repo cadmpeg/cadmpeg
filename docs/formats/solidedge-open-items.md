@@ -175,16 +175,16 @@ has body lengths 442, 690 and 960. The projection-angle pair has four
 relation records and four table records; the relation bodies stay equal
 while table bytes change. These changes do not select a projection-angle
 flag or a model-axis frame. Cross-cluster candidates do not establish a
-unique view-to-model relation. The prefix selector before the matrix remains open. Bodies of lengths
-655, 659, 673, 691, 695 and 709 use the unshifted numeric offsets. Bodies
-of lengths 639 and 675 carry matrix diagonals shifted by 14 or 16 bytes,
-with scale at offset 160 or 162. The words before offset 50 must distinguish
-these shifts independently of body length.
+unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings. The detail label adds
+14 bytes and the section label adds 16 bytes before the matrix. Both labels
+occur with body lengths 639 and 675. The scale-text byte count is 8.
+The detail and section forms store scale and sheet position at the shifted
+offsets. Their kind pairs are 5/7 and 4/6. Direction, derivation and model
+reference remain unresolved.
 
 **Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
 only the projection angle. Read numeric fields in all object classes,
 partitioned by object. Compare the occurrence and view-table frames with the
-view frames. Read section and detail prefix selectors to locate the variable
-frame. Resolve view references across clusters with explicit ambiguity
+view frames. Resolve view references across clusters with explicit ambiguity
 counts. Compare all object classes for the projection-angle change. Save an
 oblique view with known model axes if all candidate matrices remain identity.

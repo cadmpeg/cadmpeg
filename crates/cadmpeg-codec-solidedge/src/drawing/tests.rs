@@ -130,6 +130,15 @@ fn reordered_group_sets_tab_numbers() {
 }
 
 fn transfer_view(length: usize, sheets: &[u32], scale: f64) -> (CadIr, Vec<LossNote>) {
+    transfer_view_form(length, sheets, scale, if length == 639 { 14 } else { 16 })
+}
+
+fn transfer_view_form(
+    length: usize,
+    sheets: &[u32],
+    scale: f64,
+    shift: usize,
+) -> (CadIr, Vec<LossNote>) {
     let mut body = vec![0; length];
     if ![593, 595, 619, 639, 675].contains(&length) {
         for at in [50, 82, 114] {
@@ -140,8 +149,28 @@ fn transfer_view(length: usize, sheets: &[u32], scale: f64) -> (CadIr, Vec<LossN
         }
     }
     if [639, 675].contains(&length) {
-        let shift = if length == 639 { 14 } else { 16 };
-        for (at, value) in [(50, 1.0_f64), (82, 1.0), (114, 1.0), (146, scale)] {
+        let (kind, related, label) = if shift == 14 {
+            (5, 7_u32, "DETAIL")
+        } else {
+            (4, 6_u32, "SECTION")
+        };
+        body[1] = kind;
+        body[9..13].copy_from_slice(&related.to_le_bytes());
+        body[30..34].copy_from_slice(&(shift as u32).to_le_bytes());
+        let label: Vec<_> = (label.to_owned() + "\0")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        body[34..34 + shift].copy_from_slice(&label);
+        body[34 + shift..38 + shift].copy_from_slice(&8_u32.to_le_bytes());
+        for (at, value) in [
+            (50, 1.0_f64),
+            (82, 1.0),
+            (114, 1.0),
+            (122, 0.2),
+            (130, 0.15),
+            (146, scale),
+        ] {
             body[at + shift..at + shift + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
@@ -227,7 +256,7 @@ fn fixed_view_preserves_scale_and_sheet_position() {
 
 #[test]
 fn short_view_keeps_identity_without_shifted_fields() {
-    for length in [593, 595, 619, 639, 675] {
+    for length in [593, 595, 619] {
         let (ir, losses) = transfer_view(length, &[1], 1.0);
         let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
             panic!("view");
@@ -255,4 +284,45 @@ fn two_sheets_keep_view_without_an_assumed_owner() {
         DrawingDefinition::View(_)
     ));
     assert_eq!(loss_count(&losses, "drawing.view-owner-unread"), 1);
+}
+
+#[test]
+fn shifted_views_preserve_scale_and_position() {
+    for (length, shift) in [(639, 14), (639, 16), (675, 14), (675, 16)] {
+        for scale in [0.2, 0.5, 1.0, 2.0] {
+            let (ir, losses) = transfer_view_form(length, &[1], scale, shift);
+            let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
+                panic!("view")
+            };
+            assert_eq!(view.scale, PositiveReal::new(scale));
+            let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
+                panic!("sheet")
+            };
+            assert_eq!(sheet.items[0].position, FiniteVector::new([200.0, 150.0]));
+            assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 0);
+        }
+    }
+}
+
+#[test]
+fn shifted_selector_rejects_unknown_and_truncated_labels() {
+    for (kind, related, label, shift) in [(5, 7_u32, "DETAIL", 14), (4, 6, "SECTION", 16)] {
+        let mut body = vec![0; 180];
+        body[1] = kind;
+        body[9..13].copy_from_slice(&related.to_le_bytes());
+        body[30..34].copy_from_slice(&(shift as u32).to_le_bytes());
+        let label: Vec<_> = (label.to_owned() + "\0")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        body[34..34 + shift].copy_from_slice(&label);
+        body[34 + shift..38 + shift].copy_from_slice(&8_u32.to_le_bytes());
+        for at in [50, 82, 114] {
+            body[at + shift..at + shift + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        }
+        assert!(shifted_view(&body).is_some());
+        assert!(shifted_view(&body[..34 + shift]).is_none());
+        body[30..34].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(shifted_view(&body).is_none());
+    }
 }
