@@ -1934,9 +1934,9 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Which face do the `bounded_face` operands of a Hole scope name?
 
-**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references and names no face; `f3d.md` §3.1 "A Through All `Hole` can also store" excludes it from the start-face test.
+**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references. Its candidate lanes are empty or hold every face of the body, so they do not identify one face. `f3d.md` §3.1 "A Through All `Hole` can also store" leaves it out of the start-face test, and reports `feature.hole-through-all-body-face-assumed` when its lanes hold the faces of the body.
 
-**Need.** A Hole whose start face, end face, and body bottom face are three different faces.
+**Need.** A Hole whose start face, end face, and body bottom face are three different faces. A Through All Hole where that operand's lanes hold only some faces of the body, so that they identify the face that the operand names.
 
 **Conflict.** None.
 

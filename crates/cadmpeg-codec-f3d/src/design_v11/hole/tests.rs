@@ -350,8 +350,8 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
 }
 
 /// A whole-body recipe operand of the hole at `record`, named by the scope
-/// reference at `ordinal`.
-fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
+/// reference at `ordinal`, whose reference has the candidate faces `faces`.
+fn body_recipe(record: u32, ordinal: u32, faces: &[u32]) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
         id: format!("{STREAM}:body-recipe#{record}"),
         scope_record_index: SCOPE,
@@ -377,7 +377,7 @@ fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
             design_reference_offset: 25,
             form: 33,
             form_offset: 33,
-            candidate_faces: Vec::new(),
+            candidate_faces: face_ids(faces),
             preceding_candidate_faces: Vec::new(),
             preceding_body_slots: vec![1],
         }],
@@ -394,17 +394,26 @@ fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
     .unwrap()
 }
 
+/// The B-rep faces with the entity numbers `faces`.
+fn face_ids(faces: &[u32]) -> Vec<FaceId> {
+    faces
+        .iter()
+        .map(|face| FaceId::mint(format!("f3d:brep:entity#{face}")).unwrap())
+        .collect()
+}
+
 /// The extent of a saved-depth control-1 hole with the ordered references
 /// `references`, the direct face operands `faces`, the role-0x5 group 28 with
 /// `members` beside the further groups `groups`, and the whole-body recipe
-/// operand `body`.
+/// operands `bodies`, and whether the hole charges the through-all body-face
+/// assumption.
 fn through_all(
     references: &[u32],
     faces: Vec<DesignFaceOperand>,
     members: &[u32],
     groups: Vec<DesignConstructionOperandGroup>,
-    body: Option<DesignBodyRecipeOperand>,
-) -> Option<Limit<Length>> {
+    bodies: Vec<DesignBodyRecipeOperand>,
+) -> (Option<Limit<Length>>, bool) {
     let scope = crate::design_v11::body::tests::referring(
         hole_scope(DesignHoleExtent {
             extent_control: Some(1),
@@ -419,8 +428,12 @@ fn through_all(
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
     document.records.design_face_operands.extend(faces);
-    document.records.design_body_recipe_operands.extend(body);
-    hole(&document.stated()).extent.clone()
+    document.records.design_body_recipe_operands.extend(bodies);
+    let stated = document.stated();
+    (
+        hole(&stated).extent.clone(),
+        stated.noted(F3dLossCode::HoleThroughAllBodyFaceAssumed),
+    )
 }
 
 #[test]
@@ -436,22 +449,33 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         ]
     };
     let with = |extra: Vec<DesignFaceOperand>| start().into_iter().chain(extra).collect::<Vec<_>>();
-    let native = Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-        "f3d:hole_extent"
-    )));
+    let native = (
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        ))),
+        false,
+    );
+    let through = (Some(Limit::ThroughAll), false);
     let follower = || face_at(33, 10, BoundedFace);
+    let body = || vec![body_recipe(29, 9, &[])];
     assert_eq!(
         through_all(
             &references,
             with(vec![follower()]),
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
-        Some(Limit::ThroughAll)
+        through
     );
     assert_eq!(
-        through_all(&references, with(vec![follower()]), &[29], Vec::new(), None),
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            Vec::new(),
+            Vec::new()
+        ),
         native
     );
     assert_eq!(
@@ -460,7 +484,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![follower()]),
             &[29, 30],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -470,7 +494,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![face_at(33, 10, Face)]),
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -490,13 +514,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         operand_offset: None,
     });
     assert_eq!(
-        through_all(
-            &references,
-            with(vec![named]),
-            &[29],
-            Vec::new(),
-            Some(body_recipe(29, 9))
-        ),
+        through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
         native
     );
     assert_eq!(
@@ -505,7 +523,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![face_at(26, 6, BoundedFace), follower()]),
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -515,7 +533,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![follower()]),
             &[29],
             vec![group(7, 27, &[26], DesignOperandRole::ROLE_0X5)],
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -526,10 +544,105 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             vec![face_at(33, 4, BoundedFace), face_at(34, 5, BoundedFace)],
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
-        Some(Limit::ThroughAll)
+        through
     );
+}
+
+/// The operand after the role-0x5 body can name faces. Where its candidate
+/// lanes are the face set of the role-0x4 body, the hole is Through All with
+/// the assumption charged; any other face it names keeps the native extent.
+#[test]
+fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
+    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
+    let native = (
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        ))),
+        false,
+    );
+    let body = [8, 13, 19];
+    let extent = |edit: &dyn Fn(&mut DesignFaceOperand), bodies: Vec<DesignBodyRecipeOperand>| {
+        let mut follower = face_at(33, 10, BoundedFace);
+        follower.candidate_faces = face_ids(&body);
+        follower.unreferenced_candidate_faces = face_ids(&body);
+        edit(&mut follower);
+        through_all(
+            &references,
+            vec![
+                face_at(22, 2, Face),
+                face_at(23, 3, BoundedFace),
+                face_at(24, 4, BoundedFace),
+                face_at(25, 5, BoundedFace),
+                follower,
+            ],
+            &[29],
+            vec![group(0, 20, &[21], DesignOperandRole::BODIES_A)],
+            bodies,
+        )
+    };
+    let bodies = || vec![body_recipe(21, 1, &body), body_recipe(29, 9, &body)];
+    assert_eq!(extent(&|_| {}, bodies()), (Some(Limit::ThroughAll), true));
+    assert_eq!(extent(&|_| {}, vec![body_recipe(29, 9, &body)]), native);
+    assert_eq!(
+        extent(
+            &|_| {},
+            vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &body)]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|follower| follower.candidate_faces = face_ids(&[8, 13]),
+            bodies()
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
+            bodies()
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|follower| follower.alternate_selector_candidate_faces = face_ids(&[8]),
+            bodies()
+        ),
+        native
+    );
+    assert_eq!(
+        extent(&|follower| follower.resolved_face_slots = vec![8], bodies()),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|follower| follower.resolved_active_face = face_ids(&[8]).pop(),
+            bodies()
+        ),
+        native
+    );
+    let unnamed = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces.clear();
+        follower.unreferenced_candidate_faces.clear();
+    };
+    for lane in 0..5 {
+        let edit = |follower: &mut DesignFaceOperand| {
+            unnamed(follower);
+            match lane {
+                0 => follower.candidate_faces = face_ids(&[8]),
+                1 => follower.unreferenced_candidate_faces = face_ids(&[8]),
+                2 => follower.alternate_selector_candidate_faces = face_ids(&[8]),
+                3 => follower.resolved_face_slots = vec![8],
+                _ => follower.resolved_active_face = face_ids(&[8]).pop(),
+            }
+        };
+        assert_eq!(extent(&edit, bodies()), native, "lane {lane}");
+    }
+    assert_eq!(extent(&unnamed, bodies()), (Some(Limit::ThroughAll), false));
 }
 
 #[test]
