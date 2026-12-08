@@ -1485,6 +1485,22 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
 
+### EV-53. The selection data of a shell in an old part
+
+**Question.** Which fields do the bytes between the face list of a `moShell_c` and its thickness hold, and which field of a `moPMarkRecord_c` do the omitted counts of a part of `swVersion` 10000 belong to?
+
+**Known.** A `moShell_c` in a part of `swVersion` 10000 writes a feature, 58 bytes, a `moPMarkRecord_c` with its `suObList` of faces written after the 30 zero bytes at once, a block, the thickness as a `moLengthParameter_c`, and a second `suObList` (`sldprt.md` §2). The decoder frames the block by the thickness. In the same parts the placement block of a feature dimension has a short form.
+
+**Need.** Save a part with a shell of one removed face and a thickness, save it again with two removed faces and with a changed thickness, and compare the block between the face list and the thickness. Compare the placement block of a feature dimension in the same part.
+
+### EV-54. The four zero bytes after the hop lists of a face-plane geometry trailer
+
+**Question.** Which field do the four zero bytes after the two hop lists of a `moFaceRefPlnData_c` geometry trailer belong to, and why does a part of `swVersion` 10000 omit them before the next object?
+
+**Known.** The trailer ends with a little-endian u16 count and that many hops, a little-endian u16 count and that many hops, and four zero bytes (`sldprt.md` §2, EV-18). In a part of `swVersion` 10000 the next object follows the second list at once.
+
+**Need.** Save a part of that version with a face reference plane and save it again with a second hop in each list. Compare the bytes behind the second list.
+
 ### EV-58. Operations of classes that keep a native kind in an old part
 
 **Question.** Which operation family and which operands do a `moNetBlend_c` feature and a `moSketchBlockInst_c` feature state, and which tree role does a classless node hold in a part whose folder and light identifiers fit none of the layouts?
@@ -1884,6 +1900,86 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-180. Construction order outside the resolved object roster
+
+**Question.** Which record gives construction order for Keywords features with no unique object-name record in the active configuration’s ResolvedFeatures?
+
+**Known.** Keywords stores feature elements with identifiers and parent links. ResolvedFeatures stores object names with object identities in byte order. A source identity selects a unique object name; a unique display name supplies a secondary match. Features outside this roster keep their Keywords sibling slots. Sibling features follow roster order; a parent and its nested features occupy one contiguous ordinal run. An absent or conflicting active configuration roster retains Keywords order and charges history.construction-order-assumed for histories with at least two features. Unmatched features without a fixed metadata slot, and all shared roster claims, retain their sibling slots and charge the count. The active configuration index selects the roster. A non-empty roster admits fixed Keywords sibling slots for established lights-and-cameras folder, ambient light, directional light, and exploded-view metadata roles with no object-name candidate. The equivalence of Config-0 to an unresolved active configuration is unknown.
+
+**Need.** A part with a suppressed feature and two configurations, saved with each configuration active, with the Keywords order and the object-name rosters compared.
+
+### EV-80. CAM member record dispatch
+
+**Question.** Which record schemas delimit the machine, stock, setup, tool, operation, and motion fields of the CAM members?
+
+**Known.** The member names are `ThirdPty/GSSLMachineWorks` and `ThirdPty/GSSLCAMWorksPDM`.
+
+**Need.** Save a part with a box stock and one setup. Change one stock face offset, then one setup origin component. Compare the containing records.
+
+### EV-81. Setup placement and direction
+
+**Question.** Which setup records own the evaluated placement and its frame axes?
+
+**Known.** `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1). Class declarations do not select the evaluated instance. A single direction leaves rotation about that direction unresolved. Both classes remain native with `cam.setup-frame-native`.
+
+**Need.** Save a setup at the stock centre, then move each origin component and rotate each frame axis independently. Compare the placement records and their object references.
+
+### EV-82. Tool stations and crib membership
+
+**Question.** Which references bind crib tools to tool stations and NC numbers?
+
+**Known.** The archive declares `MWActiveToolSet` schema 3, `MWToolStation` schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts with a numeric identity and a counted name. Class declarations do not count tool instances or establish station assignments; the reader retains `cam.tools-native`.
+
+**Need.** Save a crib with one tool, add a second tool, then change one station number and one cutter diameter. Compare list counts, references, and tools.
+
+### EV-83. Operation order and tool references
+
+**Question.** Which list orders operations and binds each operation to its tool?
+
+**Known.** `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15. Declaration order does not specify instance order; operation references remain unread with `cam.operations-native`.
+
+**Need.** Save one operation, add another, reorder the pair, then change the second operation's tool. Compare list references and operation records.
+
+### EV-84. Stored toolpath record extents
+
+**Question.** Which counts and extents delimit the generated toolpath records?
+
+**Known.** `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`, and `MWTPBoundBox` are separate archive classes. Their declarations do not delimit motion payloads; record counts and sizes remain unread with `cam.toolpaths-native`.
+
+**Need.** Save one generated linear toolpath, add one motion, then clear the generated path. Compare the referenced path records and their byte extents.
+
+### EV-85. Relative-stock side-face order
+
+**Question.** Which of the first four face offsets belongs to each x and y side?
+
+**Known.** `MWWorkpieceOffset` schema 1 stores a reference word and six f64 offsets. The last two offsets are top and bottom. The decoder applies the first four as +x, -x, +y, -y and charges `cam.stock-side-order-assumed`.
+
+**Need.** Save relative box stock with four distinct side offsets. Increase each side independently and compare the offset record and stock bounds.
+
+### EV-86. Machine selection and configuration labels
+
+**Question.** Which reference selects the machine of a configuration?
+
+**Known.** `MWConfiguration` schema 3 carries a counted Unicode label and `MWMachine` schema 5 carries machine data. `MWBaseMachine` schema 8 carries the machine name. The decoder selects the first declared machine for the setup, uses a configuration label when the machine name is unread, and charges `cam.machine-selection-assumed`. A machine whose label is unread is kept with no name, and a setup without a readable workpiece-offset record is kept with no stock and charged `cam.stock-record-unread`.
+
+**Need.** Save two configurations with different machines. Switch the active configuration and change one machine selection. Compare the configuration labels, machine references, and active-configuration state.
+
+### EV-87. Post selection
+
+**Question.** Which identifier selects the post, and which reference binds it to the machine or program?
+
+**Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets remain unread with `cam.post-native`. A post class declaration does not identify the selected post.
+
+**Need.** Save one setup with two different post selections. Keep the machine, tools, and operations unchanged. Compare the post records and the machine references to them.
+
+### EV-155. Tool membership record extents
+
+**Question.** Which record extents delimit tool counts, station assignments, and cutter parameters?
+
+**Known.** `MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool` schema 13 select native tool losses independently of cutter class declarations. A declaration identifies a schema. It does not delimit a tool instance or establish the count of crib members. Operation tool links remain unread. `CMillcStruct` schema 15 has a u32 selector, a counted label, and three positive f64 values. The partial reader retains these values in a native note. The continuation has a u32 selector, a counted string, two u32 selectors, one f64 scalar, a counted string, and three f64 scalars. Native notes retain the selectors and finite scalars in stream order. The diameter, flute-length, and overall-length interpretation and the corner-radius location remain unresolved.
+
+**Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.
+
 ### EV-60. Wrap scalar meaning and operands
 
 **Question.** Which wrap control supplies the scalar, and which records identify its effect, sketch, and face?
@@ -1893,6 +1989,30 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Need.** Save a cylindrical face and one sketch with emboss, deboss, and scribe effects. Change the depth and document length unit separately. Compare the scalar and operand records.
 
 **Note.** The decoder retains the scalar as the native `StoredWrapScalar` property and charges `feature.wrap-scalar-retained`. An unmatched record or ambiguous owner charges `feature.wrap-inputs-unread`.
+
+### EV-150. Hole Wizard end condition
+
+**Question.** Which fields state the Hole Wizard end condition independently of the generated profile?
+
+**Known.** The catalogue group has two parameter names, three control words, and the standard, fastener type and size strings. The profile sketch supplies diameter and depth parameters. A profile depth states an amount. The catalogue designation does not establish Blind, Through All, Up To Next or Up To Surface. The typed hole retains the profile amount or inferred Through All value with losses for the inferred extent and unread end condition.
+
+**Need.** A part with one plain Hole Wizard hole, saved with Blind, Through All, Up To Next and Up To Surface at the same diameter and position. Compare the data groups, profile dimensions and terminating references with one control changed per save.
+
+### EV-152. Hole Wizard start face
+
+**Question.** Which reference identifies the start face of a Hole Wizard operation?
+
+**Known.** The operation owns a position sketch and a generated profile sketch. Position-sketch points and a placement frame locate the hole axes. The catalogue group supplies standard, fastener type and size strings. These fields do not identify a start face. The typed hole retains its positions and direction with a loss for the unread start face.
+
+**Need.** A part with one plain Hole Wizard hole, saved on each of two parallel planar faces with the same diameter and end condition. Compare operation references and position-sketch support references. Repeat on two nonparallel faces.
+
+### EV-135. Datum identity of a mirror plane outside the compact forms
+
+**Question.** Which reference-plane identity does each non-compact mirror-plane operand name?
+
+**Known.** A mirror has an independent plane operand. The compact plane-reference forms provide a source identifier. A unique source that selects an earlier reference-plane feature supplies a coincident construction input. A plane frame without a resolved source retains the frame and charges the unread-operand loss.
+
+**Need.** A mirror about a principal plane and a mirror about an offset datum plane, each saved before and after a change of the selected plane; compare the plane operands and the datum source identifiers.
 
 ### EV-145. Addressed Draft wrapper roles
 

@@ -27,6 +27,30 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SldprtLossCode {
     /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
+    /// CAM member fields have no supported semantic reader.
+    CamMemberUnsupported,
+    /// Class declarations select records without a complete object walk.
+    CamClassAnchorAssumed,
+    /// A stock length exceeds the model range.
+    CamStockValueUnsupported,
+    /// A declared setup's workpiece-offset record is absent or unreadable.
+    CamStockRecordUnread,
+    /// Setup frame references and evaluated placement are unread.
+    CamSetupFrameNative,
+    /// Post selection references and selector fields are unread.
+    CamPostNative,
+    /// Toolpath classes have unread record counts and extents.
+    CamToolpathsNative,
+    /// Operation classes have unread order and tool references.
+    CamOperationsNative,
+    /// Tool classes have unread membership and cutter bodies.
+    CamToolsNative,
+    /// Crib identity has no typed tool-library record.
+    CamCribNative,
+    /// The side-face offset order uses the axis-pair reading.
+    CamStockSideOrderAssumed,
+    /// Machine selection uses the first machine declaration or configuration label.
+    CamMachineSelectionAssumed,
     /// Configuration-manager class has no proven scalar roles or serializer.
     MetadataConfigurationManagerOpaque,
     /// Default-property carrier stores its properties in a form the decoder
@@ -114,6 +138,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftFaceDocumentTailAssumed,
     /// Feature history record has duplicate identity or unresolved references.
     HistoryIncompleteReferences,
+    /// Construction order uses Keywords where resolved objects are absent.
+    HistoryConstructionOrderAssumed,
     /// The stored marks do not fix the rollback position of the feature tree.
     HistoryRollbackUnread,
     /// A configuration stores states between features that its states
@@ -348,6 +374,10 @@ pub(crate) enum SldprtLossCode {
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
+    /// Stored FACE senses disagree; the bridge sense wins.
+    TopologyFaceSenseConflict,
+    /// Invalid FACE sense uses the forward reading.
+    TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
     /// Referenced FIN records have conflicting complete frames.
@@ -710,6 +740,18 @@ impl SldprtLossCode {
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
+            Self::CamMemberUnsupported => "cam.member-unsupported",
+            Self::CamClassAnchorAssumed => "cam.class-anchor-assumed",
+            Self::CamStockValueUnsupported => "cam.stock-value-unsupported",
+            Self::CamStockRecordUnread => "cam.stock-record-unread",
+            Self::CamSetupFrameNative => "cam.setup-frame-native",
+            Self::CamPostNative => "cam.post-native",
+            Self::CamToolpathsNative => "cam.toolpaths-native",
+            Self::CamOperationsNative => "cam.operations-native",
+            Self::CamToolsNative => "cam.tools-native",
+            Self::CamCribNative => "cam.crib-native",
+            Self::CamStockSideOrderAssumed => "cam.stock-side-order-assumed",
+            Self::CamMachineSelectionAssumed => "cam.machine-selection-assumed",
             Self::ConfigActiveIdentityUnresolved => "config.active-identity-unresolved",
             Self::ConfigActivePartitionMismatch => "config.active-partition-mismatch",
             Self::ConfigActivePartitionUnread => "config.active-partition-unread",
@@ -747,6 +789,7 @@ impl SldprtLossCode {
             Self::PmiSwiftPresentationUnframed => "pmi.swift-presentation-unframed",
             Self::PmiSwiftFaceDocumentLayoutAssumed => "pmi.swift-face-document-layout-assumed",
             Self::PmiSwiftFaceDocumentTailAssumed => "pmi.swift-face-document-tail-assumed",
+            Self::HistoryConstructionOrderAssumed => "history.construction-order-assumed",
             Self::HistoryIncompleteReferences => "history.incomplete-references",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryStatesUnread => "history.states-unread",
@@ -841,6 +884,8 @@ impl SldprtLossCode {
             Self::TessellationDisplayWithoutGeometry => "tessellation.display-without-geometry",
             Self::TopologyBodyHierarchyDerived => "topology.body-hierarchy-derived",
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
+            Self::TopologyFaceSenseConflict => "topology.face-sense-conflict",
+            Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
@@ -1006,6 +1051,18 @@ impl SldprtLossCode {
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
+            Self::CamMemberUnsupported => Severity::Warning,
+            Self::CamClassAnchorAssumed => Severity::Warning,
+            Self::CamStockValueUnsupported => Severity::Warning,
+            Self::CamStockRecordUnread => Severity::Warning,
+            Self::CamSetupFrameNative => Severity::Warning,
+            Self::CamPostNative => Severity::Warning,
+            Self::CamToolpathsNative => Severity::Warning,
+            Self::CamOperationsNative => Severity::Warning,
+            Self::CamToolsNative => Severity::Warning,
+            Self::CamCribNative => Severity::Warning,
+            Self::CamStockSideOrderAssumed => Severity::Warning,
+            Self::CamMachineSelectionAssumed => Severity::Warning,
             Self::WriterTessellationMetadataOmitted => Severity::Warning,
             Self::BodyResolutionInvalid | Self::BodyResolutionUnread => Severity::Warning,
             Self::WriterNativeEnvelopeAuxiliaryOmitted => Severity::Warning,
@@ -1049,9 +1106,9 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
-            Self::HistoryApplicationNotTransferred | Self::HistoryApplicationNestingCut => {
-                Severity::Warning
-            }
+            Self::HistoryConstructionOrderAssumed
+            | Self::HistoryApplicationNotTransferred
+            | Self::HistoryApplicationNestingCut => Severity::Warning,
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1163,6 +1220,8 @@ impl SldprtLossCode {
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry
             | Self::TopologyBodyHierarchyDerived
+            | Self::TopologyFaceSenseConflict
+            | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
@@ -1266,6 +1325,18 @@ impl SldprtLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
+            Self::CamMemberUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamClassAnchorAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamStockValueUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockRecordUnread => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamSetupFrameNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamPostNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamToolpathsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamOperationsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamToolsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamCribNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
             Self::BodyResolutionUnread => LossTaxonomy::DecodeDiagnostic,
@@ -1390,7 +1461,9 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled => LossTaxonomy::DecodeDiagnostic,
+            | Self::DesignDatumPlaneAxisAngled
+            | Self::TopologyFaceSenseConflict
+            | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1467,6 +1540,7 @@ impl SldprtLossCode {
             | Self::PmiSemanticParseCapped
             | Self::PmiSwiftAnnotationUnsupported
             | Self::PmiSwiftFeatureWalkCapped
+            | Self::HistoryConstructionOrderAssumed
             | Self::HistoryIncompleteReferences
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
@@ -1705,6 +1779,18 @@ mod tests {
             codes,
             [
                 "metadata.part-root-unsupported",
+                "cam.member-unsupported",
+                "cam.class-anchor-assumed",
+                "cam.stock-value-unsupported",
+                "cam.stock-record-unread",
+                "cam.setup-frame-native",
+                "cam.post-native",
+                "cam.toolpaths-native",
+                "cam.operations-native",
+                "cam.tools-native",
+                "cam.crib-native",
+                "cam.stock-side-order-assumed",
+                "cam.machine-selection-assumed",
                 "metadata.configuration-manager-opaque",
                 "metadata.default-carrier-unsupported",
                 "metadata.default-owner-ambiguous",
@@ -1744,6 +1830,7 @@ mod tests {
                 "pmi.swift-face-document-layout-assumed",
                 "pmi.swift-face-document-tail-assumed",
                 "history.incomplete-references",
+                "history.construction-order-assumed",
                 "history.rollback-unread",
                 "history.states-unread",
                 "history.rollback-mark-class-inferred",
@@ -1834,6 +1921,8 @@ mod tests {
                 "topology.body-hierarchy-derived",
                 "topology.loop-chain-cut",
                 "topology.ownership-withheld",
+                "topology.face-sense-conflict",
+                "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
