@@ -472,3 +472,22 @@ fn dimension_types_units_and_reference_stride() {
         }
     }
 }
+
+#[test]
+fn linear_anchor_retains_sheet_coordinates() {
+    let at = dh::LEN + dr::LEN;
+    let mut body = vec![0; at + dv::LEN];
+    for (offset, value) in [
+        (dv::LINEAR_ANCHOR_X, 0.375f64),
+        (dv::LINEAR_ANCHOR_Y, -0.25),
+    ] {
+        body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let anchor = linear_anchor(&body, at).expect("finite sheet anchor");
+    assert_eq!(anchor.map(|value| value.get()), [0.375, -0.25]);
+    assert!(linear_anchor(&body[..at + dv::LINEAR_ANCHOR_Y + 7], at).is_none());
+    body[at + dv::LINEAR_ANCHOR_X..at + dv::LINEAR_ANCHOR_X + 8]
+        .copy_from_slice(&f64::INFINITY.to_le_bytes());
+    assert!(linear_anchor(&body, at).is_none());
+    assert!(linear_anchor(&body, usize::MAX).is_none());
+}

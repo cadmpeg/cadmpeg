@@ -317,6 +317,14 @@ fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
     Some((kind, value, at))
 }
 
+fn linear_anchor(body: &[u8], at: usize) -> Option<[cadmpeg_ir::scalar::FiniteReal; 2]> {
+    use cadmpeg_ir::scalar::FiniteReal;
+    Some([
+        FiniteReal::new(View::f64_le_at(body, at.checked_add(dv::LINEAR_ANCHOR_X)?)?)?,
+        FiniteReal::new(View::f64_le_at(body, at.checked_add(dv::LINEAR_ANCHOR_Y)?)?)?,
+    ])
+}
+
 fn dimensions(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -350,6 +358,22 @@ fn dimensions(
             Vec::new(),
             PmiDefinition::Dimension(payload),
         );
+        if View::u16_le_at(body, dh::KIND) == Some(257) {
+            if let Some(anchor) = linear_anchor(body, at) {
+                for (name, value) in ["dimension-anchor-x", "dimension-anchor-y"]
+                    .into_iter()
+                    .zip(anchor)
+                {
+                    if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
+                        annotation
+                            .native_options
+                            .insert(key, NativeOption::Real(Dimension::Literal(value)));
+                    }
+                }
+            } else {
+                losses.push(Loss::DrawingDimensionUnread.note("linear dimension anchor is unread"));
+            }
+        }
         let selector = View::u16_le_at(body, dh::KIND);
         let copy = if selector == Some(257) || selector == Some(259) {
             dv::LINEAR_COPY

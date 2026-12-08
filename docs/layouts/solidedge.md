@@ -1081,10 +1081,13 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `measured` | `f64` | little | spec | The dimension numeric base |
+| 16 | 8 | `linear_anchor_x` | `f64` | little | spec | Linear anchor coordinates |
+| 24 | 8 | `linear_anchor_y` | `f64` | little | spec | Linear anchor coordinates |
 | 65 | 8 | `radial_copy` | `f64` | little | spec | The dimension numeric base |
 | 89 | 8 | `linear_copy` | `f64` | little | spec | The dimension numeric base |
 
 Unstated regions:
 
-- `8..65` (57 B): Unresolved dimension fields.
+- `8..16` (8 B): Unresolved dimension fields.
+- `32..65` (33 B): Unresolved dimension fields.
 - `73..89` (16 B): Unresolved dimension fields.

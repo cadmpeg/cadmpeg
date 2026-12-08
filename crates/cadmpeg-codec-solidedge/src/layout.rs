@@ -816,6 +816,10 @@ pub(crate) mod drawing_dimension_value {
     pub(crate) const LEN: usize = 97;
     /// Offset of `measured` (`f64`, little-endian). Spec §14.5.
     pub(crate) const MEASURED: usize = 0;
+    /// Offset of `linear_anchor_x` (`f64`, little-endian). Spec §14.5.
+    pub(crate) const LINEAR_ANCHOR_X: usize = 16;
+    /// Offset of `linear_anchor_y` (`f64`, little-endian). Spec §14.5.
+    pub(crate) const LINEAR_ANCHOR_Y: usize = 24;
     /// Offset of `radial_copy` (`f64`, little-endian). Spec §14.5.
     pub(crate) const RADIAL_COPY: usize = 65;
     /// Offset of `linear_copy` (`f64`, little-endian). Spec §14.5.

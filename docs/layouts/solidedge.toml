@@ -2578,7 +2578,26 @@ anchor = "The dimension numeric base"
 
 [[record.gap]]
 offset = 8
-size = 57
+size = 8
+note = "Unresolved dimension fields."
+
+[[record.field]]
+name = "linear_anchor_x"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "Linear anchor coordinates"
+
+[[record.field]]
+name = "linear_anchor_y"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "Linear anchor coordinates"
+
+[[record.gap]]
+offset = 32
+size = 33
 note = "Unresolved dimension fields."
 
 [[record.field]]
