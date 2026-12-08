@@ -3269,7 +3269,7 @@ sequence, and through the hops a consuming feature's face reference stores
 | Code | Class | Fields | Design name (CADIR §5.7) |
 |---:|---|---|---|
 | 74 | `moFromSktEntSurfIdRep_c` | the face's local identifier | `Generated`, role `Side`, `index` the local identifier when the sketch generator is unresolved |
-| 83 | `moFromSktEnt3IntSurfIdRep_c` | the face's local identifier, two integers | `Generated`, role `Side`; unresolved generators use the local identifier as `index`; equal local identifiers with different integer fields receive distinct names |
+| 83 | `moFromSktEnt3IntSurfIdRep_c` | the face's local identifier, two integers | `Generated`, role `Side`; unresolved generators use the local identifier as `index`; equal local identifiers share one name |
 | 40 | `moEndFaceSurfIdRep_c` | end (0 start, 1 end), region | `Generated`, role `Start` or `End`, `index` the region |
 | 81 | `moEndFace3IntSurfIdRep_c` | end, region, 0 | as code 40 |
 | 72 | `moFilletSurfIdRep_c` | ordinal, 1 to the blend face count | `Blend`, `index` the ordinal |
@@ -3279,10 +3279,11 @@ sequence, and through the hops a consuming feature's face reference stores
 | 77 | `moSimpleSurfIdRep_c` | one integer | role `Other("sldprt:77")` |
 | 78 | `moThinOffsetSurfIdRep_c` | one integer | role `Other("sldprt:78")` |
 
-For code 83, triples sort by their three unsigned fields. The first triple for
-a local identifier retains the usual side name. Each later triple takes the
-lowest unused side index, excluding all stored side local identifiers of the
-producer and the indices assigned to preceding triples.
+A code-83 list stores the local identifier and two further integers. Two lists
+can store one local identifier and differ in those integers, for example
+`[83,45,0,0,5,0,1]` and `[83,45,0,0,5,1,1]`. The file does not state which
+role the two integers play, so the decoder derives no index from them: such
+faces share one name, and a pick tells them apart by its resolved entities.
 
 Code 72 names fillet and chamfer faces alike; which edge takes which ordinal is
 not known. A cap's region is nonzero on each cap of an end with several
