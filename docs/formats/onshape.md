@@ -547,4 +547,9 @@ select a minimal-gap control.
 `length`, and `tipGap` when `useMinimalGapForTipGap` is false.
 `useMinimalGapForStraight` and `useMinimalGapForTipGap` select
 `minimalClearance` as the gap.
-`hemAlignment` and `oppositeDirection` control placement and fold direction.
+`hemAlignment` places the fold: `OUTER` starts the fold at the selected edge,
+and `IN_PLACE` keeps the fold tangent to the edge's side face. The decoder
+refuses a hem with no `hemAlignment` or another value as a native form.
+`oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
+negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
+from `oppositeExtrudeDirection`, as for an extrude.

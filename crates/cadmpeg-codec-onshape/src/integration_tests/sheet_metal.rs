@@ -63,6 +63,7 @@ fn rolled_hem_expressions_keep_their_bindings() {
         vec![
             selection("edges"),
             json!({"parameterId":"oppositeDirection","value":false}),
+            json!({"parameterId":"hemAlignment","value":"OUTER"}),
             json!({"parameterId":"hemType","value":"ROLLED"}),
             json!({"parameterId":"innerRadius","expression":"1 mm * 2"}),
             json!({"parameterId":"angle","expression":"90 deg * 2"}),
@@ -161,6 +162,7 @@ fn straight_hem_scaled_expression_refuses_with_its_native_parameters() {
         vec![
             selection("edges"),
             json!({"parameterId":"oppositeDirection","value":false}),
+            json!({"parameterId":"hemAlignment","value":"OUTER"}),
             json!({"parameterId":"hemType","value":"STRAIGHT"}),
             json!({"parameterId":"useMinimalGapForStraight","value":false}),
             json!({"parameterId":"innerRadius","expression":"1 mm * 2"}),
@@ -185,6 +187,7 @@ fn teardrop_hem_expressions_keep_their_bindings() {
         vec![
             selection("edges"),
             json!({"parameterId":"oppositeDirection","value":false}),
+            json!({"parameterId":"hemAlignment","value":"OUTER"}),
             json!({"parameterId":"hemType","value":"TEAR_DROP"}),
             json!({"parameterId":"useMinimalGapForTipGap","value":false}),
             json!({"parameterId":"innerRadius","expression":"1 mm * 2"}),
@@ -203,6 +206,7 @@ fn shared_rule_expressions_and_minimal_gap_keep_their_bindings() {
             vec![
                 selection("edges"),
                 json!({"parameterId":"oppositeDirection","value":false}),
+                json!({"parameterId":"hemAlignment","value":"OUTER"}),
                 json!({"parameterId":"hemType","value":"STRAIGHT"}),
                 json!({"parameterId":"useMinimalGapForStraight","value":true}),
                 json!({"parameterId":"length","expression":"10 mm"}),
@@ -233,4 +237,94 @@ fn shared_rule_expressions_and_minimal_gap_keep_their_bindings() {
         hem["value"]["kind"]["value"]["form"]["value"]["gap"]["kind"],
         "parameter"
     );
+}
+
+fn rolled_hem(alignment: Option<&str>) -> Vec<Value> {
+    let mut rows = vec![
+        selection("edges"),
+        json!({"parameterId":"oppositeDirection","value":false}),
+        json!({"parameterId":"hemType","value":"ROLLED"}),
+        json!({"parameterId":"innerRadius","expression":"1 mm"}),
+        json!({"parameterId":"angle","expression":"180 deg"}),
+    ];
+    if let Some(alignment) = alignment {
+        rows.push(json!({"parameterId":"hemAlignment","value":alignment}));
+    }
+    rows
+}
+
+#[test]
+fn hem_alignment_states_the_fold_placement() {
+    for (alignment, position) in [("OUTER", "at_edge"), ("IN_PLACE", "tangent_to_side")] {
+        let result = review::decode(&bundle("sheetMetalHem", rolled_hem(Some(alignment))));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "sheet_metal", "{alignment}");
+        assert_eq!(
+            operation["value"]["kind"]["value"]["position"], position,
+            "{alignment}"
+        );
+    }
+}
+
+#[test]
+fn absent_or_unknown_hem_alignment_refuses_as_a_native_form() {
+    for alignment in [None, Some("MIDDLE")] {
+        let result = review::decode(&bundle("sheetMetalHem", rolled_hem(alignment)));
+        assert_ne!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "sheet_metal",
+            "{alignment:?}"
+        );
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == "onshape/sheet-metal.form-native"),
+            "{alignment:?}"
+        );
+    }
+}
+
+#[test]
+fn sheet_metal_extrusion_second_direction_follows_its_own_flag() {
+    for reversed in [false, true] {
+        for opposite in [false, true] {
+            let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+                if path.ends_with("/features.json") {
+                    value["features"][1]["featureType"] = json!("sheetMetalStart");
+                    value["features"][1]["parameters"] = json!([
+                        {"parameterId":"sketchCurves","queries":[
+                            {"btType":"BTMIndividualSketchRegionQuery-140","featureId":"Base sketch"}]},
+                        {"parameterId":"process","value":"EXTRUDE"},
+                        {"parameterId":"oppositeDirection","value":false},
+                        {"parameterId":"oppositeExtrudeDirection","value":reversed},
+                        {"parameterId":"symmetric","value":false},
+                        {"parameterId":"endBound","value":"BLIND"},
+                        {"parameterId":"depth","expression":"20 mm"},
+                        {"parameterId":"hasSecondDirection","value":true},
+                        {"parameterId":"secondDirectionBound","value":"BLIND"},
+                        {"parameterId":"secondDirectionDepth","expression":"10 mm"},
+                        {"parameterId":"secondDirectionOppositeDirection","value":opposite},
+                        {"parameterId":"thickness","expression":"1 mm"}
+                    ]);
+                }
+            });
+            let result = review::decode(&bytes);
+            let operation = review::design_operation(result.ir(), "Plate");
+            assert_eq!(
+                operation["kind"],
+                "sheet_metal",
+                "{reversed} {opposite}: {:?}",
+                result.report().losses
+            );
+            let span = &operation["value"]["kind"]["value"]["extent"];
+            let second = if opposite != reversed { -10.0 } else { 10.0 };
+            assert_eq!(
+                span["start"],
+                json!({"kind":"amount","value":{"kind":"literal","value":second}}),
+                "{reversed} {opposite}"
+            );
+        }
+    }
 }

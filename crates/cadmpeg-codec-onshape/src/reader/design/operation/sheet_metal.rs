@@ -170,11 +170,12 @@ pub(super) fn project<'a>(
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let form = hem_form(source, shared)?;
+            let position = hem_position(source.tag("hemAlignment"))?;
             SheetMetalKind::Hem(Hem {
                 edges,
                 form,
                 side: None,
-                position: None,
+                position: Some(position),
                 rule: rule_id.clone(),
             })
         }
@@ -199,9 +200,17 @@ fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
     }
 }
 
+fn hem_position(value: Option<&str>) -> Reading<BendPosition> {
+    match value {
+        Some("OUTER") => Ok(BendPosition::AtEdge),
+        Some("IN_PLACE") => Ok(BendPosition::TangentToSide),
+        _ => Err("hemAlignment has no exact fold placement".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{flange_position, BendPosition};
+    use super::{flange_position, hem_position, BendPosition};
     #[test]
     fn flange_alignment_forms() {
         assert_eq!(
@@ -217,6 +226,17 @@ mod tests {
             flange_position(Some("MIDDLE")).unwrap(),
             BendPosition::TangentToSide
         );
+    }
+
+    #[test]
+    fn hem_alignment_forms() {
+        assert_eq!(hem_position(Some("OUTER")).unwrap(), BendPosition::AtEdge);
+        assert_eq!(
+            hem_position(Some("IN_PLACE")).unwrap(),
+            BendPosition::TangentToSide
+        );
+        assert!(hem_position(Some("MIDDLE")).is_err());
+        assert!(hem_position(None).is_err());
     }
 }
 
@@ -439,7 +459,10 @@ fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::share
     }
     let start = if source.flag("hasSecondDirection")? {
         match source.tag("secondDirectionBound") {
-            Some("BLIND") => Limit::Amount(amount("secondDirectionDepth", !reversed)?),
+            Some("BLIND") => Limit::Amount(amount(
+                "secondDirectionDepth",
+                source.flag("secondDirectionOppositeDirection")? != reversed,
+            )?),
             Some("THROUGH_ALL") => Limit::ThroughAll,
             _ => return Err("sheet-metal second extrusion bound remains native".into()),
         }
