@@ -28,6 +28,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum FreecadLossCode {
     /// Template geometry or positioned text remains in its SVG asset.
     TemplateNotTransferred,
+    /// A synthesized document omits a record or a record field.
+    WriterRecordOmitted,
+    /// A closed conic edge has no stated parameter interval.
+    WriterIntervalAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -210,6 +214,8 @@ impl FreecadLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
+            Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -313,7 +319,9 @@ impl FreecadLossCode {
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
-            Self::DrawingViewAxisNotTransferred
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
             | Self::ViewGeometryNotTransferred
@@ -382,6 +390,7 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -504,6 +513,8 @@ mod tests {
             codes,
             [
                 "drawing.template-not-transferred",
+                "writer.record-omitted",
+                "writer.interval-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",

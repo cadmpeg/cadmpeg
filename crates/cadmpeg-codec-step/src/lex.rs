@@ -187,12 +187,16 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
         self.allow_print_controls = allow;
     }
 
-    pub(crate) fn input(&self) -> &[u8] {
+    pub(crate) fn input(&self) -> &'a [u8] {
         self.input
     }
 
     pub(crate) fn is_draft(&self) -> bool {
         matches!(self.syntax, ExchangeSyntax::Draft)
+    }
+
+    pub(crate) fn position(&self) -> usize {
+        self.at
     }
 
     pub(crate) fn seek(&mut self, at: usize) {
