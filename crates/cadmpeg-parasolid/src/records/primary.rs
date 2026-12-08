@@ -162,6 +162,91 @@ fn has_base_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
             })
 }
 
+/// The BODY effective field list with both lattice fields.
+const MESH_BODY_FIELDS: [&str; 36] = [
+    "highest_node_id",
+    "attributes_features",
+    "attribute_chains",
+    "lattice",
+    "surface",
+    "curve",
+    "point",
+    "mesh",
+    "polyline",
+    "key",
+    "res_size",
+    "res_linear",
+    "ref_instance",
+    "next",
+    "previous",
+    "state",
+    "owner",
+    "body_type",
+    "nom_geom_state",
+    "shell",
+    "boundary_lattice",
+    "boundary_surface",
+    "boundary_curve",
+    "boundary_point",
+    "boundary_mesh",
+    "boundary_polyline",
+    "region",
+    "edge",
+    "vertex",
+    "index_map_offset",
+    "index_map",
+    "node_id_index_map",
+    "schema_embedding_map",
+    "child",
+    "lowest_node_id",
+    "mesh_offset_data",
+];
+
+/// Whether a BODY's effective field list is the 34-, 35-, or 36-field list:
+/// [`MESH_BODY_FIELDS`] without both lattice fields, without
+/// `boundary_lattice`, or whole. Each base field keeps its base encoding and
+/// role; each other field is a transmitted scalar integer
+/// (`index_map_offset`, `lowest_node_id`) or pointer.
+fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
+    let kind = record.definition.kind;
+    if kind != super::node_type::BODY {
+        return false;
+    }
+    let Some(base) = base::fields(version, kind) else {
+        return false;
+    };
+    let fields = &record.definition.fields;
+    let declares = |name: &str| fields.iter().any(|field| field.name.as_str() == name);
+    let (lattice, boundary_lattice) = (declares("lattice"), declares("boundary_lattice"));
+    if boundary_lattice && !lattice {
+        return false;
+    }
+    let expected = MESH_BODY_FIELDS.iter().filter(|name| match **name {
+        "lattice" => lattice,
+        "boundary_lattice" => boundary_lattice,
+        _ => true,
+    });
+    fields.len() == expected.clone().count()
+        && fields.iter().zip(expected).all(|(actual, name)| {
+            actual.name.as_str() == *name
+                && match base.iter().find(|field| field.name == *name) {
+                    Some(base) => {
+                        actual.data_type == base.data_type
+                            && keeps_pointer_role(kind, actual, base)
+                            && actual.n_elements == base.n_elements
+                            && actual.transmit == base.transmit
+                    }
+                    None => {
+                        let data_type = match *name {
+                            "index_map_offset" | "lowest_node_id" => DataType::Integer,
+                            _ => DataType::Pointer,
+                        };
+                        actual.data_type == data_type && actual.n_elements == 0 && actual.transmit
+                    }
+                }
+        })
+}
+
 impl<'a> PrimaryRecords<'a> {
     fn matches_base(&self, record: &PrimaryRecord) -> bool {
         matches_base(self.version, record)

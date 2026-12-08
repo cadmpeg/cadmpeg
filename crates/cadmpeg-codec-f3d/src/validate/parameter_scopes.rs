@@ -368,6 +368,9 @@ pub(super) fn validate_parameter_scopes(
                                 design_stream(binding.id()) == native_stream
                                     && binding.entity_suffix == u64::from(suffix)
                                     && (binding.body.is_some() || binding.history_only)
+                            }) || native.design_body_members.iter().any(|member| {
+                                design_stream(member.id()) == native_stream
+                                    && member.entity_suffix == u64::from(suffix)
                             })
                         })
             }
@@ -1089,9 +1092,10 @@ pub(super) fn validate_parameter_scopes(
                             .byte_offset()
                             .checked_add(if frame_length == 400 { 50 } else { 54 })
                             .is_some_and(|expected_offset| matrix.scope.offset == expected_offset)
-                            && matrix
+                            && (matrix
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
+                                || construction.carrier_moved())
                     }
                     (393, _, Some(matrix)) => {
                         scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {
