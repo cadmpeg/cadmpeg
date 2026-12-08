@@ -678,6 +678,7 @@ fn a_planar_tail_that_marks_a_fixed_line_charges_the_unprojected_fixed_state() {
         )
         .expect("indexed sketch curves with a two-reference tail");
         assert_eq!(curves[0].tail_marker, Some(0), "fixed byte {fixed}");
+        assert_eq!(curves[0].construction, Some(false), "fixed byte {fixed}");
         let codes = losses
             .iter()
             .map(|loss| loss.code.clone())

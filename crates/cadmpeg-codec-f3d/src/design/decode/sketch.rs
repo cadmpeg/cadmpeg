@@ -4791,7 +4791,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if fixed_tails != 0 {
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, which marks a fixed line; the reader emits no Fixed relation for them."
+            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does; the reader emits no Fixed relation for them."
         )));
     }
     if conics != 0 {
@@ -5273,7 +5273,7 @@ pub(crate) struct PlanarCurveTail {
     pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
-    /// The third pad byte after two references is `1`, as in a fixed line.
+    /// The third pad byte after two references is `1`, which a fixed line stores.
     pub(crate) fixed: bool,
 }
 

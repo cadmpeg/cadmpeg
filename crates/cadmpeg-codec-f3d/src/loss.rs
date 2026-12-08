@@ -620,7 +620,7 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
-    /// Planar sketch curves mark a fixed line in their tail pad, and the
+    /// Planar sketch curves store the tail pad byte of a fixed line, and the
     /// reader emits no Fixed relation for them.
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
