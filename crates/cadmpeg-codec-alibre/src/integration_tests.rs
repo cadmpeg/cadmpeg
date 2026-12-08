@@ -23,6 +23,10 @@ use crate::AlibreCodec;
 mod history;
 mod selections;
 
+pub(crate) mod assembly;
+mod mates;
+mod synthetic;
+
 /// Allowance of a measured value beyond its stated numeric error, relative to
 /// the expected magnitude.
 const MEASURE_RELATIVE_FLOOR: f64 = 1.0e-9;

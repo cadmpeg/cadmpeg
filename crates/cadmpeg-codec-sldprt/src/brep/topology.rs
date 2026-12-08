@@ -62,6 +62,15 @@ fn frames_on_tolerance(buf: &[u8], at: usize, stored: bool) -> bool {
         })
 }
 
+/// Whether a VERTEX record's tolerance is one the decoder keeps: the null
+/// real, or a stored value inside the stored-tolerance bounds (spec §3.3).
+/// Every reader of VERTEX records applies it, so one record reads the same
+/// on each path.
+pub(super) fn vertex_tolerance_supported(tolerance_m: Option<f64>) -> bool {
+    tolerance_m
+        .is_none_or(|value| (STORED_TOLERANCE_MIN_M..=STORED_TOLERANCE_MAX_M).contains(&value))
+}
+
 // resource-cap: MAX_SHORT_POINTER_INDEX = 1
 const MAX_SHORT_POINTER_INDEX: u32 = 0x7fff;
 
@@ -2374,10 +2383,7 @@ fn scan_records(
             .collect();
         if let [reading] = admitted.as_slice() {
             let bytes = body[reading.record.offset..reading.end].to_vec();
-            let supported = reading
-                .record
-                .tolerance_m
-                .is_none_or(|value| value > 0.0 && (value * super::LEN_TO_MM).is_finite());
+            let supported = vertex_tolerance_supported(reading.record.tolerance_m);
             t.merge_vertex_frame(
                 reading.record.attr,
                 RecordFrame {
@@ -2617,6 +2623,7 @@ mod tests {
 
     mod carrier_scopes;
     mod face_frames;
+    mod vertex_pointer_widths;
 
     use super::{
         parse_bridge, parse_point, parse_vertex_candidates, patch_point, patch_point_values, scan,
@@ -2731,23 +2738,6 @@ mod tests {
         assert_eq!(partition.points[&502].xyz_m, [7.0, 8.0, 9.0]);
         assert_eq!(partition.loops[&401].refs, [0, 411, 71, 0]);
         assert_eq!(partition.loops[&402].refs, [0, 431, 79, 0]);
-    }
-
-    #[test]
-    fn bare_parasolid_point_copies_four_references() {
-        let mut bytes = vec![0, 0x1d];
-        bytes.extend(60_u16.to_be_bytes());
-        bytes.extend(0_u32.to_be_bytes());
-        for reference in [0_u16, 0x0102, 0, 0] {
-            bytes.extend(reference.to_be_bytes());
-        }
-        for value in [1.0_f64, 2.0, 3.0] {
-            bytes.extend(value.to_be_bytes());
-        }
-        assert_eq!(
-            parse_point(&bytes, 0, false).map(|point| point.refs.len()),
-            Some(4)
-        );
     }
 
     #[test]
@@ -3722,6 +3712,8 @@ mod tests {
             (Some(0.0), true, false),
             (Some(-1.0), true, false),
             (Some(f64::MAX), true, false),
+            (Some(1.0), true, false),
+            (Some(1.0e-302), true, false),
             (Some(f64::NAN), false, false),
             (Some(f64::INFINITY), false, false),
         ] {

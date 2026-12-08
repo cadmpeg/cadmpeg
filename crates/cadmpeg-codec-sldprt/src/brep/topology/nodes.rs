@@ -78,9 +78,7 @@ pub(in crate::brep) fn tables(
                 let record = vertex_use(&node, offset)?;
                 t.vertex_frames.insert(record.attr, frame());
                 t.vertex_classes.insert(record.attr, true);
-                let supported = record.tolerance_m.is_none_or(|value| {
-                    value > 0.0 && (value * super::super::LEN_TO_MM).is_finite()
-                });
+                let supported = super::vertex_tolerance_supported(record.tolerance_m);
                 if supported {
                     t.vertex_uses.insert(record.attr, record);
                 }
@@ -207,9 +205,7 @@ pub(in crate::brep) fn deltas_tables(
             }
             VERTEX => {
                 let record = vertex_use(&node, offset)?;
-                let supported = record.tolerance_m.is_none_or(|value| {
-                    value > 0.0 && (value * super::super::LEN_TO_MM).is_finite()
-                });
+                let supported = super::vertex_tolerance_supported(record.tolerance_m);
                 t.merge_vertex_frame(record.attr, frame, supported.then_some(record));
             }
             _ => {

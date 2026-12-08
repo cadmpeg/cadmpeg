@@ -564,6 +564,7 @@ fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
 #[test]
 fn sweep_and_loft_keep_profiles_paths_and_outputs() {
     let FeatureOperation::Sweep(sweep) = admit(&operation::Operation::Sweep {
+        op: crate::feature::operation::BodyBoolean::NewBody,
         profile: native_profile(PROFILE_NAME),
         path: operation::PathRead::Native("inventor:pmdc:path#synthetic".to_owned()),
     }) else {

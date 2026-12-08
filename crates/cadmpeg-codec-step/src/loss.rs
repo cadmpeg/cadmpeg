@@ -69,6 +69,17 @@ pub(crate) enum StepLossCode {
     SourceSchemaEditionAssumed,
     /// An attribute string field failed to decode.
     AttributeStringInvalid,
+    /// A user-defined attribute of a part is not read: its name is not valid
+    /// text, a general property associated with it has another name, it has
+    /// no single representation or item, or its item is of a kind or form
+    /// that the decoder does not read.
+    UserAttributeUnread,
+    /// The user-defined attributes found for a product definition differ in
+    /// number from the part count its attribute validation property states.
+    UserAttributeCountDiffers,
+    /// An attribute validation property states a part count that does not
+    /// read, or its properties state different part counts.
+    UserAttributeCountUnread,
     /// `AXIS2_PLACEMENT_3D` reference direction was parallel to its axis.
     PlacementReferenceInferred,
     /// Geometry records belong to representations with conflicting units.
@@ -295,6 +306,13 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMetadataReduced,
     /// Source attribute records were not written.
     SourceAttributeNotWritten,
+    /// A declared measure has no geometric validation property form: the
+    /// target schema, its basis, its target, or a target body's placement,
+    /// ownership or representation.
+    DeclaredMeasureNotWritten,
+    /// A written declared measure's precision has no geometric validation
+    /// property form.
+    DeclaredMeasurePrecisionOmitted,
     /// Procedural definitions were reduced to solved STEP carriers.
     ProceduralReducedToCarrier,
     /// Helix definitions without a solved carrier were written as fitted
@@ -489,6 +507,9 @@ impl StepLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceSchemaEditionAssumed => "source.schema-edition-assumed",
             Self::AttributeStringInvalid => "attribute.string-invalid",
+            Self::UserAttributeUnread => "user-attribute.unread",
+            Self::UserAttributeCountDiffers => "user-attribute.count-differs",
+            Self::UserAttributeCountUnread => "user-attribute.count-unread",
             Self::PlacementReferenceInferred => "geometry.placement-reference-inferred",
             Self::ConflictingRepresentationUnits => "geometry.conflicting-representation-units",
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
@@ -611,6 +632,10 @@ impl StepLossCode {
             Self::AppearanceReducedToBaseColor => "appearance.reduced-to-base-color",
             Self::AppearanceBindingMetadataReduced => "appearance.binding-metadata-reduced",
             Self::SourceAttributeNotWritten => "attribute.source-record-not-written",
+            Self::DeclaredMeasureNotWritten => "validation.declared-measure-not-written",
+            Self::DeclaredMeasurePrecisionOmitted => {
+                "validation.declared-measure-precision-omitted"
+            }
             Self::ProceduralReducedToCarrier => "geometry.procedural-reduced-to-carrier",
             Self::HelixFittedToBspline => "geometry.helix-fitted-to-bspline",
             Self::ProceduralSampledToBspline => "geometry.procedural-sampled-to-bspline",
@@ -739,6 +764,8 @@ impl StepLossCode {
             | Self::AppearanceReducedToBaseColor
             | Self::AppearanceBindingMetadataReduced
             | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted
             | Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
@@ -767,6 +794,9 @@ impl StepLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::MetadataStringInvalid
+            | Self::UserAttributeUnread
+            | Self::UserAttributeCountDiffers
+            | Self::UserAttributeCountUnread
             | Self::TopologyAliasRootNameDropped
             | Self::SchemaObjectIdentifierOutOfRange
             | Self::PresentationAnnotationTextUnordered
@@ -803,7 +833,9 @@ impl StepLossCode {
             | Self::DrawingReduced
             | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
-            | Self::SourceAttributeNotWritten => LossTaxonomy::AttributesNotTransferred,
+            | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
@@ -1025,6 +1057,9 @@ mod tests {
                 "source.dialect-unverified",
                 "source.schema-edition-assumed",
                 "attribute.string-invalid",
+                "user-attribute.unread",
+                "user-attribute.count-differs",
+                "user-attribute.count-unread",
                 "geometry.placement-reference-inferred",
                 "geometry.conflicting-representation-units",
                 "geometry.uncertainty-length-ambiguous",
@@ -1135,6 +1170,8 @@ mod tests {
                 "appearance.reduced-to-base-color",
                 "appearance.binding-metadata-reduced",
                 "attribute.source-record-not-written",
+                "validation.declared-measure-not-written",
+                "validation.declared-measure-precision-omitted",
                 "geometry.procedural-reduced-to-carrier",
                 "geometry.helix-fitted-to-bspline",
                 "geometry.procedural-sampled-to-bspline",

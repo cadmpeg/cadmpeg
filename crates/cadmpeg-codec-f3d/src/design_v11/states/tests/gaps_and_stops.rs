@@ -28,7 +28,7 @@ fn an_item_whose_state_is_not_placed_has_no_evaluation_and_the_walk_goes_on() {
             .collect::<Vec<_>>(),
         [(3, vec![Some(3)]), (1, vec![Some(2)]), (0, vec![Some(1)])]
     );
-    let [loss] = unresolved(&design.scope.definition, &entries)
+    let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
@@ -79,7 +79,7 @@ fn an_unplaced_item_that_steps_a_history_keeps_the_states_before_it() {
     };
     assert!(gap.features.is_empty());
     assert!(stopped(&design.scope.definition, gap).is_none());
-    let [loss] = unresolved(&design.scope.definition, &entries)
+    let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
         .try_into()
         .expect("one loss");
     assert!(
@@ -111,6 +111,7 @@ fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_a
                 state: 3,
                 stored: vec![0, 1],
                 previous: None,
+                contested: None,
             },
             bound(1, 4, Some(2)),
             bound(0, 5, Some(3)),
@@ -154,7 +155,7 @@ fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_a
         "{}",
         loss.message
     );
-    assert!(unresolved(&design.scope.definition, &entries).is_empty());
+    assert!(unresolved(&design.scope.definition, &entries, &histories).is_empty());
 }
 
 #[test]
@@ -179,6 +180,7 @@ fn an_item_whose_state_several_histories_stand_at_commits_no_state_and_the_walk_
                 state: 3,
                 stored: vec![0, 1],
                 previous: None,
+                contested: None,
             },
             bound(1, 4, Some(3)),
             bound(0, 5, Some(3)),
@@ -205,7 +207,7 @@ fn an_item_whose_state_several_histories_stand_at_commits_no_state_and_the_walk_
             },
         ]
     );
-    let [loss] = unresolved(&design.scope.definition, &entries)
+    let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
         .try_into()
         .expect("one loss");
     assert!(
@@ -430,6 +432,7 @@ fn an_ambiguous_item_whose_state_before_it_is_below_its_historys_earlier_item_is
                 state: 3,
                 stored: vec![0, 1],
                 previous: Some(1),
+                contested: None,
             },
             bound(1, 4, Some(2)),
         ],
@@ -446,7 +449,7 @@ fn an_ambiguous_item_whose_state_before_it_is_below_its_historys_earlier_item_is
             targets: vec![Some(2), Some(2)],
         }]
     );
-    let [loss] = unresolved(&design.scope.definition, &entries)
+    let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
@@ -571,6 +574,7 @@ fn a_shared_state_uses_the_only_compatible_history_across_a_forward_gap() {
                 state: 3,
                 stored: vec![0, 1],
                 previous: Some(1),
+                contested: None,
             },
             bound(1, 5, Some(4)),
         ],
@@ -592,5 +596,454 @@ fn a_shared_state_uses_the_only_compatible_history_across_a_forward_gap() {
                 targets: vec![Some(2), Some(1)],
             },
         ]
+    );
+}
+
+#[test]
+fn an_item_whose_preceding_state_is_its_state_changes_no_state_and_the_walk_goes_on() {
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1, 2, 3],
+    }];
+    let tail = Tail {
+        state: Some(1),
+        previous: Some(1),
+        flags: None,
+        history: None,
+    };
+    assert_eq!(bind(&histories(&stored), &tail, 1), bound(0, 1, Some(1)));
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(0, 1, Some(1)),
+            bound(0, 1, Some(1)),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+        ],
+        &stored,
+    );
+    assert!(inferred.is_empty());
+    let Plan {
+        planned,
+        gaps,
+        stop,
+    } = plan_of(&entries, &stored);
+    assert!(gaps.is_empty());
+    assert_eq!(stop, None);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| (planned.entry, planned.targets.clone()))
+            .collect::<Vec<_>>(),
+        [(2, vec![Some(2)]), (1, vec![Some(1)]), (0, vec![Some(1)])]
+    );
+}
+
+#[test]
+fn two_items_whose_scopes_bind_one_state_of_a_history_lie_in_the_histories_that_store_it() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[2, 3],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[2, 3, 5],
+        },
+        Stored {
+            name: "BREP.z",
+            states: &[1, 2],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(1, 3, Some(2)),
+            bound(1, 3, Some(2)),
+            bound(2, 2, Some(1)),
+        ],
+        &stored,
+    );
+    assert_eq!(entries[0].kind, bound(1, 3, Some(2)));
+    assert_eq!(entries[1].kind, bound(0, 3, Some(2)));
+    assert_eq!(
+        inferred.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+        [1, 0]
+    );
+    assert!(
+        inferred
+            .iter()
+            .all(|(_, why)| why.contains("which the parameter scope of another item also binds")),
+        "{inferred:#?}"
+    );
+    let Plan { planned, stop, .. } = plan_of(&entries, &stored);
+    assert_eq!(stop, None);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| planned.entry)
+            .collect::<Vec<_>>(),
+        [1, 0]
+    );
+}
+
+#[test]
+fn of_two_items_whose_scopes_bind_one_state_that_two_histories_end_at_the_later_keeps_its_binding()
+{
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.z",
+            states: &[1, 2, 3],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(1, 4, Some(3)),
+            bound(1, 4, Some(3)),
+            bound(2, 2, Some(1)),
+            bound(2, 3, Some(2)),
+        ],
+        &stored,
+    );
+    assert_eq!(entries[1].kind, bound(1, 4, Some(3)));
+    assert_eq!(entries[0].kind, bound(0, 4, Some(3)));
+    let [(later, kept), (earlier, moved)] = inferred.as_slice() else {
+        panic!("two placed items: {inferred:#?}");
+    };
+    assert_eq!((*later, *earlier), (1, 0));
+    assert!(
+        kept.contains(
+            "binds state 4 of BREP.y, which the parameter scope of another item also binds"
+        ) && kept.contains("keeps its binding"),
+        "{kept}"
+    );
+    assert!(moved.contains("leave BREP.x at that state"), "{moved}");
+    let Plan { planned, stop, .. } = plan_of(&entries, &stored);
+    assert_eq!(stop, None);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| planned.entry)
+            .collect::<Vec<_>>(),
+        [2, 1, 0]
+    );
+    assert!(unresolved(&design.scope.definition, &entries, &histories(&stored)).is_empty());
+}
+
+#[test]
+fn two_items_of_the_one_history_that_stores_their_state_are_not_contested_and_the_walk_stops_there()
+{
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1, 2, 3],
+    }];
+    let tail = |state, previous| Tail {
+        state: Some(state),
+        previous: Some(previous),
+        flags: None,
+        history: None,
+    };
+    let kinds = [(2, 1), (2, 1), (3, 2)]
+        .into_iter()
+        .map(|(state, previous)| bind(&histories(&stored), &tail(state, previous), state))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [
+            bound(0, 2, Some(1)),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2))
+        ]
+    );
+    let (entries, inferred) = walk(&design, kinds.clone(), &stored);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.kind.clone())
+            .collect::<Vec<_>>(),
+        kinds
+    );
+    assert!(inferred.is_empty(), "{inferred:#?}");
+    assert!(unresolved(&design.scope.definition, &entries, &histories(&stored)).is_empty());
+    let Plan { planned, stop, .. } = plan_of(&entries, &stored);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| planned.entry)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    let stop = stop.expect("the walk stops at the first item");
+    assert_eq!(stop.features, [feature_id("a")]);
+    assert_eq!(
+        stop.reason,
+        format!(
+            "feature {} stores state 2 of BREP.x, and the items after it leave that history at state 1",
+            feature_id("a")
+        )
+    );
+}
+
+#[test]
+fn the_loss_of_a_contested_item_counts_a_history_that_another_item_binds_at_its_state() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.w",
+            states: &[3, 4],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(1, 4, Some(3)),
+            bound(1, 4, Some(3)),
+            bound(2, 4, Some(3)),
+        ],
+        &stored,
+    );
+    assert_eq!(entries[0].kind, bound(0, 4, Some(3)));
+    assert_eq!(entries[1].kind, bound(1, 4, Some(3)));
+    assert_eq!(entries[2].kind, bound(2, 4, Some(3)));
+    assert_eq!(
+        inferred.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+        [1, 0]
+    );
+    assert!(
+        inferred
+            .iter()
+            .all(|(_, why)| why.starts_with("3 ASM histories store its state id 4, ")),
+        "{inferred:#?}"
+    );
+}
+
+#[test]
+fn a_contested_item_with_two_exact_candidates_keeps_no_binding_across_a_forward_gap() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[3, 4, 5],
+        },
+        Stored {
+            name: "BREP.z",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.q",
+            states: &[1, 2],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(1, 4, Some(3)),
+            bound(1, 4, Some(3)),
+            bound(3, 2, Some(1)),
+        ],
+        &stored,
+    );
+    assert!(inferred.is_empty(), "{inferred:#?}");
+    for entry in &entries[..2] {
+        assert_eq!(
+            entry.kind,
+            Kind::Ambiguous {
+                state: 4,
+                stored: vec![0, 1, 2],
+                previous: Some(3),
+                contested: Some(1),
+            }
+        );
+    }
+    let losses = unresolved(&design.scope.definition, &entries, &histories(&stored));
+    assert_eq!(losses.len(), 2, "{losses:#?}");
+    for loss in &losses {
+        assert!(
+            loss.message.contains("3 ASM histories store state 4, its parameter scope binds state 4 of BREP.y, which the parameter scope of another item also binds"),
+            "{}",
+            loss.message
+        );
+    }
+}
+
+#[test]
+fn a_contested_item_kept_after_the_later_one_takes_a_unique_exact_history_names_no_later_item() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[3, 4, 5],
+        },
+        Stored {
+            name: "BREP.w",
+            states: &[3, 4, 5],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(1, 4, Some(3)), bound(1, 4, Some(3))],
+        &stored,
+    );
+    assert_eq!(entries[1].kind, bound(0, 4, Some(3)));
+    assert_eq!(entries[0].kind, bound(1, 4, Some(3)));
+    let [(later, exact), (earlier, kept)] = inferred.as_slice() else {
+        panic!("two placed items: {inferred:#?}");
+    };
+    assert_eq!((*later, *earlier), (1, 0));
+    assert!(
+        exact.ends_with("the items after it leave BREP.x at that state"),
+        "{exact}"
+    );
+    assert!(
+        kept.ends_with(
+            "several of them are compatible, and no later item lies at that state of BREP.y, so it keeps its binding"
+        ),
+        "{kept}"
+    );
+}
+
+#[test]
+fn contested_items_that_the_walk_leaves_below_their_state_have_no_evaluation_and_a_loss_names_them()
+{
+    let design = design(&["a", "b", "c", "d", "e"], "e", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[1, 3, 5],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[1, 3, 5],
+        },
+        Stored {
+            name: "BREP.w",
+            states: &[1, 3],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(1, 3, Some(1)),
+            bound(1, 3, Some(1)),
+            bound(2, 3, Some(1)),
+            bound(0, 5, Some(1)),
+            bound(1, 5, Some(1)),
+        ],
+        &stored,
+    );
+    assert!(inferred.is_empty(), "{inferred:#?}");
+    let Plan { planned, stop, .. } = plan_of(&entries, &stored);
+    assert_eq!(stop, None);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| planned.entry)
+            .collect::<Vec<_>>(),
+        [3, 2]
+    );
+    let losses = unresolved(&design.scope.definition, &entries, &histories(&stored));
+    assert_eq!(losses.len(), 2, "{losses:#?}");
+    for (loss, feature) in losses.iter().zip(["a", "b"]) {
+        assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+        assert!(
+            loss.message.contains(&format!(
+                "the state after feature {} is not stated: 3 ASM histories store state 3, its parameter scope binds state 3 of BREP.y, which the parameter scope of another item also binds",
+                feature_id(feature)
+            )),
+            "{}",
+            loss.message
+        );
+    }
+}
+
+#[test]
+fn of_three_items_whose_scopes_bind_one_state_the_earliest_is_unresolved_once_the_histories_are_used(
+) {
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let stored = [
+        Stored {
+            name: "BREP.x",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.y",
+            states: &[3, 4],
+        },
+        Stored {
+            name: "BREP.z",
+            states: &[1, 2],
+        },
+    ];
+    let (entries, inferred) = walk(
+        &design,
+        vec![
+            bound(1, 4, Some(3)),
+            bound(1, 4, Some(3)),
+            bound(1, 4, Some(3)),
+            bound(2, 2, Some(1)),
+        ],
+        &stored,
+    );
+    assert_eq!(entries[2].kind, bound(1, 4, Some(3)));
+    assert_eq!(entries[1].kind, bound(0, 4, Some(3)));
+    assert!(matches!(
+        entries[0].kind,
+        Kind::Ambiguous {
+            contested: Some(1),
+            ..
+        }
+    ));
+    assert_eq!(
+        inferred.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+        [2, 1]
+    );
+    let Plan { planned, stop, .. } = plan_of(&entries, &stored);
+    assert_eq!(stop, None);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| planned.entry)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
+        .try_into()
+        .expect("one loss");
+    assert!(
+        loss.message.contains(&format!(
+            "the state after feature {} is not stated: 2 ASM histories store state 4, its parameter scope binds state 4 of BREP.y",
+            feature_id("a")
+        )),
+        "{}",
+        loss.message
     );
 }

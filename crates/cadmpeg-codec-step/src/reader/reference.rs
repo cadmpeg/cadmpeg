@@ -120,14 +120,19 @@ mod tests {
 
     #[test]
     fn nested_references_keep_source_order_without_a_collection() {
-        let value = Value::List(vec![
-            Value::Reference(1),
-            Value::Typed(
-                "WRAPPER".into(),
-                Box::new(Value::List(vec![Value::Reference(2), Value::Integer(3)])),
-            ),
-            Value::Reference(4),
-        ]);
+        let value = Value::List(
+            vec![
+                Value::Reference(1),
+                Value::Typed(
+                    "WRAPPER".into(),
+                    Box::new(Value::List(
+                        vec![Value::Reference(2), Value::Integer(3)].into(),
+                    )),
+                ),
+                Value::Reference(4),
+            ]
+            .into(),
+        );
         with_service_context(b"", |_, ctx| {
             assert_eq!(
                 references(&value, ctx)
@@ -164,7 +169,7 @@ mod tests {
     fn reference_iterator_depth_follows_the_session_past_513_levels() {
         let mut value = Value::Reference(9);
         for _ in 0..600 {
-            value = Value::List(vec![value]);
+            value = Value::List(vec![value].into());
         }
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = 601;
@@ -185,10 +190,13 @@ mod tests {
 
     #[test]
     fn reference_matching_propagates_caller_depth_refusal() {
-        let value = Value::List(vec![Value::Typed(
-            "WRAPPER".into(),
-            Box::new(Value::Reference(9)),
-        )]);
+        let value = Value::List(
+            vec![Value::Typed(
+                "WRAPPER".into(),
+                Box::new(Value::Reference(9)),
+            )]
+            .into(),
+        );
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = 2;
         with_policy_context(b"", &policy, |_, ctx| {
@@ -200,7 +208,7 @@ mod tests {
 
     #[test]
     fn early_matching_releases_reference_depth_guards() {
-        let value = Value::List(vec![Value::Reference(9)]);
+        let value = Value::List(vec![Value::Reference(9)].into());
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = 2;
         with_policy_context(b"", &policy, |_, ctx| {

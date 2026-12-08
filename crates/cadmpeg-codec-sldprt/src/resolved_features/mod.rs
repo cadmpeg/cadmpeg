@@ -86,6 +86,7 @@ pub(crate) mod dimensions;
 pub(crate) mod extrusion_start;
 
 pub(crate) mod direct_edits;
+pub(crate) mod wrap;
 
 pub(crate) mod drafts;
 
@@ -99,6 +100,8 @@ pub(crate) mod holes;
 pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
+
+pub(crate) mod lofts;
 
 pub(crate) mod markers;
 
@@ -163,3 +166,7 @@ pub(crate) mod typed_relations;
 pub(crate) mod validate;
 
 pub(crate) mod write_prepare;
+
+pub(crate) mod split_body;
+
+pub(crate) mod walked_profiles;
