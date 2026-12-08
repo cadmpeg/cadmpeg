@@ -2141,27 +2141,31 @@ Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
 
-## `shell_operands`
+## `pm_dc_spatial_sketch_prefix`
 
-Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+Spec §12 · layout: byte offsets · size: 8 B
 
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `slot_0` | `subrecord` | little | spec | \| 0 \| Shell direction enumeration \| |
-| 1 | `slot_1` | `subrecord` | little | spec | \| 1 \| Removed-face collection \| |
-| 2 | `slot_2` | `subrecord` | little | spec | \| 2 \| Unequal-thickness selection list \| |
-
-## `pm_dc_thicken_controls_major20`
-
-Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
-
-Property slots refer to independently typed records.
+Offsets start after the state content header in segment major version 31. The type-8 entity-reference array follows this prefix.
 
 Parsed by:
-- `crates/cadmpeg-codec-inventor/src/feature/thicken/controlled.rs`
+- `crates/cadmpeg-codec-inventor/src/sketch/spatial.rs`
 
-| # | Slot | Type | Endian | Src | Meaning |
-| -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `negative_direction_slot_2` | `bool8` | little | spec | Slot 2 selects the negative direction |
-| 1 | `symmetric_total_thickness_slot_3` | `bool8` | little | spec | Slot 3 selects symmetric thickness |
-| 2 | `automatic_blending_slot_16` | `bool8` | little | spec | Slot 16 selects automatic blending |
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `state` | `i32` | little | spec | state:i32 |
+| 4 | 4 | `count_value` | `u32` | little | spec | count_value:u32 |
+
+## `pm_dc_spatial_sketch_tail`
+
+Spec §12 · layout: byte offsets · size: 56 B
+
+Offsets start after the type-8 entity-reference array in segment major version 31.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/spatial.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
+| 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
+| 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |

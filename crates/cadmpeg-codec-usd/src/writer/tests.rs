@@ -543,6 +543,22 @@ fn an_external_prototype_is_a_reference() {
 }
 
 #[test]
+fn a_bill_of_materials_exclusion_is_reported_as_not_written() {
+    let source =
+        decode("#usda 1.0\ndef Xform \"A\" (\n    references = @parts/bolt.usd@</Bolt>\n)\n{\n}\n");
+    let mut ir = source.ir().clone();
+    for (state, reported) in [(Some(true), true), (Some(false), false), (None, false)] {
+        ir.model.occurrences[0].excluded_from_bom = state;
+        let (_, report) = encode(&ir);
+        assert_eq!(
+            has_loss(&report, UsdLossCode::ExportBomExclusionNotWritten),
+            reported,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
 fn applied_schemas_are_one_list_in_first_mention_order() {
     let merged = merged_api_schemas(&[
         "prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]".to_owned(),
