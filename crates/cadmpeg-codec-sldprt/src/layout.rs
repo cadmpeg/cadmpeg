@@ -4436,6 +4436,34 @@ pub(crate) mod profile_line_side_words {
     pub(crate) const IDENTITY: usize = 88;
 }
 
+/// Byte offsets for the `sketch_dimension_parameter_trailer` record.
+///
+/// Spec §Sketch objects. Record length 32 B.
+///
+/// ```text
+/// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer.
+/// ```
+pub(crate) mod sketch_dimension_parameter_trailer {
+    /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const OPERAND_COUNT: usize = 24;
+    /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const WORD: usize = 26;
+}
+
+/// Byte offsets for the `sketch_dimension_parameter_trailer_before_10000` record.
+///
+/// Spec §Sketch objects. Record length 32 B.
+///
+/// ```text
+/// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000.
+/// ```
+pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
+    /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const OPERAND_COUNT: usize = 22;
+    /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const WORD: usize = 24;
+}
+
 /// Byte offsets for the `cam_box_geometry` record.
 ///
 /// Spec §13. Record length 48 B.
@@ -4488,34 +4516,6 @@ pub(crate) mod cam_tool_crib_prefix {
     pub(crate) const LEN: usize = 4;
     /// Offset of `identity` (`u32`, little-endian). Spec §13.
     pub(crate) const IDENTITY: usize = 0;
-}
-
-/// Byte offsets for the `sketch_dimension_parameter_trailer` record.
-///
-/// Spec §Sketch objects. Record length 32 B.
-///
-/// ```text
-/// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer.
-/// ```
-pub(crate) mod sketch_dimension_parameter_trailer {
-    /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
-    pub(crate) const OPERAND_COUNT: usize = 24;
-    /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
-    pub(crate) const WORD: usize = 26;
-}
-
-/// Byte offsets for the `sketch_dimension_parameter_trailer_before_10000` record.
-///
-/// Spec §Sketch objects. Record length 32 B.
-///
-/// ```text
-/// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000.
-/// ```
-pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
-    /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
-    pub(crate) const OPERAND_COUNT: usize = 22;
-    /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
-    pub(crate) const WORD: usize = 24;
 }
 
 /// Byte offsets for the `from_end_spec_stamped_start` record.
