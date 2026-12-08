@@ -265,7 +265,10 @@ fn line(reader: &mut Reader<'_>) -> Res<V> {
         let shape_a = reader.f64()?;
         let shape_b = reader.f64()?;
         reader.expect_bytes(&[1, 0, 0, 0], "parabola u32 1")?;
-        value.set("para", V::List(vec![V::from(vertex), V::from(shape_a), V::from(shape_b)]));
+        value.set(
+            "para",
+            V::List(vec![V::from(vertex), V::from(shape_a), V::from(shape_b)]),
+        );
     } else if second == 1 && !reader.eq(reader.p + 4, &fe) && reader.eq(reader.p, &[0, 0]) {
         reader.u16()?;
         let centre = reader.u16()?;
