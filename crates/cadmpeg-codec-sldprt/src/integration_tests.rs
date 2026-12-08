@@ -3,6 +3,7 @@
 
 mod cam;
 mod scan;
+mod sheet_metal;
 
 mod component_mirrors;
 mod encode_sets;
