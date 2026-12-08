@@ -756,7 +756,7 @@ fn thin_wall_of_two_millimetres_hollows_inward() {
         Thickness::OneSide {
             value,
             side: Some(WallSide::Inside),
-        } => assert!(near(mm(Some(value)), 2.0)),
+        } => assert!(near(mm(value.as_ref()), 2.0)),
         other => panic!("expected an inward wall, found {other:?}"),
     }
     assert_eq!(shell.removed.picks, Picks::Unread);

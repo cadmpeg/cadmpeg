@@ -251,8 +251,8 @@ fn circular_partial_turn_has_no_sense_note() {
     ));
     match &angular.spacing {
         Spacing::Pitch {
-            count: Dimension::Literal(count),
-            pitch: Dimension::Literal(step),
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(step)),
         } => {
             assert_eq!(*count, 3);
             assert!(near(step.get(), FRAC_PI_6));

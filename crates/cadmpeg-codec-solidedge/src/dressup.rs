@@ -747,7 +747,7 @@ fn thinwall(
             bodies: None,
             removed: unread(),
             thickness: Some(Thickness::OneSide {
-                value: length(thickness, "wall thickness")?,
+                value: Some(length(thickness, "wall thickness")?),
                 side: Some(WallSide::Inside),
             }),
             faces: Vec::new(),
