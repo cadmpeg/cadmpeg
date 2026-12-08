@@ -828,6 +828,27 @@ pub(crate) mod drawing_dimension_value {
 pub(crate) mod drawing_curve_table {
     /// Record length in bytes. Spec §14.6.
     pub(crate) const LEN: usize = 206;
+    /// Offset of `half_x` (`f64`, little-endian). Spec §14.6.
+    #[cfg(test)]
+    pub(crate) const HALF_X: usize = 4;
+    /// Offset of `half_y` (`f64`, little-endian). Spec §14.6.
+    #[cfg(test)]
+    pub(crate) const HALF_Y: usize = 12;
+    /// Offset of `half_z` (`f64`, little-endian). Spec §14.6.
+    #[cfg(test)]
+    pub(crate) const HALF_Z: usize = 20;
+    /// Offset of `direction_x` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const DIRECTION_X: usize = 28;
+    /// Offset of `direction_y` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const DIRECTION_Y: usize = 36;
+    /// Offset of `direction_z` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const DIRECTION_Z: usize = 44;
+    /// Offset of `x_direction_x` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const X_DIRECTION_X: usize = 52;
+    /// Offset of `x_direction_y` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const X_DIRECTION_Y: usize = 60;
+    /// Offset of `x_direction_z` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const X_DIRECTION_Z: usize = 68;
     /// Offset of `count` (`u32`, little-endian). Spec §14.6.
     pub(crate) const COUNT: usize = 202;
 }
@@ -868,6 +889,9 @@ pub(crate) mod drawing_curve_circle {
 ///
 /// Spec §14.6. Record length 311 B.
 pub(crate) mod drawing_curve_link {
+    /// Record length in bytes. Spec §14.6.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 311;
     /// Offset of `table` (`u32`, little-endian). Spec §14.6.
     pub(crate) const TABLE: usize = 307;
 }

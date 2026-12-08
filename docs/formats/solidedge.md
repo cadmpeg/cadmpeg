@@ -1230,7 +1230,12 @@ charge `drawing.dimension-owner-unread`. Unread fields charge
 The view curve table stores a counted sequence of variable-size records in
 `CLSID_ViewTable`. The layout tables define the count and record fields.
 The prefix stores three model-box half-extents in model axes, then two
-three-component vectors: view direction and view X direction.
+three-component vectors in model axes: direction from the model toward the
+viewer and view X direction. Each vector has unit length and the vectors
+are orthogonal. The decoder accepts length error and absolute dot product
+up to 1e-9. It transfers both vectors to the drawing view. An absent,
+truncated or invalid block charges `drawing.view-direction-unread` and
+`drawing.view-x-direction-unread`.
 A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
 scalar, length, one flag byte and a model edge identifier. Its end is start
 plus direction times length. A circle record has kind `0x73`, centre
@@ -1241,9 +1246,7 @@ and scale. IR drawing curves use millimetres.
 A class-qualified direct reference from a drawing view can select a curve
 table. If that reference is absent and document counts match, the decoder
 pairs tables and drawing views in object-index order. This route charges
-`drawing.curve-owner-assumed`. In the two control view/table pairs, each table
-follows its drawing view and precedes the next drawing view in `PSMcluster0`.
-This sequence supports the document-order pairing assumption. A decoded view direction or X direction must
+`drawing.curve-owner-assumed`. A decoded view direction or X direction must
 equal the corresponding table vector before curves attach. Unequal counts
 or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
 The decoder charges an ownership assumption for the direct route. An unknown

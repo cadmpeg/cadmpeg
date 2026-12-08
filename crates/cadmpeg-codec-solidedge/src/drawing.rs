@@ -18,7 +18,7 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
 pub(crate) fn is_drawing<'a>(
@@ -213,6 +213,35 @@ fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
     }
 }
 
+fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)> {
+    let read = |offsets: [usize; 3]| {
+        Some([
+            View::f64_le_at(body, offsets[0])?,
+            View::f64_le_at(body, offsets[1])?,
+            View::f64_le_at(body, offsets[2])?,
+        ])
+    };
+    let direction = read([ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z])?;
+    let x = read([ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z])?;
+    let unit = |v: [f64; 3]| {
+        v.iter().all(|n| n.is_finite())
+            && (v.iter().map(|n| n * n).sum::<f64>().sqrt() - 1.0).abs() <= 1e-9
+    };
+    if !unit(direction)
+        || !unit(x)
+        || direction
+            .iter()
+            .zip(x)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+            .abs()
+            > 1e-9
+    {
+        return None;
+    }
+    Some((NonzeroVector::new(direction)?, NonzeroVector::new(x)?))
+}
+
 fn table_orientation_matches(body: &[u8], view: &DrawingView) -> bool {
     use crate::layout::drawing_curve_table as ct;
     [
@@ -256,8 +285,6 @@ fn views(
     let paired = ordered_views.len() == tables.len();
     for (ordinal, object) in ordered_views.into_iter().enumerate() {
         for code in [
-            Loss::DrawingViewDirectionUnread,
-            Loss::DrawingViewXDirectionUnread,
             Loss::DrawingViewProjectionUnread,
             Loss::DrawingViewModelUnread,
         ] {
@@ -273,6 +300,10 @@ fn views(
         let table = direct.or_else(|| paired.then(|| tables[ordinal]));
         if let Some(table) = table {
             if let Some(body) = table.bytes.get(crate::layout::object_frame::LEN..) {
+                if let Some((direction, x_direction)) = table_orientation(body) {
+                    view.direction = Some(direction);
+                    view.x_direction = Some(x_direction);
+                }
                 if table_orientation_matches(body, &view) {
                     view.curves = table_curves(body, losses);
                     losses.push(if direct.is_some() {
@@ -291,6 +322,20 @@ fn views(
             losses.push(
                 Loss::DrawingCurveOwnerUnread.note(
                     "direct curve table reference is absent and document object counts differ",
+                ),
+            );
+        }
+        if view.direction.is_none() {
+            losses.push(
+                Loss::DrawingViewDirectionUnread.note(
+                    "view table orientation is absent, truncated, non-unit or non-orthogonal",
+                ),
+            );
+        }
+        if view.x_direction.is_none() {
+            losses.push(
+                Loss::DrawingViewXDirectionUnread.note(
+                    "view table orientation is absent, truncated, non-unit or non-orthogonal",
                 ),
             );
         }

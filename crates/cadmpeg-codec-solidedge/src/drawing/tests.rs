@@ -590,3 +590,87 @@ fn curve_owner_orientation_must_match_when_decoded() {
     body[ct::DIRECTION_Z..ct::DIRECTION_Z + 8].copy_from_slice(&1f64.to_le_bytes());
     assert!(table_orientation_matches(&body, &view));
 }
+
+#[test]
+fn view_table_orientation_transfers_model_axes() {
+    let iso = 1.0 / 3.0_f64.sqrt();
+    let diagonal = 1.0 / 2.0_f64.sqrt();
+    for (direction, x) in [
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+        ([0.0, -1.0, 0.0], [0.0, 0.0, -1.0]),
+        ([iso, -iso, iso], [diagonal, diagonal, 0.0]),
+    ] {
+        let mut table = vec![0; ct::LEN];
+        for offset in [ct::HALF_X, ct::HALF_Y, ct::HALF_Z] {
+            table[offset..offset + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+        }
+        for (offset, value) in [
+            ct::DIRECTION_X,
+            ct::DIRECTION_Y,
+            ct::DIRECTION_Z,
+            ct::X_DIRECTION_X,
+            ct::X_DIRECTION_Y,
+            ct::X_DIRECTION_Z,
+        ]
+        .into_iter()
+        .zip(direction.into_iter().chain(x))
+        {
+            table[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let objects = [
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; link::LEN],
+            },
+            Object {
+                id: 2,
+                form: 1,
+                flags: 0,
+                body: table,
+            },
+        ];
+        let (bytes, map) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map).expect("map");
+        let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+        let types = TypeTable::parse(&type_table(
+            &["CLSID_JDrawingView3d", "CLSID_ViewTable"],
+            &[],
+        ))
+        .expect("types");
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        views(&cluster, &types, &Default::default(), &mut ir, &mut losses);
+        let DrawingDefinition::View(view) = &ir.model.drawings[0].definition else {
+            panic!("view");
+        };
+        assert_eq!(
+            view.direction.as_ref().expect("direction").as_raw(),
+            &direction
+        );
+        assert_eq!(view.x_direction.as_ref().expect("X direction").as_raw(), &x);
+        assert_eq!(loss_count(&losses, "drawing.view-direction-unread"), 0);
+        assert_eq!(loss_count(&losses, "drawing.view-x-direction-unread"), 0);
+    }
+}
+
+#[test]
+fn view_table_orientation_refuses_invalid_frame() {
+    let mut body = vec![0; ct::LEN];
+    for (offset, value) in [
+        (ct::DIRECTION_X, 1.0_f64),
+        (ct::X_DIRECTION_X, 0.6),
+        (ct::X_DIRECTION_Y, 0.8),
+    ] {
+        body[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    assert!(table_orientation(&body).is_none());
+    body[ct::X_DIRECTION_X..ct::X_DIRECTION_X + 8].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert!(table_orientation(&body).is_none());
+    body[ct::X_DIRECTION_Y..ct::X_DIRECTION_Y + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+    assert!(table_orientation(&body).is_some());
+    assert!(table_orientation(&body[..ct::X_DIRECTION_Z + 7]).is_none());
+    body[ct::DIRECTION_X..ct::DIRECTION_X + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(table_orientation(&body).is_none());
+}

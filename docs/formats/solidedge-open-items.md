@@ -156,43 +156,20 @@ the opaque prefix and name-extension fields.
 
 ### DR-1252. Drawing view frame and document reference
 
-**Question.** Which fields store view scale, sheet position, direction,
-x direction, projection angle, derivation and model reference?
+**Question.** Which fields store the rotation angle, principal-view code,
+projection angle and model reference?
 
-**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
-593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
-can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
-0.05 metres. Nine consecutive doubles starting at body offset
-50 form an identity matrix, including in projected and isometric views.
-The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
-the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
-160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
-`CLSID_ViewTable` are companion classes. Their counts need not equal the
-view count. Local object-reference candidates do not establish the document
-link. GUID matches to reference streams have count zero.
-`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
-has body lengths 442, 690 and 960. The projection-angle pair has four
-relation records and four table records; the relation bodies stay equal
-while table bytes change. These changes do not select a projection-angle
-flag or a model-axis frame. Cross-cluster candidates do not establish a
-unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
-scale text. The unshifted label byte count is zero. The numeric base is
-42 plus both byte counts. Identity diagonal values at relative offsets
-0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
-and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+**Known.** The view table prefix stores the model-axis direction and X
+direction. The X vector specifies rotation in the view plane.
+The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
+position and scale. Kind pairs 5/7 and 4/6 select detail and section
 derivations. Parent references, detail circles and section planes remain
-unresolved. Direction and model reference remain unresolved.
-The initial sheet reference list settles view ownership: 12 of 12 views
-have exactly one owner, with zero views named by two sheet lists.
-Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
-1 and 3 for one-sheet groups.
+unresolved. Companion relation records do not establish a unique
+view-to-model relation.
 
-**Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
-only the projection angle. Read numeric fields in all object classes,
-partitioned by object. Compare the occurrence and view-table frames with the
-view frames. Resolve view references across clusters with explicit ambiguity
-counts. Compare all object classes for the projection-angle change. Save an
-oblique view with known model axes if all candidate matrices remain identity.
+**Need.** Save views with separate changes to rotation angle, principal
+view, projection angle and model reference. Compare the drawing view,
+view table and relation fields to identify each selector.
 
 ### DR-1254. Dimension display and attachment
 
