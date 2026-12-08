@@ -65,5 +65,5 @@ fn repeated_curve_inversions_share_a_result_across_equal_carriers() {
             expected
         );
     }
-    assert_eq!(replay.curve_parameters.borrow().0.len(), 1);
+    assert_eq!(lock(&replay.curve_parameters).entries.len(), 1);
 }
