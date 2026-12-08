@@ -592,11 +592,12 @@ Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
 by `targets` with the `tool` query. `keepTools` retains the tool, and
 `extendToCompletion` extends the tool through the targets. An absent
-`keepTools` means false. Sheet, plane and sketch tools can remain in the IR
-because tool retention does not change the target bodies. A solid or
+`keepTools` means false. With false retention, sheet and wire body tools are
+consumed. Plane and sketch tools remain because they are construction entities.
+Face and edge tools select subentities; their owning bodies remain. A solid or
 unclassified tool requires `keepTools` true. `keepBothSides` false keeps the
 front side when `keepFront` is true and the opposite side when it is false.
-The IR side flag is the inverse of `keepFront`. `FACE` cuts `faceTargets` with
+`FACE` cuts `faceTargets` with
 `faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
 `DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
 otherwise `directionQuery` supplies the direction. Active `useTrimmed` and

@@ -432,7 +432,7 @@ fn split_part_side_and_non_solid_tools() {
             let op = review::design_operation(result.ir(), "Corner round");
             assert_eq!(op["kind"], "split");
             assert_eq!(
-                op["value"]["mode"]["kept"]["side"],
+                op["value"]["mode"]["kept"]["value"]["side"],
                 json!({"kind":"literal","value":!front})
             );
             review::validate(result);
@@ -502,5 +502,49 @@ fn split_non_solid_omitted_retention_keeps_all_pieces() {
         assert_eq!(op["kind"], "split");
         assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
         review::validate(result);
+    }
+}
+
+#[test]
+fn split_tool_consumption_reports_retained_bodies() {
+    for (field, kind, body) in [
+        ("bodyType", "SHEET", true),
+        ("bodyType", "WIRE", true),
+        ("entityType", "PLANE", false),
+        ("entityType", "SKETCH", false),
+        ("entityType", "FACE", false),
+        ("entityType", "EDGE", false),
+    ] {
+        for keep in [None, Some(false), Some(true)] {
+            let mut tool = query("tool", "cutter");
+            tool["queries"][0][field] = json!(kind);
+            let mut parameters = json!([
+                query("targets", "target"), tool,
+                {"parameterId":"splitType","value":"PART"}
+            ]);
+            if let Some(keep) = keep {
+                set(&mut parameters, "keepTools", &json!(keep));
+            }
+            let result = review::decode(&bundle("splitPart", &parameters));
+            assert_eq!(
+                review::design_operation(result.ir(), "Corner round")["kind"],
+                "split"
+            );
+            let losses: Vec<_> = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.to_string() == "onshape/split.consumed-tool-retained")
+                .collect();
+            assert_eq!(
+                losses.len(),
+                usize::from(body && keep != Some(true)),
+                "{kind} {keep:?}"
+            );
+            for loss in losses {
+                assert!(loss.message.contains("cutter"));
+            }
+            review::validate(result);
+        }
     }
 }

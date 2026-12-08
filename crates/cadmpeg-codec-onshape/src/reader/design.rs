@@ -576,6 +576,20 @@ pub(super) fn project(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
+                if matches!(operation, FeatureOperation::Split(_)) {
+                    let tools = operation::retained_split_tools(source, &context);
+                    if !tools.is_empty() {
+                        note(
+                            notes,
+                            OnshapeLossCode::SplitConsumedToolRetained,
+                            name,
+                            &format!(
+                                "split retains sheet or wire body tools consumed by the source: {}",
+                                tools.join(", ")
+                            ),
+                        );
+                    }
+                }
                 if let Some(assumed) = assumed {
                     note(notes, OnshapeLossCode::ChamferSideAssumed, name, assumed);
                 }
