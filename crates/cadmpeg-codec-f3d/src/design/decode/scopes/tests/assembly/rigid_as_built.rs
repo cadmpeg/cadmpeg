@@ -283,6 +283,7 @@ fn assert_compact_slider(
     }
     let motion = DesignJointMotion {
         id: "f3d:Design/BulkStream.dat:design-joint-motion#4000".into(),
+        activation: None,
         joint_record_index: 9,
         joint_byte_offset: 2900,
         motion_record_index: 200,
@@ -292,6 +293,8 @@ fn assert_compact_slider(
             offset: 4092,
         }],
         entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: Some(DesignJointLimitLanes {
             flags_offset: 2931,
             first_flag: 0,

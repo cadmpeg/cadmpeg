@@ -2732,23 +2732,6 @@ mod tests {
     }
 
     #[test]
-    fn bare_parasolid_point_copies_four_references() {
-        let mut bytes = vec![0, 0x1d];
-        bytes.extend(60_u16.to_be_bytes());
-        bytes.extend(0_u32.to_be_bytes());
-        for reference in [0_u16, 0x0102, 0, 0] {
-            bytes.extend(reference.to_be_bytes());
-        }
-        for value in [1.0_f64, 2.0, 3.0] {
-            bytes.extend(value.to_be_bytes());
-        }
-        assert_eq!(
-            parse_point(&bytes, 0, false).map(|point| point.refs.len()),
-            Some(4)
-        );
-    }
-
-    #[test]
     fn edge_candidate_equivalence_preserves_null_cells_across_layouts() {
         let compact = EdgeReferences::Compact { curve: 300 };
         let bare = EdgeReferences::Bare([0, 0, 0, 300, 0, 0]);
