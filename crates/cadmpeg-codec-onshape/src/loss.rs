@@ -5,6 +5,7 @@ use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
 cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
+    SheetMetalNative,
     HistoryNotSupported,
     ModifyFilletNative,
     MoveFaceNative,
@@ -63,6 +64,7 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::SheetMetalNative => "sheet-metal.form-native",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
             Self::EncloseCellsUnresolved => "enclose.cells-unresolved",

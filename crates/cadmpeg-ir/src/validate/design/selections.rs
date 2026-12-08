@@ -676,13 +676,27 @@ fn check_anchored<'a>(
     }
 }
 
+/// The definition whose scope holds the states a pick of `site` resolves in:
+/// the site's owner where that definition has a scope of its own, else the one
+/// scope that spans it, which a component definition with no scope of its own
+/// has (§5.1).
+fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
+    let owner = site.owner?.as_str();
+    index.records.scopes.keys().copied().find(|definition| {
+        index
+            .records
+            .spanned_definitions(definition)
+            .contains(owner)
+    })
+}
+
 /// Whether the anchor of a pick with no context names a state of its scope
 /// that the document does not store (§5.8): a position with no current
 /// state there and no evaluation with content of it, or `Current` in a scope
 /// with no current state and no unproduced body. `false` where the anchor
 /// is `Native` or names no position the document states.
 fn names_unstored_state(index: &DesignIndex<'_>, site: Site<'_>) -> bool {
-    let Some(scope) = site.owner.map(ProductDefinitionId::as_str) else {
+    let Some(scope) = state_scope(index, site) else {
         return false;
     };
     let position = match site.anchor {
@@ -742,7 +756,7 @@ pub(super) fn anchored_states<'a>(
     states: &States<'a>,
     site: Site<'_>,
 ) -> Vec<Stored<'a>> {
-    let Some(scope) = site.owner.map(ProductDefinitionId::as_str) else {
+    let Some(scope) = state_scope(index, site) else {
         return Vec::new();
     };
     let position = match site.anchor {

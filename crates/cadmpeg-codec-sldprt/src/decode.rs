@@ -2383,6 +2383,7 @@ fn build_ir(
         mark_spans,
         configuration_maps,
         walked_patterns,
+        mut base_bodies,
         sheet_allowances,
     ) = crate::resolved_features::assembly::lanes(
         ctx,
@@ -2401,15 +2402,47 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
+    let active_history_configuration = container::active_configuration_index(scan).or_else(|| {
+        if container::has_manifest_configuration_rows(scan) {
+            return None;
+        }
+        let mut configurations = histories.iter().flat_map(|history| &history.configurations);
+        let only = configurations.next()?;
+        if configurations.next().is_some() {
+            return None;
+        }
+        only.partition_index()
+            .and_then(|index| usize::try_from(index).ok())
+    });
+    crate::resolved_features::construction_order::assign(
+        &mut histories,
+        &lanes,
+        &mut pmi_losses,
+        active_history_configuration,
+    );
     pmi_losses.extend(crate::resolved_features::wrap::enrich(
         &mut histories,
         &lanes,
+    ));
+    pmi_losses.extend(crate::resolved_features::net_blend::enrich(
+        &mut histories,
+        &lanes,
+        crate::container::declared_sw_version(scan),
     ));
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::imported::recover(
+        ctx,
+        &histories,
+        &lanes,
+        &mut base_bodies,
+        crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+    )?;
+    crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
     crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -3145,17 +3178,6 @@ fn build_ir(
     } else {
         crate::design_v11::Projection::default()
     };
-    crate::resolved_features::projections::note_blend_edge_generators(
-        &ir.design.features,
-        &native.feature_input_lanes,
-        &native.feature_histories,
-        &crate::resolved_features::side_generators::SideGenerators::derive(
-            &read,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        ),
-        &mut pmi_losses,
-    );
     drop(stored_marks);
     if !geometry_only {
         pmi_losses.extend(crate::cam::losses(ctx, scan)?);

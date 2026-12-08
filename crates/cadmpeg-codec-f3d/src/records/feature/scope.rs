@@ -445,6 +445,11 @@ cadmpeg_core::named_optional_field!(
     "reverse_normal_operation"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_unstitch_operation,
+    super::unstitch::DesignUnstitchOperation,
+    "unstitch_operation"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_solid_primitive,
     DesignSolidPrimitive,
     "solid_primitive"
@@ -1096,6 +1101,7 @@ design_feature_kinds! {
         ReverseNormal => "Reverse Normal": Option<DesignReverseNormalOperation>,
         GenerateFaceGroups => "GenerateFaceGroups": Option<super::mesh_face_groups::DesignMeshFaceGroups>,
         CombineFaceGroups => "CombineFaceGroups": Option<super::mesh_face_groups::DesignMeshFaceGroups>,
+        UnStitch => "UnStitch": Option<super::unstitch::DesignUnstitchOperation>,
     }
     fixed {
         Revolve => "Revolve": Option<DesignRevolveConstruction>,
@@ -1119,7 +1125,6 @@ design_feature_kinds! {
         Form => "Form",
         DeleteFace => "DeleteFace",
         SurfaceDeleteFace => "SurfaceDeleteFace",
-        UnStitch => "UnStitch",
         RemoveBody => "RemoveBody",
         Face => "Face",
         Bend => "Bend",
@@ -1599,6 +1604,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_mesh_face_groups"
     )]
     mesh_face_groups: Option<super::mesh_face_groups::DesignMeshFaceGroups>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstitch_operation"
+    )]
+    unstitch_operation: Option<super::unstitch::DesignUnstitchOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2490,6 +2501,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.mesh_face_groups.is_some() {
             present.push("mesh_face_groups");
         }
+        if wire.unstitch_operation.is_some() {
+            present.push("unstitch_operation");
+        }
         if wire.path_pattern_settings.is_some() {
             present.push("path_pattern_settings");
         }
@@ -2878,7 +2892,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::DeleteFace => DesignScopePayload::DeleteFace,
             DesignFeatureKind::SurfaceDeleteFace => DesignScopePayload::SurfaceDeleteFace,
-            DesignFeatureKind::UnStitch => DesignScopePayload::UnStitch,
+            DesignFeatureKind::UnStitch => {
+                DesignScopePayload::UnStitch(wire.unstitch_operation.take())
+            }
             DesignFeatureKind::RemoveBody => DesignScopePayload::RemoveBody,
             DesignFeatureKind::Face => DesignScopePayload::Face,
             DesignFeatureKind::Bend => DesignScopePayload::Bend,
@@ -2956,6 +2972,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
+            || wire.unstitch_operation.is_some()
             || wire.split_tool_extension.is_some()
             || wire.surface_stitch_operation.is_some()
             || wire.surface_extend_operation.is_some()
@@ -3125,12 +3142,16 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             let tail = admitted.feature_ordinal_offset;
             let valid_offset = match admitted.kind() {
                 DesignFeatureKind::Thread => {
-                    admitted.paired_byte_offset.checked_sub(tail)
+                    if admitted.paired_byte_offset.checked_sub(tail)
                         == Some(u64_from_index(companion::LEN))
-                        && tail.checked_add(u64_from_index(companion::FLAGS)) == Some(flag.offset)
+                    {
+                        tail.checked_add(u64_from_index(companion::FLAGS)) == Some(flag.offset)
+                    } else {
+                        flag.offset < admitted.byte_offset
+                    }
                 }
                 DesignFeatureKind::Hole => admitted
-                    .reciprocal_hole_suppression_offsets()
+                    .reciprocal_hole_own_suppression_offsets()
                     .is_some_and(|offsets| offsets.contains(&flag.offset)),
                 _ => false,
             };
@@ -3297,6 +3318,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
+            unstitch_operation: None,
             split_tool_extension: None,
             surface_stitch_operation: None,
             surface_extend_operation: None,
@@ -3430,6 +3452,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::PathPattern(value) => wire.path_pattern_settings = value,
             DesignScopePayload::GenerateFaceGroups(value)
             | DesignScopePayload::CombineFaceGroups(value) => wire.mesh_face_groups = value,
+            DesignScopePayload::UnStitch(value) => wire.unstitch_operation = value,
             DesignScopePayload::SurfaceStitch(value) => wire.surface_stitch_operation = Some(value),
             DesignScopePayload::SurfaceExtend(value) => wire.surface_extend_operation = value,
             DesignScopePayload::SurfaceUntrim(value) => wire.surface_untrim_operation = value,
@@ -3512,7 +3535,6 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             | DesignScopePayload::Form
             | DesignScopePayload::DeleteFace
             | DesignScopePayload::SurfaceDeleteFace
-            | DesignScopePayload::UnStitch
             | DesignScopePayload::RemoveBody
             | DesignScopePayload::Face
             | DesignScopePayload::Bend
@@ -3785,7 +3807,7 @@ impl DesignParameterScope {
                     && !(kind == "Hole"
                         && ((!typed
                             && draft.label.is_none()
-                            && matches!(tail, 98 | 108 | 109 | 119))
+                            && matches!(tail, 98 | 108 | 109 | 110 | 119 | 120))
                             || named_hole_history.is_some())))
                 {
                     return Err(fail(
@@ -3978,9 +4000,10 @@ impl DesignParameterScope {
     pub(crate) fn history_state_id(&self) -> Option<i64> {
         self.history_state_id
     }
-    /// The byte positions of the two suppression flags of a reciprocal Hole.
-    pub(crate) fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
-        use crate::layout::reciprocal_hole_tail as tail;
+    /// The start of a reciprocal Hole tail, after the feature ordinal and the
+    /// label of a named tail, with its member count and the number of marker
+    /// bytes before its second flag.
+    fn reciprocal_hole_tail_start(&self) -> Option<(u64, usize, u64)> {
         if self.kind() != DesignFeatureKind::Hole {
             return None;
         }
@@ -3988,20 +4011,52 @@ impl DesignParameterScope {
             u64_from_index(label.value.encode_utf16().count() * 2)
         });
         let start = self.feature_ordinal_offset.checked_add(label_bytes)?;
-        let member_count = match (
+        let (member_count, marker) = match (
             self.label.is_some(),
             self.paired_byte_offset.checked_sub(start)?,
         ) {
-            (false, 98 | 108) => 1,
-            (false, 109 | 119) | (true, 110 | 120) => 2,
+            (false, 98 | 108) => (1, 0),
+            (false, 109 | 119) | (true, 110 | 120) => (2, 0),
+            (false, 110 | 120) => (2, 1),
             _ => return None,
         };
+        Some((start, member_count, marker))
+    }
+    /// The number of members of a reciprocal Hole tail, one for the Hole alone
+    /// and two when its Thread is a member.
+    pub(crate) fn reciprocal_hole_member_count(&self) -> Option<usize> {
+        self.reciprocal_hole_tail_start()
+            .map(|(_, member_count, _)| member_count)
+    }
+    /// The byte position of the marked Thread member reference of a reciprocal
+    /// Hole tail with two members.
+    pub(crate) fn reciprocal_hole_thread_reference_offset(&self) -> Option<u64> {
+        use crate::layout::reciprocal_hole_tail as tail;
+        let (start, member_count, _) = self.reciprocal_hole_tail_start()?;
+        (member_count == 2)
+            .then(|| start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11)))
+            .flatten()
+    }
+    /// The byte positions of the two suppression flags of a reciprocal Hole.
+    pub(crate) fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
+        use crate::layout::reciprocal_hole_tail as tail;
+        let (start, member_count, marker) = self.reciprocal_hole_tail_start()?;
         let first =
             start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11 * member_count + 1))?;
         let second = self
             .previous_history_state_id_offset?
-            .checked_add(20 + 11)?;
+            .checked_add(20 + 11 + marker)?;
         Some([first, second])
+    }
+    /// The byte positions of the suppression flags that a reciprocal Hole
+    /// stores for itself: both flags, or only the first with a Thread member.
+    pub(crate) fn reciprocal_hole_own_suppression_offsets(&self) -> Option<Vec<u64>> {
+        let offsets = self.reciprocal_hole_suppression_offsets()?;
+        Some(if self.reciprocal_hole_member_count()? == 2 {
+            vec![offsets[0]]
+        } else {
+            offsets.to_vec()
+        })
     }
 
     /// The suppression that the scope tail stores.
@@ -4236,6 +4291,13 @@ impl DesignParameterScope {
     pub(crate) fn rib_operation(&self) -> Option<&super::rib::DesignRibOperation> {
         match &self.payload {
             DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unstitch_operation(&self) -> Option<&super::unstitch::DesignUnstitchOperation> {
+        match &self.payload {
+            DesignScopePayload::UnStitch(value) => value.as_ref(),
             _ => None,
         }
     }
