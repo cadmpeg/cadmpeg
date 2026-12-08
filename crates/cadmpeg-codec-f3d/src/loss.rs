@@ -652,6 +652,9 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
+    /// Planar sketch curves store the tail pad byte of a fixed line, and the
+    /// reader emits no Fixed relation for them.
+    SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
     /// Non-construction sketch curves form no closed profile loop.
@@ -706,6 +709,10 @@ pub(crate) enum F3dLossCode {
     FeatureStateByteAboveOne,
     /// A reciprocal Hole stores conflicting suppression flags. Read it as suppressed.
     FeatureHoleSuppressionConflict,
+    /// A Hole-owned Thread stores a suppression state that differs from the Thread flag of the Hole's reciprocal tail. Read the Thread by its own state.
+    FeatureThreadSuppressionConflict,
+    /// A reciprocal Hole stores a Thread suppression flag for a record that has no decoded Thread scope.
+    FeatureThreadSuppressionUnbound,
     /// Extrude profile selections skipped the sketch arrangement search at a local cap.
     FeatureProfileArrangementCapped,
     FeatureProfileJoinEnvelopeCapped,
@@ -1659,6 +1666,7 @@ impl F3dLossCode {
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchPatternStateUnprojected => "sketch.pattern-state-unprojected",
             Self::SketchGeometryFlagUnprojected => "sketch.geometry-flag-unprojected",
+            Self::SketchFixedLineUnprojected => "sketch.fixed-line-unprojected",
             Self::SketchProfileSearchCapped => "sketch.profile-search-capped",
             Self::SketchCurveUnprofiled => "sketch.curve-unprofiled",
             Self::SketchCurveUnprofiledSelected => "sketch.curve-unprofiled-selected",
@@ -1670,6 +1678,8 @@ impl F3dLossCode {
             Self::FeatureNoResultActiveAssumed => "feature.no-result-active-assumed",
             Self::FeatureStateByteAboveOne => "feature.state-byte-above-one",
             Self::FeatureHoleSuppressionConflict => "feature.hole-suppression-conflict",
+            Self::FeatureThreadSuppressionConflict => "feature.thread-suppression-conflict",
+            Self::FeatureThreadSuppressionUnbound => "feature.thread-suppression-unbound",
             Self::FeatureExtrudeProfileGroupNative => "feature.extrude-profile-group-native",
             Self::FeatureExtrudeSketchTextSkipped => "feature.extrude-sketch-text-skipped",
             Self::FeatureExtrudeProfileGroupUnionAssumed => {
@@ -2457,6 +2467,7 @@ impl F3dLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchPatternStateUnprojected
             | Self::SketchGeometryFlagUnprojected
+            | Self::SketchFixedLineUnprojected
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
@@ -2485,6 +2496,8 @@ impl F3dLossCode {
             | Self::FeatureNoResultActiveAssumed
             | Self::FeatureStateByteAboveOne
             | Self::FeatureHoleSuppressionConflict
+            | Self::FeatureThreadSuppressionConflict
+            | Self::FeatureThreadSuppressionUnbound
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -3018,6 +3031,7 @@ impl F3dLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchPatternStateUnprojected
             | Self::SketchGeometryFlagUnprojected
+            | Self::SketchFixedLineUnprojected
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
@@ -3046,6 +3060,8 @@ impl F3dLossCode {
             | Self::FeatureNoResultActiveAssumed
             | Self::FeatureStateByteAboveOne
             | Self::FeatureHoleSuppressionConflict
+            | Self::FeatureThreadSuppressionConflict
+            | Self::FeatureThreadSuppressionUnbound
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -3718,6 +3734,7 @@ mod tests {
                 "sketch.relation-unprojected",
                 "sketch.pattern-state-unprojected",
                 "sketch.geometry-flag-unprojected",
+                "sketch.fixed-line-unprojected",
                 "sketch.profile-search-capped",
                 "sketch.curve-unprofiled",
                 "sketch.curve-unprofiled-selected",
@@ -3749,6 +3766,8 @@ mod tests {
                 "feature.no-result-active-assumed",
                 "feature.state-byte-above-one",
                 "feature.hole-suppression-conflict",
+                "feature.thread-suppression-conflict",
+                "feature.thread-suppression-unbound",
                 "feature.profile-arrangement-capped",
                 "feature.profile-join-envelope-capped",
                 "feature.profile-crossing-runs-capped",

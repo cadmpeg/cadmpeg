@@ -11879,8 +11879,42 @@ pub(crate) mod unstitch_prologue_marked {
 ///
 /// Spec §3.1. Record length 34 B.
 pub(crate) mod unstitch_prologue_extended {
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `marker` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Stated value of `marker` (`u32`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG: usize = 24;
+    /// Stated value of `zero_flag` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FLAG_VALUE: u8 = 0;
+    /// Offset of `selection_flag` (`u8`). Spec §3.1.
+    pub(crate) const SELECTION_FLAG: usize = 25;
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_WORD: usize = 26;
+    /// Stated value of `zero_word` (`u32`). Spec §3.1.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
     /// Offset of `identity_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const IDENTITY_COUNT: usize = 30;
+}
+
+/// Byte offsets for the `unstitch_group_tail` record.
+///
+/// Spec §3.1. Record length 94 B.
+pub(crate) mod unstitch_group_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 94;
+    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE_WORD: usize = 0;
+    /// Stated value of `one_word` (`u32`). Spec §3.1.
+    pub(crate) const ONE_WORD_VALUE: u32 = 0x0000_0001;
+    /// Offset of `face_group` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FACE_GROUP: usize = 4;
+    /// Offset of `link_guid` (`bytes[76]`). Spec §3.1.
+    pub(crate) const LINK_GUID: usize = 15;
+    /// Offset of `zero_tail` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_TAIL: usize = 91;
 }
 
 /// Byte offsets for the `surface_delete_face_wide_prologue` record.
@@ -14344,6 +14378,16 @@ pub(crate) mod external_derive_element {
     pub(crate) const SEPARATOR: usize = 18;
     /// Offset of `type_guid_length` (`u32`, little-endian). Spec §1.5.
     pub(crate) const TYPE_GUID_LENGTH: usize = 19;
+}
+
+/// Byte offsets for the `paste_typed_context_owner_tail` record.
+///
+/// Spec §3.1. Record length 172 B.
+pub(crate) mod paste_typed_context_owner_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 172;
+    /// Offset of `paired_header` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PAIRED_HEADER: usize = 102;
 }
 
 /// Byte offsets for the `end_anchored_scope_tail_suffix` record.
