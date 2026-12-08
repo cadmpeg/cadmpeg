@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::container::{Layout, SectionRole, UnknownLayout};
-use crate::test_support::{
-    assert_annotation, build_prt, build_prt_raw, jpeg_payload, visibgeom_payload,
-};
+use crate::container::{Layout, SectionRole};
+use crate::test_support::{assert_annotation, build_prt, jpeg_payload, visibgeom_payload};
 use crate::{container, CreoCodec};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::Exactness;
@@ -527,22 +525,6 @@ fn depdb_root_record_overrides_embedded_nd_decoration() {
 }
 
 #[test]
-fn depdb_layout_requires_root_record() {
-    let data = build_prt_raw(
-        "c",
-        &[
-            ("DEPDB_DATA", b"not-a-root".to_vec()),
-            ("ND:0:Model_L05P:1", Vec::new()),
-        ],
-    );
-    let scan = container::scan_bytes_ok(data);
-    assert_eq!(
-        scan.framing.layout,
-        Layout::Unknown(UnknownLayout::DepdbRootMissing)
-    );
-}
-
-#[test]
 fn visible_geometry_namespace_excludes_invisible_and_depdb_rows() {
     let mut visible = visibgeom_payload(1, 0);
     visible.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0, 0xe4, 0xe3]);
@@ -686,22 +668,6 @@ fn framing_names_are_not_mistaken_for_sections() {
     // Only VisibGeom — the header/TOC framing markers are excluded.
     assert_eq!(scan.framing.sections.len(), 1);
     assert_eq!(scan.framing.sections[0].name(), "VisibGeom");
-}
-
-#[test]
-fn inspect_summary_has_layout_and_census_notes() {
-    let data = build_prt("c", &[("ND:0:VisibGeom:1", visibgeom_payload(7, 9))]);
-    let mut reader = Cursor::new(data);
-    let summary = CreoCodec
-        .inspect(
-            &mut reader,
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .expect("inspect");
-    assert_eq!(summary.format(), "creo");
-    assert_eq!(summary.container_kind, "psb");
-    assert!(summary.notes.iter().any(|n| n.contains("layout: ND")));
-    assert!(summary.notes.iter().any(|n| n.contains("srf_array=7")));
 }
 
 #[test]

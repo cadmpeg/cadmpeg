@@ -8,6 +8,8 @@ mod authored_drawing;
 mod authored_gui;
 mod authored_history;
 mod authored_operations;
+mod body_ownership;
+mod brep_counts;
 mod design_v11;
 mod distance_joints;
 mod free_vertex_incidence;
@@ -22,6 +24,7 @@ mod primitive_placement;
 mod revolve_direction;
 mod ring_traversal;
 mod shape_placement;
+mod sketch_arc_normal;
 mod sketch_bspline;
 mod unknown_key_sweep;
 mod unreadable_shapes;
@@ -39,42 +42,11 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use std::io::Cursor;
 use zip::write::SimpleFileOptions;
 
-use crate::annotation::tests::transfers_remaining_semantic_annotation_families_and_assets;
-use crate::application_geometry::tests::transfers_application_mesh_and_transformed_point_cloud_payloads;
-use crate::brep::tests::{
-    transfers_binary_exact_curve_and_surface_carriers,
-    transfers_recursive_exact_parameter_curve_geometry,
-};
 use crate::container::tests::rejects_unsafe_names;
-use crate::design::tests::booleans_patterns::{
-    transfers_partdesign_boolean_base_and_group_rules,
-    transfers_uniform_irregular_and_two_axis_patterns,
-};
-use crate::design::tests::construction::transfers_part_construction_geometry_features;
-use crate::design::tests::holes_extrude::{
-    transfers_branch_complete_threaded_counterdrill_hole,
-    transfers_non_default_extrusion_termination_branches,
-};
-use crate::design::tests::primitives::transfers_part_and_partdesign_analytic_primitives;
-use crate::design::tests::sketches::{
-    neutralizes_symmetric_locus_distance_and_point_on_object_constraints,
-    transfers_bounded_rational_sketch_nurbs, transfers_full_and_bounded_sketch_conics,
-    transfers_point_and_elliptical_sketch_geometry_without_fabricated_defaults,
-};
-use crate::drawing::tests::recovers_techdraw_page_template_and_view_graph;
-use crate::gui::tests::retains_ordered_document_level_gui_state;
-use crate::joint::tests::recovers_assembly_joint_operands_frames_and_state;
 use crate::persistence::tests::{
     legacy_schema_dispatch_rejects_wrong_envelopes_and_unmatched_objectdata,
     schema_three_uses_the_object_envelope_and_defaults_file_version,
     schema_two_uses_the_feature_envelope_and_common_property_grammar,
-};
-use crate::product::tests::recovers_product_prototypes_occurrences_and_placements;
-use crate::topology_transfer::tests::{
-    binds_both_seam_pcurves_and_closes_the_radial_pair,
-    preserves_compound_ownership_and_composes_nested_mirrored_locations_once,
-    transfers_connected_text_brep_topology,
-    transfers_triangulation_only_face_and_indexed_edge_polygon,
 };
 use crate::writer::tests::patching::writes_around_declaration_edits_and_unreadable_entries;
 use crate::writer::tests::targets::write_target_and_source_requirements_are_explicit;
@@ -243,44 +215,6 @@ fn typed_graph_pipeline_builds_mutates_writes_and_reloads_side_entries() {
         Some(b"second payload".as_slice())
     );
     assert_valid(&round_trip);
-}
-
-#[test]
-fn brep_pipeline_composes_exact_geometry_topology_pcurves_meshes_and_placements() {
-    transfers_connected_text_brep_topology();
-    transfers_binary_exact_curve_and_surface_carriers();
-    transfers_triangulation_only_face_and_indexed_edge_polygon();
-    binds_both_seam_pcurves_and_closes_the_radial_pair();
-    preserves_compound_ownership_and_composes_nested_mirrored_locations_once();
-}
-
-#[test]
-fn sketch_pipeline_composes_conics_nurbs_constraints_and_parameter_curves() {
-    transfers_point_and_elliptical_sketch_geometry_without_fabricated_defaults();
-    transfers_full_and_bounded_sketch_conics();
-    transfers_bounded_rational_sketch_nurbs();
-    neutralizes_symmetric_locus_distance_and_point_on_object_constraints();
-    transfers_recursive_exact_parameter_curve_geometry();
-}
-
-#[test]
-fn feature_pipeline_composes_primitives_booleans_patterns_and_terminal_branches() {
-    transfers_part_and_partdesign_analytic_primitives();
-    transfers_part_construction_geometry_features();
-    transfers_partdesign_boolean_base_and_group_rules();
-    transfers_uniform_irregular_and_two_axis_patterns();
-    transfers_non_default_extrusion_termination_branches();
-    transfers_branch_complete_threaded_counterdrill_hole();
-}
-
-#[test]
-fn application_pipeline_composes_products_joints_payloads_gui_drawings_and_annotations() {
-    recovers_product_prototypes_occurrences_and_placements();
-    recovers_assembly_joint_operands_frames_and_state();
-    transfers_application_mesh_and_transformed_point_cloud_payloads();
-    retains_ordered_document_level_gui_state();
-    recovers_techdraw_page_template_and_view_graph();
-    transfers_remaining_semantic_annotation_families_and_assets();
 }
 
 #[test]
@@ -655,3 +589,5 @@ fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
 }
 
 mod techdraw;
+
+mod topology_export;

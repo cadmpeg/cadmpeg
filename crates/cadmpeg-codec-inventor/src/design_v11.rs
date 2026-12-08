@@ -429,6 +429,9 @@ fn node_operation(
             })))
         }
         NodeKind::WorkPlane(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {
+            Ok(FeatureOperation::unresolved(OperationFamily::Draft))
+        }
         NodeKind::Feature(family) => native(family),
         NodeKind::FlatPattern => native(crate::design::scope::FLAT_PATTERN_KIND),
     }

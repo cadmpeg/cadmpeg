@@ -11103,19 +11103,18 @@ anchor = "23 zero bytes"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record.field]]
-name = "one_after_zeros"
+name = "flag_after_zeros"
 offset = 35
 type = "u32"
 source = "spec"
-anchor = "23 zero bytes, u32 `1`, u32 `1`"
-value = 1
+anchor = "23 zero bytes, u32 `1` or `0`, u32 `1`"
 
 [[record.field]]
 name = "one_last"
 offset = 39
 type = "u32"
 source = "spec"
-anchor = "23 zero bytes, u32 `1`, u32 `1`"
+anchor = "23 zero bytes, u32 `1` or `0`, u32 `1`"
 value = 1
 
 [[record]]
@@ -11144,6 +11143,103 @@ anchor = "six zero bytes and a `moCutListSortOptions_c`"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
+name = "body_folder_zero_block_before_10000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "the first u16 of the ten zero bytes of a body folder can be u16 `1`"
+size = 10
+endianness = "little"
+note = "The ten bytes a body folder writes after its feature-object block in a file whose `swVersion` is below 10000."
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "can be u16 `1`"
+
+[[record.field]]
+name = "zeros"
+offset = 2
+type = "bytes[8]"
+source = "spec"
+anchor = "the eight bytes after it are zero"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "detail_cabinet_link_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "The f64 can instead be followed by two zero bytes"
+size = 4
+endianness = "little"
+note = "The bytes a detail cabinet writes after its two f64 in a file whose `swVersion` is below 10000, before the next object."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "followed by two zero bytes"
+value = [0x0, 0x0]
+
+[[record.field]]
+name = "word"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "a little-endian u16 link word"
+
+[[record]]
+name = "sketch_relation_head_before_10000"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "In files of `swVersion` below 10000 the relation writes fourteen zero bytes after the i32"
+size = 30
+endianness = "little"
+note = "The bytes a sketch relation writes after its i32 `-1` in a file whose `swVersion` is below 10000, before its operand handles."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "fourteen zero bytes"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "relation_type"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "the u32 relation type"
+
+[[record.field]]
+name = "second"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "a u32, a u32 in place of the u16"
+
+[[record.field]]
+name = "third"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "a u32 in place of the u16 (its high half is zero)"
+
+[[record.field]]
+name = "last"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "and the last u32"
+
+[[record]]
+
 name = "weldment_feature_own_bytes"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
@@ -11247,10 +11343,184 @@ source = "spec"
 anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
-[[record.code]]
-path = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
-contains = "let addressed_gap = gap == 32"
-note = "The three-handle addressed prefix also applies to moCompRefAxis_c references."
+[[record]]
+name = "revolution_line_reference_addressed_prefix"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+kind = "byte"
+section = "2"
+anchor = "A three-handle addressed prefix stores"
+size = 32
+endianness = "little"
+note = "Offsets begin at the end of the three handles; the axis tail follows at +32."
+
+[[record.field]]
+name = "zero_word"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "a zero u32 at +0"
+value = [0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "address"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero stream address at +4"
+
+[[record.field]]
+name = "zero_run"
+offset = 8
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes at +8"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "bytes[4]"
+source = "spec"
+anchor = "four `ff` bytes at +20"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "zero_scalar"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "a zero f64 at +24"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
+name = "blend_options_block"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/blend.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the 201-byte loft options block"
+size = 201
+endianness = "little"
+note = "Offsets begin at the block, which follows the cross-sections and u32 `0` of a `moBlend_c` loft."
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "The u32 word at +0; its meaning is open item DR-1191."
+
+[[record.field]]
+name = "one"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at +4"
+value = 1
+
+[[record.gap]]
+offset = 8
+size = 4
+note = "The u32 word at +8; its meaning is open item DR-1191."
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "u32 `0` at +12"
+value = 0
+
+[[record.gap]]
+offset = 16
+size = 16
+note = "The two f64 at +16; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "zero_f64"
+offset = 32
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at +32"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.gap]]
+offset = 40
+size = 24
+note = "The three f64 at +40; their meaning is open item DR-1191."
+
+[[record.gap]]
+offset = 64
+size = 8
+note = "The two u32 words at +64; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "zero_run"
+offset = 72
+type = "bytes[24]"
+source = "spec"
+anchor = "24 zero bytes at +72"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.gap]]
+offset = 96
+size = 3
+note = "The three bytes at +96; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "unit_first"
+offset = 99
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at +99"
+value = 1.0
+
+[[record.field]]
+name = "zero_gap"
+offset = 107
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes at +107"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "unit_second"
+offset = 123
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at +123"
+value = 1.0
+
+[[record.field]]
+name = "unit_third"
+offset = 131
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at +131"
+value = 1.0
+
+[[record.gap]]
+offset = 139
+size = 21
+note = "The 21 bytes at +139; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "flags_lead"
+offset = 160
+type = "bytes[16]"
+source = "spec"
+anchor = "the sixteen bytes `01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00` at +160"
+value = [0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0]
+
+[[record.gap]]
+offset = 176
+size = 16
+note = "The sixteen bytes at +176; their meaning is open item DR-1191."
+
+[[record.field]]
+name = "flags_tail"
+offset = 192
+type = "bytes[9]"
+source = "spec"
+anchor = "the nine bytes `01 01 01 01 01 00 00 00 00` at +192"
+value = [0x1, 0x1, 0x1, 0x1, 0x1, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
 name = "axis_tail_version_15000_prefix"
@@ -12657,13 +12927,20 @@ source = "spec"
 anchor = "the u16 alignment"
 
 [[record.field]]
-name = "marker"
+name = "flag"
 offset = 2
-type = "bytes[3]"
+type = "u8"
 source = "spec"
-anchor = "the bytes `01 00 00`"
+anchor = "the u8 flag, `1` or `0`"
+
+[[record.field]]
+name = "zero_pair"
+offset = 3
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes"
 endianness = "n/a"
-value = [1, 0, 0]
+value = [0, 0]
 
 [[record.field]]
 name = "count"
@@ -12701,6 +12978,41 @@ anchor = "its f64 value is at +22 from the end of the name"
 offset = 0
 size = 22
 note = "The name tail head, as in mate_name_tail, and bytes with no stated field."
+
+[[record]]
+name = "mate_side_mark"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates/sides.rs"
+kind = "byte"
+section = "11.3"
+anchor = "A side is a wrapper class tag, an inner class tag and the 20-byte side mark"
+size = 20
+endianness = "little"
+note = "Offsets are from the marker."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "a 2-byte marker"
+endianness = "n/a"
+
+[[record.field]]
+name = "two"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "the bytes `02 00`"
+value = 2
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "16 zero bytes"
+endianness = "n/a"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
 name = "mate_concentric_tail"
@@ -13356,13 +13668,31 @@ source = "spec"
 anchor = "| +53 | little-endian u16 `0` |"
 
 [[record]]
+name = "profile_block_after_instance_prefix"
+kind = "byte"
+section = "2.3"
+anchor = "A `moProfileFeature_c` block with one in-place `moSketchBlockInst_c` input can write eleven zero bytes"
+size = 11
+endianness = "n/a"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "eleven zero bytes after that input"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
 name = "feature_object_block_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
 kind = "byte"
 section = "2.3"
 anchor = "The tail of the block has offsets from the end of the +55 string"
 size = 64
 endianness = "little"
-note = "Offsets from the end of the head's +55 CString. A file whose swVersion is 11000 or above writes one more u32 at +64."
+note = "Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes; the last two u32 fields are optional."
 
 [[record.field]]
 name = "marker"
@@ -13439,7 +13769,178 @@ name = "word_60"
 offset = 60
 type = "u32"
 source = "spec"
-anchor = "| +60 | little-endian u32 |"
+anchor = "| +60 | optional little-endian u32 |"
+
+[[record]]
+name = "feature_object_block_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/mod.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A base-body feature's short block tail ends after the word at +56"
+size = 60
+endianness = "little"
+note = "Offsets from the block tail marker. The body head follows the word at +56."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "| +0 | `00 ff ff 00 00` |"
+
+[[record.field]]
+name = "slot"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "| +5 | one byte, `01` or `03` |"
+
+[[record.field]]
+name = "all_ones"
+offset = 6
+type = "bytes[8]"
+source = "spec"
+anchor = "| +6 | eight `ff` bytes |"
+
+[[record.field]]
+name = "minus_one"
+offset = 14
+type = "f32"
+source = "spec"
+anchor = "| +14 | little-endian f32 `-1` |"
+
+[[record.field]]
+name = "words_18"
+offset = 18
+type = "bytes[24]"
+source = "spec"
+anchor = "| +18 | six little-endian u32 |"
+
+[[record.field]]
+name = "word_42"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "| +42 | little-endian u32 |"
+
+[[record.field]]
+name = "filetime_high"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "FILETIME, its high u32 first and then its low u32"
+
+[[record.field]]
+name = "filetime_low"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "FILETIME, its high u32 first and then its low u32"
+
+[[record.field]]
+name = "two"
+offset = 54
+type = "u16"
+source = "spec"
+anchor = "| +54 | little-endian u16 `2` |"
+
+[[record.field]]
+name = "word_56"
+offset = 56
+type = "u32"
+source = "spec"
+anchor = "| +56 | little-endian u32 |"
+
+[[record]]
+name = "feature_object_block_tail_compact"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/mod.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A base-body feature's compact block tail has the same opening marker"
+size = 38
+endianness = "little"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "| +0 | `00 ff ff 00 00` |"
+
+[[record.gap]]
+offset = 5
+size = 33
+note = "Uninterpreted compact-tail fields before the body head."
+
+[[record]]
+name = "feature_body_head_compact_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A compact base-body head has ten bytes between these two closing words"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "first_one"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`, eighteen bytes"
+value = 1
+
+[[record.field]]
+name = "data"
+offset = 2
+type = "bytes[10]"
+source = "spec"
+anchor = "A compact base-body head has ten bytes"
+
+[[record.field]]
+name = "last_one"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "and little-endian u32 `1`"
+value = 1
+
+[[record]]
+name = "atom_compact_null_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Configuration objects"
+anchor = "A compact `moAtom_c` in a base-body input list has a null name pointer"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "name_tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "has a null name pointer"
+value = 0
+
+[[record.gap]]
+offset = 2
+size = 14
+note = "Uninterpreted compact atom header fields."
+
+[[record]]
+name = "atom_data"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs", "crates/cadmpeg-codec-sldprt/src/writer/native/config.rs"]
+kind = "byte"
+section = "Configuration objects"
+anchor = "An atom's data region is 64 bytes"
+size = 64
+endianness = "little"
+
+[[record.field]]
+name = "data"
+offset = 0
+type = "bytes[64]"
+source = "spec"
+anchor = "An atom's data region is 64 bytes"
 
 [[record]]
 name = "ref_plane_body"
@@ -16738,6 +17239,52 @@ size = 2
 note = "Two bytes."
 
 [[record]]
+name = "sketch_dimension_parameter_trailer_before_10000"
+kind = "byte"
+section = "Sketch objects"
+anchor = "In files of `swVersion` below 10000 the trailer holds fourteen bytes after the identifier"
+size = 32
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000."
+
+[[record.field]]
+name = "object_id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the parameter's object identifier as a little-endian u32 at trailer +0"
+
+[[record.gap]]
+offset = 4
+size = 14
+note = "Fourteen bytes."
+
+[[record.gap]]
+offset = 18
+size = 4
+note = "The relation code of the measure, two bytes before its place in later files."
+
+[[record.field]]
+name = "operand_count"
+offset = 22
+type = "u16"
+source = "spec"
+anchor = "the operand count stands at trailer +22"
+
+[[record.field]]
+name = "word"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "the u32 at trailer +24"
+
+[[record.gap]]
+offset = 28
+size = 4
+note = "Four bytes."
+
+[[record]]
 name = "sketch_external_handle_block_54"
 kind = "byte"
 section = "Sketch objects"
@@ -16807,3 +17354,2651 @@ type = "bytes[14]"
 source = "spec"
 anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "mate_list_compact_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+kind = "byte"
+section = "11.3"
+anchor = "The compact list header holds only the u16 number of mates"
+size = 2
+endianness = "little"
+
+[[record.field]]
+name = "mate_count"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "The compact list header holds only the u16 number of mates"
+
+[[record]]
+name = "split_surface_prefix"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSplit_c` shares"
+size = 64
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Common feature-block tail fields."
+
+[[record.field]]
+name = "count"
+offset = 60
+type = "u16"
+source = "spec"
+anchor = "word-60 position"
+
+[[record.field]]
+name = "first_reference_token"
+offset = 62
+type = "u16"
+source = "derived"
+anchor = "first reference"
+note = "The first reference follows the u16 count."
+
+[[record]]
+name = "split_surface_wide_prefix"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSplit_c` shares"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "Offsets start at the common tail marker."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Common feature-block tail fields."
+
+[[record.field]]
+name = "padding"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "four zero bytes before the count"
+value = 0
+
+[[record.field]]
+name = "count"
+offset = 64
+type = "u16"
+source = "derived"
+anchor = "four zero bytes before the count"
+note = "The narrow count position plus the four-byte zero word."
+
+[[record.field]]
+name = "first_reference_token"
+offset = 66
+type = "u16"
+source = "derived"
+anchor = "first reference"
+note = "The first reference follows the u16 count."
+
+[[record]]
+name = "split_first_surface_identity_short"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "The short first surface identity"
+size = 26
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u16"
+source = "derived"
+anchor = "one u16 word"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "fr_class_token"
+offset = 2
+type = "u16"
+source = "derived"
+anchor = "a repeated `moFR_c` class token"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "producer_token"
+offset = 4
+type = "u16"
+source = "derived"
+anchor = "a short producer reference"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "feature_id"
+offset = 6
+type = "u32"
+source = "derived"
+anchor = "a u32 feature identifier"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "stamp"
+offset = 10
+type = "u32"
+source = "derived"
+anchor = "a u32 stamp"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_0"
+offset = 14
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_1"
+offset = 18
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_2"
+offset = 22
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record]]
+name = "split_first_simple_surface_identity_short"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSimpleSurfIdRep_c` has the same leading word"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "The short moFR and producer-reference form, with one own identity word."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "fr_class_token"
+offset = 2
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "producer_token"
+offset = 4
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "feature_id"
+offset = 6
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "stamp"
+offset = 10
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "own_word_0"
+offset = 14
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+[[record]]
+name = "net_blend_controls"
+kind = "byte"
+section = "Native net-blend inputs"
+anchor = "Six native control cells follow"
+size = 20
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "second"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "third"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "fourth"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "fifth"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "sixth"
+offset = 18
+type = "u16"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record]]
+name = "net_blend_reference_prefix"
+kind = "byte"
+section = "Native net-blend inputs"
+anchor = "The compact reference prefix is 18 bytes"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "A zero u16 precedes two reference"
+value = 0
+
+[[record.field]]
+name = "first_marker"
+offset = 2
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "four-byte marker `01 00 00 00`"
+value = [1, 0, 0, 0]
+
+[[record.field]]
+name = "first_tag"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`"
+value = 1
+
+[[record.field]]
+name = "first_reference"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "positive little-endian u16 archive back-reference"
+
+[[record.field]]
+name = "second_marker"
+offset = 10
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "four-byte marker `01 00 00 00`"
+value = [1, 0, 0, 0]
+
+[[record.field]]
+name = "second_tag"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`"
+value = 1
+
+[[record.field]]
+name = "second_reference"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "positive little-endian u16 archive back-reference"
+
+[[record]]
+name = "cam_box_geometry"
+kind = "byte"
+section = "13"
+anchor = "six little-endian f64 bounds"
+size = 48
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "x_min"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "x_max"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "y_min"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "y_max"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "z_min"
+offset = 32
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record.field]]
+name = "z_max"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "six little-endian f64 bounds"
+
+[[record]]
+name = "cam_workpiece_offset"
+note = "The fixed prefix of the offset object."
+kind = "byte"
+section = "13"
+anchor = "six little-endian f64 face offsets"
+size = 50
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "reference"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "archive reference word"
+
+[[record.field]]
+name = "offsets"
+offset = 2
+type = "f64[6]"
+source = "spec"
+anchor = "six little-endian f64 face offsets"
+
+[[record]]
+name = "cam_class_declaration"
+kind = "byte"
+section = "13"
+anchor = "6-byte declaration prefix"
+size = 6
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "6-byte declaration prefix"
+
+[[record.field]]
+name = "schema"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "6-byte declaration prefix"
+
+[[record.field]]
+name = "name_length"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "6-byte declaration prefix"
+
+[[record]]
+name = "cam_tool_crib_prefix"
+kind = "byte"
+section = "13"
+anchor = "counted name follows that prefix"
+size = 4
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "identity"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "counted name follows that prefix"
+
+[[record]]
+name = "cam_machine_label"
+note = "The window of a machine declaration body that holds its label."
+kind = "byte"
+section = "13"
+anchor = "first 32 bytes of the declared body"
+size = 32
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "label_window"
+offset = 0
+type = "bytes[32]"
+source = "spec"
+anchor = "first 32 bytes of the declared body"
+
+[[record]]
+name = "wrap_scalar_compact"
+kind = "byte"
+section = "Wrap scalar records"
+anchor = "Its compact form"
+size = 73
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs"
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "starts with f64 `2`"
+
+[[record.gap]]
+offset = 8
+size = 47
+note = "The prefix fields have unresolved meanings."
+
+[[record.field]]
+name = "scalar"
+offset = 55
+type = "f64"
+source = "spec"
+anchor = "scalar at +55"
+
+[[record.field]]
+name = "reference"
+offset = 63
+type = "u16"
+source = "spec"
+anchor = "token at +63"
+
+[[record.field]]
+name = "marker"
+offset = 65
+type = "u32"
+source = "spec"
+anchor = "u32 `30` at +65"
+value = 30
+
+[[record.field]]
+name = "empty_text"
+offset = 69
+type = "bytes[4]"
+source = "spec"
+anchor = "CString at +69"
+value = [255, 254, 255, 0]
+
+[[record]]
+name = "wrap_scalar_expanded"
+kind = "byte"
+section = "Wrap scalar records"
+anchor = "Its expanded form"
+size = 81
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs"
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "starts with f64 `2`"
+
+[[record.gap]]
+offset = 8
+size = 55
+note = "The prefix fields have unresolved meanings."
+
+[[record.field]]
+name = "scalar"
+offset = 63
+type = "f64"
+source = "spec"
+anchor = "scalar at +63"
+
+[[record.field]]
+name = "reference"
+offset = 71
+type = "u16"
+source = "spec"
+anchor = "token at +71"
+
+[[record.field]]
+name = "marker"
+offset = 73
+type = "u32"
+source = "spec"
+anchor = "marker at +73"
+value = 30
+
+[[record.field]]
+name = "empty_text"
+offset = 77
+type = "bytes[4]"
+source = "spec"
+anchor = "text at +77"
+value = [255, 254, 255, 0]
+
+[[record]]
+name = "draft_addressed_face_reference"
+kind = "byte"
+section = "2"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+size = 128
+endianness = "little"
+
+[[record.field]]
+name = "common_prefix"
+offset = 0
+type = "bytes[63]"
+source = "spec"
+anchor = "Bytes +0 through +62 match the plane-reference prefix"
+
+[[record.field]]
+name = "zero"
+offset = 63
+type = "bytes[20]"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "address"
+offset = 83
+type = "u32"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "zero_tail"
+offset = 87
+type = "u8"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "instance_token"
+offset = 88
+type = "u16"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "selection_header"
+offset = 90
+type = "bytes[20]"
+source = "spec"
+anchor = "The fields at +88 through +127 match the plane-reference fields at +72 through +111"
+
+[[record.field]]
+name = "component_marker"
+offset = 110
+type = "bytes[16]"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "marker_tail"
+offset = 126
+type = "u16"
+source = "spec"
+anchor = "The fields at +88 through +127 match the plane-reference fields at +72 through +111"
+
+[[record]]
+name = "draft_addressed_normal_frame"
+kind = "byte"
+section = "2"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+size = 128
+endianness = "little"
+
+[[record.field]]
+name = "common_prefix"
+offset = 0
+type = "bytes[24]"
+source = "spec"
+anchor = "Its fields through +23 match the 120-byte declared neutral frame"
+
+[[record.field]]
+name = "zero"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "sentinel"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "bounds"
+offset = 32
+type = "f64[4]"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "origin"
+offset = 64
+type = "f64[3]"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "normal"
+offset = 88
+type = "f64[3]"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record.field]]
+name = "zero_tail"
+offset = 112
+type = "bytes[16]"
+source = "spec"
+anchor = "An addressed Draft face-reference prefix has 128 bytes"
+
+[[record]]
+name = "from_end_spec_stamped_start"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A `moFromEndSpec_c` object writes a little-endian u32 `0` and a 16-byte stamp"
+size = 20
+endianness = "little"
+
+[[record.field]]
+name = "start_type"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "writes a little-endian u32 `0`"
+value = 0
+
+[[record.field]]
+name = "stamp"
+offset = 4
+type = "bytes[16]"
+source = "spec"
+anchor = "and a 16-byte stamp"
+endianness = "n/a"
+
+[[record]]
+name = "sheet_metal_flag_words"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "u32 `0` or `1`, u32 `0`, four `CString` values"
+size = 8
+endianness = "little"
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `0` or `1`, u32 `0`"
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, four `CString` values"
+value = 0
+
+[[record]]
+name = "bend_block_trailer"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "ends with a 67-byte trailer: f64 `1`, a zero byte, eight `ff` bytes, u32 `1`, u32 `1`, 26 zero bytes, a u32 word of `0` or `1` and twelve `ff` bytes"
+size = 67
+endianness = "little"
+
+[[record.field]]
+name = "scale"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "trailer: f64 `1`"
+value = 1.0
+
+[[record.field]]
+name = "flag"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "f64 `1`, a zero byte"
+value = 0
+
+[[record.field]]
+name = "minus_ones"
+offset = 9
+type = "bytes[8]"
+source = "spec"
+anchor = "a zero byte, eight `ff` bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_first"
+offset = 17
+type = "u32"
+source = "spec"
+anchor = "eight `ff` bytes, u32 `1`, u32 `1`"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "u32 `1`, u32 `1`, 26 zero bytes"
+value = 1
+
+[[record.field]]
+name = "zeros"
+offset = 25
+type = "bytes[26]"
+source = "spec"
+anchor = "u32 `1`, 26 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "word"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "26 zero bytes, a u32 word of `0` or `1`"
+
+[[record.field]]
+name = "end_marks"
+offset = 55
+type = "bytes[12]"
+source = "spec"
+anchor = "a u32 word of `0` or `1` and twelve `ff` bytes"
+endianness = "n/a"
+
+[[record]]
+name = "bend_flange_block_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the flange's own feature-object block (twelve zero bytes, 35 bytes"
+size = 47
+endianness = "little"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "block (twelve zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "body"
+offset = 12
+type = "bytes[35]"
+source = "spec"
+anchor = "twelve zero bytes, 35 bytes"
+endianness = "n/a"
+
+[[record]]
+name = "bend_table_axes_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "of the flange: u16 `0`, u8 `1`, three axes"
+size = 3
+endianness = "little"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "of the flange: u16 `0`, u8 `1`"
+value = 0
+
+[[record.field]]
+name = "one"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "u16 `0`, u8 `1`, three axes"
+value = 1
+
+[[record]]
+name = "bend_table_axis"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "An axis is a 16-byte head, u32 `8`, u32 `16`, u32 `1` and a u32 count"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "element_size"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "16-byte head, u32 `8`, u32 `16`"
+value = 8
+
+[[record.field]]
+name = "kind"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `8`, u32 `16`, u32 `1`"
+value = 16
+
+[[record.field]]
+name = "one"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "u32 `16`, u32 `1` and a u32 count"
+value = 1
+
+[[record.field]]
+name = "count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "and a u32 count, and that many f64 values"
+
+[[record]]
+name = "bend_table_axes_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "(the path of the bend table file), u32 `3` and u8 `1`"
+size = 5
+endianness = "little"
+
+[[record.field]]
+name = "axis_count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "bend table file), u32 `3` and u8 `1`"
+value = 3
+
+[[record.field]]
+name = "one"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "u32 `3` and u8 `1`"
+value = 1
+
+[[record]]
+name = "bend_table_values_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "that follow the first part: u32 `1`, u32 `0`, one f64 value"
+size = 8
+endianness = "little"
+
+[[record.field]]
+name = "one"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "that follow the first part: u32 `1`, u32 `0`"
+value = 1
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `1`, u32 `0`, one f64 value"
+value = 0
+
+[[record]]
+name = "bend_table_values_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "an 18-byte tail: eight zero bytes, u16 `1`, a u16 back-reference, u32 `1` and a u16 back-reference"
+size = 18
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "zero bytes."
+
+[[record.field]]
+name = "one_first"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "eight zero bytes, u16 `1`, a u16 back-reference"
+value = 1
+
+[[record.field]]
+name = "first_reference"
+offset = 10
+type = "u16"
+source = "spec"
+anchor = "u16 `1`, a u16 back-reference, u32 `1`"
+
+[[record.field]]
+name = "one_second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "a u16 back-reference, u32 `1` and a u16 back-reference"
+value = 1
+
+[[record.field]]
+name = "second_reference"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "u32 `1` and a u16 back-reference. A display object begins after the tail"
+
+[[record]]
+name = "flange_edge_data_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "of the flange: 18 zero bytes, a u16 count of edges"
+size = 20
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 18
+note = "zero bytes."
+
+[[record.field]]
+name = "count"
+offset = 18
+type = "u16"
+source = "spec"
+anchor = "18 zero bytes, a u16 count of edges and that many"
+
+[[record]]
+name = "flange_edge_zeros"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a `moCompEdge_c` object, 66 zero bytes and a `moLinearEdgeGeom_c` object"
+size = 66
+endianness = "little"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[66]"
+source = "spec"
+anchor = "66 zero bytes"
+endianness = "n/a"
+
+[[record]]
+name = "linear_edge_geometry"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The `moLinearEdgeGeom_c` object holds u32 `0` and fifteen f64 values"
+size = 124
+endianness = "little"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "object holds u32 `0` and fifteen f64 values"
+value = 0
+
+[[record.gap]]
+offset = 4
+size = 120
+note = "fifteen f64 values; the rule reads none of them (DR-1178)."
+
+[[record]]
+name = "corner_relief_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "and then 126 bytes: 14 zero bytes, a u32 word, 16 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, a u16 class tag"
+size = 126
+endianness = "little"
+
+[[record.field]]
+name = "zeros_lead"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "126 bytes: 14 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "word"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "14 zero bytes, a u32 word"
+
+[[record.field]]
+name = "zeros_first"
+offset = 18
+type = "bytes[16]"
+source = "spec"
+anchor = "a u32 word, 16 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_first"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1`, 16 zero bytes"
+value = 1
+
+[[record.field]]
+name = "zeros_second"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "u32 `1`, 16 zero bytes, u32 `1`"
+endianness = "n/a"
+
+[[record.field]]
+name = "one_second"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1`, a u16 class tag"
+value = 1
+
+[[record.field]]
+name = "class_tag"
+offset = 58
+type = "u16"
+source = "spec"
+anchor = "u32 `1`, a u16 class tag"
+
+[[record.field]]
+name = "object_one"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "two u32 identifiers, u32 `1` and a u32 identifier"
+value = 1
+
+[[record.field]]
+name = "zeros_end"
+offset = 76
+type = "bytes[50]"
+source = "spec"
+anchor = "and 50 zero bytes"
+endianness = "n/a"
+
+[[record.gap]]
+offset = 60
+size = 8
+note = "The first two identifiers of the object the class tag opens (DR-1179)."
+
+[[record.gap]]
+offset = 72
+size = 4
+note = "The third identifier of the object the class tag opens (DR-1179)."
+
+[[record]]
+name = "block_definition_identity"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a 16-byte GUID and a u32 follow the counts"
+size = 20
+endianness = "little"
+note = "The identity a sketch block definition writes after the two zero counts of its plane trailer."
+
+[[record.field]]
+name = "guid"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "a 16-byte GUID and a u32 follow the counts"
+endianness = "n/a"
+
+[[record.field]]
+name = "word"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "a 16-byte GUID and a u32 follow the counts"
+
+[[record]]
+name = "display_object_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "sixteen zero bytes, two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes"
+size = 25
+endianness = "little"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "followed by sixteen zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "marks"
+offset = 16
+type = "bytes[9]"
+source = "spec"
+anchor = "two `ff` bytes, u16 `0`, u8 `3` and four `ff` bytes"
+endianness = "n/a"
+
+[[record]]
+name = "flat_pattern_tail_block"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a closing block: f64 values (104 or 128 bytes"
+size = 168
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 128
+note = "f64 values; the rule reads no field of them (DR-1174 holds the 104-byte form)."
+
+[[record.field]]
+name = "run"
+offset = 128
+type = "bytes[16]"
+source = "spec"
+anchor = "u32 `4` four times, a u32 identifier that is not zero"
+endianness = "n/a"
+
+[[record.field]]
+name = "id"
+offset = 144
+type = "u32"
+source = "spec"
+anchor = "a u32 identifier that is not zero"
+
+[[record.field]]
+name = "zero"
+offset = 148
+type = "u32"
+source = "spec"
+anchor = "that is not zero, u32 `0`, a u32 flag"
+value = 0
+
+[[record.field]]
+name = "flag"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "a u32 flag of `0` or `1`"
+
+[[record.field]]
+name = "previous"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "the identifier of the previous body when the flag is `1`"
+
+[[record.field]]
+name = "minus_one"
+offset = 160
+type = "i32"
+source = "spec"
+anchor = "i32 `-1` and u32 `0` (40 bytes"
+value = -1
+
+[[record.field]]
+name = "end_zero"
+offset = 164
+type = "u32"
+source = "spec"
+anchor = "and u32 `0` (40 bytes from the first u32 `4`)"
+value = 0
+
+[[record]]
+name = "ui_bend_trailer"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a 130-byte bend trailer: 34 zero bytes"
+size = 130
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 34
+note = "zero bytes."
+
+[[record.field]]
+name = "first_one"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "34 zero bytes, u32 `1`, 16 zero bytes"
+value = 1
+
+[[record.gap]]
+offset = 38
+size = 16
+note = "zero bytes."
+
+[[record.field]]
+name = "second_one"
+offset = 54
+type = "u32"
+source = "spec"
+anchor = "16 zero bytes, u32 `1`, six zero bytes"
+value = 1
+
+[[record.gap]]
+offset = 58
+size = 6
+note = "zero bytes."
+
+[[record.field]]
+name = "word"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "a u32 word that is zero in most files"
+
+[[record.gap]]
+offset = 68
+size = 54
+note = "zero bytes."
+
+[[record.field]]
+name = "reference"
+offset = 122
+type = "u32"
+source = "spec"
+anchor = "the u32 identifier of an earlier feature"
+
+[[record.field]]
+name = "end_zero"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "and u32 `0`. A `moBendSketchLineData_c` object follows"
+value = 0
+
+[[record]]
+name = "bend_line_data_head"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "writes a u32 value, i32 `-1`, in files of `swVersion` 18000"
+size = 8
+endianness = "little"
+
+[[record.field]]
+name = "value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`moBendSketchLineData_c` writes a u32 value"
+
+[[record.field]]
+name = "minus_one"
+offset = 4
+type = "i32"
+source = "spec"
+anchor = "value, i32 `-1`, in files"
+value = -1
+
+[[record]]
+name = "byref_end_point_handle"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "a 58-byte handle block: u16 `0`, u32 `1`, u32 `0`"
+size = 58
+endianness = "little"
+
+[[record.field]]
+name = "lead_zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a 58-byte handle block: u16 `0`"
+value = 0
+
+[[record.field]]
+name = "first_one"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "u16 `0`, u32 `1`, u32 `0`, a u32 identifier"
+value = 1
+
+[[record.field]]
+name = "second_zero"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "u16 `0`, u32 `1`, u32 `0`, a u32 identifier"
+value = 0
+
+[[record.field]]
+name = "identifier"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, a u32 identifier, 12 zero bytes"
+
+[[record.gap]]
+offset = 14
+size = 12
+note = "zero bytes."
+
+[[record.field]]
+name = "first_sentinel"
+offset = 26
+type = "i32"
+source = "spec"
+anchor = "three i32 `-12345` at +26"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 30
+type = "i32"
+source = "spec"
+anchor = "three i32 `-12345` at +26"
+value = -12345
+
+[[record.field]]
+name = "third_sentinel"
+offset = 34
+type = "i32"
+source = "spec"
+anchor = "three i32 `-12345` at +26"
+value = -12345
+
+[[record.field]]
+name = "third_zero"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "at +26, u32 `0`, the u32 version word at +42"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "the u32 version word at +42 and 12 zero bytes"
+
+[[record.gap]]
+offset = 46
+size = 12
+note = "zero bytes."
+
+[[record]]
+name = "byref_end_point_handle_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "An optional i32 `-1`, 16 zero bytes and an f64 follow the block"
+size = 24
+endianness = "little"
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "zero bytes."
+
+[[record.field]]
+name = "value"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "16 zero bytes and an f64 follow the block"
+
+[[record]]
+name = "plane_geometry_handle_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "In-context references"
+anchor = "the shorter form holds two i32 `-12345`, u32 `0`, the u32 version word and eight zero bytes"
+size = 24
+endianness = "little"
+
+[[record.field]]
+name = "first_sentinel"
+offset = 0
+type = "i32"
+source = "spec"
+anchor = "the shorter form holds two i32 `-12345`"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 4
+type = "i32"
+source = "spec"
+anchor = "the shorter form holds two i32 `-12345`"
+value = -12345
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "two i32 `-12345`, u32 `0`, the u32 version word"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, the u32 version word and eight zero bytes"
+
+[[record.gap]]
+offset = 16
+size = 8
+note = "zero bytes."
+
+[[record]]
+name = "reference_dimension_prefix"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "29-byte prefix (30 bytes"
+size = 29
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `2` at +0"
+
+[[record.field]]
+name = "first"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "two native u32 words at +4 and +8"
+
+[[record.field]]
+name = "second"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "two native u32 words at +4 and +8"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes at +12 (seventeen at 19000)"
+
+[[record.field]]
+name = "frame_flag"
+offset = 28
+type = "u8"
+source = "spec"
+anchor = "a frame flag at +28 (+29 at 19000)"
+
+[[record]]
+name = "reference_dimension_prefix_extra_zero"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "29-byte prefix (30 bytes"
+size = 30
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `2` at +0"
+
+[[record.field]]
+name = "first"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "two native u32 words at +4 and +8"
+
+[[record.field]]
+name = "second"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "two native u32 words at +4 and +8"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[17]"
+source = "spec"
+anchor = "sixteen zero bytes at +12 (seventeen at 19000)"
+
+[[record.field]]
+name = "frame_flag"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "a frame flag at +28 (+29 at 19000)"
+
+[[record]]
+name = "reference_dimension_tail"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "45-byte tail:"
+size = 45
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "scale"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "f64 scale `1` at +0"
+
+[[record.field]]
+name = "flags"
+offset = 8
+type = "bytes[2]"
+source = "spec"
+anchor = "bytes `0`, `1` at +8"
+
+[[record.field]]
+name = "direction"
+offset = 10
+type = "f64[3]"
+source = "spec"
+anchor = "three f64 direction components at +10"
+
+[[record.field]]
+name = "end_flags"
+offset = 34
+type = "bytes[2]"
+source = "spec"
+anchor = "bytes `0`, `1` at +34"
+
+[[record.field]]
+name = "zeros"
+offset = 36
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at +36"
+
+[[record]]
+name = "spatial_dim_handle_head"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "The spatial head stores a u16 identifier"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "identifier"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a u16 identifier at +0"
+
+[[record.field]]
+name = "flag"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u32 flag of `0` or `1` at +2"
+
+[[record.field]]
+name = "zeros"
+offset = 6
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes at +6"
+
+[[record]]
+name = "sketch_block_map_entry"
+kind = "byte"
+section = "2.3"
+anchor = "A one-entry sketch block map has a u32 count `1` at +0 and a u32 instance identifier at +4"
+size = 8
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a u32 count `1` at +0"
+value = 1
+
+[[record.field]]
+name = "identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a u32 instance identifier at +4"
+
+[[record]]
+name = "sketch_block_object_head"
+kind = "byte"
+section = "2.3"
+anchor = "Its following `sgBlock` declaration opens an object with u32 `0` at +0 and the same instance identifier at +4"
+size = 8
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "an object with u32 `0` at +0"
+value = 0
+
+[[record.field]]
+name = "identifier"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the same instance identifier at +4"
+
+[[record]]
+name = "extrusion_drafted_short_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the drafted extrusion tail has 30 bytes"
+size = 30
+endianness = "little"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[22]"
+source = "spec"
+anchor = "22 zero bytes, a little-endian u32 flag"
+
+[[record.field]]
+name = "flag"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 flag `1`"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 26
+type = "bytes[4]"
+source = "spec"
+anchor = "and four zero bytes. A `moFromEndSpec_c` object follows this tail."
+
+[[record]]
+name = "named_two_sentinel_sketch_handle"
+kind = "byte"
+section = "Sketch objects"
+anchor = "A named two-sentinel sketch handle block has 20 native bytes"
+size = 54
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Native handle fields."
+
+[[record.field]]
+name = "first_sentinel"
+offset = 20
+type = "i32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = -12345
+
+[[record.field]]
+name = "second_sentinel"
+offset = 24
+type = "i32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = -12345
+
+[[record.field]]
+name = "reserved"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The version word can be zero"
+
+[[record.field]]
+name = "tail"
+offset = 36
+type = "bytes[18]"
+source = "spec"
+anchor = "two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes"
+
+[[record]]
+name = "sketch_relation_head_10000"
+kind = "byte"
+section = "Sketch objects"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+size = 30
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[14]"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "relation_type"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "second"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "third"
+offset = 24
+type = "u16"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record.field]]
+name = "last"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes"
+
+[[record]]
+name = "sketch_pattern_member_relation"
+kind = "byte"
+section = "Sketch objects"
+anchor = "Each relation in this form is 126 bytes"
+size = 126
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "minus_one"
+offset = 8
+type = "i32"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "head"
+offset = 12
+type = "bytes[30]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "first_handle"
+offset = 42
+type = "bytes[12]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "second_handle"
+offset = 54
+type = "bytes[12]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "operand_zeros"
+offset = 66
+type = "bytes[6]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "operand_word"
+offset = 72
+type = "u16"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "operand_ff"
+offset = 74
+type = "bytes[8]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "tail_zeros"
+offset = 82
+type = "bytes[24]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record.field]]
+name = "member_data"
+offset = 106
+type = "bytes[20]"
+source = "spec"
+anchor = "Each relation in this form is 126 bytes"
+
+[[record]]
+name = "compact_mirror_plane_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A compact mirror-plane tail"
+size = 260
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "handle_kind"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "handle_flag"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "context"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "native_handle"
+offset = 10
+type = "bytes[20]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "sentinels"
+offset = 30
+type = "i32[2]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "reserved"
+offset = 38
+type = "bytes[16]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "bounds"
+offset = 54
+type = "f64[4]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "point_normal"
+offset = 86
+type = "f64[6]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "frame_flag"
+offset = 134
+type = "u8"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "frame"
+offset = 135
+type = "f64[12]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "scale"
+offset = 231
+type = "f64"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record.field]]
+name = "trailer"
+offset = 239
+type = "bytes[21]"
+source = "spec"
+anchor = "A compact mirror-plane tail"
+
+[[record]]
+name = "favourite_view_string_tail"
+kind = "byte"
+section = "Dimension display objects"
+anchor = "twelve zero bytes can follow the bit-7 `CString`"
+size = 12
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes can follow the bit-7 `CString`"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "bbox_component_body_continuation"
+kind = "slot"
+section = "Extrusion feature objects"
+endianness = "little"
+anchor = "A component-body continuation closes the box"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "The selection role of the continuation is EV-106."
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "box_close"
+type = "u32"
+value = 1
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "body_count"
+type = "u16"
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "bodies"
+type = "array"
+note = "body_count moCompSolidBody_c objects."
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "identifier_count"
+type = "u32"
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "identifiers"
+type = "array"
+note = "identifier_count u32 identifiers."
+
+[[record.field]]
+source = "spec"
+anchor = "A component-body continuation closes the box"
+name = "words"
+type = "u32[4]"
+
+[[record]]
+name = "split_body_single_input_head"
+kind = "byte"
+section = "2.3"
+anchor = "The `moSplitBody_c` single-input head"
+size = 66
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split_body.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+
+[[record.field]]
+name = "input_object"
+offset = 12
+type = "u16"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+
+[[record.field]]
+name = "middle"
+offset = 14
+type = "bytes[10]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+
+[[record.field]]
+name = "m_value"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+
+[[record.field]]
+name = "suffix"
+offset = 28
+type = "bytes[16]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+
+[[record.field]]
+name = "state"
+offset = 44
+type = "bytes[18]"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+
+[[record.field]]
+name = "end_word"
+offset = 62
+type = "u32"
+source = "spec"
+anchor = "The `moSplitBody_c` single-input head"
+value = 1
+
+[[record]]
+name = "component_mirror_plane"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mirror.rs"
+kind = "byte"
+section = "11.7"
+anchor = "It holds the plane as a point (three f64) and a unit normal"
+size = 153
+endianness = "little"
+note = "The form with the flag 1."
+
+[[record.field]]
+name = "point"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "a point (three f64)"
+
+[[record.field]]
+name = "normal"
+offset = 24
+type = "f64[3]"
+source = "spec"
+anchor = "a unit normal (three f64)"
+
+[[record.field]]
+name = "flag"
+offset = 48
+type = "u8"
+source = "spec"
+anchor = "a flag byte"
+endianness = "n/a"
+
+[[record.field]]
+name = "rotation"
+offset = 49
+type = "f64[9]"
+source = "spec"
+anchor = "three rows of a rotation (nine f64)"
+
+[[record.field]]
+name = "translation"
+offset = 121
+type = "f64[3]"
+source = "spec"
+anchor = "a translation (three f64)"
+
+[[record.field]]
+name = "scale"
+offset = 145
+type = "f64"
+source = "spec"
+anchor = "a frame, and f64 `1`"
+
+[[record]]
+name = "sketch_block_instance"
+kind = "byte"
+section = "2"
+anchor = "The profile's `sgSketch` is followed by one sketch-block instance record for each instance of the sequence."
+size = 256
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs"
+
+[[record.gap]]
+offset = 0
+size = 48
+note = "Sketch-marker prefix and header."
+
+[[record.field]]
+name = "unit"
+offset = 48
+type = "f64"
+source = "spec"
+anchor = "f64 `1` at marker +48"
+
+[[record.field]]
+name = "zero"
+offset = 56
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at marker +56"
+
+[[record.field]]
+name = "axes"
+offset = 64
+type = "f64[9]"
+source = "spec"
+anchor = "Nine f64 values at marker +64"
+
+[[record.field]]
+name = "identity"
+offset = 136
+type = "u32"
+source = "spec"
+anchor = "The u32 at marker +136"
+
+[[record.field]]
+name = "padding"
+offset = 140
+type = "bytes[4]"
+source = "spec"
+anchor = "the four bytes at marker +140 are padding with no defined value"
+
+[[record.field]]
+name = "origin"
+offset = 144
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 values at marker +144"
+
+[[record.field]]
+name = "scale"
+offset = 168
+type = "f64"
+source = "spec"
+anchor = "The f64 at marker +168"
+
+[[record.field]]
+name = "mirror"
+offset = 176
+type = "u64"
+source = "spec"
+anchor = "The u64 at marker +176"
+
+[[record.field]]
+name = "centre"
+offset = 184
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 triples at marker +184, +208, and +232"
+
+[[record.field]]
+name = "maximum"
+offset = 208
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 triples at marker +184, +208, and +232"
+
+[[record.field]]
+name = "minimum"
+offset = 232
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 triples at marker +184, +208, and +232"
+
+[[record]]
+name = "sheet_metal_allowance_form"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The sheet-metal allowance form is five bytes"
+size = 5
+endianness = "n/a"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "Complete allowance form after the bend-table Unicode CString."
+
+[[record.field]]
+name = "form"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "`01 00 00 00 01` selects the dimensionless `D2` K-factor"
+note = "K-factor form; other forms retain the native allowance."
+
+[[record]]
+name = "sheet_metal_template_thickness_cells"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The object holds the thickness in metres in four f64 cells"
+size = 202
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/template_dimensions.rs"
+note = "The value cells of a sheet-metal template's thickness dimension object, from the first cell."
+
+[[record.field]]
+name = "cell_first"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 8
+size = 16
+note = "The specification states no field between the first and second cell."
+
+[[record.field]]
+name = "cell_second"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 32
+size = 138
+note = "The specification states no field between the second and third cell."
+
+[[record.field]]
+name = "cell_third"
+offset = 170
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 178
+size = 16
+note = "The specification states no field between the third and fourth cell."
+
+[[record.field]]
+name = "cell_fourth"
+offset = 194
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record]]
+name = "sheet_metal_base_flange_closing_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The closing block of a base flange tail is 55 bytes"
+size = 55
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/base_flanges.rs"
+note = "The last block of a sheet-metal base flange object; the next object follows it."
+
+[[record.field]]
+name = "first_flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "first two words are flags with the value `0` or `1`"
+note = "Equals the second flag, except that it is 0 where the second flag is 1."
+
+[[record.field]]
+name = "side_flag"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "The second flag selects"
+note = "1 places the thickness along the profile's oriented normal; 0 places it against the normal."
+
+[[record.field]]
+name = "one_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "The other two words are"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The other two words are"
+value = 1
+
+[[record.field]]
+name = "zero_run"
+offset = 16
+type = "bytes[5]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "first_gap"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+
+[[record.field]]
+name = "gap_separator"
+offset = 29
+type = "bytes[2]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0]
+
+[[record.field]]
+name = "second_gap"
+offset = 31
+type = "f64"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+
+[[record.field]]
+name = "closing_zeros"
+offset = 39
+type = "bytes[16]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
+name = "sheet_metal_edge_flange_bend_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The object stream of an edge flange holds one bend block"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs"
+note = "The bend block of a sheet-metal edge flange, from its f64 angle to its height-datum word."
+
+[[record.field]]
+name = "angle"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "an f64 angle that is greater than zero and less than π and equals π minus `D4`"
+note = "Radians."
+
+[[record.field]]
+name = "constant"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "the f64 `0.5`"
+note = "The f64 0.5."
+
+[[record.field]]
+name = "length"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "an f64 length in metres that equals the child's `D8` and `D9`"
+
+[[record.field]]
+name = "length_repeat"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "the same f64 again"
+
+[[record.field]]
+name = "first_flag"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The word at +32 is `0` or `1`"
+
+[[record.field]]
+name = "zero_word"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the word at +36 is `0`"
+value = 0
+
+[[record.field]]
+name = "bend_position"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "The word at +40 states where the bend lies against the picked edge"
+note = "1 is material inside the plane of the edge, 2 is material outside it."
+
+[[record.gap]]
+offset = 44
+size = 20
+note = "Five u32 words that the specification does not state."
+
+[[record.field]]
+name = "height_datum"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "The word at +64 states the datum of the flange length `D7`"
+note = "1 measures from the intersection of the outer faces, 0 from the intersection of the inner faces."
+
+[[record]]
+name = "sheet_metal_edge_flange_pick_points"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "From +76 of the class declaration of `moLinearEdgeGeom_c` the record holds three points"
+size = 72
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs"
+note = "The three points of the edge record of a sheet-metal edge flange, from +76 of the class declaration of its linear edge geometry."
+
+[[record.field]]
+name = "first_face_x"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "first_face_y"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "first_face_z"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_x"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_y"
+offset = 32
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_z"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "edge_x"
+offset = 48
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record.field]]
+name = "edge_y"
+offset = 56
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record.field]]
+name = "edge_z"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record]]
+name = "extrusion_drafted_compact_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the compact drafted tail has 32 bytes"
+size = 32
+endianness = "little"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[20]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"

@@ -18,6 +18,20 @@ use super::parasolid::triangle_body;
 use super::parasolid::vertex_use;
 use super::parasolid::world_point;
 
+pub(crate) fn sldprt_with_keyword_classes(
+    keywords: &[u8],
+    classes: &[(&str, &str, u32)],
+) -> Vec<u8> {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &resolved_feature_classes_with_ids(classes),
+    ));
+    super::container::native_envelope_fixture(&source)
+}
+
 pub(crate) fn revolution_axis_reference(
     source: u32,
     handle_count: usize,

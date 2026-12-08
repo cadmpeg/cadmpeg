@@ -544,7 +544,7 @@ different, independently constrained orientation route.
 
 **Question.** Which detection and variant productions admit `.CATProduct`, `.CATShape`, and `.cgr` documents, and which production transfers their assembly or tessellated structure?
 
-**Known.** `container.rs:1090` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:112` scores that admission `High`. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:370` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
+**Known.** `container.rs:1408` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:110` scores that admission `High`. `catia.md` §3.1 and `container.rs:1320` (`classify_v5_with_outer`) classify outer container declarations and directory signatures into `CATPart`, `CATProduct`, `CGR`, `CATShape`, `CATDrawing`, or `unknown`. `ContainerSummary` reports the classified kind, `identify_variant` still runs for every `V5_CFV2` container so nested freeform surfaces are not withheld, and `source.non-part-document-kind` is charged alongside the summary and decode route. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:316` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
 
 **Need.** A CATProduct, CATShape, or CGR specimen and an explicit admission decision must establish whether those kinds decode, which variant each selects, and whether occurrences, placements, or tessellation transfer. A shared container magic leaves product structure undecoded.
 
@@ -555,6 +555,14 @@ different, independently constrained orientation route.
 **Known.** `catia.md` §1 and `container.rs:1696` (`identify_variant`) state the precedence: a coherent E5 walk supersedes a partial FBB-only spine but not a complete standard spine. Every dialect-registry witness fixture selects one variant at a time: `fbb_only_fallthrough.catpart` witnesses `catia:fbb-only` and `e5_circle.catpart` witnesses `catia:e5-stream`. A fixture with both a partial spine and a coherent walk is still missing.
 
 **Need.** A frozen coexistence fixture must pin the E5 route selection and its golden snapshots before the precedence rule counts as covered. The documented precedence and the single-variant witnesses leave the coexistence branch uncovered.
+
+### CN-05. Width-2 FBB delimiter trailing bytes
+
+**Question.** What meanings do byte 2 and bytes 5–7 carry in a width-2 FBB edge-table delimiter?
+
+**Known.** `catia.md` §10 states that a width-2 delimiter is `10 F4 04 ff ff 00 00 00`, where the high nibble `F` is a nonzero family discriminator other than `2`, and both delimiters in one stream carry the same discriminator. Whether byte 2 can take values other than `04` or bytes 5–7 can take nonzero values as a variable lane when both delimiters of a stream match byte-for-byte is unestablished; the decoder admits only `04` at byte 2 and `00 00 00` at bytes 5–7.
+
+**Need.** A width-2 FBB-only specimen with non-`04` byte 2 or nonzero bytes 5–7 must establish the field roles and whether both tables require byte-for-byte equality or only equal family nibbles before widening the delimiter gate.
 
 ## 8. Appearance
 
@@ -628,3 +636,25 @@ stored endpoint relation.
 **Known.** `catia.md` §7.4 defines the per-entity property framing and `VPGlobal` inline visibility bits (`0x01` present, `0x08` `NoShow`). Other packets are skipped structurally while matching catalog keys.
 
 **Need.** Toggle color, transparency, line type, thickness, and rendering attributes on individual bodies and compare the resulting `7C0B` property key selectors and value packets.
+
+### EX-01. Sheet offset-extrusion parameter correspondence
+
+**Question.** Which relation maps the result U coordinate of a sheet-owned
+class-`2c` extrusion onto its class-`14` source directrix, and which bounds
+control continuation beyond the declared base surface chart?
+
+**Known.** The class-`14` record stores a source interval, signed offset,
+unit normal, and result interval. Its source reference can select a
+class-`23` identity map between two class-`20` pcurves. A containing
+class-`30` kind-`21` record stores the extrusion result bounds. Source and
+result intervals can have different endpoints. The source pcurve retains
+its knot domain separately from the result and face-ring bounds. The retained
+extrusion chart uses the per-axis union of its stated bounds and the face-ring
+rectangle. This union can extend the extrusion axis even when the source and
+result directrix intervals agree. This ring contribution charges
+`geometry.parameter-map-accuracy-inferred`.
+
+**Need.** Save an extrusion of a curved offset directrix with shifted and
+rescaled parameter intervals, then change its trim bounds. Compare the
+class-`14` intervals, source pcurve, base surface limits, ring curves and
+model-space vertices to identify the map and permitted continuation.

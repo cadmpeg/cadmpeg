@@ -7,6 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -17,6 +18,9 @@ use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
+
+/// Property that marks a net blend whose reference cells were read.
+const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
 
 /// Sketch block instances by native record id: those the design states, and
 /// those whose insertion, angle and scale are all stated.
@@ -58,9 +62,14 @@ pub(super) fn project(
     }
     let mut retained = Vec::new();
     for feature in features {
-        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
-        else {
-            continue;
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::SheetMetal(sheet)
+                if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
+            {
+                &mut sheet.native_options
+            }
+            _ => continue,
         };
         let record = feature
             .native_ref
@@ -69,6 +78,38 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if record.input_class.as_deref() == Some("moNetBlend_c") {
+            let kept = record
+                .properties
+                .keys()
+                .any(|name| name.as_str() == NET_BLEND_FIRST_CELL);
+            let cells = if kept {
+                "net blend reference cells and controls remain native"
+            } else {
+                "net blend reference cells and controls were not found and are dropped"
+            };
+            losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
+            )));
+        } else if record.input_class.is_none()
+            && record.xml_tag.eq_ignore_ascii_case("Feature")
+            && record.parameters.is_empty()
+            && record.properties.is_empty()
+            && record.content.is_empty()
+            && record.text.is_none()
+            && classify(record).is_none()
+        {
+            losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
+                "feature {}: the classless native record has no resolved tree role.",
+                feature.id
+            )));
+        }
+        if record.input_class.as_deref() == Some("moSplitBody_c") {
+            losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
+                "feature {}: moSplitBody_c source bodies, tools and retained pieces are unread.",
+                feature.id
+            )));
+        }
         if crate::history::classify::is_thin_revolve(record) {
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
                 "feature {}: unitless D3 and D4 displays use millimetres and their length \
@@ -144,7 +185,23 @@ pub(super) fn project(
                 )));
             }
         }
-        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
+        let native_loss = match record.kind.as_str() {
+            "Attribute" => Some(SldprtLossCode::FeatureAttributeNativeRetained),
+            "Sketch Picture" => Some(SldprtLossCode::FeatureSketchPictureNativeRetained),
+            "Annotations" => Some(SldprtLossCode::FeatureAnnotationsNativeRetained),
+            "Weldment" => Some(SldprtLossCode::FeatureWeldmentNativeRetained),
+            "Coincident" => Some(SldprtLossCode::FeatureCoincidentNativeRetained),
+            "Surface-Imported" => Some(SldprtLossCode::FeatureImportedSurfaceNativeRetained),
+            _ => None,
+        };
+        if let Some(code) = native_loss {
+            losses.push(code.note(format!(
+                "feature {}: {} retains its native values; the design operation is incomplete.",
+                feature.id, record.kind
+            )));
+        }
+        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS)
+            || record.kind.eq_ignore_ascii_case("Imported");
         let holds_values = !native_options.is_empty() || !record.content.is_empty();
         if base_body || (classify(record).is_none() && holds_values) {
             retained.push(named(&feature.id, feature.name.as_deref()));

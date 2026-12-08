@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
+    face_operand, group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -13,7 +13,7 @@ use crate::records::feature::surface_ops::{
     DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
     DesignSurfaceTrimOperationWire,
 };
-use crate::records::identity::Located;
+use crate::records::identity::{Located, ReferenceRun};
 use crate::test_support::real;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::scalar::PositiveReal;
@@ -84,6 +84,207 @@ fn an_unstitch_unsews_the_faces_of_its_group() {
         panic!("expected an unsewing of faces")
     };
     assert_eq!(names(&unsew.faces), [101, 102]);
+}
+
+fn unstitch_prologue(
+    chain: bool,
+    separated: &[u32],
+    consumed: &[u32],
+    face_group: u32,
+) -> DesignScopePayload {
+    let located = |value| Located { value, offset: 0 };
+    DesignScopePayload::UnStitch(Some(DesignUnstitchOperation {
+        chain_selection: Located {
+            value: chain,
+            offset: 0,
+        },
+        separated_bodies: separated.iter().copied().map(located).collect(),
+        consumed_bodies: consumed.iter().copied().map(located).collect(),
+        face_group: located(face_group),
+    }))
+}
+
+/// The projection of `payload` with one face group 100 of `members`, of which
+/// the `faces` are face operands.
+fn unstitched(payload: DesignScopePayload, members: &[u32], faces: &[u32]) -> Stated {
+    unstitched_with(payload, members, faces, &[])
+}
+
+/// As `unstitched`, with the `extra` records after the members in the
+/// ordered-reference table.
+fn unstitched_with(
+    payload: DesignScopePayload,
+    members: &[u32],
+    faces: &[u32],
+    extra: &[u32],
+) -> Stated {
+    let mut scope = scope(payload);
+    let table: Vec<u32> = std::iter::once(100)
+        .chain(members.iter().copied())
+        .chain(extra.iter().copied())
+        .collect();
+    scope
+        .try_edit(|draft| {
+            let end = 200;
+            let first = end + 5;
+            let table_end = first + 11 * u64::try_from(table.len()).unwrap() + 7;
+            draft.byte_offset = 0;
+            draft.reference_count_offset = end;
+            draft.reference_members = ReferenceRun::located(
+                (first..)
+                    .step_by(11)
+                    .zip(table)
+                    .map(|(offset, value)| Located { value, offset })
+                    .collect(),
+            );
+            draft.kind_offset = table_end;
+            draft.feature_ordinal_offset = end + 300;
+            draft.frame_length = end + 400;
+            draft.paired_byte_offset = end + 400;
+        })
+        .unwrap();
+    let mut document = Document::new([scope]).groups([group(0, 100, members, FACES)]);
+    document.records.design_face_operands.extend(
+        faces
+            .iter()
+            .map(|&face| face_operand(face, i64::from(face))),
+    );
+    document.stated()
+}
+
+fn chain_selection(stated: &Stated) -> Option<&NativeOption> {
+    let FeatureOperation::UnsewFaces(unsew) = &stated.operation else {
+        panic!("expected an unsewing of faces")
+    };
+    unsew
+        .native_options
+        .get(&cadmpeg_ir::codec_name!("f3d:chain_selection"))
+}
+
+#[test]
+fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_selection() {
+    for (chain, consumed) in [(false, &[][..]), (false, &[300][..]), (true, &[300][..])] {
+        let stated = unstitched(
+            unstitch_prologue(chain, &[201, 202], consumed, 100),
+            &[101, 102],
+            &[101, 102],
+        );
+        assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+        assert_eq!(
+            chain_selection(&stated),
+            Some(&NativeOption::Bool(Dimension::Literal(chain)))
+        );
+        let FeatureOperation::UnsewFaces(unsew) = &stated.operation else {
+            panic!("expected an unsewing of faces")
+        };
+        assert_eq!(names(&unsew.faces), [101, 102]);
+    }
+}
+
+#[test]
+fn an_unstitch_prologue_of_a_body_selection_keeps_the_assumption() {
+    for separated in [&[201, 202, 203][..], &[201][..]] {
+        let stated = unstitched(
+            unstitch_prologue(false, separated, &[300], 100),
+            &[101],
+            &[],
+        );
+        assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+        assert_eq!(
+            chain_selection(&stated),
+            Some(&NativeOption::Bool(Dimension::Literal(false)))
+        );
+    }
+}
+
+#[test]
+fn an_unstitch_prologue_that_disagrees_with_its_group_keeps_the_assumption() {
+    for (case, separated, consumed, face_group) in [
+        ("another face count", &[201, 202, 203][..], &[300][..], 100),
+        ("another face group", &[201, 202][..], &[300][..], 110),
+        (
+            "chain selection without a consumed body",
+            &[201, 202][..],
+            &[][..],
+            100,
+        ),
+        ("a repeated new body", &[201, 201][..], &[300][..], 100),
+        (
+            "a new body that is a member",
+            &[101, 202][..],
+            &[300][..],
+            100,
+        ),
+        (
+            "a new body that is consumed",
+            &[300, 202][..],
+            &[300][..],
+            100,
+        ),
+        ("two consumed bodies", &[201, 202][..], &[300, 301][..], 100),
+        (
+            "a new body that is the group",
+            &[100, 202][..],
+            &[300][..],
+            100,
+        ),
+        (
+            "a consumed body that is a member",
+            &[201, 202][..],
+            &[101][..],
+            100,
+        ),
+        (
+            "a consumed body that is the group",
+            &[201, 202][..],
+            &[100][..],
+            100,
+        ),
+    ] {
+        let stated = unstitched(
+            unstitch_prologue(true, separated, consumed, face_group),
+            &[101, 102],
+            &[101, 102],
+        );
+        assert!(
+            stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed),
+            "{case}"
+        );
+        assert!(chain_selection(&stated).is_some(), "{case}");
+    }
+}
+
+#[test]
+fn an_unstitch_group_with_a_repeated_member_keeps_the_assumption() {
+    let stated = unstitched(
+        unstitch_prologue(false, &[201, 202], &[], 100),
+        &[101, 101],
+        &[101],
+    );
+    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+}
+
+#[test]
+fn an_unstitch_table_with_a_record_outside_the_group_keeps_the_assumption() {
+    let stated = unstitched_with(
+        unstitch_prologue(false, &[201, 202], &[300], 100),
+        &[101, 102],
+        &[101, 102, 103],
+        &[103],
+    );
+    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+}
+
+#[test]
+fn an_unstitch_prologue_without_one_face_group_keeps_the_assumption() {
+    let stated = Document::new([scope(unstitch_prologue(false, &[201], &[], 100))])
+        .groups([group(0, 100, &[101], FACES), group(1, 110, &[111], FACES)])
+        .stated();
+    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+    assert!(stated
+        .losses
+        .iter()
+        .any(|note| note.message.contains("no single face group")));
 }
 
 fn extension(method_code: Option<u32>, edges: &[u32]) -> Stated {
@@ -366,6 +567,42 @@ fn trimmed(table: Option<DesignSurfaceTrimOperation>) -> Stated {
         .design_surface_trim_operations
         .extend(table);
     document.stated()
+}
+
+#[test]
+fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
+    use crate::design_v11::body::tests::entity;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let mut document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
+        .groups([
+            group(0, 100, &[101], BODIES),
+            group(2, 110, &[111], DesignOperandRole::ROLE_0X21),
+        ])
+        .entities([entity(111, 44, None)]);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a split by a plane")
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    );
 }
 
 #[test]

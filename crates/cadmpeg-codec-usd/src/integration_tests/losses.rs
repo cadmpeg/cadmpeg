@@ -291,21 +291,17 @@ fn curve_and_patch_losses_are_emitted() {
 fn export_losses_are_emitted() {
     let curves = decode("#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token type = \"linear\"\n    int[] curveVertexCounts = [2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n");
     let (mut ir, _, _) = curves.into_parts();
-    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .unwrap();
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let point =
+        cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(Point3::new(0.0, 0.0, 0.0))
+            .unwrap();
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point));
     let (_, report) = encode(&ir);
     assert!(emitted(&report.losses, UsdLossCode::ExportCurveNotWritten));
 
     let free = decode("#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token type = \"linear\"\n    int[] curveVertexCounts = [2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n");
     let (mut ir, _, _) = free.into_parts();
     ir.geometry.edges.clear();
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point));
     let (_, report) = encode(&ir);
     assert!(emitted(
         &report.losses,
