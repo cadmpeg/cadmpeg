@@ -102,7 +102,8 @@ fn a_profile_that_is_not_a_sketch_leaves_the_feature_unresolved() {
     assert!(matches!(
         result.ir().design.features[0].definition.operation,
         FeatureOperation::Unresolved {
-            family: OperationFamily::SheetMetal
+            family: OperationFamily::SheetMetal,
+            ..
         }
     ));
     assert_eq!(codes(&result), ["sheet-metal.contour-flange-unread"]);
