@@ -428,6 +428,9 @@ pub(crate) struct Reader<'b> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BaseBody {
+    /// The id of the lane whose archive walk read the body; empty until a
+    /// lane binds it.
+    pub(crate) lane: String,
     pub(crate) name: String,
     pub(crate) assumed: bool,
     pub(crate) tail_unread: bool,

@@ -204,6 +204,8 @@ pub(crate) enum SldprtLossCode {
     FeatureNativeKindRetained,
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
+    /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
+    FeatureImportedHeadLaneDisagreement,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -764,6 +766,7 @@ impl SldprtLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
@@ -1085,6 +1088,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1461,6 +1465,7 @@ impl SldprtLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1742,6 +1747,7 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
+                "feature.imported-head-lane-disagreement",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",

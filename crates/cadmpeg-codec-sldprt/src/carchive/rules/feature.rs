@@ -3642,6 +3642,7 @@ pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
     let result = basebody_tail(r, &mut properties);
     if let Some(name) = owner {
         r.base_bodies.push(super::super::reader::BaseBody {
+            lane: String::new(),
             name,
             properties,
             assumed: false,

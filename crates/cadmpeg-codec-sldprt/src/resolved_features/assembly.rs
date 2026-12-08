@@ -111,7 +111,10 @@ pub(crate) fn lanes(
                 &mut exact,
                 losses,
             )?;
-            base_bodies.extend(bodies);
+            base_bodies.extend(bodies.into_iter().map(|mut body| {
+                body.lane.clone_from(&lane.id);
+                body
+            }));
             for cabinet in cabinets {
                 let mut features = histories
                     .iter_mut()

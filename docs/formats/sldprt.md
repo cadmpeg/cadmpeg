@@ -1893,7 +1893,7 @@ The tail of the block has offsets from the end of the +55 string:
 | +60 | optional little-endian u32 |
 | +64 | optional little-endian u32 |
 
-A base-body feature's compact block tail has the same opening marker and an opaque remainder; the compact-tail layout gives its extent. A base-body feature's short block tail ends after the word at +56. Its body head follows at +60.
+A base-body feature's compact block tail has the same opening marker and an opaque remainder; the compact-tail layout gives its extent. A base-body feature's short block tail ends after the word at +56. Its body head follows at +60. When the `Config-N-ResolvedFeatures` lanes of a part read different head fields for one imported base body, when a second history holds a feature of the same name, or when the feature already holds a value for a key, the decoder keeps the first lane's reading in the feature's native properties without replacing a held value and reports `feature.imported-head-lane-disagreement`.
 
 The block ends at tail +60, +64 or +68 (open item DR-1245). A folder class (a class whose name ends in `Folder_c`) can then write a little-endian u32 `0`. The class's own bytes follow.
 

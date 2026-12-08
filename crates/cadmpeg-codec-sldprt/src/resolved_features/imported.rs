@@ -15,14 +15,15 @@ pub(crate) fn enrich(
     for feature in histories.iter().flat_map(|history| &history.features) {
         *counts.entry(feature.name.clone()).or_insert(0_usize) += 1;
     }
+    let mut bound = std::collections::BTreeSet::new();
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
     {
-        if counts.get(&feature.name) != Some(&1)
-            || !(feature.input_class.as_deref() == Some("moBaseBody_c")
-                || (feature.input_class.is_none()
-                    && feature.kind.trim().eq_ignore_ascii_case("Imported")))
+        if !(feature.input_class.as_deref() == Some("moBaseBody_c")
+            || (feature.input_class.is_none()
+                && feature.kind.trim().eq_ignore_ascii_case("Imported")))
+            || !bound.insert(feature.name.clone())
         {
             continue;
         }
@@ -32,16 +33,45 @@ pub(crate) fn enrich(
         };
         let mut assumed = body.assumed;
         let mut tail_unread = body.tail_unread;
-        if matching.any(|other| {
+        let mut disagreeing = Vec::new();
+        for other in matching {
             assumed |= other.assumed;
             tail_unread |= other.tail_unread;
-            other.properties != body.properties
-        }) || body
+            let lane = other.lane.as_str();
+            if other.properties != body.properties && !disagreeing.contains(&lane) {
+                disagreeing.push(lane);
+            }
+        }
+        let mut reasons = Vec::new();
+        if !disagreeing.is_empty() {
+            reasons.push(format!(
+                "the reading of lane {} disagrees with the reading of lane {}",
+                disagreeing.join(", "),
+                body.lane
+            ));
+        }
+        if counts.get(&feature.name) != Some(&1) {
+            reasons.push("another feature of the same name is in a second history".to_owned());
+        }
+        let held = body
             .properties
             .keys()
-            .any(|key| feature.properties.contains_key(key.as_str()))
-        {
-            continue;
+            .filter(|key| feature.properties.contains_key(key.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !held.is_empty() {
+            reasons.push(format!("the feature already holds {}", held.join(", ")));
+        }
+        if !reasons.is_empty() {
+            losses.push(
+                crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.note(format!(
+                    "feature {} ({}): {}; the reading of lane {} is kept where the feature holds no value.",
+                    feature.id,
+                    feature.name,
+                    reasons.join(" and "),
+                    body.lane
+                )),
+            );
         }
         if assumed {
             losses.push(crate::loss::SldprtLossCode::FeatureImportedHeadLayoutAssumed.note(format!(
@@ -57,7 +87,7 @@ pub(crate) fn enrich(
         }
         for (key, value) in &body.properties {
             if let Some(key) = NonBlankString::new(key.clone()) {
-                feature.properties.insert(key, value.clone());
+                feature.properties.entry(key).or_insert_with(|| value.clone());
             }
         }
     }
@@ -123,6 +153,8 @@ pub(crate) fn recover(
                 &feature.name,
                 version,
             )? {
+                let mut body = body;
+                body.lane.clone_from(&lane.id);
                 bodies.push(body);
             }
         }
@@ -165,7 +197,12 @@ mod tests {
     }
 
     fn body(word: &str) -> BaseBody {
+        lane_body("Config-0", word)
+    }
+
+    fn lane_body(lane: &str, word: &str) -> BaseBody {
         BaseBody {
+            lane: lane.into(),
             name: "Base".into(),
             assumed: false,
             tail_unread: false,
@@ -186,23 +223,48 @@ mod tests {
     #[test]
     fn conflicting_configuration_values_remain_in_their_lanes() {
         let mut histories = history();
-        enrich(&mut histories, &[body("7"), body("8")], &mut Vec::new());
-        assert!(histories[0].features[0].properties.is_empty());
+        let mut losses = Vec::new();
+        enrich(
+            &mut histories,
+            &[lane_body("Config-0", "7"), lane_body("Config-1", "8")],
+            &mut losses,
+        );
+        assert_eq!(
+            histories[0].features[0].properties["BaseBodyTrailerWord"],
+            "7"
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.kind()
+        );
+        assert!(losses[0].message.contains("Base"));
+        assert!(losses[0].message.contains("Config-0"));
+        assert!(losses[0].message.contains("Config-1"));
     }
 
     #[test]
-    fn duplicate_names_do_not_select_a_history() {
+    fn duplicate_names_keep_the_first_history_and_charge_the_loss() {
         let mut histories = history();
         let mut other = histories[0].clone();
         other.id = "other-history".into();
         other.features[0].id = "other-base".into();
         other.features[0].parent = other.id.clone();
         histories.push(other);
-        enrich(&mut histories, &[body("7")], &mut Vec::new());
-        assert!(histories
-            .iter()
-            .all(|history| history.features[0].properties.is_empty()));
+        let mut losses = Vec::new();
+        enrich(&mut histories, &[body("7")], &mut losses);
+        assert_eq!(
+            histories[0].features[0].properties["BaseBodyTrailerWord"],
+            "7"
+        );
+        assert!(histories[1].features[0].properties.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.kind()
+        );
     }
+
     #[test]
     fn existing_properties_survive_binding() {
         let mut histories = history();
@@ -210,12 +272,19 @@ mod tests {
             NonBlankString::new("BaseBodyTrailerWord").unwrap(),
             "9".into(),
         );
-        enrich(&mut histories, &[body("7")], &mut Vec::new());
+        let mut losses = Vec::new();
+        enrich(&mut histories, &[body("7")], &mut losses);
         assert_eq!(
             histories[0].features[0].properties["BaseBodyTrailerWord"],
             "9"
         );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.kind()
+        );
     }
+
     #[test]
     fn agreeing_fields_keep_all_read_assumptions() {
         let mut histories = history();

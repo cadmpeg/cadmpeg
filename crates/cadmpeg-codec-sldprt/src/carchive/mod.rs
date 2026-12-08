@@ -374,6 +374,7 @@ fn read_base_body(
             return Err(reader::Stop::Refused(limit));
         }
         Ok(Some(reader::BaseBody {
+            lane: String::new(),
             name: expected_name.to_owned(),
             properties,
             assumed: true,
