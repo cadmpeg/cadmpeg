@@ -12,6 +12,7 @@ use super::test_bytes::zlib_compress_at_level;
 use super::test_deltas::link_partition_face;
 use super::test_deltas::DELTAS_PREAMBLE;
 use super::test_prt::prt_with_streams;
+use cadmpeg_parasolid::xt::carrier::intersection as shared_intersection;
 
 /// A synthetic Parasolid partition stream: the `PS 00 00` header, a prologue with
 /// a `(partition)` subtype and a schema token, then one POINT, one PLANE, one
@@ -124,6 +125,11 @@ pub(crate) fn parasolid_group_partition_stream() -> Vec<u8> {
 /// table, empty-record form, handle-set slots, and the handle/tagged tail,
 /// populating every `external_reference*` arena.
 pub(crate) fn external_reference_stream() -> Vec<u8> {
+    external_reference_stream_with_strings(&["child.prt", "dirA", "dirB", "extra"])
+}
+
+/// [`external_reference_stream`] with `strings` as its trailing string table.
+pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8> {
     let mut p = b"EXTREFSTREAM".to_vec();
     p.extend_from_slice(&[0u8; 13]); // header; byte 24 must be zero
     assert_eq!(p.len(), 25);
@@ -152,10 +158,14 @@ pub(crate) fn external_reference_stream() -> Vec<u8> {
                // Tail: one adjacent persistent-handle / tagged-reference pair.
     p.extend_from_slice(&[0xe0, 0, 0, 0, 0x05, 0xc0, 0, 0, 0x01]);
     assert_eq!(p.len(), 96);
-    // End-anchored string table: four strings, ordinals 0..3.
+    // End-anchored string table.
     p.push(1);
-    p.extend_from_slice(&4u32.to_le_bytes());
-    for value in ["child.prt", "dirA", "dirB", "extra"] {
+    p.extend_from_slice(
+        &u32::try_from(strings.len())
+            .expect("fixture count fits u32")
+            .to_le_bytes(),
+    );
+    for value in strings {
         p.extend_from_slice(
             &(u16::try_from(value.len()).expect("fixture value fits u16")).to_le_bytes(),
         );
@@ -1559,42 +1569,44 @@ pub(crate) fn prt_with_ext11_intersection(partition: &[u8], ext11: &[u8]) -> Vec
 
 pub(crate) fn ext11_intersection_deltas(ext11: &[u8]) -> Vec<u8> {
     let chart = {
-        crate::intersection::chart_source_records(
+        shared_intersection::chart_source_records(
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
             ext11,
-            crate::intersection::ChartPointLayout::Ext11,
+            shared_intersection::ChartPointLayout::Ext11,
         )
     }
     .into_iter()
     .next()
     .expect("ext11 chart record");
     let (_, chart_end) = {
-        crate::intersection::chart_source_record_at(
+        shared_intersection::chart_source_record_at(
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
             ext11,
             chart.pos,
-            crate::intersection::ChartPointLayout::Ext11,
+            shared_intersection::ChartPointLayout::Ext11,
         )
     }
     .unwrap();
     let mut deltas = DELTAS_PREAMBLE.to_vec();
     deltas.extend_from_slice(&ext11[chart.pos..chart_end]);
     for term in crate::test_support::with_decode_context(|_ctx| {
-        crate::intersection::term_use_records(ext11, crate::intersection::ChartPointLayout::Ext11)
+        shared_intersection::term_use_records(ext11, shared_intersection::ChartPointLayout::Ext11)
     }) {
-        let (_, end) = crate::intersection::term_use_at(
+        let (_, end) = shared_intersection::term_use_at(
             ext11,
             term.pos,
-            crate::intersection::ChartPointLayout::Ext11,
+            shared_intersection::ChartPointLayout::Ext11,
             true,
         )
         .expect("term bounds");
         deltas.extend_from_slice(&ext11[term.pos..end]);
     }
-    let support_uv = crate::intersection::support_uv_records(ext11)
+    let support_uv = shared_intersection::support_uv_records(ext11)
         .into_iter()
         .next()
         .expect("ext11 support UV");
     let (_, support_uv_end) =
-        crate::intersection::support_uv_record_at(ext11, support_uv.pos).unwrap();
+        shared_intersection::support_uv_record_at(ext11, support_uv.pos).unwrap();
     deltas.extend_from_slice(&ext11[support_uv.pos..support_uv_end]);
     deltas
 }
@@ -1703,7 +1715,7 @@ pub(crate) fn inline_descriptor_intersection_curve_stream() -> Vec<u8> {
 
 pub(crate) fn deltas_intersection_curve_stream() -> Vec<u8> {
     let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(crate::topology::TYPE_38_SCHEMA_HEADER);
+    stream.extend_from_slice(cadmpeg_parasolid::xt::layout_profile::TYPE_38_SCHEMA_HEADER);
     stream.extend_from_slice(&12u16.to_be_bytes());
     stream.extend_from_slice(&7u32.to_be_bytes());
     for reference in [1u16, 1, 1, 1, 1] {

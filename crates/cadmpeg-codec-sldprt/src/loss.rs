@@ -488,6 +488,9 @@ pub(crate) enum SldprtLossCode {
     SourceDialectUnverified,
     /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
+    /// An embedded Parasolid stream declares a direct schema without
+    /// established field lists, and its nodes frame with an assumed list set.
+    KernelSchemaFieldsAssumed,
     /// Two embedded kernel carriers resolved to one dialect-layer identity.
     DialectLayerCollision,
     /// The selected write target differs from the same-format source dialect.
@@ -999,6 +1002,7 @@ impl SldprtLossCode {
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
+            Self::KernelSchemaFieldsAssumed => "source.kernel-schema-fields-assumed",
             Self::DialectLayerCollision => "source.dialect-layer-collision",
             Self::WriterShellWireTopologyOmitted => "writer.shell-wire-topology-omitted",
             Self::WriterCoedgePcurveUsesOmitted => "writer.coedge-pcurve-uses-omitted",
@@ -1350,6 +1354,7 @@ impl SldprtLossCode {
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
+            | Self::KernelSchemaFieldsAssumed
             | Self::DialectLayerCollision
             | Self::SourcePropertyKeyBlank
             | Self::MetadataPartRootUnsupported
@@ -1497,9 +1502,9 @@ impl SldprtLossCode {
             Self::WriterShellWireTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::ContainerNoParasolidStream => LossTaxonomy::MissingGeometryStream,
             Self::SourcePreservedImageUnavailable => LossTaxonomy::PreservedSourceUnavailable,
-            Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
-                LossTaxonomy::SourceDialectUnverified
-            }
+            Self::SourceDialectUnverified
+            | Self::KernelDialectUnverified
+            | Self::KernelSchemaFieldsAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::DialectLayerCollision => LossTaxonomy::DecodeDiagnostic,
             Self::SourcePropertyKeyBlank
             | Self::MetadataPartRootUnsupported
@@ -2113,6 +2118,7 @@ mod tests {
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
+                "source.kernel-schema-fields-assumed",
                 "source.dialect-layer-collision",
                 "writer.shell-wire-topology-omitted",
                 "writer.coedge-pcurve-uses-omitted",

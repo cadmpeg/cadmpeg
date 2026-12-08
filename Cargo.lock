@@ -366,7 +366,6 @@ name = "cadmpeg-codec-ironcad"
 version = "0.7.4"
 dependencies = [
  "cadmpeg-asm",
- "cadmpeg-codec-sldprt",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",

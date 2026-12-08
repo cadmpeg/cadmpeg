@@ -87,7 +87,7 @@ toml.workspace = true
 [dev-dependencies]
 # Test-only byte-fixture writers shared with the codec crates.
 cadmpeg-test-support = { workspace = true }
-cadmpeg-parasolid.workspace = true
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 zip.workspace = true
 
 [lints]
