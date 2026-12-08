@@ -112,6 +112,9 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
+    /// Elliptical sketch curves keep their tail unread and are read as
+    /// profile geometry.
+    SketchEllipseConstructionAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -1017,6 +1020,9 @@ pub(crate) enum F3dLossCode {
     PcurveUndecoded,
     /// Rolling-ball blend definitions resolved only one of two native supports.
     BlendSupportPartial,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    HelixAxisAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -1208,6 +1214,7 @@ impl F3dLossCode {
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
             Self::ChamferReferenceFaceAssumed => "feature.chamfer-reference-face-assumed",
@@ -1873,6 +1880,7 @@ impl F3dLossCode {
             Self::SpringSupportPcurveUnresolved => "geometry.spring-support-pcurve-unresolved",
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
+            Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -2046,6 +2054,7 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchEllipseConstructionAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2467,6 +2476,7 @@ impl F3dLossCode {
             | Self::SpringSupportPcurveUnresolved
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
+            | Self::HelixAxisAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -2568,6 +2578,7 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchEllipseConstructionAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -3050,6 +3061,7 @@ impl F3dLossCode {
             | Self::NurbsCurveCarrier
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
+            | Self::HelixAxisAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -3200,6 +3212,7 @@ mod tests {
                 "feature.construction-closing-flag-assumed",
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.ellipse-construction-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
                 "feature.chamfer-reference-face-assumed",
@@ -3664,6 +3677,7 @@ mod tests {
                 "geometry.procedural-support-chart-unresolved",
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
+                "geometry.helix-axis-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",
