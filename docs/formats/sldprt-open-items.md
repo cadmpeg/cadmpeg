@@ -150,6 +150,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 3. Container metadata
 
+### DR-1242. Storage version equality
+
+**Question.** Must all `_MO_VERSION_<v>/...` section names state one number, and must that number equal the `swSolidWorks` XML attribute `swVersion`?
+
+**Known.** The section-name form carries a decimal version token. The XML envelope carries `swVersion`. The decoder compares the tokens, reports disagreements, and gives the envelope precedence. Synthetic tests cover tokens 5300 and 6100 together and tokens that disagree with `swVersion` on either side of the 12000 padding boundary. Equality is not established as a format invariant.
+
+**Need.** Save a model before and after a release change. Compare all section-name tokens and the envelope attribute in each save.
+
 ### CM-01. Cache-cell prefix
 
 **Question.** Which producer rule generates a new cache cell's opaque prefix values when no source bytes are available?
@@ -577,6 +585,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 
 **Conflict.** For an unresolved solid sweep, the compact binder still projects Join when every owned lane supplies word `15`. An owned unknown, malformed or ambiguous lane prevents that consensus, but agreement on word `15` does not supply the independent Merge Boolean carrier required here.
 
+### DI-94. Loft section order, guide curves, object extent, and Boolean operation
+
+**Question.** How are the intermediate sections of a `moBlend_c` loft with three or more sections ordered, which sketch entities form each guide curve, which field bounds a `moBlend_c` object in its stream, and which carrier stores the loft's Boolean operation?
+
+**Known.** `sldprt.md` §2 defines the section count, the section operands and their tail, and the guide curves. A `moCompEntGroup_c` guide child stores, after its ten-byte child prefix, a u16 count of `moGeneralCurveRef_w` component-profile operands that name the guide's sketch, followed by sketch-entity handles of the form class token `ce 80` and a u16 entity identifier. A sketch feature that a loft record holds in place has a name record between the loft's name record and its section count, and a smaller object identifier than the loft. The decoder finds the loft's name record by its object identifier, or by its display name when that record states no other object identifier. It bounds the loft at the first later name record that states no object identifier or names an object other than a sketch feature of the loft's history with a smaller object identifier. Before that bound, it takes the first section-shaped operand that a non-zero u32 and an equal u16 precede as the first section, and ends the loft object at the first name record after it; when that run of sections does not read, the sections stay unread. It takes a class back-reference token where a section or guide structure starts as the class that the structure needs. It reads a guide curve only with a `moCompEntGroup_c` child that holds no complete component source record at a cross-section placement; other guide forms leave the guides unread. It requires a component-reference suffix directly before each guide curve after the first, and one after the start of the last. It reads three or more sections in stored order and states `feature.loft-section-order-assumed`. A section whose source names no unique preceding sketch of the history, or whose sketch is not in the design, stays unread, and the other sections keep their sketches; `feature.loft-sections-unresolved` names each such section and the reason. When the section records do not read, or the lanes disagree on them, or the loft record has no object identifier, the loft states two unread sections and no guides, with `feature.loft-sections-unresolved` and `feature.loft-guides-unresolved`. It states one guide for each stored guide curve, with its curve unread (`design.operand-unread`). A loft whose guide curves do not read, or whose lanes disagree on them, states no guides and `feature.loft-guides-unresolved`. It reads the sections of `moBlend_c` records only.
+
+**Need.** Save a part with a loft through three sketches picked in an order other than their position along the loft, the same loft with a centerline instead of guide curves, a loft that adds material to an existing body, a loft cut, and a surface loft. Compare the section operands, the records after the guide-curve count, and the words before the section count.
+
 ### DI-31. Native neutral-plane Draft direction reversal and outward flag
 
 **Question.** Which native fields identify direction reversal and an independent outward flag of a neutral-plane Draft when Keywords omits them?
@@ -742,7 +758,6 @@ with a neutral sketch profile.
 
 **Need.** We must read these handles to complete the sketch geometry and its profiles.
 
-
 ### DI-47. Relation-table framing
 
 **Question.** Which fields frame a sketch block's relation table: the row count, the start of the table, and the length of each row's trailer?
@@ -889,7 +904,6 @@ with a neutral sketch profile.
 
 **Note.** The hole pattern has four direct applied compound-hole children. Each child references the same supporting plane and its own cylinder and counterbore geometry. The presentation text for the `.415` callout uses the `<COUNT=#X >` placeholder; the adjacent counterbore text supplies `.625` and `.500`. A history text parameter displays `4X` with the same hole, counterbore and depth values. Its link to the pattern remains unresolved. The direct child list has no two-child subgroup to select either pair, and the placeholder requires its count source to establish the displayed multiplier. The geometric-tolerance display with that dimension parameter has a two-entry feature path, the hole pattern and its first compound-hole child, and depicts the position record. Its frame template is `<COUNT=#X >` followed by `<Gtol>`.
 
-
 ### DI-63. SWIFT `IGTOL` characteristic tokens
 
 **Question.** What does the `IGTOL-` prefix of a SWIFT frame-row characteristic token, such as `<IGTOL-FLAT>` or `<IGTOL-PARA>`, select?
@@ -899,7 +913,6 @@ with a neutral sketch profile.
 **Need.** Establish the prefix's general role and the remaining `IGTOL-` characteristic meanings.
 
 **Note.** The decoder associates an `IGTOL-FLAT` display with its flatness annotations when the owner or face references select the complete set of at least two rows and all positive row magnitudes agree through one common unit factor. It reports `pmi.swift-internal-flatness-symbol-assumed` for that reading. Other internal symbols remain unresolved.
-
 
 ### DI-64. End of the last SWIFT geometric-tolerance display
 
@@ -1321,6 +1334,46 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
+### EV-48. The chain count of a region below 11000
+
+**Question.** Which fields make the six bytes that a `moSketchRegion_c` object of a part below `swVersion` 11000 writes after its 30 zero bytes when it has no chain, and what does the region write when it has chains?
+
+**Known.** From `swVersion` 11000 the region writes two little-endian u32 after the 30 zero bytes (§2). A region of `swVersion` 10000 without chains ends six bytes after them, and the sketch tail's marker follows. The six bytes are zero in every region read. The reader skips them only when they are zero and the marker follows; a region with chains in these parts reads two u32 and is not verified.
+
+**Need.** Save a sketch with one closed profile in a part of `swVersion` 10000 and read the region. Save a second sketch with a chain that the profile does not close.
+
+### EV-49. The two zero bytes after a contour chooser below 11000
+
+**Question.** What do the two zero bytes write that a plane trailer or a face geometry writes after its `moContourChooser_c` hops, and why do parts of `swVersion` 10000 omit them before an object?
+
+**Known.** The reader takes the two bytes when they are zero and ends the list without them when an object follows at once.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face and a sketch on a plane, each followed by an extrusion, and compare the trailer bytes.
+
+### EV-50. The block of a vertex projected into a sketch below 11000
+
+**Question.** Which field of the 54-byte handle block of a projected vertex in a part of `swVersion` 10000 holds the four bytes that a 58-byte block writes?
+
+**Known.** The block has two i32 `-12345`, u32 `0`, the version and 18 zero bytes, and the name follows. The 58-byte block of later files writes 22 zero bytes after the version. The reader takes 18 zero bytes only when the name follows.
+
+**Need.** Save a sketch with one projected vertex in a part of `swVersion` 10000 and again in 11000, then compare the bytes after the version.
+
+### EV-51. The zero bytes before an offset chain list below 11000
+
+**Question.** What do the 14 zero bytes write that stand before the first chain of a sketch's chain list in a part of `swVersion` 10000, when the in-context block holds no group and a non-zero size?
+
+**Known.** In `swVersion` 10000 parts with offset entities, the block's zero u32, u16 group count `0` and u16 size (`2` or `3`) are followed by 14 zero bytes, then a `moSketchChain_c`-style chain whose u32 count is at most 64 and whose offset profile data follow it. The reader skips the 14 bytes when they are zero and that count follows them.
+
+**Need.** Save one sketch with an offset of a closed profile in a part of `swVersion` 10000, then add a second offset, and compare the block.
+
+### EV-52. The second word of a sketch head
+
+**Question.** What does the u16 after a sketch's point count write when it is `1`?
+
+**Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
+
+**Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
+
 ### EV-55. The shortened face support block of a part of swVersion 10000
 
 **Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
@@ -1587,6 +1640,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** Save an extruded polygon with an end-face selection and a later blend. Change the selection from the start face to the end face. Compare the class declarations, nested object references and repeated cells.
 
+### EV-120. Split-body operands
+
+**Question.** Which records identify the source bodies, tools, and retained pieces of `moSplitBody_c`?
+
+**Known.** The single-input feature body head stores *h* `1`, *n* `1`, *f* `0`, *m* `1`, and *t*, *g*, *e*, *x* `0`. One short object pointer and one *M* value precede eighteen state bytes and the terminal u32 `1`. A class reference follows the head. Objects after the head declare `moCompSplitFeatBody_c`, `moContextUnitComponent_c`, `moCompBodyFeature_c`, and `moExtObject_c`. An inline `moExtObject_c` begins with a `moCStringHandle_c` for a part path. These fields do not establish the source bodies or retained pieces.
+
+**Need.** A body split by one plane, with one resulting body saved as a derived part; compare the split and derived-part records before and after a change to the retained body and source link.
+
 ### EV-70. Thin revolve wall placement and end controls
 
 **Question.** Which fields select the wall placement and end treatment of
@@ -1615,6 +1676,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-210. Intersection chart with null chordal bound
+
+**Question.** Which record bounds the positional error of a chart whose `chordal_error` is null?
+
+**Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
+
+**Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
 
 ### EV-240. Hole placement support selection roles
 
