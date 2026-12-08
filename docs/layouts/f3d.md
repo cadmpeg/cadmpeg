@@ -8347,7 +8347,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 209 B
 
-Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209.
+Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
@@ -8362,7 +8362,7 @@ Parsed by:
 | 39 | 1 | `path_terminator` | `u8` | little | spec | the path terminator is at offset 39 · value `0` |
 | 40 | 4 | `occurrence_ordinal` | `u32` | little | spec | the one-based occurrence ordinal at offset 40 |
 | 44 | 76 | `carrier_guid` | `bytes[76]` | little | spec | an LP-UTF16 carrier GUID at offset 44 |
-| 120 | 76 | `occurrence_guid` | `bytes[76]` | little | spec | an LP-UTF16 occurrence GUID at offset 120 |
+| 120 | 76 | `occurrence_guid` | `bytes[76]` | little | spec | An LP-UTF16 occurrence GUID of 36 code units or a decimal occurrence key of 1 to 36 code units. |
 | 197 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | Marked component-record references at offsets 24 and 197 |
 | 208 | 1 | `identity_flag` | `u8` | little | spec | Offset 208 is the identity flag. |
 
@@ -8384,12 +8384,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 9 | 1 | `owner_marker` | `u8` | little | spec | Nine zero bytes and the marker `u8 1` follow the flag or the matrix. · value `1` |
+| 0 | 4 | `instance_name_length` | `u32` | little | spec | The 229-byte and 357-byte frames store the empty name. · value `0` |
+| 9 | 1 | `owner_marker` | `u8` | little | spec | then five zero bytes and the marker `u8 1` · value `1` |
 | 10 | 8 | `owner_entity` | `u64` | little | spec | The u64 owner entity is at offset 219 of the identity frame |
 
 Unstated regions:
 
-- `0..9` (9 B): Nine zero bytes.
+- `4..9` (5 B): Five zero bytes.
 - `18..20` (2 B): Two zero bytes close the frame.
 
 ## `local_component_occurrence_matrix_tail`
@@ -8404,12 +8405,13 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 128 | `transform` | `f64[16]` | little | spec | a row-major orthonormal local-to-container transform at offset 209 |
-| 137 | 1 | `owner_marker` | `u8` | little | spec | Nine zero bytes and the marker `u8 1` follow the flag or the matrix. · value `1` |
+| 128 | 4 | `instance_name_length` | `u32` | little | spec | The 229-byte and 357-byte frames store the empty name. · value `0` |
+| 137 | 1 | `owner_marker` | `u8` | little | spec | then five zero bytes and the marker `u8 1` · value `1` |
 | 138 | 8 | `owner_entity` | `u64` | little | spec | offset 347 of the matrix frame |
 
 Unstated regions:
 
-- `128..137` (9 B): Nine zero bytes.
+- `132..137` (5 B): Five zero bytes.
 - `146..148` (2 B): Two zero bytes close the frame.
 
 ## `local_component_occurrence_leading_flag_prefix`
@@ -10553,21 +10555,23 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 60 B
 
-Relative to the end of the typed identity prefix.
+Relative to the end of the typed identity prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 9 | `zero_run` | `bytes[9]` | little | spec | Typed local component occurrences use local references with inline type GUIDs. |
+| 0 | 4 | `instance_name_length` | `u32` | little | spec | an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record · value `0` |
+| 4 | 4 | `role_length` | `u32` | little | spec | an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record · value `0` |
+| 8 | 1 | `owner_separator` | `u8` | little | spec | an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record · value `0` |
 | 9 | 51 | `owner_reference` | `bytes[51]` | little | spec | Typed local component occurrences use local references with inline type GUIDs. |
 
 ## `local_component_occurrence_typed_matrix_tail`
 
 Spec §3.1 · layout: byte offsets · size: 188 B
 
-Relative to the end of the typed prefix.
+Relative to the end of the typed prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
@@ -10575,7 +10579,9 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 128 | `transform` | `f64[16]` | little | spec | Typed local component occurrences use local references with inline type GUIDs. |
-| 128 | 9 | `zero_run` | `bytes[9]` | little | spec | Typed local component occurrences use local references with inline type GUIDs. |
+| 128 | 4 | `instance_name_length` | `u32` | little | spec | an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record · value `0` |
+| 132 | 4 | `role_length` | `u32` | little | spec | an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record · value `0` |
+| 136 | 1 | `owner_separator` | `u8` | little | spec | an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record · value `0` |
 | 137 | 51 | `owner_reference` | `bytes[51]` | little | spec | Typed local component occurrences use local references with inline type GUIDs. |
 
 ## `local_component_occurrence_typed_attributed_prefix`
