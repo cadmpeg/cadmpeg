@@ -1581,3 +1581,33 @@ fn ranges_overlap_orders_ends_past_usize_max_beyond_every_offset() {
 mod coordinate_systems;
 mod offset_planes;
 mod plane_frames;
+
+#[test]
+fn profile_face_plane_requires_a_unique_valid_tagged_frame() {
+    use super::profile_face_plane_frame;
+    let mut payload = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c".to_vec();
+    let body = payload.len();
+    payload.resize(body + fixed_plane::LEN, 0);
+    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
+        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    payload[body + fixed_plane::FRAME_MARKER] = 1;
+    let expected = Some((
+        Point3::new(0.0, 20.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    ));
+    assert_eq!(profile_face_plane_frame(&payload), expected);
+    assert_eq!(
+        profile_face_plane_frame(&payload[..payload.len() - 1]),
+        None
+    );
+    let valid = payload.clone();
+    payload[body + fixed_plane::FRAME_MARKER] = 0;
+    assert_eq!(profile_face_plane_frame(&payload), None);
+    payload = valid.clone();
+    payload.extend(&valid);
+    assert_eq!(profile_face_plane_frame(&payload), expected);
+    payload[body + 8..body + 16].copy_from_slice(&0.03_f64.to_le_bytes());
+    assert_eq!(profile_face_plane_frame(&payload), None);
+}

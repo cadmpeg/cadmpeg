@@ -41,38 +41,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             };
             PatternSeeds::Faces(picks::selected(source, key)?)
         }
-        "FEATURE" => {
-            let parameter = features::parameter(source.record, "instanceFunction")?;
-            let ids = crate::reader::rows(parameter, "featureIds")?;
-            let mut selected = Vec::new();
-            for id in ids {
-                let native = id
-                    .as_str()
-                    .ok_or("instanceFunction has a non-string feature id")?;
-                let id =
-                    cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
-                        .map_err(|_| "instanceFunction has an invalid feature id")?;
-                if !context.seeds.contains(id.as_str()) {
-                    return Err(
-                        "instanceFunction selects a feature outside the preceding timeline".into(),
-                    );
-                }
-                selected.push(pick(PickTarget::FeatureResult(id)));
-            }
-            source.usage.account(&["instanceFunction"]);
-            let method = if source.flag("reapplyFeatures")? {
-                return Err(
-                    "reapplyFeatures requires an instance evaluation order that is not stated"
-                        .into(),
-                );
-            } else {
-                PatternMethod::Identical
-            };
-            PatternSeeds::Features {
-                features: selection(selected)?,
-                method: Some(method),
-            }
-        }
+        "FEATURE" => feature_seeds(source, context)?,
         _ => return Err("unknown patternType".into()),
     };
     let layout = if source.kind() == Some("linearPattern") {
@@ -167,7 +136,14 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         )
     } else {
         (
-            "direction",
+            if crate::reader::rows(source.record, "parameters")?
+                .iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some("directionOne"))
+            {
+                "directionOne"
+            } else {
+                "direction"
+            },
             "distance",
             "instanceCount",
             "oppositeDirection",
@@ -225,4 +201,36 @@ fn inputs(
         value: None,
         reversed: Some(source.flag(opposite)?),
     }])
+}
+
+pub(super) fn feature_seeds(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<PatternSeeds> {
+    let parameter = features::parameter(source.record, "instanceFunction")?;
+    let ids = crate::reader::rows(parameter, "featureIds")?;
+    let mut selected = Vec::new();
+    for id in ids {
+        let native = id
+            .as_str()
+            .ok_or("instanceFunction has a non-string feature id")?;
+        let id = cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
+            .map_err(|_| "instanceFunction has an invalid feature id")?;
+        if !context.seeds.contains(id.as_str()) {
+            return Err("instanceFunction selects a feature outside the preceding timeline".into());
+        }
+        selected.push(pick(PickTarget::FeatureResult(id)));
+    }
+    source.usage.account(&["instanceFunction"]);
+    let method = if source.flag("reapplyFeatures")? {
+        return Err(
+            "reapplyFeatures requires an instance evaluation order that is not stated".into(),
+        );
+    } else {
+        PatternMethod::Identical
+    };
+    Ok(PatternSeeds::Features {
+        features: selection(selected)?,
+        method: Some(method),
+    })
 }
