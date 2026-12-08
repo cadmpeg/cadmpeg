@@ -801,12 +801,17 @@ mod tests {
             finding.severity == crate::report::Severity::Warning
                 && finding.message.contains("MAX_MODEL_EVALUATION_WORK")
         }));
-        // The capped top intersection is skipped, not reported as a carrier
+        // The intersection below the top one evaluates and is checked; the
+        // capped top intersection is skipped, not reported as a carrier
         // that does not evaluate.
-        assert!(!report.findings.iter().any(|finding| {
-            finding.entity.as_deref() == Some("test:model:procedural#curve-16")
-                && finding.message.contains("does not evaluate")
-        }));
+        let names = |entity: &str| {
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.entity.as_deref() == Some(entity))
+        };
+        assert!(names("test:model:procedural#curve-15"));
+        assert!(!names("test:model:procedural#curve-16"));
     }
 
     #[test]
