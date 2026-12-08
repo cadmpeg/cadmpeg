@@ -1485,6 +1485,22 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
 
+### EV-53. The selection data of a shell in an old part
+
+**Question.** Which fields do the bytes between the face list of a `moShell_c` and its thickness hold, and which field of a `moPMarkRecord_c` do the omitted counts of a part of `swVersion` 10000 belong to?
+
+**Known.** A `moShell_c` in a part of `swVersion` 10000 writes a feature, 58 bytes, a `moPMarkRecord_c` with its `suObList` of faces written after the 30 zero bytes at once, a block, the thickness as a `moLengthParameter_c`, and a second `suObList` (`sldprt.md` §2). The decoder frames the block by the thickness. In the same parts the placement block of a feature dimension has a short form.
+
+**Need.** Save a part with a shell of one removed face and a thickness, save it again with two removed faces and with a changed thickness, and compare the block between the face list and the thickness. Compare the placement block of a feature dimension in the same part.
+
+### EV-54. The four zero bytes after the hop lists of a face-plane geometry trailer
+
+**Question.** Which field do the four zero bytes after the two hop lists of a `moFaceRefPlnData_c` geometry trailer belong to, and why does a part of `swVersion` 10000 omit them before the next object?
+
+**Known.** The trailer ends with a little-endian u16 count and that many hops, a little-endian u16 count and that many hops, and four zero bytes (`sldprt.md` §2, EV-18). In a part of `swVersion` 10000 the next object follows the second list at once.
+
+**Need.** Save a part of that version with a face reference plane and save it again with a second hop in each list. Compare the bytes behind the second list.
+
 ### EV-58. Operations of classes that keep a native kind in an old part
 
 **Question.** Which operation family and which operands do a `moNetBlend_c` feature and a `moSketchBlockInst_c` feature state, and which tree role does a classless node hold in a part whose folder and light identifiers fit none of the layouts?
