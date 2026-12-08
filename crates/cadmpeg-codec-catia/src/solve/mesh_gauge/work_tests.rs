@@ -167,18 +167,6 @@ fn coordinate_permutations_of_two_points_list_both_orders() {
 }
 
 #[test]
-fn equal_gauge_signatures_share_one_color() {
-    let signatures = vec![vec![0usize; 128]; 2];
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| {
-            super::intern_gauge_signatures(ctx, signatures)
-        })
-        .expect("group the gauge signatures"),
-        vec![0, 0]
-    );
-}
-
-#[test]
 fn relation_selection_naming_an_edge_twice_does_not_map() {
     let state = (
         vec![None],

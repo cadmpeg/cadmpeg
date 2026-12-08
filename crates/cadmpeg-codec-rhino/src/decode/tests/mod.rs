@@ -35,6 +35,7 @@ mod candidate_annotations;
 mod carrier_copy;
 mod given_up;
 mod local_limits;
+mod polycurve_continuity;
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(
@@ -1872,97 +1873,51 @@ fn finite_parameter(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
 mod brep;
 
 #[test]
-fn polycurve_states_continuity_where_adjacent_pieces_meet() {
-    use crate::test_support::test_archive as support;
-    use cadmpeg_ir::geometry::CompositeCurveTransition;
+fn rigid_placement_moves_revolution_axes() {
+    use super::place_procedural_surface;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::transform::Transform;
 
-    let children = [
-        (
-            support::LINE_CLASS,
-            support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
-        ),
-        (
-            support::LINE_CLASS,
-            support::line_payload([1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0]),
-        ),
-        (
-            support::LINE_CLASS,
-            support::line_payload([1.0, 1.5, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0]),
-        ),
-    ];
-    let bytes = support::archive(&[support::object_record(
-        4,
-        support::POLYCURVE_CLASS,
-        &support::polycurve_payload(&[0.0, 1.0, 2.0, 3.0], &children),
-    )]);
-    assert_eq!(
-        composite_transitions(bytes),
-        [
-            CompositeCurveTransition::Continuous,
-            CompositeCurveTransition::Discontinuous,
-            CompositeCurveTransition::Continuous,
-        ]
+    // A quarter turn about z, then a shift of (10, 0, 5).
+    let rigid = Transform::affine([
+        [0.0, -1.0, 0.0, 10.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 5.0],
+    ])
+    .expect("finite rows");
+    assert!(rigid.is_proper_rigid());
+    let curve = CurveId::mint("rhino:object:curve#directrix").expect("valid identity");
+
+    let revolution = AxisRevolutionSurfaceConstruction::try_new(
+        curve.clone(),
+        Point3::new(1.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("axis");
+    let surface = ProceduralSurface::new(
+        ProceduralSurfaceId::mint("rhino:object:procedural-surface#rev").expect("valid identity"),
+        ProceduralSurfaceDefinition::AxisRevolution(revolution),
+        None,
     );
-}
-
-#[test]
-fn polycurve_tests_continuity_on_file_unit_coordinates() {
-    use crate::test_support::test_archive as support;
-    use cadmpeg_ir::geometry::CompositeCurveTransition;
-
-    // In inches the pieces meet 2^-33 apart, within the 2^-32 absolute
-    // coincidence tolerance; in millimetres they are 25.4 times as far.
-    let join = 1.0 + 2.0_f64.powi(-33);
-    let children = [
-        (
-            support::LINE_CLASS,
-            support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
-        ),
-        (
-            support::LINE_CLASS,
-            support::line_payload([join, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0]),
-        ),
-    ];
-    let inches = 8;
-    let bytes = support::archive_unit(
-        inches,
-        &[support::object_record(
-            4,
-            support::POLYCURVE_CLASS,
-            &support::polycurve_payload(&[0.0, 1.0, 2.0], &children),
-        )],
+    let placed = place_procedural_surface(&surface, rigid).expect("revolution is placed");
+    let ProceduralSurfaceDefinition::AxisRevolution(moved) = placed.definition() else {
+        panic!("still an axis revolution");
+    };
+    let origin = moved.axis_origin().get();
+    assert!(
+        (origin.x - 10.0).abs() < 1e-12
+            && (origin.y - 1.0).abs() < 1e-12
+            && (origin.z - 5.0).abs() < 1e-12
     );
-    assert_eq!(
-        composite_transitions(bytes),
-        [
-            CompositeCurveTransition::Continuous,
-            CompositeCurveTransition::Discontinuous,
-        ]
+    let axis = moved.axis_direction();
+    let direction = axis.as_raw();
+    assert!(
+        direction.x.abs() < 1e-12 && (direction.y - 1.0).abs() < 1e-12 && direction.z.abs() < 1e-12
     );
-}
-
-/// The segment transitions of the composite curve that `bytes` decodes to.
-fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeCurveTransition> {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-    let decoded = crate::RhinoCodec
-        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the polycurve archive decodes");
-    decoded
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find_map(|curve| match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => Some(
-                segments
-                    .iter()
-                    .map(|segment| segment.transition)
-                    .collect::<Vec<_>>(),
-            ),
-            _ => None,
-        })
-        .expect("the polycurve decodes to a composite curve")
+    assert_eq!(placed.id, surface.id);
 }
 
 #[test]

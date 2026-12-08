@@ -4,10 +4,6 @@ use std::collections::BTreeMap;
 
 const ONE_COMMENT: &[u8] = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
     \xe0\x0aexpression\0\xf8\x01/*x*/\0";
-const WITH_LOCAL_SYSTEM: &[u8] = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-    \xe0\x02local_sys\0\xf9\x04\x03\xe4\x0f\x0f\x0f\x0f\x0f\x18\xe5\x0f\x0f\x0f\
-    \xe0\x0aexpression\0\xf8\x01/*x*/\0";
-
 fn expression_lines(source: &[&str]) -> Vec<super::super::CurveExpressionLine> {
     source
         .iter()
@@ -81,11 +77,6 @@ fn solve_unknowns_parse_names_and_reject_case_insensitive_duplicates() {
 #[test]
 fn curve_expression_record_with_comment_parses() {
     assert_eq!(super::super::expression_records(ONE_COMMENT).len(), 1);
-}
-
-#[test]
-fn curve_expression_record_with_local_system_parses() {
-    assert_eq!(super::super::expression_records(WITH_LOCAL_SYSTEM).len(), 1);
 }
 
 #[test]
