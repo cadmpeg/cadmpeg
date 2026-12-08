@@ -18,8 +18,7 @@ fn decoded(bytes: &[u8]) -> Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
 }
@@ -412,7 +411,7 @@ fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
         .as_ref()
         .and_then(|vertices| vertices.measured())
         .expect("a measured vertex box");
-    let corner = |at: cadmpeg_ir::features::geometry::FinitePoint3| {
+    let corner = |at: cadmpeg_ir::units::FinitePoint3| {
         let at = at.get();
         [at.x, at.y, at.z]
     };
