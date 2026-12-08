@@ -6,6 +6,8 @@ use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::body::{PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
@@ -905,12 +907,52 @@ fn a_text_operation_is_a_text_curve_of_unread_placement() {
 }
 
 #[test]
+fn an_associative_line_is_a_constructed_curve_of_unread_references() {
+    let (stated, marked) = operation_of(operation("line", "LINE", Definition::AssociativeLine));
+    assert!(!marked);
+    let FeatureOperation::Curve(curve) = stated else {
+        panic!("a curve feature");
+    };
+    let cadmpeg_ir::design::ops::surface::CurveDefinition::Constructed(construction) =
+        curve.definition
+    else {
+        panic!("a constructed curve");
+    };
+    assert_eq!(construction.resolved, None);
+    let [input] = construction.inputs.as_slice() else {
+        panic!("one construction input");
+    };
+    assert_eq!(input.role, None);
+    assert!(matches!(
+        &input.reference,
+        Some(cadmpeg_ir::design::construction::InputReference::Picks(selection))
+            if selection.picks == Picks::Unread
+    ));
+
+    let mut ir = CadIr::empty();
+    let losses = project_history(
+        &mut ir,
+        &history(vec![operation("line", "LINE", Definition::AssociativeLine)]),
+    );
+    let [incomplete] = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one operation of unread operands: {losses:?}");
+    };
+    assert!(incomplete.message.contains("LINE"), "{incomplete:?}");
+}
+
+#[test]
 fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
     for (definition, family) in [
         (Definition::Loft, OperationFamily::Loft),
         (Definition::MoveFace, OperationFamily::MoveFaces),
         (Definition::MoveObject, OperationFamily::TransformBodies),
         (Definition::Pattern, OperationFamily::Pattern),
+        (Definition::Revolve, OperationFamily::Revolve),
+        (Definition::Sweep, OperationFamily::Sweep),
         (Definition::Subdivision, OperationFamily::Form),
     ] {
         assert_eq!(
@@ -918,6 +960,30 @@ fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
             (FeatureOperation::unresolved(family), false)
         );
     }
+}
+
+#[test]
+fn a_mirror_feature_is_a_mirror_of_unread_seed_features_about_an_unread_plane() {
+    let (stated, marked) = operation_of(operation(
+        "mirror",
+        "Mirror Feature",
+        Definition::MirrorFeature,
+    ));
+    assert!(!marked);
+    let FeatureOperation::Pattern(pattern) = stated else {
+        panic!("a pattern");
+    };
+    let PatternSeeds::Features { features, method } = &pattern.seeds else {
+        panic!("feature seeds");
+    };
+    assert_eq!(features.picks, Picks::Unread);
+    assert_eq!(*method, None);
+    let PatternLayout::Mirror(mirror) = &pattern.layout else {
+        panic!("a mirror layout");
+    };
+    assert_eq!(mirror.plane, super::operation::resolved_construction(None));
+    assert_eq!(mirror.stitch_tolerance, None);
+    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
 }
 
 #[test]

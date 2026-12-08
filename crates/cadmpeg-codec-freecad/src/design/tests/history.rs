@@ -8,6 +8,8 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn placement_component_references_skip_text_and_label_operands() {
     let expression = r#"Sketch.Placement.Base.x + "Sketch.Placement.Base.y" + 'Sketch.Placement.Base.z' + <<SketchLabel>>.Placement.Base.z"#;
@@ -1216,7 +1218,7 @@ fn spreadsheet_cells_state_quantities_and_literal_text_names_nothing() {
         ("B3", std::f64::consts::FRAC_PI_2),
     ] {
         assert!(
-            matches!(&cell(address).value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1.0e-12)
+            matches!(&cell(address).value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)
         );
     }
     assert_eq!(cell("B4").value, None);

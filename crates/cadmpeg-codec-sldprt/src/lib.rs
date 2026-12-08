@@ -111,6 +111,7 @@ mod metadata;
 mod native;
 mod parasolid;
 mod pmi;
+mod pole_hull;
 mod records;
 mod resolved_features;
 mod rollback;
@@ -545,6 +546,7 @@ impl CodecBackend for SldprtCodec {
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+        let _inverses = brep::inverse_cache::Scope::new();
         decode::decode(ctx, root)
     }
 }
