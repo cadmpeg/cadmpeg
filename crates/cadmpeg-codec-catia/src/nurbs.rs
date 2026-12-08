@@ -364,12 +364,14 @@ impl LaneRefusals {
         source: usize,
         from: [f64; 2],
         result: [f64; 2],
+        ring_bounds: Option<[[f64; 2]; 2]>,
         extended_base: bool,
     ) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
                 "Inferred the class-14 offset-extrusion affine source/result correspondence \
-                 {from:?} to {result:?} at offset {source}; evaluated beyond the declared \
+                 {from:?} to {result:?} at offset {source}; included face-ring rectangle \
+                 {ring_bounds:?} in the retained chart; evaluated beyond the declared \
                  base chart: {extended_base}"
             )),
         );

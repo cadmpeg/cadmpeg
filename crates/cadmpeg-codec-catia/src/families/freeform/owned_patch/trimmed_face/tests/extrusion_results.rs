@@ -19,7 +19,8 @@ fn frame(bytes: &mut Vec<u8>, class: u8, prefix: &[u8], scalars: &[f64]) {
     ]);
     bytes.extend(payload);
 }
-fn stream() -> Vec<u8> {
+fn stream(aligned: bool) -> Vec<u8> {
+    let result = if aligned { [0.0, 1.0] } else { [-0.2, 0.8] };
     let mut bytes = vec![0xa5, 3, 0x34, 0, 0, 0, 0, 5];
     frame(&mut bytes, 0x31, &[5], &[0.0, -1.0, -1.0, 2.0, 2.0]);
     let mut bridge = vec![5, 9];
@@ -44,7 +45,12 @@ fn stream() -> Vec<u8> {
         offset.extend(value.to_le_bytes());
     }
     offset.push(5);
-    frame(&mut bytes, 0x14, &offset, &[0.25, 0.0, 0.0, 1.0, -0.2, 0.8]);
+    frame(
+        &mut bytes,
+        0x14,
+        &offset,
+        &[0.25, 0.0, 0.0, 1.0, result[0], result[1]],
+    );
     let mut extrusion = vec![5];
     for value in [0.0_f64, 0.0, 1.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0] {
         extrusion.extend(value.to_le_bytes());
@@ -54,11 +60,16 @@ fn stream() -> Vec<u8> {
     let mut bridge = vec![5, 25];
     bridge.extend(0.0_f64.to_le_bytes());
     bridge.push(0x21);
-    frame(&mut bytes, 0x30, &bridge, &[-0.2, 0.8, 0.0, 2.0]);
+    frame(&mut bytes, 0x30, &bridge, &[result[0], result[1], 0.0, 2.0]);
     let mut ring = vec![0x89];
     ring.extend([5; 9]);
     ring.extend([0x84, 0x41, 0, 0, 0x0d]);
-    for value in [0.0_f64, 0.2, 1.0, 1.8] {
+    for value in [
+        0.0_f64,
+        if aligned { 0.1 } else { 0.2 },
+        1.0,
+        if aligned { 2.5 } else { 1.8 },
+    ] {
         ring.extend(value.to_le_bytes());
     }
     ring.push(1);
@@ -68,8 +79,10 @@ fn stream() -> Vec<u8> {
     frame(&mut bytes, 0x62, &ring, &[]);
     bytes
 }
-fn run(expand: bool, extend_base: bool) {
-    let mut bytes = stream();
+fn run(expand: bool, extend_base: bool, aligned: bool) {
+    let result = if aligned { [0.0, 1.0] } else { [-0.2, 0.8] };
+    let v_end = if aligned && expand { 2.5 } else { 2.0 };
+    let mut bytes = stream(aligned);
     if extend_base {
         let records = consolidated_records(&bytes);
         let cache = records[1].payload().expect("offset cache").start;
@@ -112,21 +125,29 @@ fn run(expand: bool, extend_base: bool) {
     let carriers = BTreeMap::new();
     let mut notes = LaneRefusals::new();
     let carrier = if expand {
-        source.extrusion_ring_carrier(&ir, 8, 9, [[-0.2, 0.8], [0.0, 2.0]], &carriers, &mut notes)
+        source.extrusion_ring_carrier(&ir, 8, 9, [result, [0.0, 2.0]], &carriers, &mut notes)
     } else {
         source.carrier(&ir, 8, &carriers, &mut notes)
     }
     .expect("decoded extrusion result");
     assert_eq!(
         carrier.bounds(),
-        Some([[-0.2, if expand { 1.0 } else { 0.8 }], [0.0, 2.0]])
+        Some([
+            [result[0], if expand { 1.0 } else { result[1] }],
+            [0.0, v_end]
+        ])
     );
-    for u in [-0.2_f64, -0.1, 0.3, if expand { 1.0 } else { 0.8 }] {
-        for v in [0.0, 2.0] {
+    for u in [
+        result[0],
+        result[0] + 0.1,
+        0.3,
+        if expand { 1.0 } else { result[1] },
+    ] {
+        for v in [0.0, v_end] {
             let p = carrier.evaluate([u, v]).expect("retained surface point");
             assert!(
                 p.distance(Point3::new(
-                    u + 0.2,
+                    u + if aligned { 0.0 } else { 0.2 },
                     -0.25,
                     v + if extend_base { 0.1 } else { 0.0 }
                 )) < 1e-9
@@ -140,20 +161,30 @@ fn run(expand: bool, extend_base: bool) {
         "geometry.parameter-map-accuracy-inferred"
     );
     assert!(notes[0].message.contains("class-14"));
+    if aligned {
+        assert!(notes[0]
+            .message
+            .contains("face-ring rectangle Some([[0.0, 1.0], [0.1, 2.5]])"));
+    }
     assert!(notes[0]
         .message
         .contains(&format!("base chart: {extend_base}")));
 }
 #[test]
 fn serialized_extrusion_result_maps_into_its_native_directrix() {
-    run(false, false);
+    run(false, false, false);
 }
 #[test]
 fn serialized_ring_expansion_keeps_the_original_chart_sides() {
-    run(true, false);
+    run(true, false, false);
 }
 
 #[test]
 fn serialized_extrusion_reports_use_of_the_extended_base_chart() {
-    run(false, true);
+    run(false, true, false);
+}
+
+#[test]
+fn serialized_ring_length_expansion_is_reported_without_a_parameter_remap() {
+    run(true, false, true);
 }

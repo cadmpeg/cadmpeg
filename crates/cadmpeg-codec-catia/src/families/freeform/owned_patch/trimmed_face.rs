@@ -519,11 +519,12 @@ where
             used_extended_base.set(true);
             Some(point)
         })?;
-        if offset.maps_result() || used_extended_base.get() {
+        if trim_chart.is_some() || offset.maps_result() || used_extended_base.get() {
             refusal.push_extrusion_parameter_map(
                 (self.physical)(self.records[directrix].byte_offset())?,
                 offset.from,
                 offset.result,
+                trim_bounds,
                 used_extended_base.get(),
             );
         }

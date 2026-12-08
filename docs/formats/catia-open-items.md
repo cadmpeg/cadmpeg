@@ -648,7 +648,11 @@ unit normal, and result interval. Its source reference can select a
 class-`23` identity map between two class-`20` pcurves. A containing
 class-`30` kind-`21` record stores the extrusion result bounds. Source and
 result intervals can have different endpoints. The source pcurve retains
-its knot domain separately from the result and face-ring bounds.
+its knot domain separately from the result and face-ring bounds. The retained
+extrusion chart uses the per-axis union of its stated bounds and the face-ring
+rectangle. This union can extend the extrusion axis even when the source and
+result directrix intervals agree. This ring contribution charges
+`geometry.parameter-map-accuracy-inferred`.
 
 **Need.** Save an extrusion of a curved offset directrix with shifted and
 rescaled parameter intervals, then change its trim bounds. Compare the
