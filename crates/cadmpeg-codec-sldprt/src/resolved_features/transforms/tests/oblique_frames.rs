@@ -3,8 +3,8 @@
 use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::transforms::{sketch_frame_marker_transform, MarkerTransform};
 use cadmpeg_core::convert::f64_from_i64;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchId;
 
 const QUANTUM: f64 = 1.0e-8;
 const TOLERANCE: f64 = 1.0e-7;

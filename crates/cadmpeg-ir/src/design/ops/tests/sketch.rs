@@ -17,6 +17,9 @@ use crate::design::construction::{kinds, Construction, FrameValue, ScalarDimensi
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::LinkState;
 use crate::design::ids::SpatialSketchConstraintId;
+use crate::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use crate::design::names::{InstanceIndex, NativeName, NativeNameValue};
 use crate::design::ops::shared::Spacing;
 use crate::design::ops::sketch::{
@@ -31,14 +34,11 @@ use crate::design::ops::sketch::{
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::PrincipalEntity;
 use crate::document::{CadIr, Design};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
-use crate::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 use crate::test_support::nurbs;
 use crate::topology::IncreasingParameterInterval;
+use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
 
 /// The ids, a direction, and curves of one sketch space.
@@ -161,7 +161,8 @@ fn sketches() -> Vec<Sketch> {
                 solve,
                 native_options: native_options(),
                 source_settings: NativeOptions::new(),
-                native_ref: named.then(|| "sldprt:history:sketch#3".to_owned()),
+                native_ref: named
+                    .then(|| crate::ids::Identity::new("sldprt:history:sketch#3").unwrap()),
             }
         })
         .collect()
@@ -176,7 +177,7 @@ fn spatial_sketches() -> Vec<SpatialSketch> {
             solve: solves().remove(0),
             native_options: NativeOptions::new(),
             source_settings: native_options(),
-            native_ref: Some("sldprt:history:sketch#4".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:history:sketch#4").unwrap()),
         },
         SpatialSketch {
             id: id("spatial-sketch", 2),
@@ -511,7 +512,7 @@ fn sketch_entities<S: Fixture>() -> Vec<SketchEntity<S>> {
             native: Some(native_name()),
             native_options: native_options(),
             source_settings: NativeOptions::new(),
-            native_ref: Some("sldprt:sketch:segment#12".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("sldprt:sketch:segment#12").unwrap()),
         },
         SketchEntity {
             id: S::entity(2),
@@ -861,7 +862,7 @@ fn sketch_constraints<S: Fixture>() -> Vec<SketchConstraint<S>> {
             active: Some(bound(2)),
             native_options: native_options(),
             source_settings: NativeOptions::new(),
-            native_ref: Some("catia:sketch:constraint#4".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("catia:sketch:constraint#4").unwrap()),
         },
         SketchConstraint {
             id: S::constraint(2),

@@ -6,6 +6,13 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
     HistoryNotSupported,
+    DraftFormUnsupported,
+    RibFormUnsupported,
+    EncloseCellsUnresolved,
+    DeleteBodiesFormUnsupported,
+    TransformFormUnsupported,
+    MirrorFormUnsupported,
+    ThickenFormUnsupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
     VariableEvaluated,
@@ -15,7 +22,10 @@ pub(super) enum OnshapeLossCode {
     SweepNotSupported,
     SweepScaleAssumed,
     ShellNotSupported,
-    ThinModelNotSupported,
+    HistoricalPartName,
+    FillBoundaryUnresolved,
+    BoundaryNetworkUnsupported,
+    RuledFrameUnsupported,
     DesignOperationNative,
     DesignOperationUnresolved,
     DesignParameterUnprojected,
@@ -44,6 +54,13 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::DraftFormUnsupported => "draft.form-unsupported",
+            Self::RibFormUnsupported => "rib.form-unsupported",
+            Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
+            Self::DeleteBodiesFormUnsupported => "delete-bodies.form-unsupported",
+            Self::TransformFormUnsupported => "transform.form-unsupported",
+            Self::MirrorFormUnsupported => "mirror.form-unsupported",
+            Self::ThickenFormUnsupported => "thicken.form-unsupported",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
             Self::HistoryNotSupported => "history.not-supported",
@@ -54,7 +71,10 @@ impl OnshapeLossCode {
             Self::SweepScaleAssumed => "sweep.scale-interpolation-assumed",
             Self::ShellNotSupported => "shell.not-supported",
             Self::ThinNotSupported => "extrude.thin-not-supported",
-            Self::ThinModelNotSupported => "extrude.thin-model-not-supported",
+            Self::HistoricalPartName => "history.intermediate-part-name-untransferred",
+            Self::FillBoundaryUnresolved => "surface.fill-boundary-unresolved",
+            Self::BoundaryNetworkUnsupported => "surface.boundary-network-unsupported",
+            Self::RuledFrameUnsupported => "surface.ruled-frame-unsupported",
             Self::DesignOperationNative => "history.design-operation-native",
             Self::DesignOperationUnresolved => "history.design-operation-unresolved",
             Self::DesignParameterUnprojected => "history.parameter-not-projected",
@@ -97,7 +117,7 @@ impl OnshapeLossCode {
                     Self::AssemblyRecordUnsupported => {
                         LossTaxonomy::AssemblyPlacementsNotTransferred
                     }
-                    Self::EmptyMember | Self::MemberUnreadable => {
+                    Self::EmptyMember | Self::MemberUnreadable | Self::HistoricalPartName => {
                         LossTaxonomy::MetadataNotTransferred
                     }
                     _ => LossTaxonomy::FeatureHistoryRetained,

@@ -62,7 +62,7 @@ fn a_fill_states_its_body_and_plane_tools_and_the_cells_of_its_list() {
         }),
         [tools()],
     );
-    assert!(stated.complete());
+    assert!(stated.lost("the target bodies"));
     let fill = fill(&stated);
     assert_eq!(names(&fill.tools), [101, 102, 120]);
     assert_eq!(

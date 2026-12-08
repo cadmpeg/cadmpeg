@@ -196,8 +196,6 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
 
     let mut products = CadIr::empty();
     products.model.product_definitions.push(ProductDefinition {
-        sketches: Vec::default(),
-
         id: "test:model:product#0".try_into().expect("valid identity"),
         kind: Some(ProductDefinitionKind::Part),
         source_name: None,

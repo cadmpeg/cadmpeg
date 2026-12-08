@@ -26,7 +26,7 @@ fn annotation_removal_uses_no_owned_or_temporary_storage() {
     builder.remove_entity(FIRST);
     assert!(!builder.annotations().provenance.contains_key(FIRST));
     assert!(!builder.annotations().exactness().contains_key(FIRST));
-    assert_eq!(builder.annotations().provenance[SECOND].offset, 9);
+    assert_eq!(builder.annotations().provenance[SECOND].offset, Some(9));
     assert_eq!(
         builder.annotations().provenance[SECOND].tag.as_deref(),
         Some("second")

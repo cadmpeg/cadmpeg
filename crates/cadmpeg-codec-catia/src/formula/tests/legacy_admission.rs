@@ -2,7 +2,6 @@
 //! Entity admission for the three legacy parameter packet forms.
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::CadIr;
 
 fn legacy_values() -> crate::native::CatiaNative {
     let mut bytes = Vec::new();
@@ -60,11 +59,9 @@ fn legacy_values() -> crate::native::CatiaNative {
 
 fn assert_first_candidate_refused(native: &crate::native::CatiaNative) {
     crate::test_support::with_entity_limit(0, |ctx| {
-        let mut ir = CadIr::empty();
         let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
             crate::formula::transfer_parameters(
                 ctx,
-                &mut ir,
                 native,
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
@@ -77,7 +74,6 @@ fn assert_first_candidate_refused(native: &crate::native::CatiaNative) {
         );
         assert_eq!(limit.used, 0);
         assert_eq!(limit.operation, "admit CATIA formula candidate");
-        assert!(ir.model.parameters.is_empty());
     });
 }
 
@@ -111,17 +107,15 @@ fn formula_legacy_integer_limit_refuses_before_candidate_creation() {
 #[test]
 fn formula_legacy_candidates_transfer_under_service_profile() {
     let native = legacy_values();
-    let mut ir = CadIr::empty();
-    crate::test_support::with_service_context(|ctx| {
+    let transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("transfer parameters");
-    assert_eq!(ir.model.parameters.len(), 3);
+    assert_eq!(transfer.parameters.len(), 3);
 }
 
 #[test]

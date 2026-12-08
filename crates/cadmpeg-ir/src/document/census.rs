@@ -14,7 +14,7 @@ macro_rules! define_census {
             let mut counts = BTreeMap::new();
             $(
                 counts.insert(
-                    CensusKey::model(super::arena_name!($field, $class, $home)),
+                    CensusKey::arena(super::arena_name!($field, $class, $home)),
                     view.ir.$home.$field.len(),
                 );
             )*

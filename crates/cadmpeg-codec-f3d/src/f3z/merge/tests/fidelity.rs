@@ -60,7 +60,7 @@ fn source_rescoping_preserves_bytes_extent_tag_and_exactness() {
     assert_eq!(retained.stream(), "f3d:part/occurrence-0@member");
     let provenance = &output.annotations.provenance[id];
     assert_eq!(provenance.stream(), retained.stream());
-    assert_eq!(provenance.offset, 7);
+    assert_eq!(provenance.offset, Some(7));
     assert_eq!(provenance.tag.as_deref(), Some("retained"));
     assert_eq!(
         output.annotations.exactness()[id],

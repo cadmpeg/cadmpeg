@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn complete_authored_inputs_cover_nested_sketch_geometry_and_constraints() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, PlanarCurve};
     let fixtures = harness().fixture_inputs();
     for (name, sketches, entities, constraints) in [
         ("authored_nested_profile", 1, 3, 3),
@@ -27,30 +27,52 @@ fn complete_authored_inputs_cover_nested_sketch_geometry_and_constraints() {
             [1, 1, 1, 1, 1, 3, 3, 3],
             "{name}: exact outer body"
         );
-        assert_eq!(
-            ir.model.configurations.iter().filter(|c| c.active).count(),
-            1,
-            "{name}"
-        );
-        assert_eq!(ir.model.sketches.len(), sketches, "{name}");
-        assert_eq!(ir.model.sketch_entities.len(), entities, "{name}");
-        assert_eq!(ir.model.sketch_constraints.len(), constraints, "{name}");
+        assert!(ir.design.scopes[0].active_configuration.is_some(), "{name}");
+        assert_eq!(ir.design.sketches.len(), sketches, "{name}");
+        let shared_endpoints = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| {
+                let curves = entity
+                    .roles
+                    .iter()
+                    .filter(|role| matches!(role.role, DefiningRole::Start | DefiningRole::End))
+                    .map(|role| &role.of)
+                    .collect::<std::collections::HashSet<_>>();
+                curves.len() >= 2
+            })
+            .count();
+        assert_eq!(shared_endpoints, constraints, "{name}: shared endpoints");
+        assert!(ir.design.sketch_constraints.is_empty(), "{name}");
         let mut kinds = [0usize; 5];
         let mut rational = 0;
-        for entity in &ir.model.sketch_entities {
-            let index = match entity.geometry.definition() {
-                SketchGeometryDefinition::Line { .. } => 0,
-                SketchGeometryDefinition::Arc { .. } => 1,
-                SketchGeometryDefinition::Circle { .. } => 2,
-                SketchGeometryDefinition::Ellipse { .. } => 3,
-                SketchGeometryDefinition::Nurbs { curve } => {
-                    rational += usize::from(curve.pole_rows().weights().is_some());
+        for entity in &ir.design.sketch_entities {
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve)
+                | EntityDefinition::Defined {
+                    solved: Some(curve),
+                    ..
+                } => curve,
+                EntityDefinition::Defined { solved: None, .. } => {
+                    panic!("{name}: unresolved authored entity")
+                }
+            };
+            let index = match curve {
+                PlanarCurve::Point(_) => continue,
+                PlanarCurve::Line { .. } => 0,
+                PlanarCurve::Arc { .. } => 1,
+                PlanarCurve::Circle { .. } => 2,
+                PlanarCurve::Ellipse { .. } => 3,
+                PlanarCurve::Nurbs(curve) => {
+                    rational += usize::from(curve.weights().is_some());
                     4
                 }
                 other => panic!("{name}: unexpected authored sketch geometry {other:?}"),
             };
             kinds[index] += 1;
         }
+        assert_eq!(kinds.iter().sum::<usize>(), entities, "{name}");
         let expected = match name {
             "authored_nested_profile" | "authored_nested_compressed" => [3, 0, 0, 0, 0],
             "authored_nested_arc" => [2, 1, 0, 0, 0],
@@ -94,11 +116,7 @@ fn complete_authored_inputs_cover_presentation_metadata_and_pmi() {
             [1, 1, 1, 1, 1, 3, 3, 3],
             "{name}: exact body"
         );
-        assert_eq!(
-            ir.model.configurations.iter().filter(|c| c.active).count(),
-            1,
-            "{name}"
-        );
+        assert!(ir.design.scopes[0].active_configuration.is_some(), "{name}");
         match name {
             "authored_partition_deltas_color" => {
                 assert_eq!(ir.model.appearances.len(), 1);
@@ -173,7 +191,7 @@ fn complete_authored_inputs_cover_presentation_metadata_and_pmi() {
                 assert_eq!(native.pmi_dimensions[0].cad_text, "D1@Sketch1");
                 assert_eq!(native.pmi_dimensions[0].value.get(), 0.025);
                 assert_eq!(native.pmi_dimensions[0].display_text(), Some("25.000 mm"));
-                assert_eq!(ir.model.parameters.len(), 1);
+                assert_eq!(ir.design.parameters.len(), 1);
             }
             _ => unreachable!(),
         }

@@ -6,9 +6,9 @@ use super::axis::SectionAxis;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::FiniteVector3;
 
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,

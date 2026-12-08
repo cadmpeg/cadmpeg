@@ -140,6 +140,21 @@ fn a_cylinder_without_a_frame_names_its_placement_record_or_loses_it() {
 }
 
 #[test]
+fn a_cylinder_at_the_origin_without_a_placement_record_has_no_placement() {
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    .try_into()
+    .unwrap();
+    let stated = cylinder(2.0, None, Some(identity));
+    assert!(stated.complete());
+    assert_eq!(primitive(&stated).placement, None);
+}
+
+#[test]
 fn a_box_states_its_sizes_along_the_axes_of_its_frame() {
     let stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
         "length":2.0,"length_record_index":61,"length_offset":0,

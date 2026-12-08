@@ -61,13 +61,14 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -81,7 +82,7 @@ use crate::history::parameters::{
 use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::{NamedCount, SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{
     ArchiveParameterClass, Feature, FeatureContent, FeatureHistory, FeatureInputLane,
     FeatureInputScalarRole, HistoryFeatures,
@@ -745,6 +746,9 @@ pub(super) struct Entries<'a> {
     /// The kind of each parameter before an operand binds it, and its value
     /// where it is a number.
     held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
+    pub(super) length_unit: Option<UnitSymbol>,
+    /// Dimensions seen only in another configuration have no active value.
+    configuration_only: HashSet<ParameterId>,
 }
 
 /// A decoder's parameter of a feature outside the timeline that is no
@@ -781,19 +785,75 @@ impl<'a> Entries<'a> {
             by_owner,
             ids,
             held: HashMap::new(),
+            length_unit: None,
+            configuration_only: HashSet::new(),
         })
+    }
+
+    pub(super) fn mark_configuration_only(
+        &mut self,
+        active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+        samples: &crate::history::configuration::ConfigurationSamples,
+        decoded: &Decoded<'_>,
+        lanes: &[FeatureInputLane],
+    ) {
+        let Some(active) = active else { return };
+        let other = samples
+            .iter()
+            .filter(|(configuration, _)| *configuration != active)
+            .flat_map(|(_, observed)| observed.iter())
+            .collect::<HashSet<_>>();
+        let global = lanes
+            .iter()
+            .filter(|lane| lane.configuration.is_none())
+            .flat_map(|lane| {
+                let names = lane
+                    .names
+                    .iter()
+                    .map(|name| (name.id.as_str(), name.value.as_str()))
+                    .collect::<HashMap<_, _>>();
+                lane.scalars.iter().filter_map(move |scalar| {
+                    Some((
+                        scalar.feature_ref.as_deref(),
+                        *names.get(scalar.name.as_str())?,
+                    ))
+                })
+            })
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if !entry.added
+                || samples
+                    .get(active)
+                    .is_some_and(|observed| observed.contains(&entry.id))
+                || !other.contains(&entry.id)
+                || decoded
+                    .parameter(&entry.id, entry.name.as_str())
+                    .is_some_and(|parameter| parameter.pmi.is_some())
+            {
+                continue;
+            }
+            if !global.contains(&(Some(entry.feature.id.as_str()), entry.name.as_str()))
+                && !global.contains(&(None, entry.name.as_str()))
+            {
+                self.configuration_only.insert(entry.id.clone());
+            }
+        }
     }
 
     /// Read each parameter from `readings`, which hold what no operand states.
     pub(super) fn hold(&mut self, readings: &Readings<'_>) {
+        self.length_unit = readings.length_unit;
         let aliases = Aliases::new(&self.list);
         let held = self.list.iter().map(|entry| {
             let reading = read(entry, &aliases, readings, None);
-            let value = reading.value.and_then(|value| match value {
-                ParameterValue::Number(number) => Some(number.get()),
-                ParameterValue::Integer(integer) => exact_integer_f64(integer),
-                _ => None,
-            });
+            let value = (!self.configuration_only.contains(&entry.id))
+                .then_some(reading.value)
+                .flatten()
+                .and_then(|value| match value {
+                    ParameterValue::Number(number) => Some(number.get()),
+                    ParameterValue::Integer(integer) => exact_integer_f64(integer),
+                    _ => None,
+                });
             (entry.id.clone(), (reading.kind, value))
         });
         self.held = held.collect();
@@ -813,8 +873,8 @@ impl<'a> Entries<'a> {
             .iter()
             .map(|parameter| &parameter.id)
             .collect::<HashSet<_>>();
-        let mut nodes = NamedCount::default();
-        let mut under = NamedCount::default();
+        let mut nodes = Vec::new();
+        let mut under = Vec::new();
         for outside in self
             .outside
             .iter()
@@ -828,22 +888,24 @@ impl<'a> Entries<'a> {
             named.push(outside.id.as_str());
         }
         let mut notes = Vec::new();
-        if !nodes.is_empty() {
+        for names in nodes.chunks(NAMED_INSTANCES_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature-tree node outside the timeline \
-                 state no design parameter: {nodes}",
-                    nodes.count()
+                 state no design parameter: {}",
+                    names.len(),
+                    names.join(", ")
                 )),
             );
         }
-        if !under.is_empty() {
+        for names in under.chunks(NAMED_INSTANCES_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature under a feature-tree node \
                  outside the timeline state no design parameter: no design feature states \
-                 their owner: {under}",
-                    under.count()
+                 their owner: {}",
+                    names.len(),
+                    names.join(", ")
                 )),
             );
         }
@@ -860,11 +922,62 @@ impl<'a> Entries<'a> {
         self.ids.contains(id)
     }
 
-    /// The parameters, their expressions read, the note naming those whose
-    /// literal is a rounded display, the note naming the dimensions whose
-    /// text is a bare number and that have no value, and the parameters whose
-    /// text is one reference to a parameter whose kind differs or is not read,
-    /// kept as text for `equations::bare_references`.
+    /// Names equation values the source did not cache after configuration samples are applied.
+    pub(super) fn uncached_equations(
+        &self,
+        parameters: &[DesignParameter],
+        readings: &Readings<'_>,
+        values: &crate::design_read::ConfigurationValues,
+    ) -> Vec<LossNote> {
+        let aliases = Aliases::new(&self.list);
+        let mut uncached = NamedCount::default();
+        let mut refused = NamedCount::default();
+        let unvalued = parameters
+            .iter()
+            .filter(|parameter| parameter.value.is_none())
+            .map(|parameter| &parameter.id)
+            .collect::<HashSet<_>>();
+        for entry in &self.list {
+            if !unvalued.contains(&entry.id)
+                || !source_tokens(entry.text, entry.owner.as_ref(), &aliases)
+                    .iter()
+                    .any(|token| matches!(token, ExpressionToken::Reference(_)))
+            {
+                continue;
+            }
+            let cached = readings.manager.contains_key(&entry.id)
+                || readings
+                    .decoded
+                    .named
+                    .get(&(entry.feature.id.as_str(), entry.name.as_str()))
+                    .is_some_and(|scalars| !scalars.is_empty())
+                || readings
+                    .decoded
+                    .parameters
+                    .get(entry.id.as_str())
+                    .is_some_and(|parameter| parameter.value.is_some() && stored(parameter, None))
+                || values.values().any(|state| state.contains_key(&entry.id));
+            if cached {
+                refused.push(entry.id.as_str());
+            } else {
+                uncached.push(entry.id.as_str());
+            }
+        }
+        let mut losses = Vec::new();
+        if !uncached.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no value: the value follows from an equation the source does not cache: {uncached}", uncached.count()
+            )));
+        }
+        if !refused.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} equation parameters have a source value whose kind or cache could not be read: {refused}", refused.count()
+            )));
+        }
+        losses
+    }
+
+    /// The parameters and their expressions, with notes on unread values.
     pub(super) fn parameters(
         &self,
         scope: &ProductDefinitionId,
@@ -890,7 +1003,10 @@ impl<'a> Entries<'a> {
         let mut rounded = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
-        let mut unvalued = Unvalued::ALL.map(|reason| (reason, NamedCount::default()));
+        let mut configuration_only = NamedCount::default();
+        let mut unread_added = Vec::new();
+        let mut untyped_values = Vec::new();
+        let mut unvalued = Unvalued::ALL.map(|reason| (reason, Vec::new()));
         let parameters = self
             .list
             .iter()
@@ -905,16 +1021,54 @@ impl<'a> Entries<'a> {
                 if reading.decided {
                     decided.push(entry.id.as_str());
                 }
-                if let Some((_, named)) = unvalued
+                if matches!(&reading.kind, ValueKind::Native(kind) if kind.as_str() == UNREAD_KIND)
+                    && reading.value.is_some()
+                {
+                    untyped_values.push(entry.id.as_str());
+                }
+                if entry.added && reading.value.is_none() {
+                    unread_added.push(entry.id.as_str());
+                } else if let Some((_, named)) = unvalued
                     .iter_mut()
                     .find(|(reason, _)| Some(*reason) == reading.unvalued)
                 {
                     named.push(entry.id.as_str());
                 }
-                parameter(entry, reading, scope, readings)
+                let mut parameter = parameter(entry, reading, scope, readings);
+                if self.configuration_only.contains(&entry.id) {
+                    configuration_only.push(entry.id.as_str());
+                    parameter.definition = ParameterDefinition::Expression(Expression::Source {
+                        dialect: ExpressionDialect::SolidWorks,
+                        tokens: Vec::new(),
+                        unplaced: Vec::new(),
+                    });
+                    parameter.value = None;
+                    parameter.native_ref = None;
+                }
+                parameter
             })
             .collect();
         let mut losses = Vec::new();
+        for names in unread_added.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters have no readable source value: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
+        for names in untyped_values.chunks(NAMED_INSTANCES_PER_NOTE) {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters retain a source number whose dimension kind is unread: {}",
+                names.len(),
+                names.join(", ")
+            )));
+        }
+        if !configuration_only.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
+                "{} parameters are stated only by other configuration lanes; their active values and definitions are unread: {configuration_only}",
+                configuration_only.count()
+            )));
+        }
         if !rounded.is_empty() {
             losses.push(SldprtLossCode::DesignParameterDisplayRounded.note(format!(
                 "{} parameters hold their dimension's displayed number, rounded to the display \
@@ -940,15 +1094,24 @@ impl<'a> Entries<'a> {
                 decided.count()
             )));
         }
-        let unvalued = unvalued
-            .into_iter()
-            .filter(|(_, named)| !named.is_empty())
-            .map(|(reason, named)| format!("{} {} ({named})", named.count(), reason.why()))
-            .collect::<Vec<_>>();
-        if !unvalued.is_empty() {
+        let max_unvalued = unvalued
+            .iter()
+            .map(|(_, names)| names.len())
+            .max()
+            .unwrap_or(0);
+        for start in (0..max_unvalued).step_by(NAMED_INSTANCES_PER_NOTE) {
+            let groups = unvalued
+                .iter()
+                .filter_map(|(reason, names)| {
+                    let chunk =
+                        names.get(start..names.len().min(start + NAMED_INSTANCES_PER_NOTE))?;
+                    (!chunk.is_empty())
+                        .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
+                })
+                .collect::<Vec<_>>();
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "Parameters whose dimension text is a bare number hold no value: {}",
-                unvalued.join("; ")
+                groups.join("; ")
             )));
         }
         (parameters, losses, as_text)
@@ -1091,7 +1254,8 @@ fn parameter(
         native_ref: readings
             .decoded
             .parameter(&entry.id, entry.name.as_str())
-            .and_then(|parameter| parameter.native_ref.clone()),
+            .and_then(|parameter| parameter.native_ref.clone())
+            .and_then(native_record_id),
     }
 }
 
@@ -1429,6 +1593,21 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                 Some((ValueKind::Integer, ParameterValue::Integer(integer)))
             }
             value => cache(value),
+        })
+        .or_else(|| {
+            let Typed {
+                kind,
+                value: Some(value),
+                assumed: from_lane,
+            } = readings
+                .decoded
+                .dimension(&entry.id, name, None, readings.length_unit, None)
+                .ok()??
+            else {
+                return None;
+            };
+            assumed = from_lane;
+            Some((kind, value))
         });
     let unread = || Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
@@ -1891,6 +2070,28 @@ fn source_tokens(
     owner: Option<&FeatureId>,
     aliases: &Aliases,
 ) -> Vec<ExpressionToken<ParameterRef>> {
+    // A plain phrase is not an expression merely because one word happens
+    // to be another parameter's name. A whole bare name can still be a link.
+    if is_text(text) {
+        let name = text.trim();
+        let Some(parameter) = aliases.resolve(name, owner) else {
+            return vec![ExpressionToken::Text(text.to_owned())];
+        };
+        let start = text.len() - text.trim_start().len();
+        let end = start + name.len();
+        let mut tokens = Vec::new();
+        if start != 0 {
+            tokens.push(ExpressionToken::Text(text[..start].to_owned()));
+        }
+        tokens.push(ExpressionToken::Reference(ParameterRef {
+            target: RefTarget::Parameter(parameter.clone()),
+            through: None,
+        }));
+        if end != text.len() {
+            tokens.push(ExpressionToken::Text(text[end..].to_owned()));
+        }
+        return tokens;
+    }
     let mut tokens = Vec::new();
     let mut cursor = 0;
     for identifier in expression_identifier_tokens(text).unwrap_or_default() {
@@ -1949,6 +2150,32 @@ impl Aliases {
         };
         for entry in entries {
             let name = entry.name.as_str().to_owned();
+            if let Some(alias) = entry
+                .feature
+                .dimension_properties
+                .get(&name)
+                .and_then(|properties| properties.get("EquationId"))
+            {
+                if alias.contains('@') {
+                    insert(&mut aliases.qualified, alias.clone(), &entry.id);
+                } else {
+                    if !entry.feature.name.is_empty() {
+                        insert(
+                            &mut aliases.qualified,
+                            format!("{alias}@{}", entry.feature.name),
+                            &entry.id,
+                        );
+                    }
+                    match &entry.owner {
+                        Some(owner) => insert(
+                            &mut aliases.local,
+                            (owner.clone(), alias.clone()),
+                            &entry.id,
+                        ),
+                        None => insert(&mut aliases.global, alias.clone(), &entry.id),
+                    }
+                }
+            }
             match &entry.owner {
                 Some(owner) => {
                     if !entry.feature.name.is_empty() {
