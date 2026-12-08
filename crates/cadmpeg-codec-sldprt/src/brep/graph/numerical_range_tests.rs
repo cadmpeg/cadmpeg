@@ -2,6 +2,10 @@
 
 use super::*;
 
+const EPS_PARAMETER: f64 = 1.0e-12;
+const EPS_ANGLE: f64 = 1.0e-12;
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 const INVERSE_FIT_TOLERANCE: f64 = 1e-6;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -43,7 +47,7 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
         p.z = p.x * p.y;
-        cadmpeg_ir::features::geometry::FinitePoint3::new(p).ok_or_else(|| {
+        cadmpeg_ir::units::FinitePoint3::new(p).ok_or_else(|| {
             cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                 "control_points contains a non-finite point".into(),
             )
@@ -73,7 +77,9 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
             .unwrap()
             .get(),
         );
-        println!("SW d{d:e} samples{samples:?} uv{uv:?} reported_error={error} actual_midpoint_error={observed}");
+        println!(
+            "SW d{d:e} samples{samples:?} uv{uv:?} reported_error={error} actual_midpoint_error={observed}"
+        );
         assert_eq!(error, observed);
         assert_eq!(samples.len(), 9);
         assert_eq!(samples.first(), Some(&0.0));
@@ -212,7 +218,7 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
         let mut next = 0.0;
         for use_ in uses {
             let [start, end] = use_.parameter_range.expect("span range").endpoints();
-            assert!((start - next).abs() <= 1.0e-12);
+            assert!((start - next).abs() <= EPS_PARAMETER);
             next = end;
             let pcurve = out
                 .pcurves
@@ -227,7 +233,7 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
                     t,
                 )
                 .unwrap();
-                assert!(uv.v.abs() <= half_pi + 1.0e-12);
+                assert!(uv.v.abs() <= half_pi + EPS_ANGLE);
                 let hit = cadmpeg_ir::eval::decode::surface_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                     &out.surfaces[0].geometry,
@@ -241,10 +247,10 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
                     t,
                 )
                 .unwrap();
-                assert!(hit.distance(wanted.get()) <= 1.0e-12);
+                assert!(hit.distance(wanted.get()) <= EPS_SAME_POINT);
             }
         }
-        assert!((next - std::f64::consts::TAU).abs() <= 1.0e-12);
+        assert!((next - std::f64::consts::TAU).abs() <= EPS_ANGLE);
     }
 }
 #[test]
@@ -319,5 +325,38 @@ fn numerical_0922b_wide_curve_inverse() {
         )
         .unwrap();
         assert!((hit.x - 0.3).abs() < INVERSE_FIT_TOLERANCE);
+    }
+}
+
+#[test]
+fn many_span_inverse_reuse_preserves_the_uncached_result() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut knots = vec![0.0, 0.0];
+    knots.extend((1..32).map(f64::from));
+    knots.extend([32.0, 32.0]);
+    let curve = NurbsCurve::from_lanes(
+        1,
+        knots,
+        (0..=32)
+            .map(|i| Point3::new(f64::from(i), 0.0, 0.0))
+            .collect(),
+        None,
+        false,
+    )
+    .unwrap();
+    let _scope = crate::brep::inverse_cache::Scope::new();
+    for target in [Point3::new(12.375, 0.0, 0.0), Point3::new(12.375, 1.0, 0.0)] {
+        let expected = nurbs_parameter_at_point_with(&ctx, &curve, target, true).unwrap();
+        assert_eq!(
+            nurbs_parameter_at_point(&ctx, &curve, target).unwrap(),
+            expected
+        );
+        assert_eq!(
+            nurbs_parameter_at_point(&ctx, &curve, target).unwrap(),
+            expected
+        );
     }
 }

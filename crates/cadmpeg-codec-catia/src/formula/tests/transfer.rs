@@ -63,12 +63,10 @@ fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved
         ),
         1
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -297,12 +295,10 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
         decoded.source_fidelity().annotations.exactness()[output.id.as_str()].fields()["kind"],
         cadmpeg_ir::Exactness::Derived
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -561,12 +557,10 @@ fn decode_transfers_typed_integer_to_angle_formula() {
     assert_eq!(stored(input), Some(Value::Integer(2)));
     assert_eq!(stored(output), Some(Value::Angle(Angle::new(0.5).unwrap())));
     assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -668,11 +662,9 @@ fn decode_transfers_a_typed_boolean_predicate_formula() {
         ),
         5
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -779,11 +771,9 @@ fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output
         assert!(text(input).is_empty());
         assert!(inputs(input).is_empty());
         assert_eq!(input.kind, Some(kind));
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 }
 
@@ -815,11 +805,9 @@ fn decode_transfers_an_unset_string_formula_result_without_evaluation() {
     assert_eq!(text(output), "$0");
     assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
     assert_eq!(output.kind, Some(ValueKind::Text));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -930,12 +918,10 @@ fn decode_transfers_ordered_multi_input_formula_dependencies() {
             cadmpeg_ir::scalar::FiniteReal::new(15.0).unwrap()
         ))
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -1205,12 +1191,10 @@ fn decode_transfers_a_chained_formula_definition_once() {
         inputs(output).as_slice(),
         std::slice::from_ref(&intermediate.id)
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -1289,12 +1273,10 @@ fn decode_retains_a_typed_input_with_ambiguous_formula_definitions() {
         inputs(output).as_slice(),
         std::slice::from_ref(&intermediate.id)
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -1318,12 +1300,10 @@ fn decode_rejects_an_incompatible_downstream_formula_without_erasing_its_input()
         inputs(intermediate).as_slice(),
         std::slice::from_ref(&input.id)
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -1342,12 +1322,10 @@ fn decode_does_not_infer_a_fallback_from_conflicting_formula_input_types() {
 
     assert_eq!(name(input), "Input");
     assert!(inputs(input).is_empty());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .findings
-            .is_empty()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .findings
+        .is_empty());
 }
 
 #[test]
@@ -1447,29 +1425,6 @@ fn decode_rejects_a_formula_with_ambiguous_input_binding() {
 }
 
 #[test]
-fn unresolved_graph_scope_transfers_no_formula_parameters() {
-    let bytes = standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", "#1_", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "#1_-2mm",
-    );
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        crate::formula::transfer_parameters(
-            ctx,
-            &native,
-            &crate::decode::ModelingGraphScope::Unresolved,
-        )
-    })
-    .expect("transfer parameters");
-    assert!(admitted.consumed_object_records.is_empty());
-    assert!(admitted.parameters.is_empty());
-}
-
-#[test]
 fn explicitly_consumed_boolean_chain_does_not_name_a_parameter() {
     let bytes = crate::test_support::test_formula::standard_catpart_with_definition_chain_type(
         "Boolean",
@@ -1491,30 +1446,6 @@ fn explicitly_consumed_boolean_chain_does_not_name_a_parameter() {
         .parameter
         .name
         .is_empty());
-}
-
-#[test]
-fn typed_length_parameter_yields_a_parameter_candidate() {
-    let bytes = standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", "#1_", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "#1_-2mm",
-    );
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let entity = native
-        .entity_records
-        .iter()
-        .find(|entity| entity.parameter_value().is_some())
-        .expect("typed parameter entity");
-    let value = entity.parameter_value().expect("typed parameter");
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::typed_entity_parameter_candidate(ctx, entity, value, "LENGTH")
-    })
-    .expect("compute the typed entity parameter candidate");
-    assert!(admitted.is_some());
 }
 
 #[test]

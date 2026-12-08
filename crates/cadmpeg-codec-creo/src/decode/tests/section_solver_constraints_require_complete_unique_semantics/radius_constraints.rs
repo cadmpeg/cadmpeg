@@ -7,8 +7,8 @@ use crate::decode::sketch::radii::resolved_section_radii;
 use crate::decode::sketch_transfer::constraints::section_dimension_constraints;
 use crate::decode::with_service_context;
 use crate::feature::definitions::test_support::with_points;
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 #[test]

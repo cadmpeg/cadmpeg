@@ -13,12 +13,10 @@ use crate::native::attach::feature_projection::simple_hole_operations;
 use crate::native::attach::feature_projection::HolePackageSources;
 use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
-use crate::native::attach::resolve_rm_source_color_bindings;
 use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
-use crate::native::attach::RmSourceColorBinding;
 use crate::native::attach::SketchSources;
 use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
@@ -27,60 +25,6 @@ use crate::native::operation::{
 use cadmpeg_ir::annotations::StreamHandle;
 use std::collections::BTreeMap;
 
-use crate::native::om::display_color::{
-    DisplayColorFrame, RmDisplayColorAssignment, RmDisplayColorAssignmentEncoding,
-};
-use crate::om::column_row::TargetRow;
-use crate::om::compact::CompactIndexAtom;
-
-#[test]
-fn rm_source_color_bindings_require_one_palette_per_source_identity() {
-    let assignment = |id: &str, source_id: Option<&str>, color_definition: &str, offset: u64| {
-        RmDisplayColorAssignment {
-            id: id.into(),
-            ordinal: 0,
-            frame: DisplayColorFrame::new(
-                RmDisplayColorAssignmentEncoding::Target(
-                    TargetRow::<(), u64>::new(
-                        CompactIndexAtom::read(&[7]).unwrap().into(),
-                        [1, 2, 3].map(|value| CompactIndexAtom::read(&[value]).unwrap().into()),
-                        crate::om::discriminators::IndexRowMode::Form04,
-                        offset + 2,
-                    )
-                    .unwrap(),
-                ),
-                crate::om::color::PaletteIndex::new(201).unwrap(),
-            )
-            .unwrap(),
-            target_object_id: source_id.map(str::to_owned),
-            color_definition: color_definition.into(),
-            source_entry: "/Root/FastLoad/RMFastLoad".into(),
-        }
-    };
-    let assignments = [
-        assignment("assignment-b", Some("source-a"), "color-a", 20),
-        assignment("assignment-a", Some("source-a"), "color-a", 10),
-        assignment("assignment-c", Some("source-b"), "color-a", 30),
-        assignment("assignment-d", Some("source-c"), "color-a", 40),
-        assignment("assignment-e", Some("source-c"), "color-b", 50),
-        assignment("assignment-f", None, "color-a", 60),
-    ];
-    assert_eq!(
-        resolve_rm_source_color_bindings(&assignments),
-        vec![
-            RmSourceColorBinding {
-                source_id: "source-a".into(),
-                color_definition: "color-a".into(),
-                source_offset: 10,
-            },
-            RmSourceColorBinding {
-                source_id: "source-b".into(),
-                color_definition: "color-a".into(),
-                source_offset: 30,
-            },
-        ]
-    );
-}
 #[test]
 fn ungrouped_simple_holes_follow_authoritative_history_order() {
     use crate::native::features::holes::FeatureSimpleHoleConstructionGroup;
@@ -606,6 +550,7 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: text.to_string(),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -704,6 +649,7 @@ fn nx_native_feature_parameters_match_the_backward_expression_scan() {
         unit: crate::native::om::ExpressionUnit::Millimeter,
         expression: format!("{text}"),
         value: None,
+        cached_value: None,
         source_entry: "entry".to_string(),
         source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
             .unwrap(),
@@ -771,12 +717,12 @@ fn boolean_target_output_requires_one_resolved_segment_body() {
 
 #[test]
 fn topology_inferred_hole_axis_is_not_an_authored_direction() {
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
     let position = HolePosition::Axis {
         origin: FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-        axis: FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        axis: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
     };
     for label in ["SIMPLE HOLE", "HOLE PACKAGE"] {
         let sources = LabelSources {
@@ -868,7 +814,7 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
         ));
         assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
 
-        let prior = cadmpeg_ir::features::FeatureId::mint("nx:test:feature#prior").unwrap();
+        let prior = cadmpeg_ir::design::ids::FeatureId::mint("nx:test:feature#prior").unwrap();
         let offset_body = "store:block#7";
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some(offset_body), &[], &prior);

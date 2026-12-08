@@ -44,10 +44,12 @@ mod drawing;
 mod edge_split;
 mod implicit_outer;
 mod instances;
+mod item_names;
 mod non_manifold;
 mod ownership;
 mod pmi;
 mod representations;
+mod validation_properties;
 mod wire;
 
 const EPS_IDENTITY: f64 = 1.0e-12;
@@ -201,13 +203,18 @@ fn write_header(
     opts: &StepWriteOptions,
 ) -> std::io::Result<()> {
     let ts = opts.timestamp.as_deref().unwrap_or("1970-01-01T00:00:00");
+    let descriptions = if opts.file_description.is_empty() {
+        string("CAD model exported by cadmpeg")
+    } else {
+        opts.file_description
+            .iter()
+            .map(|entry| string(entry))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     writeln!(w, "ISO-10303-21;")?;
     writeln!(w, "HEADER;")?;
-    writeln!(
-        w,
-        "FILE_DESCRIPTION(({}),'2;1');",
-        string("CAD model exported by cadmpeg")
-    )?;
+    writeln!(w, "FILE_DESCRIPTION(({descriptions}),'2;1');")?;
     writeln!(
         w,
         "FILE_NAME({},{},({}),({}),{},{},{});",
@@ -416,12 +423,19 @@ pub(crate) struct Builder<'a> {
     advanced_brep_items: std::collections::HashSet<Ref>,
     /// Geometric sets of bounded surfaces that stand for sheet bodies.
     surface_set_items: std::collections::HashSet<Ref>,
+    /// The representation that holds each shape item, and the
+    /// representation of the product definition shape it is written for.
+    item_representations: HashMap<Ref, (Ref, Ref)>,
+    /// Points and wires that stand for topology a region lost.
+    region_recovery_items: HashSet<Ref>,
     body_step_item_refs: HashMap<String, Vec<Ref>>,
     product_step_refs: HashMap<String, Ref>,
     occurrence_step_refs: HashMap<String, Ref>,
     /// The definition of the document that each occurrence places, and the
     /// shape that its usage states for it.
     occurrence_prototypes: HashMap<String, (String, Ref)>,
+    occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
+    hidden_occurrences: Vec<OccurrenceId>,
     tessellation_step_refs: HashMap<String, Ref>,
     /// The record of each mesh that the reader identifies it by.
     mesh_step_refs: HashMap<String, Ref>,
@@ -438,6 +452,8 @@ pub(crate) struct Builder<'a> {
     scaffolding: usize,
     pmi_step_refs: HashMap<String, Ref>,
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
+    /// The source attributes written as item names.
+    written_attributes: HashSet<String>,
     conflicted_appearance_bindings: BTreeSet<AppearanceBindingId>,
     appearance_binding_target_conflicts: BTreeMap<(String, String), BTreeSet<AppearanceBindingId>>,
     hidden_appearance_items: Vec<Ref>,
@@ -684,10 +700,14 @@ impl<'a> Builder<'a> {
             body_item_refs: HashMap::new(),
             advanced_brep_items: std::collections::HashSet::new(),
             surface_set_items: std::collections::HashSet::new(),
+            item_representations: HashMap::new(),
+            region_recovery_items: HashSet::new(),
             body_step_item_refs: HashMap::new(),
             product_step_refs: HashMap::new(),
             occurrence_step_refs: HashMap::new(),
             occurrence_prototypes: HashMap::new(),
+            occurrence_cdsr_refs: BTreeMap::new(),
+            hidden_occurrences: Vec::new(),
             tessellation_step_refs: HashMap::new(),
             mesh_step_refs: HashMap::new(),
             drawn_curve_refs: HashMap::new(),
@@ -697,6 +717,7 @@ impl<'a> Builder<'a> {
             scaffolding: 0,
             pmi_step_refs: HashMap::new(),
             written_appearance_bindings: BTreeSet::new(),
+            written_attributes: HashSet::new(),
             conflicted_appearance_bindings: BTreeSet::new(),
             appearance_binding_target_conflicts: BTreeMap::new(),
             hidden_appearance_items: Vec::new(),
@@ -815,7 +836,7 @@ impl<'a> Builder<'a> {
         // the writer's context and default product structure in the file.
         self.scaffolding = self.emitter.instance_count();
 
-        self.emit_visibility();
+        self.emit_visibility(context);
         self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
@@ -824,6 +845,7 @@ impl<'a> Builder<'a> {
         self.emit_drawings(drawings, &placements, context);
         self.emit_layers();
         self.emit_layer_visibility();
+        self.emit_validation_properties(context);
     }
 
     /// Charges what the section [`Self::build`] wrote leaves out of the
@@ -879,10 +901,10 @@ impl<'a> Builder<'a> {
             .filter(|binding| binding.visible == Some(false))
             .map(|binding| binding.id.as_str())
             .collect::<BTreeSet<_>>();
-        let mut body_candidates: HashMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            HashMap::new();
-        let mut face_candidates: HashMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            HashMap::new();
+        let mut body_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
+            BTreeMap::new();
+        let mut face_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
+            BTreeMap::new();
         let mut dangling_appearance_bindings = BTreeSet::new();
         let mut colorless_appearance_bindings = BTreeSet::new();
         for binding in &ir.model.appearance_bindings {
@@ -932,8 +954,8 @@ impl<'a> Builder<'a> {
         self.colorless_appearance_bindings
             .extend(colorless_appearance_bindings);
 
-        let mut body_colors: HashMap<&str, ColorSpec<'_>> = HashMap::new();
-        let mut face_colors: HashMap<&str, ColorSpec<'_>> = HashMap::new();
+        let mut body_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
+        let mut face_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
         let mut conflicting_body_targets = BTreeSet::new();
         let mut conflicting_face_targets = BTreeSet::new();
         let mut conflicted_binding_ids = BTreeSet::new();
@@ -1532,6 +1554,11 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_product_graph(&mut self, context: Ref) {
+        enum OccurrencePlacement {
+            Proper { from: Ref, to: Ref },
+            Reflected { operator: Ref },
+        }
+
         let (application, protocol, year) = self.schema.application_protocol();
         let app_context = self
             .emitter
@@ -1567,10 +1594,15 @@ impl<'a> Builder<'a> {
         }
         for occurrence in &graph.occurrences {
             if occurrence.visible == Some(false) {
+                self.hidden_occurrences.push(occurrence.id.clone());
+            }
+        }
+        for occurrence in &graph.occurrences {
+            if occurrence.excluded_from_bom == Some(true) {
                 self.loss(
                     StepLossCode::OccurrenceMetadataOmitted,
                     format!(
-                        "visibility of occurrence '{}' was not represented in STEP",
+                        "bill-of-materials exclusion of occurrence '{}' was not represented in STEP",
                         occurrence.id
                     ),
                 );
@@ -1710,7 +1742,7 @@ impl<'a> Builder<'a> {
             );
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
-        let mut occurrence_placements = HashMap::<OccurrenceId, (Ref, Ref)>::new();
+        let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
         for occurrence in &occurrences {
             let Some(parent_product) = owners
                 .get(&occurrence.id)
@@ -1726,21 +1758,37 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let transform = occurrence.transform.unwrap_or_default();
-            let Some(frame) = transform.proper_rigid_frame() else {
-                continue;
-            };
-            let rows = transform.rows();
-            let to = geometry::placement(
-                &mut self.emitter,
-                cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
-                *frame.axis(),
-                *frame.reference(),
-            );
-            representation_placements
-                .entry(parent_product.clone())
-                .or_default()
-                .push(to);
-            occurrence_placements.insert(occurrence.id.clone(), (from, to));
+            if let Some(frame) = transform.proper_rigid_frame() {
+                let rows = transform.rows();
+                let to = geometry::placement(
+                    &mut self.emitter,
+                    cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
+                    *frame.axis(),
+                    *frame.reference(),
+                );
+                representation_placements
+                    .entry(parent_product.clone())
+                    .or_default()
+                    .push(to);
+                occurrence_placements.insert(
+                    occurrence.id.clone(),
+                    OccurrencePlacement::Proper { from, to },
+                );
+            } else if self.emitter.supports_operator_3d() && geometry::states_similarity(&transform)
+            {
+                if let Some(operator) =
+                    geometry::transformation_operator(&mut self.emitter, transform)
+                {
+                    representation_placements
+                        .entry(parent_product.clone())
+                        .or_default()
+                        .push(operator);
+                    occurrence_placements.insert(
+                        occurrence.id.clone(),
+                        OccurrencePlacement::Reflected { operator },
+                    );
+                }
+            }
         }
         let mut definitions = HashMap::<ProductDefinitionId, Ref>::new();
         let mut representations = HashMap::<ProductDefinitionId, Ref>::new();
@@ -1897,7 +1945,9 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let transform = occurrence.transform.unwrap_or_default();
-            if !transform.is_proper_rigid() {
+            if !(transform.is_proper_rigid()
+                || (self.emitter.supports_operator_3d() && geometry::states_similarity(&transform)))
+            {
                 self.loss(
                     StepLossCode::OccurrencePlacementNotRigid,
                     format!("occurrence '{}' placement is not rigid", occurrence.id),
@@ -1927,22 +1977,29 @@ impl<'a> Builder<'a> {
             let usage_shape = self
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{usage}"));
-            let Some(&(from, to)) = occurrence_placements.get(&occurrence.id) else {
+            let Some(placement) = occurrence_placements.get(&occurrence.id) else {
                 continue;
             };
-            let transform = self
-                .emitter
-                .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}"));
+            let transform_ref = match *placement {
+                OccurrencePlacement::Proper { from, to } => self
+                    .emitter
+                    .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}")),
+                OccurrencePlacement::Reflected { operator } => operator,
+            };
             let relationship = self.emitter.emit_raw(
                 "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
                 &format!(
-                    "( REPRESENTATION_RELATIONSHIP('','',{child_representation},{parent_representation}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({transform}) SHAPE_REPRESENTATION_RELATIONSHIP() )"
+                    "( REPRESENTATION_RELATIONSHIP('','',{child_representation},{parent_representation}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({transform_ref}) SHAPE_REPRESENTATION_RELATIONSHIP() )"
                 ),
             );
-            self.emitter.emit(
+            let cdsr = self.emitter.emit(
                 "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION",
                 &format!("{relationship},{usage_shape}"),
             );
+            if let Some(&child_origin) = product_origins.get(child_product) {
+                self.occurrence_cdsr_refs
+                    .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
+            }
         }
     }
 
@@ -2441,6 +2498,7 @@ impl<'a> Builder<'a> {
         items: &mut Vec<Ref>,
     ) {
         let shape_item = self.place_body_item(&region.body, item, context);
+        self.region_recovery_items.insert(shape_item);
         items.push(shape_item);
         self.body_shape_refs
             .entry(region.body.as_str().to_owned())
@@ -2787,13 +2845,17 @@ impl<'a> Builder<'a> {
         let Some(transform) = transform.filter(|transform| !is_identity(&transform.rows())) else {
             return item;
         };
-        let Some(frame) = transform.proper_rigid_frame() else {
+        let frame = transform.proper_rigid_frame();
+        let similarity = frame.is_none()
+            && self.emitter.supports_operator_3d()
+            && geometry::states_similarity(&transform);
+        if frame.is_none() && !similarity {
             self.loss(
                 StepLossCode::BodyNonRigidTransform,
                 format!("body '{body_id}' carries a non-rigid transform"),
             );
             return item;
-        };
+        }
         let origin = geometry::placement(
             &mut self.emitter,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
@@ -2805,13 +2867,25 @@ impl<'a> Builder<'a> {
         let map = self
             .emitter
             .emit("REPRESENTATION_MAP", &format!("{origin},{representation}"));
-        let rows = transform.rows();
-        let target = geometry::placement(
-            &mut self.emitter,
-            cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
-            *frame.axis(),
-            *frame.reference(),
-        );
+        let target = if let Some(frame) = frame {
+            let rows = transform.rows();
+            geometry::placement(
+                &mut self.emitter,
+                cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
+                *frame.axis(),
+                *frame.reference(),
+            )
+        } else if let Some(operator) =
+            geometry::transformation_operator(&mut self.emitter, transform)
+        {
+            operator
+        } else {
+            self.loss(
+                StepLossCode::BodyNonRigidTransform,
+                format!("body '{body_id}' carries a non-rigid transform"),
+            );
+            return item;
+        };
         let mapped = self.emitter.emit(
             "MAPPED_ITEM",
             &format!("'cadmpeg body placement',{map},{target}"),
@@ -2824,7 +2898,7 @@ impl<'a> Builder<'a> {
         mapped
     }
 
-    fn emit_visibility(&mut self) {
+    fn emit_visibility(&mut self, context: Ref) {
         if !self.schema.supports_visibility() {
             let hidden = self
                 .ir
@@ -2840,6 +2914,14 @@ impl<'a> Builder<'a> {
                         "{hidden} hidden body visibility assignment(s) are unsupported by \
                          {}; this write target does not emit INVISIBILITY",
                         self.schema.file_schema()
+                    ),
+                );
+            }
+            for occurrence_id in std::mem::take(&mut self.hidden_occurrences) {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "visibility of occurrence '{occurrence_id}' was not represented in STEP"
                     ),
                 );
             }
@@ -2865,6 +2947,46 @@ impl<'a> Builder<'a> {
         }
         self.hidden_bodies_without_items
             .extend(hidden_without_items);
+        let mut null_style = None;
+        let mut base_styles = BTreeMap::<u64, Ref>::new();
+        let mut occurrence_styled_items = Vec::new();
+        for occurrence_id in std::mem::take(&mut self.hidden_occurrences) {
+            if let Some(&(cdsr, child_origin)) =
+                self.occurrence_cdsr_refs.get(occurrence_id.as_str())
+            {
+                let style_assignment = *null_style.get_or_insert_with(|| {
+                    self.emitter
+                        .emit("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
+                });
+                let base_style = *base_styles.entry(child_origin.0).or_insert_with(|| {
+                    let item = self.emitter.emit(
+                        "STYLED_ITEM",
+                        &format!("'',({style_assignment}),{child_origin}"),
+                    );
+                    occurrence_styled_items.push(item);
+                    item
+                });
+                let overriding = self.emitter.emit(
+                    "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM",
+                    &format!("'',({style_assignment}),{child_origin},{base_style},({cdsr})"),
+                );
+                occurrence_styled_items.push(overriding);
+                hidden.push(overriding);
+            } else {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "visibility of occurrence '{occurrence_id}' was not represented in STEP"
+                    ),
+                );
+            }
+        }
+        if !occurrence_styled_items.is_empty() {
+            self.emitter.emit(
+                "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+                &format!("'',{},{context}", refs(&occurrence_styled_items)),
+            );
+        }
         if !hidden.is_empty() {
             self.emitter.emit("INVISIBILITY", &refs(&hidden));
         }
@@ -3087,7 +3209,7 @@ impl<'a> Builder<'a> {
                     ),
                     None => reference,
                 };
-                members.push(reference);
+                members.push(self.name_member(&surface_id, reference));
                 has_surfaces = true;
             } else {
                 self.unwritten_geometry_carriers.insert(surface_id);
@@ -3125,7 +3247,7 @@ impl<'a> Builder<'a> {
                 if self.drawn.curves.contains(curve_id.as_str()) {
                     self.drawn_curve_refs.insert(curve_id, reference);
                 } else {
-                    members.push(reference);
+                    members.push(self.name_member(&curve_id, reference));
                 }
             } else {
                 self.unwritten_geometry_carriers.insert(curve_id);
@@ -3153,6 +3275,7 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let reference = geometry::point(&mut self.emitter, point.position().get());
+            let reference = self.name_member(&point_id, reference);
             self.point_refs.insert(point_id, reference);
             members.push(reference);
         }
@@ -4603,7 +4726,7 @@ impl<'a> Builder<'a> {
                 uv.u,
                 uv.v,
             ))
-            .map(|point| point.map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
@@ -4672,6 +4795,9 @@ impl<'a> Builder<'a> {
                     ProceduralSurfaceDefinition::ParallelOffset(payload) => {
                         self.surface_chart(payload.support().as_str())
                     }
+                    ProceduralSurfaceDefinition::Offset(payload) => {
+                        self.surface_chart(payload.support().as_str())
+                    }
                     // The emitted trim maps its support ranges; its own local
                     // chart remains unchanged.
                     ProceduralSurfaceDefinition::Subset(_) => None,
@@ -4687,6 +4813,9 @@ impl<'a> Builder<'a> {
                 // written support.
                 let reversed_normal = match &definition {
                     ProceduralSurfaceDefinition::ParallelOffset(payload) => {
+                        self.surface_normal_reversed(payload.support().as_str())
+                    }
+                    ProceduralSurfaceDefinition::Offset(payload) => {
                         self.surface_normal_reversed(payload.support().as_str())
                     }
                     ProceduralSurfaceDefinition::Replica { source, .. } => {
@@ -4776,11 +4905,6 @@ impl<'a> Builder<'a> {
         solved: Option<&'a SolvedSurfaceGeometry>,
         definition: &ProceduralSurfaceDefinition,
     ) -> Option<Ref> {
-        let logical = |value: Option<bool>| match value {
-            Some(true) => ".T.",
-            Some(false) => ".F.",
-            None => ".U.",
-        };
         match definition {
             ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
                 let direction = definition_payload.direction();
@@ -4794,6 +4918,19 @@ impl<'a> Builder<'a> {
                     "SURFACE_OF_LINEAR_EXTRUSION",
                     &format!("'',{directrix},{vector}"),
                 ))
+            }
+            ProceduralSurfaceDefinition::Extrusion(payload)
+                if payload.parameter_interval().is_none()
+                    && payload.native_position().is_none()
+                    && payload.revision_form().is_none() =>
+            {
+                let sweep = cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
+                    payload.directrix().clone(), payload.direction().get(),
+                ).ok()?;
+                self.emit_procedural_surface(
+                    solved,
+                    &ProceduralSurfaceDefinition::LinearSweep(sweep),
+                )
             }
             ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
                 let directrix = self.emit_curve(definition_payload.directrix().as_str())?;
@@ -4811,42 +4948,33 @@ impl<'a> Builder<'a> {
                         .emit("SURFACE_OF_REVOLUTION", &format!("'',{directrix},{axis}")),
                 )
             }
-            ProceduralSurfaceDefinition::ParallelOffset(definition_payload) => {
-                let support = definition_payload.support();
-                let distance = definition_payload.distance();
-                let self_intersect = definition_payload.self_intersect();
-                {
-                    let support_id = support.as_str();
-                    let support = self.emit_surface(support_id)?;
-                    // The record offsets along the written support's normal.
-                    let distance = if self.surface_normal_reversed(support_id) {
-                        -distance.get()
-                    } else {
-                        distance.get()
-                    };
-                    Some(self.emitter.emit(
-                        "OFFSET_SURFACE",
-                        &format!(
-                            "'',{support},{},{}",
-                            Emitter::real(distance),
-                            logical(*self_intersect)
-                        ),
-                    ))
-                }
+            ProceduralSurfaceDefinition::ParallelOffset(payload) => self.emit_offset_surface(
+                payload.support().as_str(),
+                payload.distance().get(),
+                *payload.self_intersect(),
+            ),
+            ProceduralSurfaceDefinition::Offset(payload)
+                if payload.asm().is_none() && payload.linear_support_extension() != Some(true) =>
+            {
+                self.emit_offset_surface(payload.support().as_str(), payload.distance().get(), None)
             }
             ProceduralSurfaceDefinition::Subset(payload) => {
                 let support = payload.support();
                 let parameter_ranges = payload.parameter_ranges().map(
                     cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
                 );
-                let u_sense = payload.u_sense().as_ref()?;
-                let v_sense = payload.v_sense().as_ref()?;
+                let u_sense = payload
+                    .u_sense()
+                    .unwrap_or(parameter_ranges[0][1] >= parameter_ranges[0][0]);
+                let v_sense = payload
+                    .v_sense()
+                    .unwrap_or(parameter_ranges[1][1] >= parameter_ranges[1][0]);
                 let support = self.emit_surface(support.as_str())?;
                 let chart = self.surface_chart(payload.support().as_str());
                 Some(self.emit_rectangular_trim(
                     support,
                     parameter_ranges,
-                    [*u_sense, *v_sense],
+                    [u_sense, v_sense],
                     chart,
                 ))
             }
@@ -4883,6 +5011,30 @@ impl<'a> Builder<'a> {
             }
             _ => None,
         }
+    }
+
+    fn emit_offset_surface(
+        &mut self,
+        support_id: &str,
+        distance: f64,
+        self_intersect: Option<bool>,
+    ) -> Option<Ref> {
+        let support = self.emit_surface(support_id)?;
+        // STEP measures the distance along the written support normal.
+        let distance = if self.surface_normal_reversed(support_id) {
+            -distance
+        } else {
+            distance
+        };
+        let logical = match self_intersect {
+            Some(true) => ".T.",
+            Some(false) => ".F.",
+            None => ".U.",
+        };
+        Some(self.emitter.emit(
+            "OFFSET_SURFACE",
+            &format!("'',{support},{},{logical}", Emitter::real(distance)),
+        ))
     }
 
     fn emit_rectangular_trim(
@@ -5995,12 +6147,18 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        if !self.ir.model.attributes.is_empty() {
+        let unwritten_attributes = self
+            .ir
+            .model
+            .attributes
+            .iter()
+            .filter(|attribute| !self.written_attributes.contains(attribute.id.as_str()))
+            .count();
+        if unwritten_attributes > 0 {
             self.loss(
                 StepLossCode::SourceAttributeNotWritten,
                 format!(
-                    "{} source attribute record(s) were not written to STEP",
-                    self.ir.model.attributes.len()
+                    "{unwritten_attributes} source attribute record(s) were not written to STEP"
                 ),
             );
         }

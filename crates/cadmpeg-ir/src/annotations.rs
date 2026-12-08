@@ -365,8 +365,14 @@ impl StreamHandle {
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for () {}
+    impl Sealed for super::TransactionStorage {}
+}
+
 /// Update policy for one annotation builder.
-pub trait AnnotationStorage {
+pub trait AnnotationStorage: sealed::Sealed {
     /// Whether a failed update discards temporary annotation values.
     const SCOPED: bool;
 }

@@ -24,9 +24,9 @@ use crate::decode::sketch_transfer::profiles::{
     section_entity_has_conic_owner, unique_section_incidence_curve_family,
     SectionEntityIncidenceFamily,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::Curve;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -995,6 +995,37 @@ pub(super) fn transfer_section_entities(
                 },
             )?;
         }
+    } else if definition.section_3d.is_some()
+        && (resolved_segment_geometries.values().any(|geometry| {
+            matches!(
+                geometry,
+                Some(
+                    SectionGeometry::Line { .. }
+                        | SectionGeometry::ReferenceLine { .. }
+                        | SectionGeometry::Arc { .. }
+                        | SectionGeometry::Circle { .. }
+                )
+            )
+        }) || segment_geometries
+            .values()
+            .any(|geometry| matches!(geometry, Some(SectionGeometry::ReferenceLine { .. })))
+            || !circle_geometries.is_empty()
+            || !centered_line_geometries.is_empty()
+            || saved_section_geometries
+                .iter()
+                .any(|(_, _, geometry, _, _)| {
+                    matches!(
+                        geometry,
+                        SectionGeometry::Line { .. }
+                            | SectionGeometry::ReferenceLine { .. }
+                            | SectionGeometry::Arc { .. }
+                            | SectionGeometry::Circle { .. }
+                    )
+                }))
+    {
+        losses.push(crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved.note(format!(
+            "Sketch {sketch_id} has no resolved section placement; its local geometry remains in the sketch and its model-space section curves are unresolved"
+        )));
     }
     Ok((entities, profiles))
 }
@@ -1006,7 +1037,7 @@ mod tests {
         placed_source_object, push_section_entity, section_row_suffix,
     };
     use crate::decode::section::{SectionEntity, SectionGeometry};
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     #[test]
     fn native_section_geometry_wraps_the_kind() {

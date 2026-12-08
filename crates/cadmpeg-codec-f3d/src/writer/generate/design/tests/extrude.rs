@@ -10,6 +10,8 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchPlane,
@@ -28,10 +30,8 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchId;
 
 use super::super::extrude::profile::{profile, LoopEntry, ProfileLoop};
 use super::super::sketch::{
@@ -1026,6 +1026,7 @@ fn planned<'a>(
         owner: id,
         kept: false,
         sketch,
+        name: None,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
         points,
@@ -1124,6 +1125,7 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         owner: sketch.owner,
         kept: sketch.kept,
         sketch: sketch.sketch,
+        name: sketch.name,
         support: sketch.support,
         mirrored: sketch.mirrored,
     };
@@ -1185,6 +1187,7 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
         owner: &id,
         kept: false,
         sketch: &sketch,
+        name: None,
         support: Support::Origin(OriginPlane::Xy),
         mirrored: false,
         points: vec![[0.0, 0.0]],

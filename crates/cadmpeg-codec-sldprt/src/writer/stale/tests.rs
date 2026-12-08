@@ -39,7 +39,7 @@ fn stale_current_state_marks_active_configuration() {
         unproduced: BTreeSet::new(),
         current: vec![CurrentState {
             at: Position::After(Member::Feature(
-                cadmpeg_ir::features::FeatureId::mint("test:design:feature#one").unwrap(),
+                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#one").unwrap(),
             )),
             bodies: Vec::new(),
             poses: BTreeMap::new(),

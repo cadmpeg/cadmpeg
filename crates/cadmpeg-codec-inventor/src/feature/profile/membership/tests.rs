@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::feature::maps::BoundaryPiece;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn id() -> SketchId {
     SketchId::mint("test:model:sketch#section").expect("sketch")

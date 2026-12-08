@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use crate::design::sketches::{SketchEntityUse, SketchGeometry};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::*;
 use crate::records::feature::extrude::DesignExtrudeOperation;

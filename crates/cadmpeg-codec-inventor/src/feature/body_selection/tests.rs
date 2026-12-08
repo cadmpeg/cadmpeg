@@ -5,8 +5,8 @@ use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::{CombineOp, Operation, PatternLaw, Seed, SplitTool, TrimSide};
 use crate::feature::result::FeatureResult;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 pub(crate) fn body(value: &str) -> BodyId {
@@ -492,26 +492,6 @@ fn body_selection_refuses_missing_groups_partial_motion_and_aliased_motion() {
 }
 
 #[test]
-fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() {
-    let id = FeatureId::mint("test:model:feature#combine").expect("feature");
-    let result = result_read(id.clone(), &["target"], "selector");
-    let mut operation = read_combine(BodyOperand::one("tool".into()));
-    operation.resolve(&joins(), &HashSet::new(), None, false);
-    let Operation::Combine { target, .. } = operation else {
-        panic!("combine")
-    };
-    assert!(
-        matches!(target.decision, BodyDecision::Named { native, bodies } if native == "target" && bodies == [body("body:target")])
-    );
-    assert_eq!(result.output_of, id);
-    assert_eq!(result.bodies[0].as_str(), "target");
-    assert_eq!(
-        joins().get(result.bodies[0].as_str()),
-        Some(&body("body:target"))
-    );
-}
-
-#[test]
 fn combine_keeps_native_operands_when_current_body_identities_overlap() {
     let mut bodies = joins();
     bodies.insert("tool".into(), body("body:target"));
@@ -522,25 +502,6 @@ fn combine_keeps_native_operands_when_current_body_identities_overlap() {
     };
     assert!(matches!(target.decision, BodyDecision::Unread { native } if native == "target"));
     assert!(matches!(tools.decision, BodyDecision::Unread { native } if native == "tool"));
-}
-
-#[test]
-fn producing_outputs_keep_exact_joins_in_member_order_and_report_missing_wrappers() {
-    let feature = FeatureId::mint("test:model:feature#producer").expect("feature");
-    let result = result_read(feature, &["other", "absent", "target"], "result");
-    let joined = joins();
-    assert_eq!(
-        result
-            .bodies
-            .iter()
-            .filter_map(|name| joined.get(name.as_str()).cloned())
-            .collect::<Vec<_>>(),
-        [body("body:other"), body("body:target")]
-    );
-    assert_eq!(
-        native_losses(&[result], &std::collections::BTreeMap::new(), &joined)[0].code,
-        crate::loss::InventorLossCode::FeatureBodySelectionNative.kind()
-    );
 }
 
 #[test]
@@ -819,11 +780,11 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
 
 #[test]
 fn body_mirror_pattern_seeds_resolve_with_the_wrapper_joins_and_stay_local_without_them() {
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
     let law = || PatternLaw::Mirror {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
-        normal: FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
+        normal: NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
     };
     let source = Operation::Pattern {
         seeds: vec![Seed::Bodies(BodyOperand::local(

@@ -38,17 +38,17 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
+use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{ArrangementId, ContainerId, ParameterProgramId, SheetMetalRuleId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickDomain, Picked, Picks, Propagation, RuleTerm, Selection,
     SelectionRule,
 };
 use crate::design::units::Quantity;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::scalar::Angle;
-use crate::sketches::{SketchId, SpatialSketchId};
-use crate::spreadsheets::SpreadsheetId;
 use crate::tessellation::TessellationId;
 
 use super::dimensions::{value_type, Bound, ValueType};

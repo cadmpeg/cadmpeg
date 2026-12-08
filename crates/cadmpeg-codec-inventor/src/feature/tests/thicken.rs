@@ -44,7 +44,7 @@ struct Fixture {
     source: PmDcFeature,
     properties: Vec<PmDcFeatureProperty>,
     parameters: Vec<crate::design::PmDcParameter>,
-    neutral: Vec<DesignParameter>,
+    neutral: Vec<ReadParameter>,
     inventory: owner::FeatureInventory,
 }
 
@@ -239,11 +239,10 @@ fn generated_thicken(
     policy: DecodePolicy,
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let mut fixture = fixture();
-    modify(
-        &mut fixture.properties,
-        fixture.neutral[0].value.as_mut().expect("thickness"),
-    );
-    if let Some(ParameterValue::Length(length)) = fixture.neutral[0].value.as_ref() {
+    let mut thickness = fixture.neutral[0].value().expect("thickness");
+    modify(&mut fixture.properties, &mut thickness);
+    cache(&mut fixture.neutral[0], Some(thickness.clone()));
+    if let ParameterValue::Length(length) = thickness {
         let mut payload = (*fixture.parameters[0]).clone();
         payload.model_value = cadmpeg_ir::scalar::FiniteReal::new(length.get() / 10.0)
             .expect("synthetic model value");
@@ -395,7 +394,7 @@ fn thicken_requires_all_slot_roles_and_unique_parameter_values() {
             fixture.project(DecodePolicy::service()).is_none(),
             "duplicate value {index}"
         );
-        fixture.neutral.last_mut().expect("duplicate").value = None;
+        cache(fixture.neutral.last_mut().expect("duplicate"), None);
         assert!(
             fixture.project(DecodePolicy::service()).is_none(),
             "duplicate without value {index}"
@@ -410,9 +409,12 @@ fn thicken_requires_all_slot_roles_and_unique_parameter_values() {
         );
     }
     let mut fixture = fixture();
-    fixture.neutral[1].value = Some(ParameterValue::Length(
-        Length::new(1.0).expect("wrong control dimension"),
-    ));
+    cache(
+        &mut fixture.neutral[1],
+        Some(ParameterValue::Length(
+            Length::new(1.0).expect("wrong control dimension"),
+        )),
+    );
     assert!(fixture.project(DecodePolicy::service()).is_none());
 }
 
@@ -434,9 +436,12 @@ fn thicken_requires_resolved_selection_records_and_native_length_agreement() {
         .insert(29, None);
     assert!(fixture.project(DecodePolicy::service()).is_none());
     let mut fixture = self::fixture();
-    fixture.neutral[0].value = Some(ParameterValue::Length(
-        Length::new(3.0).expect("different length"),
-    ));
+    cache(
+        &mut fixture.neutral[0],
+        Some(ParameterValue::Length(
+            Length::new(3.0).expect("different length"),
+        )),
+    );
     assert!(fixture.project(DecodePolicy::service()).is_none());
 }
 

@@ -4,15 +4,15 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DefiningRole, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::{Edit, Patcher, Unwritable};
 use crate::design_read::sketches::{EllipseRadii, SketchGeometry, SketchGeometryDefinition};

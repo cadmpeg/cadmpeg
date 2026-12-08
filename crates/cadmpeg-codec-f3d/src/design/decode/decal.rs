@@ -682,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_decal_keeps_the_fit_to_faces_mapping_beside_a_placement_record() {
+    fn typed_decal_keeps_its_image_without_a_decoded_placement() {
         let (frame, scope_at) = fixture(DesignDecalScopeLayout::TypedCompact, 0x01);
         let placement = placement_record(0, 1, 4);
         let mut bytes = placement.clone();
@@ -805,15 +805,6 @@ mod tests {
                 .unwrap()
                 .is_none());
         }
-    }
-
-    #[test]
-    fn decal_projection_emits_one_asset() {
-        let image = image(DesignDecalScopeLayout::Compact, 0x60);
-        let (assets, losses) = project(&archive(true), &image);
-        assert_eq!(assets.len(), 1);
-        assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
-        assert!(losses.is_empty());
     }
 
     #[test]

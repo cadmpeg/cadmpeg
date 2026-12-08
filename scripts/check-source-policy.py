@@ -1570,7 +1570,12 @@ def scan_module_visibility(sources: dict[Path, str]) -> list[Finding]:
 # An absolute filesystem path of an authoring machine is corpus provenance and
 # must not be checked in. A URL path segment is not one: it follows a host name,
 # so the character before the segment is alphanumeric.
-AUTHORING_PATH = re.compile(r"(?<![0-9A-Za-z])/(?:home|Users|root)/[0-9A-Za-z._-]+/")
+AUTHORING_PATH_PREFIXES = ("/home/", "/Users/", "/root/", "/work/", "/side")
+AUTHORING_PATH = re.compile(
+    r"(?<![0-9A-Za-z])(?:"
+    + "|".join(re.escape(prefix) for prefix in AUTHORING_PATH_PREFIXES)
+    + r")[0-9A-Za-z._/-]+/"
+)
 # Sources, documents and the recorded-evidence triple a check leaves behind: the
 # command line, its saved output and its exit status. A recorded command line and
 # a saved log carry an authoring path as readily as a source file does.

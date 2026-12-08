@@ -4,9 +4,12 @@
 mod act_links;
 mod align;
 mod archive_session;
+mod archive_states;
 mod attribute_colors;
 mod body_reference_tails;
+mod cam;
 mod cc0_controller;
+mod component_insert_moved;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod design_containment;
@@ -26,9 +29,12 @@ mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cylinder_489;
 mod fusion_extrude_start_offset;
+mod fusion_gated_occurrence_carriers;
+mod fusion_hidden_contained;
 mod fusion_join_participants;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
+mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
@@ -112,22 +118,6 @@ fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
     for (case, source) in [child, archive].into_iter().enumerate() {
         let decoded = decode(source);
-        let model = &decoded.ir().model;
-        assert!(model.features.is_empty());
-        assert!(model.parameters.is_empty());
-        assert!(model.configurations.is_empty());
-        assert!(model.feature_input_topologies.is_empty());
-        assert!(model.feature_result_topologies.is_empty());
-        assert!(model.sketches.is_empty());
-        assert!(model.sketch_entities.is_empty());
-        assert!(model.sketch_constraints.is_empty());
-        assert!(model.spatial_sketches.is_empty());
-        assert!(model.spatial_sketch_entities.is_empty());
-        assert!(model.spatial_sketch_constraints.is_empty());
-        assert!(model
-            .product_definitions
-            .iter()
-            .all(|definition| definition.sketches.is_empty()));
         assert!(
             !decoded.ir().design.features.is_empty(),
             "case {case} has no design features"
@@ -136,8 +126,7 @@ fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -325,10 +314,8 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            2.5, moved.y, moved.z,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+            .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     let mut bytes = Vec::new();
@@ -717,7 +704,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

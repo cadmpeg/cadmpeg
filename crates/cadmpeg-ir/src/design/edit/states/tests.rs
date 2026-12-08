@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+use serde_json::Value as Json;
+
+use super::strings::string_values;
+use super::{ids, reached};
+use crate::document::Topology;
+use crate::ids::BodyId;
+use crate::schema::ArenaRecord;
+
+/// The string values of the `serde_json::Value` of `value`, sorted.
+fn json_strings(value: &impl Serialize) -> Vec<String> {
+    let json = crate::hash::finite_json::to_json_value(value).unwrap();
+    let mut found = Vec::new();
+    let mut stack = vec![&json];
+    while let Some(node) = stack.pop() {
+        match node {
+            Json::String(text) => found.push(text.clone()),
+            Json::Array(items) => stack.extend(items),
+            Json::Object(object) => stack.extend(object.values()),
+            _ => {}
+        }
+    }
+    found.sort();
+    found
+}
+
+fn collected(value: &impl Serialize) -> Vec<String> {
+    let mut found = Vec::new();
+    string_values(value, &mut |text| found.push(text.to_owned())).unwrap();
+    found.sort();
+    found
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum External {
+    Unit,
+    Newtype(String),
+    Tuple(String, u8),
+    Struct { name: String },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Internal {
+    Fields { value: String },
+    Bare,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "tag", content = "content")]
+enum Adjacent {
+    Held(String),
+    Empty,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Untagged {
+    Text(String),
+    Number(f64),
+}
+
+#[derive(Serialize)]
+struct Wrapped(String);
+
+#[derive(Serialize)]
+struct Marker;
+
+#[derive(Serialize)]
+struct Inner {
+    label: String,
+}
+
+#[derive(Serialize)]
+struct Shapes {
+    text: String,
+    letter: char,
+    absent: Option<String>,
+    present: Option<String>,
+    external: Vec<External>,
+    internal: Vec<Internal>,
+    adjacent: Vec<Adjacent>,
+    untagged: Vec<Untagged>,
+    wrapped: Wrapped,
+    marker: Marker,
+    unit: (),
+    tuple: (String, f64, bool),
+    map: BTreeMap<String, String>,
+    numbers: Vec<i64>,
+    not_finite: f64,
+    #[serde(flatten)]
+    inner: Inner,
+    #[serde(flatten)]
+    extra: BTreeMap<String, String>,
+}
+
+#[test]
+fn string_values_are_the_strings_of_the_json_value_for_every_serde_shape() {
+    let text = |value: &str| value.to_owned();
+    let shapes = Shapes {
+        text: text("a"),
+        letter: 'b',
+        absent: None,
+        present: Some(text("c")),
+        external: vec![
+            External::Unit,
+            External::Newtype(text("d")),
+            External::Tuple(text("e"), 1),
+            External::Struct { name: text("f") },
+        ],
+        internal: vec![Internal::Fields { value: text("g") }, Internal::Bare],
+        adjacent: vec![Adjacent::Held(text("h")), Adjacent::Empty],
+        untagged: vec![Untagged::Text(text("i")), Untagged::Number(2.0)],
+        wrapped: Wrapped(text("j")),
+        marker: Marker,
+        unit: (),
+        tuple: (text("k"), 3.0, true),
+        map: BTreeMap::from([(text("key"), text("l"))]),
+        numbers: vec![4, 5],
+        not_finite: f64::NAN,
+        inner: Inner { label: text("m") },
+        extra: BTreeMap::from([(text("other"), text("n"))]),
+    };
+    assert_eq!(collected(&shapes), json_strings(&shapes));
+    assert!(collected(&shapes).contains(&text("unit")));
+    assert!(!collected(&shapes).contains(&text("key")));
+}
+
+fn examples() -> Vec<Topology> {
+    vec![
+        crate::examples::unit_cube().unwrap().geometry,
+        crate::examples::directed_subd_sum().unwrap().geometry,
+    ]
+}
+
+#[test]
+fn string_values_of_each_record_are_the_strings_of_its_json_value() {
+    let mut records = 0;
+    for topology in examples() {
+        macro_rules! compare {
+            ($($field:ident $arm:ident),*) => {
+                $(for record in &topology.$field {
+                    assert_eq!(collected(record), json_strings(record), "{}", record.record_identity());
+                    records += 1;
+                })*
+            };
+        }
+        topology_arenas!(compare);
+    }
+    assert!(records > 0);
+}
+
+/// The id that the copy in [`two_cubes`] gives to the record `id`.
+fn copied(id: &str) -> String {
+    format!("{id}-copy")
+}
+
+/// The unit cube beside a copy of it, and the ids of the cube.
+fn two_cubes() -> (Topology, BTreeSet<String>) {
+    let mut topology = crate::examples::unit_cube().unwrap().geometry;
+    let own = ids(&topology);
+    let mut text = serde_json::to_string(&topology).unwrap();
+    for id in &own {
+        let quoted = serde_json::to_string(id).unwrap();
+        let renamed = serde_json::to_string(&copied(id)).unwrap();
+        text = text.replace(&quoted, &renamed);
+    }
+    let copy: Topology = serde_json::from_str(&text).unwrap();
+    macro_rules! append {
+        ($($field:ident $arm:ident),*) => {
+            $(topology.$field.extend(copy.$field);)*
+        };
+    }
+    topology_arenas!(append);
+    (topology, own)
+}
+
+#[test]
+fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() {
+    let (mut topology, own) = two_cubes();
+    let body = |id: String| BodyId::try_from(id).unwrap();
+    let cube = topology.bodies[0].id.clone();
+    let copy = body(copied(cube.as_str()));
+    let named = topology.coedges[0].clone();
+    let partner = copied(named.id.as_str());
+    topology
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id.as_str() == partner)
+        .unwrap()
+        .radial_next = named.id.clone();
+
+    assert_eq!(reached(&topology, &[]).unwrap(), BTreeSet::new());
+    assert_eq!(
+        reached(&topology, &[body(format!("{cube}-absent"))]).unwrap(),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        reached(&topology, std::slice::from_ref(&cube)).unwrap(),
+        own
+    );
+
+    // The copy reaches the cube's coedge it names, and through it that
+    // coedge's partner and edge with the edge's vertices, points and curve.
+    // It does not reach the coedge's loop: a record does not reach its parent.
+    let edge = topology
+        .edges
+        .iter()
+        .find(|edge| edge.id == named.edge)
+        .unwrap();
+    let ends = edge.ends.as_ref().unwrap();
+    let mut expected: BTreeSet<String> = own.iter().map(|id| copied(id)).collect();
+    expected.extend(
+        [
+            named.id.as_str(),
+            named.radial_next.as_str(),
+            edge.id.as_str(),
+            edge.carrier.curve().unwrap().as_str(),
+        ]
+        .map(str::to_owned),
+    );
+    for vertex in [&ends.start, &ends.end] {
+        let vertex = topology
+            .vertices
+            .iter()
+            .find(|item| &item.id == vertex)
+            .unwrap();
+        expected.extend([
+            vertex.id.as_str().to_owned(),
+            vertex.point.as_str().to_owned(),
+        ]);
+    }
+    assert!(!expected.contains(named.owner_loop.as_str()));
+    assert_eq!(
+        reached(&topology, std::slice::from_ref(&copy)).unwrap(),
+        expected
+    );
+    assert_eq!(reached(&topology, &[cube, copy]).unwrap(), ids(&topology));
+}
