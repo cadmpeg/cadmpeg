@@ -867,7 +867,7 @@ fn studio_in(
             )
             .and_then(|operation| {
                 dependencies = features::validate_dependencies(
-                    feature, &operation, ordinal, &inputs, &history,
+                    feature, &operation, ordinal, &inputs, &history, report, name,
                 )?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")

@@ -282,7 +282,11 @@ reference.
 With `historyType: "CREATION"`, explicit feature and operation provenance
 refers to the creating feature. A later body feature can produce the selected
 geometry revision. The operand depends on both features. Other history
-queries name the selected revision producer. Rollback transitions establish
+queries name the selected revision producer. When such a query names a body
+feature that precedes the rollback producer, the operand depends on both
+features and the reader charges `history.producer-assumed`; a named feature
+that does not precede the producer, or is not a body feature, contradicts the
+stored topology and the operation stays native. Rollback transitions establish
 that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
