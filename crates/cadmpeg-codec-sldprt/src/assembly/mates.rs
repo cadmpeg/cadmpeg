@@ -204,12 +204,11 @@ pub(super) fn read_list(
                 .map(|base| (base | CLASS_REFERENCE, name.clone())),
             ClassTag::Reference(_) => None,
         });
-    // A compact list states no class-map index, so no side class resolves.
-    let mut sides = base.and_then(|base| {
-        heads
-            .first()
-            .and_then(|head| sides::SideReader::new(bytes, base, head))
-    });
+    // A compact list states no class-map index, so the reader finds and reads
+    // its sides but resolves no class reference to the first wrapper class.
+    let mut sides = heads
+        .first()
+        .and_then(|head| sides::SideReader::new(bytes, base, head));
     let mut later_classes = Vec::<String>::new();
     for (index, head) in heads.iter().enumerate() {
         ctx.charge_entities(1, "read SolidWorks mate record")?;
@@ -338,6 +337,14 @@ pub(super) fn read_list(
             (Some(reader), Some(listed)) => reader.read(ctx, bytes, head.name_end, end, listed)?,
             _ => Vec::new(),
         };
+        for (side, stored) in sides.iter().enumerate() {
+            if stored.class.is_none() {
+                mates.unread.push(format!(
+                    "{label}: wrapper class of side {}",
+                    side.saturating_add(1)
+                ));
+            }
+        }
 
         let key = IdentityKey::encode_segment(&format!("{configuration}-{ordinal}"));
         mates.records.push(MateRecord {

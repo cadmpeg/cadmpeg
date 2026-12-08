@@ -523,8 +523,9 @@ pub(crate) fn read(
         native.push_loss(SldprtLossCode::AssemblyMatesNotTransferred.note(format!(
             "{} configuration mate list(s) hold mate records: {}. Only a mate between one face \
              of each of two components, of a class that has a joint kind, is transferred as a \
-             joint. The {} record(s) read are kept as native records, without their reference \
-             geometry or a reference to geometry of the assembly itself.",
+             joint. The {} record(s) read are kept as native records with the component, face and \
+             feature strings of their sides, without a link from those strings to the geometry \
+             they name.",
             mate_lists.len(),
             named(&mate_lists),
             mates.records.len()

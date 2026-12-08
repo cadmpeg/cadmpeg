@@ -602,6 +602,34 @@ fn each_side_states_its_wrapper_class_component_and_face_string() {
 }
 
 #[test]
+fn a_compact_list_reads_its_sides_and_charges_the_class_it_cannot_name() {
+    let bytes = list(
+        1,
+        &[faces(
+            Class::New("moPlaneRef_w"),
+            Class::Reference(BASE + 3),
+        )],
+    );
+    let mates = read(&bytes[4..]);
+    let [record] = mates.records.as_slice() else {
+        panic!("one record");
+    };
+    let [first, second] = record.sides.as_slice() else {
+        panic!("two sides");
+    };
+    assert_eq!(first.class.as_deref(), Some("moPlaneRef_w"));
+    assert_eq!(first.instances, ["left-1@top"]);
+    assert_eq!(first.surfaces, ["moEndFaceSurfIdRep_c,36,1,0,"]);
+    assert_eq!(second.class, None);
+    assert_eq!(second.instances, ["right-1@top"]);
+    assert_eq!(second.surfaces, ["moEndFaceSurfIdRep_c,40,1,0,"]);
+    assert_eq!(
+        mates.unread,
+        ["mate list 0 mate Coincident1: wrapper class of side 2"]
+    );
+}
+
+#[test]
 fn a_side_after_the_listed_ones_is_not_listed_and_has_no_component() {
     let mut stored = faces(Class::New("moPlaneRef_w"), Class::Reference(BASE + 3));
     stored.count = 1;
