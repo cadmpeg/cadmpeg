@@ -8,6 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 const EPS_PATTERN_ANGLE: f64 = 1.0e-12;
 
 fn pattern_scalar(name: &str, value: f64) -> PropertyRecord {
@@ -442,8 +444,8 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
     };
     assert!(matches!(&polar.angular.spacing, Spacing::List(gaps)
         if matches!(gaps.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b)), Some(_)]
-            if (a.get().to_degrees() - 10.0).abs() < 1.0e-12 && (b.get().to_degrees() - 20.0).abs() < 1.0e-12)));
-    assert!((parameter("PolarCustom", "Offset").to_degrees() - 30.0).abs() < 1.0e-12);
+            if (a.get().to_degrees() - 10.0).abs() < EPS_PATTERN_ANGLE && (b.get().to_degrees() - 20.0).abs() < EPS_PATTERN_ANGLE)));
+    assert!((parameter("PolarCustom", "Offset").to_degrees() - 30.0).abs() < EPS_PATTERN_ANGLE);
     let PatternLayout::Linear(native) = &pattern("NativeDirection").layout else {
         panic!("native direction")
     };
@@ -573,7 +575,7 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
             })
             .unwrap();
         assert!(
-            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(actual)) if (actual.get() - value).abs() < 1e-12)
+            matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(actual)) if (actual.get() - value).abs() < EPS_PARAMETER_VALUE)
         );
     }
     assert!(absent.report().losses.is_empty());
@@ -1401,11 +1403,12 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
 </Objects>
 <ObjectData Count="4">
  <Object name="Seed"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Linear"><Properties Count="5">
+ <Object name="Linear"><Properties Count="6">
   <Property name="Originals" type="App::PropertyLinkList"><LinkList count="0"/></Property>
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
   <Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property>
   <Property name="Length" type="App::PropertyLength"><Float value="8"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Length" expression="4 mm * 2"/></ExpressionEngine></Property>
   <Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property>
  </Properties></Object>
  <Object name="Scaled"><Properties Count="3">
@@ -1478,11 +1481,25 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     assert!(matches!(&scale.count, Some(Dimension::Literal(3))));
     assert!(matches!(&scale.factor, Some(Dimension::Literal(value)) if value.get() == 2.5));
     let losses = non_placement_losses(result.report());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.operand-not-transferred"
-    );
+    assert!(losses
+        .iter()
+        .any(|loss| { loss.code.local_code() == "feature.operand-not-transferred" }));
+    let stage_loss = crate::loss::FreecadLossCode::ParameterStageNotTransferred
+        .note("")
+        .code;
+    for parameter in [
+        "Linear:Length",
+        "Linear:Occurrences",
+        "Scaled:Factor",
+        "Scaled:Occurrences",
+    ] {
+        assert!(
+            losses
+                .iter()
+                .any(|loss| { loss.code == stage_loss && loss.message.contains(parameter) }),
+            "missing loss for {parameter}: {losses:?}"
+        );
+    }
 }
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;

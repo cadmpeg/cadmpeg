@@ -1865,12 +1865,13 @@ pub(super) fn inferred_point_coordinates_by_index(
 
     let mut constraints = Vec::new();
     for scalar in &lane.scalars {
+        let Some(value) = scalar.value else { continue };
         let [first, second] = scalar.operands.as_slice() else {
             continue;
         };
         if scalar.feature_ref.as_deref() != Some(feature)
             || scalar.role != FeatureInputScalarRole::Driving
-            || scalar.value.get() < 0.0
+            || value.get() < 0.0
             || ![first, second].iter().all(|operand| {
                 matches!(
                     operand.kind,
@@ -1886,7 +1887,7 @@ pub(super) fn inferred_point_coordinates_by_index(
                 u32::from(first.entity_index),
                 u32::from(second.entity_index),
             ],
-            scalar.value.get(),
+            value.get(),
         ));
     }
     let mut indices = HashSet::new();
@@ -4858,7 +4859,7 @@ pub(super) fn current_direct_92_profile_line_endpoint_indices(
     (endpoints[0] != endpoints[1]).then_some(endpoints)
 }
 
-fn current_extended_zero_tail_92_profile_curve(payload: &[u8], offset: usize) -> bool {
+pub(super) fn current_extended_zero_tail_92_profile_curve(payload: &[u8], offset: usize) -> bool {
     matches!(
         payload.get(offset..offset + SKETCH_MARKER.len()),
         Some(prefix) if prefix == SKETCH_MARKER || prefix == LEGACY_EXTENDED_SKETCH_MARKER

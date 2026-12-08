@@ -51,6 +51,7 @@ fn check_repeated_owners(placements: usize) {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: "f3d:xref:reference#0".to_owned(),
         ordinal: 0,
         occurrence_ordinal: 0,
@@ -192,7 +193,7 @@ fn check_repeated_owners(placements: usize) {
         );
     }
     assert_eq!(expanded.occurrences.len(), ir.model.occurrences.len());
-    crate::tree::own_once(&ctx, &mut ir, &mut Vec::new(), &instance_scopes).unwrap();
+    crate::tree::own_once(&ctx, &mut ir, &mut Vec::new(), &mut [], &instance_scopes).unwrap();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_eq!(ir.geometry.bodies[0], root_body);
     assert!(ir.geometry.bodies[1].transform.is_none());

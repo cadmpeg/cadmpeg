@@ -109,7 +109,7 @@ fn txt_tag_font_weight_is_retained_without_a_neutral_weight_assignment() {
         .unwrap();
         assert_eq!(text.font_weight, weight);
         assert_eq!(text.raw_bytes.as_ref(), bytes);
-        assert!(cadmpeg_ir::sketches::SketchFontWeight::try_from(text.font_weight).is_err());
+        assert!(!crate::design::sketches::text_admits(&text));
     }
 }
 
@@ -1445,6 +1445,120 @@ fn indexed_sketch_text_record(text_type: u32) -> Vec<u8> {
     bytes.extend_from_slice(&[0; 5]);
     push_padded_reference(&mut bytes, 227);
     bytes
+}
+
+/// An indexed record that closes with the legacy class tail: the text-type
+/// discriminator, the flag byte that repeats it, `matrix` when present, the
+/// thirty-byte trailing run, and the padded owner reference. The fixed suffix
+/// and padded owner reference of the plain indexed fixture are 42 bytes.
+fn indexed_sketch_text_record_with_class_tail(
+    text_type: u32,
+    matrix: Option<[f64; 16]>,
+) -> Vec<u8> {
+    let mut bytes = indexed_sketch_text_record(text_type);
+    bytes.truncate(bytes.len() - 42);
+    bytes.push(u8::try_from(text_type).unwrap());
+    for value in matrix.into_iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.push(1);
+    for value in [0.0f32, 0.0, 0.0, 1.0, 1.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.push(0);
+    push_reference(&mut bytes, 227);
+    bytes.extend_from_slice(&[0; 6]);
+    bytes
+}
+
+#[rustfmt::skip]
+const TRANSLATED_FRAME: [f64; 16] = [
+    1.0, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, 5.0,
+    0.0, 0.0, 1.0, 0.0,
+    0.0, 0.0, 0.0, 1.0,
+];
+
+#[test]
+fn indexed_frame_text_reads_the_placement_of_a_legacy_class_tail() {
+    #[rustfmt::skip]
+    let rotated = [
+        0.0, -1.0, 0.0, 1.0,
+        1.0, 0.0, 0.0, 2.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    for (matrix, anchor, rotation) in [
+        (TRANSLATED_FRAME, [0.0, 50.0], 0.0),
+        (rotated, [10.0, 20.0], std::f64::consts::FRAC_PI_2),
+    ] {
+        let bytes = indexed_sketch_text_record_with_class_tail(0, Some(matrix));
+        let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a class tail");
+        let placement = text.placement().expect("stored placement");
+        let point = placement.anchor.get();
+        assert_eq!([point.u, point.v], anchor);
+        assert!((placement.rotation.get() - rotation).abs() < 1.0e-12);
+        assert_eq!(text.owner_reference, 227);
+        assert_eq!(text.text, "B6 Probe 47");
+        assert_eq!(text.raw_bytes, bytes);
+        assert_eq!(
+            crate::design::decode::sketch::sketch_text_neutral_state(&text),
+            Some(true)
+        );
+    }
+}
+
+#[test]
+fn indexed_frame_text_with_a_mirrored_transform_has_no_placement() {
+    #[rustfmt::skip]
+    let mirrored = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, -1.0, 0.0, 0.0,
+        0.0, 0.0, -1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let bytes = indexed_sketch_text_record_with_class_tail(0, Some(mirrored));
+    let text = decode_sketch_text_at(&bytes, 3).expect("indexed text with a mirrored transform");
+    assert!(text.placement().is_none());
+    assert_eq!(
+        crate::design::decode::sketch::sketch_text_neutral_state(&text),
+        Some(false)
+    );
+}
+
+#[test]
+fn indexed_path_text_keeps_the_fixed_suffix_rule() {
+    // A path text is read through the fixed suffix alone: a negative scale
+    // refuses the record.
+    let mut bytes = indexed_sketch_text_record(1);
+    let scale_at = bytes.len() - 11 - 5 - 8;
+    bytes[scale_at..scale_at + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
+    assert!(decode_sketch_text_at(&bytes, 3).is_none());
+}
+
+#[test]
+fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
+    assert!(decode_sketch_text_at(
+        &indexed_sketch_text_record_with_class_tail(1, Some(TRANSLATED_FRAME)),
+        3
+    )
+    .is_none());
+    assert!(
+        decode_sketch_text_at(&indexed_sketch_text_record_with_class_tail(0, None), 3).is_none()
+    );
+    let mut flagged = indexed_sketch_text_record_with_class_tail(0, Some(TRANSLATED_FRAME));
+    let flag_at = flagged.len() - 11 - 30 - 128 - 1;
+    flagged[flag_at] = 1;
+    assert!(decode_sketch_text_at(&flagged, 3).is_none());
+    let mut scaled = TRANSLATED_FRAME;
+    scaled[0] = 2.0;
+    assert!(decode_sketch_text_at(
+        &indexed_sketch_text_record_with_class_tail(0, Some(scaled)),
+        3
+    )
+    .is_none());
 }
 
 /// Decode one sketch-text record at `class_version`, the version its Design

@@ -59,6 +59,41 @@ fn counted_source_matrices_bind_forward_relations_without_class_numbers() {
 }
 
 #[test]
+fn a_flagged_prefix_reads_its_prologue_four_bytes_later() {
+    let (bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    let flagged = read(&bytes, &scope, &occurrences).unwrap();
+    let (bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let plain = read(&bytes, &scope, &occurrences).unwrap();
+    assert_eq!(flagged.reference, plain.reference);
+    assert_eq!(flagged.reference.target, 305);
+    assert_eq!(flagged.placements.len(), 1);
+    assert_eq!(flagged.placements[0].reference.target, 700);
+    assert!(matches!(
+        flagged.placements[0].placement,
+        DesignDerivedInstancePlacement::Matrix { offset: 52, .. }
+    ));
+    assert_eq!(flagged.primary_reference, plain.primary_reference);
+    assert_eq!(flagged.trailer_guid, plain.trailer_guid);
+    assert_eq!(
+        flagged.sources[0].relation.as_ref().unwrap().carrier,
+        plain.sources[0].relation.as_ref().unwrap().carrier
+    );
+}
+
+#[test]
+fn a_prefix_with_a_broken_flag_run_keeps_no_construction() {
+    let (mut bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    bytes[21] = 1;
+    assert!(read(&bytes, &scope, &occurrences).is_none());
+    let (mut bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    bytes[20] = 2;
+    assert!(read(&bytes, &scope, &occurrences).is_none());
+}
+
+#[test]
 fn omitted_source_and_identity_selector_are_distinct_placements() {
     let (bytes, scope, occurrences) = fixture(&[], None, false);
     let omitted = read(&bytes, &scope, &occurrences).unwrap();
@@ -175,6 +210,44 @@ fn competing_relation_frames_do_not_choose_one_carrier() {
     assert_eq!(construction.sources[0].relation, None);
 }
 
+#[test]
+fn a_creation_step_must_point_back_to_its_group() {
+    let (bytes, scope, _) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let relation_at = usize::try_from(scope.paired_byte_offset()).unwrap() + 11;
+    let frame = &bytes[relation_at..relation_at + 57];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let group_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
+    let relation =
+        super::super::derived_instance::group_relation(&ctx, frame, scope.record_index, group_type)
+            .unwrap()
+            .unwrap();
+    assert_eq!(relation.carrier_reference.target, 800);
+    assert!(super::super::derived_instance::group_relation(
+        &ctx,
+        frame,
+        scope.record_index + 1,
+        group_type
+    )
+    .unwrap()
+    .is_none());
+    let mut other_form = frame.to_vec();
+    other_form.insert(
+        crate::layout::derived_instance_prefix::REFERENCE_MARKER
+            + crate::layout::derived_instance_reference::LEN,
+        1,
+    );
+    assert!(super::super::derived_instance::group_relation(
+        &ctx,
+        &other_form,
+        scope.record_index,
+        group_type,
+    )
+    .unwrap()
+    .is_none());
+}
+
 fn fixture(
     placements: &[(u32, Option<[[f64; 4]; 4]>)],
     context: Option<[[f64; 4]; 4]>,
@@ -197,10 +270,30 @@ fn reference_fixture(
     DesignParameterScope,
     Vec<DesignComponentOccurrence>,
 ) {
+    flagged_fixture(placements, context, extended, typed, false)
+}
+
+fn flagged_fixture(
+    placements: &[(u32, Option<[[f64; 4]; 4]>)],
+    context: Option<[[f64; 4]; 4]>,
+    extended: bool,
+    typed: bool,
+    flagged: bool,
+) -> (
+    Vec<u8>,
+    DesignParameterScope,
+    Vec<DesignComponentOccurrence>,
+) {
     let relation_type = typed.then_some("2D6E13A1-BBEF-4FB3-9277-00D99F634136");
     let mut bytes = Vec::new();
     header(&mut bytes, b"731", 900);
-    bytes.extend_from_slice(&[0; 10]);
+    if flagged {
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.push(1);
+        bytes.extend_from_slice(&[0; 4]);
+    } else {
+        bytes.extend_from_slice(&[0; 10]);
+    }
     reference(
         &mut bytes,
         305,

@@ -8,6 +8,8 @@ use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn placement_component_references_skip_text_and_label_operands() {
     let expression = r#"Sketch.Placement.Base.x + "Sketch.Placement.Base.y" + 'Sketch.Placement.Base.z' + <<SketchLabel>>.Placement.Base.z"#;
@@ -230,9 +232,9 @@ fn transfers_ordered_body_membership_and_active_tip() {
         unreachable!()
     };
     *rollback = Some(Rollback::Before(Member::Feature(
-        cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
+        cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Outside").unwrap(),
     )));
-    assert!(cadmpeg_ir::validate_neutral(&corrupted, Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(&corrupted)
         .unwrap()
         .findings
         .iter()
@@ -649,11 +651,11 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
     assert_eq!(
         sheet.column_widths(),
         [
-            cadmpeg_ir::SpreadsheetDimension {
+            cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
                 index: std::num::NonZeroU32::new(1).expect("nonzero index"),
                 pixels: 120,
             },
-            cadmpeg_ir::SpreadsheetDimension {
+            cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
                 index: std::num::NonZeroU32::new(2).expect("nonzero index"),
                 pixels: 80,
             },
@@ -661,16 +663,16 @@ fn transfers_spreadsheet_cells_aliases_and_parameter_dependencies() {
     );
     assert_eq!(
         sheet.row_heights(),
-        [cadmpeg_ir::SpreadsheetDimension {
+        [cadmpeg_ir::design::spreadsheet::SpreadsheetDimension {
             index: std::num::NonZeroU32::new(2).expect("nonzero index"),
             pixels: 45,
         }]
     );
     assert_eq!(
         sheet.merged_ranges(),
-        [cadmpeg_ir::SpreadsheetRange::new(
-            cadmpeg_ir::CellAddress::parse("A1").expect("A1"),
-            cadmpeg_ir::CellAddress::parse("B1").expect("B1"),
+        [cadmpeg_ir::design::spreadsheet::SpreadsheetRange::new(
+            cadmpeg_ir::design::spreadsheet::CellAddress::parse("A1").expect("A1"),
+            cadmpeg_ir::design::spreadsheet::CellAddress::parse("B1").expect("B1"),
         )
         .expect("A1:B1")]
     );
@@ -1163,7 +1165,7 @@ fn only_a_body_and_free_features_display_their_shapes() {
         assert_eq!(
             tool.of,
             cadmpeg_ir::design::refs::Evaluated::Tool(
-                cadmpeg_ir::features::FeatureId::mint("fcstd:design:feature#Pad").unwrap()
+                cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Pad").unwrap()
             )
         );
         let records = &tool.content.as_ref().unwrap().delta.records;
@@ -1216,7 +1218,7 @@ fn spreadsheet_cells_state_quantities_and_literal_text_names_nothing() {
         ("B3", std::f64::consts::FRAC_PI_2),
     ] {
         assert!(
-            matches!(&cell(address).value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1.0e-12)
+            matches!(&cell(address).value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)
         );
     }
     assert_eq!(cell("B4").value, None);

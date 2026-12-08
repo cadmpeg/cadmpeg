@@ -4164,7 +4164,11 @@
               "const": "thin"
             },
             "thickness": {
-              "description": "The wall's thickness and where it lies.",
+              "description": "The wall's thickness and where it lies. Where `start` is stated, the\nwall from an extrude's origin to the span's end.",
+              "$ref": "#/$defs/Thickness"
+            },
+            "start": {
+              "description": "The wall from an extrude's origin to the span's start, on a span whose\nstart is not at the origin. `None` gives the whole result the\n`thickness` wall.",
               "$ref": "#/$defs/Thickness"
             },
             "ends": {
@@ -12849,7 +12853,7 @@
       ]
     },
     "Design": {
-      "description": "The design class's arenas: scopes, containers, features, sketches,\nparameters, spreadsheets, programs, configurations, arrangements,\npublications, and evaluations, and the names of the current\ngeometry.\n\nA record here keeps the id of the `model` record it restates, so\nthe design arenas are a namespace of their own.",
+      "description": "The design class's arenas: scopes, containers, features, sketches,\nparameters, spreadsheets, programs, configurations, arrangements,\npublications, and evaluations, and the names of the current\ngeometry.\n\nA scope shares the id of its product definition; the design arenas\nare a namespace of their own.",
       "type": "object",
       "properties": {
         "scopes": {
@@ -13517,7 +13521,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13576,7 +13580,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13635,7 +13639,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13694,7 +13698,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13753,7 +13757,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13814,7 +13818,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13875,7 +13879,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13934,7 +13938,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -13993,7 +13997,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14052,7 +14056,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14111,7 +14115,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14170,7 +14174,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14230,7 +14234,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14289,7 +14293,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14348,7 +14352,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14407,7 +14411,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14466,7 +14470,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14525,7 +14529,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14584,7 +14588,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14645,7 +14649,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14704,7 +14708,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14763,7 +14767,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14822,7 +14826,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14881,7 +14885,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14940,7 +14944,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -14999,7 +15003,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a signed quantity or\n`bool`.",
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
           "type": "object",
           "properties": {
             "kind": {
@@ -18107,7 +18111,7 @@
       ]
     },
     "FeatureId": {
-      "description": "Identifies a neutral construction feature.",
+      "description": "Identifies a design feature.",
       "$ref": "#/$defs/Identity"
     },
     "FeatureOperation": {
@@ -31760,7 +31764,7 @@
       ]
     },
     "Model": {
-      "description": "Product structure, presentation, physics, assets, drawings, PMI, and the design records that build the model, connected by typed IDs.",
+      "description": "Product structure, presentation, physics, assets, drawings, and PMI, connected by typed IDs.",
       "type": "object",
       "properties": {
         "assets": {
@@ -34192,6 +34196,10 @@
         },
         "visible": {
           "description": "The instance's display state.",
+          "type": "boolean"
+        },
+        "excluded_from_bom": {
+          "description": "Whether the source leaves the instance out of the bill of materials.",
           "type": "boolean"
         },
         "representation": {

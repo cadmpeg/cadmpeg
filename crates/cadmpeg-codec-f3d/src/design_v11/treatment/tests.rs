@@ -16,9 +16,9 @@ use crate::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
@@ -48,7 +48,7 @@ fn chamfer_scope(sets: &Value) -> DesignParameterScope {
     };
     slot.sets = Some(
         json::from_value(cadmpeg_core::json!({
-            "form": "current", "corner_type": "miter", "entry_count": 1, "sets": sets
+            "form": "current", "corner_type": "miter", "entry_keys": [1], "sets": sets
         }))
         .unwrap(),
     );
@@ -140,6 +140,51 @@ fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
     assert!(unread.marked);
     assert!(unread.lost("the size of a set"));
     assert_eq!(section(&fillet(&unread).sets[0]).1.size, None);
+}
+
+#[test]
+fn a_fillet_group_whose_every_member_is_a_lost_edge_reference_reports_it_by_ordinal() {
+    let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": false,
+        "sets": [constant_set(200, 100, 20), constant_set(201, 110, 24)]
+    }))])
+    .groups([
+        group(0, 100, &[101], EDGES),
+        group(1, 110, &[111, 112], EDGES),
+    ])
+    .owners([(20, 0.2), (24, 0.3)]);
+    let note = |stated: &Stated| {
+        let code = F3dLossCode::FeatureEdgeGroupMembersLost.kind();
+        stated
+            .losses
+            .iter()
+            .find(|loss| loss.code == code)
+            .map(|loss| loss.message.clone())
+    };
+    for (lost, expected) in [(0, None), (1, None), (2, Some(" group 1 "))] {
+        document.records.design_construction_operand_groups[1].lost_edge_references = (0..lost)
+            .map(|index| format!("f3d:test:lost-edge-reference#{index}"))
+            .collect();
+        let stated = document.stated();
+        let message = note(&stated);
+        assert_eq!(
+            message.is_some(),
+            expected.is_some(),
+            "{lost} lost references"
+        );
+        if let (Some(message), Some(fragment)) = (message, expected) {
+            assert!(message.contains(fragment), "{message}");
+        }
+    }
+
+    document.records.design_construction_operand_groups[1].selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 7,
+        member_slots: vec![Some(3), Some(4)],
+        slots: vec![3, 4],
+        inferred: false,
+    });
+    assert_eq!(note(&document.stated()), None, "a historical selection");
 }
 
 #[test]
@@ -491,10 +536,10 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         ])
         .owners([(20, 0.1), (24, 0.2), (28, 0.3), (32, 0.4), (36, 0.5)])
         .stated();
-    assert!(stated.lost("the tangent-chain flag"));
+    assert!(!stated.lost("the tangent-chain flag"));
     assert!(stated.noted(F3dLossCode::ChamferAngleReferenceAssumed));
     assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
-    assert!(stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
     assert!(stated.noted(F3dLossCode::ChamferParameterValueAssumed));
     let held = chamfer(&stated);
     assert_eq!(
@@ -533,8 +578,8 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
         ]
     );
     assert_eq!(seeds(&held.sets[0].edges), [101]);
-    assert_eq!(names(&held.sets[1].edges), [111]);
-    assert_eq!(names(&held.sets[2].edges), [121]);
+    assert_eq!(seeds(&held.sets[1].edges), [111]);
+    assert_eq!(seeds(&held.sets[2].edges), [121]);
 }
 
 #[test]
@@ -554,12 +599,49 @@ fn a_face_group_takes_the_size_of_the_one_set() {
         ])
         .owners([(20, 0.1), (24, 0.2)])
         .stated();
-    assert!(stated.lost("the tangent-chain flag"));
+    assert!(!stated.lost("the tangent-chain flag"));
     assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
     let held = chamfer(&stated);
     assert_eq!(held.sets.len(), 2);
     assert_eq!(held.sets[0].size, held.sets[1].size);
     assert_eq!(seeds(&held.sets[1].edges), [111]);
+}
+
+#[test]
+fn each_set_gives_its_size_to_the_face_group_that_it_names() {
+    let set = |record: u32, group: u32, face: u32, owner: u32| {
+        let mut set = bevel(
+            record,
+            group,
+            &cadmpeg_core::json!({
+                "kind": "equal_distance", "distance_owner_record_index": owner
+            }),
+        );
+        set["frame_length"] = 93.into();
+        set["face_group_record_index"] = face.into();
+        set
+    };
+    let scope = chamfer_scope(&cadmpeg_core::json!([
+        set(200, 100, 110, 20),
+        set(201, 120, 130, 24)
+    ]));
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+            group(2, 120, &[121], EDGES),
+            group(3, 130, &[131], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1), (24, 0.2)])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = chamfer(&stated);
+    assert_eq!(held.sets.len(), 4);
+    assert_eq!(held.sets[0].size, held.sets[1].size);
+    assert_eq!(held.sets[2].size, held.sets[3].size);
+    assert_ne!(held.sets[0].size, held.sets[2].size);
+    assert_eq!(seeds(&held.sets[1].edges), [111]);
+    assert_eq!(seeds(&held.sets[3].edges), [131]);
 }
 
 /// The one term of `selection`: its rule, and whether it chains its edges.
@@ -594,6 +676,128 @@ fn a_tangent_chain_keeps_the_rule_of_the_picks_that_it_extends() {
     let edges = chamfer_of(group(0, 100, &[101], EDGES));
     let of_edges = &chamfer(&edges).sets[0].edges;
     assert_eq!(term(of_edges), (&SelectionRule::Explicit, true));
+}
+
+#[test]
+fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let distances = cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    });
+    let angle = cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 20, "angle_owner_record_index": 24
+    });
+    for (spec, frame_length, assumed) in [
+        (&equal, 83, false),
+        (&distances, 93, false),
+        (&angle, 93, false),
+        (&equal, 82, true),
+        (&equal, 93, true),
+        (&distances, 83, true),
+        (&distances, 82, true),
+        (&angle, 82, true),
+    ] {
+        for tangent_chain in [false, true] {
+            let mut set = bevel(200, 100, spec);
+            set["frame_length"] = frame_length.into();
+            set["tangent_chain"] = tangent_chain.into();
+            let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+                .groups([group(0, 100, &[101], EDGES)])
+                .owners([(20, 0.1), (24, 0.5)])
+                .stated();
+            let case = format!(
+                "{} frame {frame_length}, flag {tangent_chain}",
+                spec["kind"]
+            );
+            assert_eq!(
+                term(&chamfer(&stated).sets[0].edges),
+                (&SelectionRule::Explicit, tangent_chain),
+                "{case}"
+            );
+            assert!(!stated.lost("the tangent-chain flag"), "{case}");
+            assert_eq!(
+                stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+                assumed,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_flag_byte_of_a_face_group_set_states_the_tangent_chain() {
+    let mut set = bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        }),
+    );
+    set["frame_length"] = 93.into();
+    set["face_group_record_index"] = 110.into();
+    set["tangent_chain"] = true.into();
+    let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1)])
+        .stated();
+    assert_eq!(
+        term(&chamfer(&stated).sets[0].edges),
+        (&SelectionRule::Explicit, true)
+    );
+    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
+}
+
+#[test]
+fn a_group_whose_members_differ_from_the_entries_is_an_assumed_tangent_chain() {
+    let spec = cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    });
+    for (members, assumed) in [(&[101][..], false), (&[101, 102, 103][..], true)] {
+        let mut set = bevel(200, 100, &spec);
+        set["entry_count"] = 1.into();
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups([group(0, 100, members, EDGES)])
+            .owners([(20, 0.1), (24, 0.2)])
+            .stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+            assumed,
+            "{} members",
+            members.len()
+        );
+    }
+}
+
+#[test]
+fn a_compact_set_without_its_edge_group_charges_the_assumed_tangent_chain() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    for tangent_chain in [false, true] {
+        let mut set = bevel(200, 100, &equal);
+        set["frame_length"] = 82.into();
+        set["tangent_chain"] = tangent_chain.into();
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups([group(0, 110, &[111], DesignOperandRole::ROLE_0X10)])
+            .owners([(20, 0.1)])
+            .stated();
+        assert!(
+            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+            "flag {tangent_chain}"
+        );
+        assert!(
+            !stated.lost("the tangent-chain flag"),
+            "flag {tangent_chain}"
+        );
+    }
 }
 
 #[test]

@@ -7,6 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm,
@@ -16,12 +17,11 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
@@ -36,10 +36,11 @@ use crate::records::feature::sheet_metal::edge::{
 use crate::records::feature::sheet_metal::fold::{DesignRefoldOperation, DesignUnfoldOperation};
 use crate::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
-    DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignHemGapForm,
-    DesignHemOperation, DesignHemParameterOwners, DesignSheetMetalHeightDatum,
+    DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide,
+    DesignHemGapForm, DesignHemOperation, DesignHemParameterOwners, DesignSheetMetalHeightDatum,
 };
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// The rules that the settings records name.
@@ -64,17 +65,20 @@ pub(super) fn rules(
         };
         if let Entry::Vacant(entry) = rules.entry(id.clone()) {
             ctx.charge_entities(1, "project F3D sheet-metal rule")?;
+            let thickness = rule_thickness(settings);
+            let retained = if settings.rule_thickness.is_some() && thickness.is_none() {
+                "its thickness, which no length represents, and its bend radius, allowance and relief"
+            } else {
+                "its bend radius, allowance and relief"
+            };
             losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
-                "Sheet-metal rule {id} retains its bend radius, allowance and relief in the source record (DR-93)."
+                "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
             )));
             entry.insert(SheetMetalRule {
                 id,
                 scope: definition.clone(),
                 name: None,
-                thickness: settings
-                    .rule_thickness
-                    .and_then(|value| PositiveLength::new(value.get() * MM_PER_CM))
-                    .map(Dimension::Literal),
+                thickness: thickness.map(Dimension::Literal),
                 bend: BendSpec {
                     radius: None,
                     radius_side: None,
@@ -88,6 +92,13 @@ pub(super) fn rules(
         }
     }
     Ok(rules.into_values().collect())
+}
+
+/// The rule thickness that `settings` states, as a length.
+fn rule_thickness(settings: &DesignSheetMetalSettings) -> Option<PositiveLength> {
+    settings
+        .rule_thickness
+        .and_then(|value| positive(value.get()))
 }
 
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
@@ -136,7 +147,9 @@ fn wall_thickness(
     let ruled = source
         .read
         .settings(source.scope, settings)
-        .is_some_and(|settings| settings.rule_thickness.is_some());
+        .is_some_and(|settings| {
+            rule_thickness(settings).is_some() && source.read.rule(source.scope, settings).is_some()
+        });
     if ruled {
         return None;
     }
@@ -151,7 +164,7 @@ fn wall_thickness(
     if thickness.is_some() {
         source.assume(
             F3dLossCode::SheetThicknessUnruled,
-            "the thickness is the copy that the scope stores, because its sheet-metal rule states no readable thickness",
+            "the thickness is the copy that the scope stores, because no resolved sheet-metal rule states a readable thickness",
         );
     } else {
         source.unstated("the thickness");
@@ -159,8 +172,18 @@ fn wall_thickness(
     thickness
 }
 
-/// A base flange: a flat sheet from a closed profile. Its frame stores no
-/// readable side; one whose frame is read lies on the profile's normal.
+/// The side of the profile's normal that a stored flange side selects.
+fn normal_side(stored: DesignFlangeSide) -> NormalSide {
+    match stored {
+        DesignFlangeSide::SideOne => NormalSide::Along,
+        DesignFlangeSide::SideTwo => NormalSide::Against,
+        DesignFlangeSide::Centered => NormalSide::Symmetric,
+    }
+}
+
+/// A base flange: a flat sheet from a closed profile. The scope states its
+/// side when its frame stores an admitted side pair; otherwise a base flange
+/// whose operation frame is read lies on the profile's normal.
 pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
     let stored = source.scope.base_flange_operation();
     let group = source.group(DesignOperandRole::PROFILE);
@@ -177,19 +200,23 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
         stored.map(|stored| (stored.thickness.get(), stored.thickness_record_index)),
         source,
     );
-    if stored.is_some() {
+    let side = if let Some(side) = source.scope.flange_side {
+        Some(normal_side(side.value))
+    } else if stored.is_some() {
         source.assume(
             F3dLossCode::BaseFlangeSideAssumed,
-            "the sheet is assumed to lie along the normal of its profile, because the operation frame stores no readable side (DR-67)",
+            "the sheet is assumed to lie along the normal of its profile, because the scope stores no admitted side (DR-67)",
         );
+        Some(NormalSide::Along)
     } else {
         source.unstated("the material side");
-    }
+        None
+    };
     sheet_metal(
         SheetMetalKind::Wall {
             profile,
             thickness,
-            side: stored.map(|_| NormalSide::Along),
+            side,
             rule: rule(settings, source),
         },
         NativeOptions::new(),
@@ -207,13 +234,16 @@ pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
         .collect();
     let profile = source.selection(picks, "the profile");
     let thickness = wall_thickness(None, None, source);
-    source.unstated("the material side");
+    let side = source.scope.flange_side.map(|side| normal_side(side.value));
+    if side.is_none() {
+        source.unstated("the material side");
+    }
     source.unstated("the result body or component");
     sheet_metal(
         SheetMetalKind::Wall {
             profile,
             thickness,
-            side: None,
+            side,
             rule: rule(None, source),
         },
         NativeOptions::new(),

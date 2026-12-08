@@ -649,9 +649,9 @@ pub(in super::super) fn extruded_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis, WeightedPole3};
     use cadmpeg_ir::scalar::NonZeroReal;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let count = directrix.pole_count();
     let rational = matches!(
@@ -737,10 +737,10 @@ pub(in super::super) fn extruded_nurbs_surface(
 }
 
 pub(super) fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
     use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::FinitePoint3;
 
     let SectionGeometry::Nurbs { curve } = geometry else {
         return None;
@@ -1169,8 +1169,8 @@ pub(in super::super) fn placed_tabulated_cylinder_directrix(
 #[cfg(test)]
 mod tests {
     use super::{
-        extruded_nurbs_surface, oriented_sketch_nurbs_curve, placed_section_nurbs,
-        signed_unit_chart, translated_nurbs_curve,
+        extruded_nurbs_surface, oriented_sketch_nurbs_curve, signed_unit_chart,
+        translated_nurbs_curve,
     };
     use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -1230,28 +1230,6 @@ mod tests {
 
         assert!(translated_nurbs_curve(&curve, [f64::MAX, 0.0, 0.0]).is_none());
         assert_eq!(curve.control_points()[0], Point3::new(f64::MAX, 0.0, 0.0));
-    }
-
-    #[test]
-    fn placed_section_nurbs_places_finite_curve() {
-        let curve = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(1.0, 2.0, 0.0), Point3::new(3.0, 4.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("finite curve");
-        let transform = crate::placement::FeatureSectionTransform::new(
-            1,
-            Some(1),
-            [0.0; 3],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            0,
-        )
-        .expect("section frame");
-        assert!(placed_section_nurbs(&transform, &curve).is_some());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, F
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::options::NativeOptions;
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 
@@ -244,6 +244,41 @@ fn a_sketch_parallel_to_an_origin_plane_is_written_on_an_offset_construction_pla
     let (extra, owner) = decoded_parameter(&decoded, "d2");
     assert!(extra.abs() <= TOLERANCE, "{extra}");
     assert_eq!(owner.as_ref(), Some(&plane.id));
+    let FeatureOperation::Datum(datum) = &plane.definition.operation else {
+        panic!("a datum plane");
+    };
+    let DatumElement::Plane(construction) = &datum.element else {
+        panic!("a plane");
+    };
+    let along = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("d1")
+        })
+        .map(|parameter| &parameter.id);
+    assert!(
+        matches!(
+            construction.inputs.as_slice(),
+            [cadmpeg_ir::design::construction::ConstructionInput {
+                role: Some(cadmpeg_ir::design::construction::InputRole {
+                    subject: cadmpeg_ir::design::construction::Subject::Whole,
+                    relation: cadmpeg_ir::design::construction::Relation::Offset,
+                }),
+                value: Some(cadmpeg_ir::design::construction::ScalarDimension::Length(
+                    cadmpeg_ir::design::dimension::Dimension::Parameter(parameter),
+                )),
+                ..
+            }] if Some(parameter) == along
+        ),
+        "{:#?}",
+        construction.inputs
+    );
     let sketch = decoded
         .design
         .features

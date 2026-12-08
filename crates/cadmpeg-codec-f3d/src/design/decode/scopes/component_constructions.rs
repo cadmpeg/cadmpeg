@@ -67,6 +67,16 @@ pub(super) fn exact_component_insert_construction(
                         View::u64_le_at(bytes, start + 25)?,
                     )
                 }
+                (frame @ (393 | 399), _) => {
+                    carrier_form = InsertCarrierForm::LegacyTypedPlacement;
+                    let (transform, transform_at, occurrence_identity) = exact_matrix_insert_scope(
+                        bytes,
+                        start,
+                        relation_record_index,
+                        frame == 393,
+                    )?;
+                    (transform, Some(transform_at), occurrence_identity)
+                }
                 (381, _)
                     if bytes.get(start + 11..start + 20)? == [0; 9]
                         && bytes.get(start + 20..start + 25)? == [1, 0, 0, 0, 0]
@@ -205,18 +215,23 @@ pub(super) fn exact_component_insert_construction(
                 typed_component_insert_relation(bytes, relation_at, start, scope.record_index)?;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
-            let (role, role_offset, carrier_transform_offset) =
-                match crate::xref::repeated_target_component_insert(
+            let (role, role_offset, carrier_placement) =
+                match crate::xref::repeated_target_component_insert_carrier(
                     bytes,
                     carrier_at,
                     relation_at,
                     carrier_record_index,
-                    transform.into(),
                 ) {
                     Ok(Some(value)) => value,
                     Ok(None) => return None,
                     Err(error) => return Some(Err(error)),
                 };
+            // The carrier states the current placement of the occurrence and
+            // the scope its insertion frame. A carrier that stores another
+            // matrix keeps it; only an equal matrix is the repeated location.
+            let carrier_transform_offset = carrier_placement
+                .filter(|(_, matrix)| *matrix == <[[f64; 4]; 4]>::from(transform))
+                .map(|(offset, _)| offset);
             (
                 carrier_record_index,
                 vec![(role, role_offset, carrier_transform_offset)],
@@ -264,10 +279,34 @@ pub(super) fn exact_component_insert_construction(
                         Some(at) => Some(rigid_transform_at(bytes, at)?),
                         None => None,
                     };
-                    if carrier_transform != transform_at.map(|_| transform) {
+                    if carrier_transform == transform_at.map(|_| transform) {
+                        placements.push((
+                            carrier.role,
+                            carrier.role_offset,
+                            carrier.transform_offset,
+                        ));
+                    } else if frame_length == 400
+                        && carrier_transform.is_some()
+                        && transform_at.is_some_and(|at| {
+                            // The carrier also stores the insertion matrix ahead of
+                            // its own: the scope's matrix is where the occurrence was
+                            // inserted, the carrier's is where it stands now.
+                            bytes.get(at..at + 128).is_some_and(|insertion| {
+                                carrier.transform_offset.is_some_and(|tail| {
+                                    bytes.get(carrier_at..tail).is_some_and(|leading| {
+                                        leading.windows(128).any(|window| window == insertion)
+                                    })
+                                })
+                            })
+                        })
+                    {
+                        // The relation names this carrier and the scope both ways; the
+                        // carrier keeps a different matrix: the occurrence moved after
+                        // its insertion, and the carrier's matrix is the current one.
+                        placements.push((carrier.role, carrier.role_offset, None));
+                    } else {
                         return None;
                     }
-                    placements.push((carrier.role, carrier.role_offset, carrier.transform_offset));
                     occurrence_key = Some(carrier.occurrence_key);
                 }
             }

@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
     Thread, ThreadLength, ThreadSpec,
@@ -14,10 +15,10 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
@@ -142,6 +143,9 @@ impl<'a> Reader<'a> {
         };
         let mut position = read.objects.hole_positions.get(&hole.id).copied();
         let mut profile = read.objects.hole_profiles.get(&hole.id).copied();
+        if profile.is_none() {
+            profile = self.geometry_hole_profiles.get(&hole.id).copied();
+        }
         if profile.is_none() {
             let mut drawn = children
                 .iter()
@@ -296,39 +300,75 @@ impl<'a> Reader<'a> {
             native: None,
         })
     }
+}
 
-    /// The hole that the dimensions of the sketch `profile` and what it draws
-    /// state.
-    fn hole_profile(&self, profile: &'a records::Feature) -> Option<DrawnHole<'a>> {
-        if let Some(hole) = drawn_hole(profile) {
-            return Some(hole);
+pub(super) enum ProfileEvidence<'a> {
+    Dimensions(DrawnHole<'a>),
+    Geometry(DrawnHole<'a>),
+}
+
+impl<'a> ProfileEvidence<'a> {
+    fn into_hole(self) -> DrawnHole<'a> {
+        match self {
+            Self::Dimensions(hole) | Self::Geometry(hole) => hole,
         }
-        let context = self.context;
-        let sketch = context
-            .features
-            .get(&profile.id)
-            .and_then(|feature| context.sketch_of.get(feature));
-        let mut geometry = ProfileGeometry::default();
-        for entity in context
-            .entities
-            .iter()
-            .filter(|entity| Some(&entity.sketch) == sketch && entity.construction != Some(true))
-        {
-            match &entity.definition {
-                EntityDefinition::Free(curve)
-                | EntityDefinition::Defined {
-                    solved: Some(curve),
-                    ..
-                } => match curve {
-                    PlanarCurve::Line { start, end } => geometry.lines.push((*start, *end)),
-                    PlanarCurve::Point(point) => geometry.points.push(*point),
-                    _ => {}
-                },
-                EntityDefinition::Defined { solved: None, .. } => {}
-            }
-        }
-        axial_hole_profile(profile, &geometry)
     }
+}
+
+/// The hole that the dimensions of the sketch `profile` and what it draws
+/// state, together with the evidence used to recognize it.
+pub(super) fn hole_profile<'a>(
+    context: &Context<'a>,
+    profile: &'a records::Feature,
+) -> Option<ProfileEvidence<'a>> {
+    let owner = context.features.get(&profile.id);
+    let length = |name: &str, text: &str| {
+        let held = owner
+            .and_then(|owner| context.entries.owned(owner, name))
+            .and_then(|id| context.entries.held(id));
+        match held {
+            Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
+            Some((kind, _)) if *kind != LENGTH && !matches!(kind, ValueKind::Native(_)) => None,
+            _ => crate::history::literals::parse_length_mm(
+                strip_diameter_modifier(text).unwrap_or(text),
+            )
+            .and_then(|value| PositiveLength::try_from(value).ok())
+            .or_else(|| {
+                let (factor, quantity) = context.entries.length_unit?.canonical();
+                if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
+                    return None;
+                }
+                PositiveLength::new(super::super::parameters::bare_display_number(text)? * factor)
+            }),
+        }
+    };
+    if let Some(hole) = drawn_hole(profile, &length) {
+        return Some(ProfileEvidence::Dimensions(hole));
+    }
+    let sketch = context
+        .features
+        .get(&profile.id)
+        .and_then(|feature| context.sketch_of.get(feature));
+    let mut geometry = ProfileGeometry::default();
+    for entity in context
+        .entities
+        .iter()
+        .filter(|entity| Some(&entity.sketch) == sketch && entity.construction != Some(true))
+    {
+        match &entity.definition {
+            EntityDefinition::Free(curve)
+            | EntityDefinition::Defined {
+                solved: Some(curve),
+                ..
+            } => match curve {
+                PlanarCurve::Line { start, end } => geometry.lines.push((*start, *end)),
+                PlanarCurve::Point(point) => geometry.points.push(*point),
+                _ => {}
+            },
+            EntityDefinition::Defined { solved: None, .. } => {}
+        }
+    }
+    axial_hole_profile(profile, &geometry, &length).map(ProfileEvidence::Geometry)
 }
 
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
@@ -368,7 +408,8 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if direction.is_none() {
         reader.unread("the direction of a hole");
     }
-    let drawn = profile.and_then(|profile| reader.hole_profile(profile));
+    let drawn = profile
+        .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole));
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
     let explicit_diameter = reader.named_size("Diameter", &LENGTH, PositiveLength::new);
     let mut extent = None;
@@ -479,7 +520,18 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .get("Face")
         .and_then(|name| super::picks::text(name, None))
         .and_then(|pick| super::picks::named(std::iter::once(Some(pick))))
-        .map(|picks| reader.selection(picks));
+        .map(|picks| reader.selection(picks))
+        .or_else(|| {
+            let position = position?;
+            let faces = context.read.faces(position);
+            let [face] = faces.as_slice() else {
+                return None;
+            };
+            let start = reader.faces(std::iter::once(face))?;
+            reader.inferred("definition.operation.value.start");
+            reader.out.hole_starts.push(reader.feature.id.clone());
+            Some(start)
+        });
     if start.is_none() {
         reader.unread("the start face of a hole");
     }
@@ -533,7 +585,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
         let mut threads = holes
             .filter_map(|hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
-                let (major, _) = reader.hole_profile(sketch?)?.thread?;
+                let (major, _) = hole_profile(reader.context, sketch?)?.into_hole().thread?;
                 Some((sketch?, major))
             })
             .collect::<Vec<_>>();

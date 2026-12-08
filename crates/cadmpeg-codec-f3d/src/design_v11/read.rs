@@ -9,23 +9,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
     DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
     PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
     Witness,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
@@ -100,11 +102,16 @@ pub(super) struct Index<'a> {
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     bodies: HashMap<&'a BodyId, &'a Body>,
     cages: HashMap<&'a SubdId, &'a SubdSurface>,
+    procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    /// The features as the history left them.
+    history: &'a [Feature],
+    records: &'a Records,
+    scope_histories: HashMap<String, String>,
 }
 
 /// The operands of one design scope.
@@ -112,7 +119,10 @@ pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
     scope: Scope<'a>,
+    pub(super) unordered_sketches: BTreeSet<SketchId>,
+    pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
+    planar_entities: &'a [SketchEntity<Planar>],
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -136,7 +146,12 @@ impl<'a> Index<'a> {
         records: &'a Records,
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
-        (bodies, cages): (&'a [Body], &'a [SubdSurface]),
+        (bodies, cages, procedural_surfaces): (
+            &'a [Body],
+            &'a [SubdSurface],
+            &'a [ProceduralSurface],
+        ),
+        history: &'a [Feature],
     ) -> Self {
         let empty = HashMap::new();
         let scope_histories = scope_histories.unwrap_or(&empty);
@@ -146,8 +161,7 @@ impl<'a> Index<'a> {
             .filter_map(|scope| {
                 let combine = scope.combine_operation()?;
                 if !combine.keep_tools
-                    || combine.operation
-                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                    || combine.operation != crate::records::feature::combine::BooleanKind::Join
                 {
                     return None;
                 }
@@ -413,6 +427,10 @@ impl<'a> Index<'a> {
             ),
             bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
             cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
+            procedural_surfaces,
+            history,
+            records,
+            scope_histories: scope_histories.clone(),
             bindings,
             meshes,
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
@@ -459,7 +477,10 @@ impl<'a> Read<'a> {
             index,
             features,
             scope,
+            unordered_sketches: BTreeSet::new(),
+            unordered_profile_entities: BTreeSet::new(),
             sketch_entities: unique(planar.chain(spatial)),
+            planar_entities: &sketches.entities,
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
             entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
             spatial_sketches: sketches.spatial.iter().map(|sketch| &sketch.id).collect(),
@@ -497,6 +518,11 @@ impl<'a> Read<'a> {
     /// Whether the scope's history transition deletes a solid body.
     pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
         self.index.combine_deletions.get(&scope.id).copied()
+    }
+
+    /// The procedural surfaces of the model.
+    pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
+        self.index.procedural_surfaces
     }
 
     /// The control cages `ids`.
@@ -776,6 +802,122 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// The picks of the faces that the history binding selects for the Move
+    /// Face `feature`, each with the geometry that its input state stores.
+    pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
+        if let Some(scope) = self
+            .index
+            .records
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| crate::ids::neutral_feature_id(scope) == *feature)
+        {
+            if let Some(picks) = self.source_move_faces(scope) {
+                return Some(picks);
+            }
+        }
+        let held = self.index.history.iter().find(|held| held.id == *feature)?;
+        let faces = match &held.definition.operation {
+            FeatureOperation::MoveFaces(moved) => &moved.faces,
+            FeatureOperation::Offset(offset) if offset.sets.len() == 1 => &offset.sets[0].faces,
+            _ => return None,
+        };
+        match &faces.picks {
+            Picks::Named(picks) => Some(picks.as_slice().to_vec()),
+            Picks::Rule {
+                resolved: Some(picks),
+                ..
+            } => Some(picks.as_slice().to_vec()),
+            _ => None,
+        }
+    }
+
+    fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
+        use crate::design_v11::move_faces::FaceMotion;
+        use crate::records::feature::scope::DesignScopePayload;
+        let records = self.index.records;
+        let current = scope.history_state_id()?;
+        let previous = crate::history::history_states::effective_scope_previous_history_state_id(
+            scope,
+            &records.histories,
+        )?;
+        let bound = self.index.scope_histories.get(&scope.id);
+        let mut histories = records.histories.iter().filter(|history| {
+            bound.is_none_or(|id| *id == history.id)
+                && history
+                    .states()
+                    .iter()
+                    .filter(|row| row.state_id == current)
+                    .count()
+                    == 1
+                && history
+                    .states()
+                    .iter()
+                    .filter(|row| row.state_id == previous)
+                    .count()
+                    == 1
+        });
+        let history = histories.next()?;
+        if histories.next().is_some() {
+            return None;
+        }
+        let state = history
+            .states()
+            .iter()
+            .find(|row| row.state_id == current)?;
+        let before = history
+            .states()
+            .iter()
+            .find(|row| row.state_id == previous)?;
+        let motion = match scope.payload() {
+            DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
+                super::move_faces::move_face_motion(stored.transform.as_ref())?
+            }
+            DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
+                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+            },
+            _ => return None,
+        };
+        let mut groups = self
+            .groups(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::ROLE_0X10);
+        let group = groups.next()?;
+        if groups.next().is_some() {
+            return None;
+        }
+        let members = group
+            .members()
+            .iter()
+            .map(|member| member.value)
+            .collect::<Vec<_>>();
+        let operands = self.direct_faces(scope).to_vec();
+        let slots = super::move_faces::binding::selected(
+            &members,
+            &motion,
+            &records.histories,
+            history,
+            state,
+            before,
+            &operands,
+        )?;
+        let topology = history.topology(before)?;
+        Some(
+            slots
+                .into_iter()
+                .map(|slot| {
+                    let mut pick = named(PickTarget::Native { within: None }, slot);
+                    pick.witness = topology
+                        .face_samples
+                        .iter()
+                        .find(|sample| sample.face == slot)
+                        .map(selections::face_witness);
+                    pick
+                })
+                .collect(),
+        )
+    }
+
     /// The selection of the members of `group`. Where the members select more
     /// together than each on its own, the entities that they select resolve it.
     pub(super) fn group_selection<O: MemberOrder>(
@@ -988,6 +1130,23 @@ impl<'a> Read<'a> {
         self.sketch_entities.get(id)?.clone()
     }
 
+    /// The free planar curves of the sketch entities `ids`, in order, or
+    /// `None` when an entity is absent or is another kind of entity.
+    pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
+        ids.iter()
+            .map(|id| {
+                let entity = self
+                    .planar_entities
+                    .iter()
+                    .find(|entity| entity.id == **id)?;
+                match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { .. } => None,
+                }
+            })
+            .collect()
+    }
+
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
         let stream = native_stream(&scope.id)?;
         if let Some(Some(selection)) =
@@ -1062,6 +1221,20 @@ impl<'a> Read<'a> {
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
+    }
+
+    /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
+    /// axis whose entity identity is `identity` in the stream of `scope`.
+    pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
+        match self
+            .index
+            .origins
+            .get(native_stream(&scope.id)?)?
+            .get(&identity)?
+        {
+            OriginEntity::Axis(axis) => Some(*axis),
+            OriginEntity::Plane(_) => None,
+        }
     }
 
     /// The work plane that the operand at `record` names.

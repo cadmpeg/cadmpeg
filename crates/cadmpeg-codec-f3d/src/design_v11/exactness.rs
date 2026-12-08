@@ -8,8 +8,8 @@ use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 

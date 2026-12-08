@@ -16,11 +16,14 @@ use crate::StepSchema;
 fn explicit_knot_expansion_retains_admitted_bits_and_refusal() {
     use crate::parse::Value;
 
-    let counts = Value::List(vec![Value::Integer(2), Value::Integer(1)]);
-    let values = Value::List(vec![
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(-0.0).expect("finite fixture")),
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite fixture")),
-    ]);
+    let counts = Value::List(vec![Value::Integer(2), Value::Integer(1)].into());
+    let values = Value::List(
+        vec![
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(-0.0).expect("finite fixture")),
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite fixture")),
+        ]
+        .into(),
+    );
     let knots: cadmpeg_ir::geometry::nurbs::KnotVector =
         super::super::expand_knots(&counts, &values, 3).expect("finite ordered knots");
     assert_eq!(knots.as_slice().len(), 3);
@@ -29,10 +32,13 @@ fn explicit_knot_expansion_retains_admitted_bits_and_refusal() {
     assert_eq!(knots.as_slice()[2].to_bits(), 0.5_f64.to_bits());
 
     assert!(cadmpeg_ir::scalar::FiniteReal::new(f64::NAN).is_none());
-    let decreasing = Value::List(vec![
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite fixture")),
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite fixture")),
-    ]);
+    let decreasing = Value::List(
+        vec![
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite fixture")),
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite fixture")),
+        ]
+        .into(),
+    );
     assert!(super::super::expand_knots(&counts, &decreasing, 3).is_none());
 }
 
@@ -41,11 +47,14 @@ fn knot_constructors_expand_explicit_and_default_knot_vectors() {
     use super::super::DefaultNurbsKnotKind;
     use crate::parse::Value;
 
-    let counts = Value::List(vec![Value::Integer(2), Value::Integer(1)]);
-    let values = Value::List(vec![
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::ZERO),
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite knot")),
-    ]);
+    let counts = Value::List(vec![Value::Integer(2), Value::Integer(1)].into());
+    let values = Value::List(
+        vec![
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::ZERO),
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.5).expect("finite knot")),
+        ]
+        .into(),
+    );
     let knots = super::super::expand_knots(&counts, &values, 3).expect("ordered knots");
     assert_eq!(knots.as_slice(), [0.0, 0.0, 0.5]);
     for (kind, expected) in [
@@ -101,8 +110,7 @@ fn defaulted_spline_curve_subtypes_derive_knot_vectors() {
     let rational = nurbs("step:data:curve#7");
     assert_eq!(rational.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     assert_eq!(rational.pole_rows().weights(), Some(vec![1.0, 0.5, 1.0]));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -160,8 +168,7 @@ fn defaulted_spline_surface_subtypes_derive_axis_knot_vectors() {
         nurbs("step:data:surface#12").v_knots().as_slice(),
         [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -195,8 +202,7 @@ fn complex_rational_quasi_uniform_surface_decodes_with_weight_grid() {
         nurbs.pole_grid().weights().map(|rows| rows.concat()),
         Some(vec![1.0, 0.5, 1.0, 0.5, 1.0, 1.0])
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -271,8 +277,7 @@ fn deferred_surface_dependencies_resolve_independent_of_record_order() {
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#7"));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

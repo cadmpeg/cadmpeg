@@ -213,17 +213,6 @@ impl ExportLossCode {
                 LossTaxonomy::ProceduralReduced
             }
             EntityKind::Asset => LossTaxonomy::AssetNotTransferred,
-            EntityKind::Feature
-            | EntityKind::FeatureInputTopology
-            | EntityKind::FeatureResultTopology
-            | EntityKind::Configuration
-            | EntityKind::Parameter
-            | EntityKind::Sketch
-            | EntityKind::SketchEntity
-            | EntityKind::SketchConstraint
-            | EntityKind::SpatialSketch
-            | EntityKind::SpatialSketchEntity
-            | EntityKind::SpatialSketchConstraint => LossTaxonomy::ParametricRecordOmitted,
             EntityKind::ProductDefinition | EntityKind::Occurrence => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }

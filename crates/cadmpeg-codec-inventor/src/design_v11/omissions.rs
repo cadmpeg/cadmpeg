@@ -172,7 +172,12 @@ pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<
             )));
         }
     }
-    for sketch in &reads.sketches.sketches {
+    for sketch in reads
+        .sketches
+        .sketches
+        .iter()
+        .chain(&reads.sketches.partial_sketches)
+    {
         if !sketches.contains(&sketch.id) {
             losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
                 "Sketch {} and its entities and constraints were read from a non-part document but have no design sketch.", sketch.id

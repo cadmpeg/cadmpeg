@@ -9,13 +9,13 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::{Anchor, NativeOwner, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::configurations::Configurations;
@@ -136,6 +136,7 @@ impl Part {
                 linear: ir.tolerances.linear.get(),
                 configured: &configured,
                 active: configured.first().map(|(id, _)| id),
+                sheet: crate::design_v11::sheet_metal::Inputs::default(),
             },
             no_ids(),
         )
@@ -401,6 +402,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     ir.design.features = timeline.features;

@@ -15,8 +15,10 @@
 //! holds a sketch: that `Group` is its one root, its bodies are unproduced,
 //! and no configuration has a stated state.
 
+mod base_flange;
 mod configurations;
 mod driven;
+mod edge_flange;
 mod equations;
 mod names;
 mod native_values;
@@ -26,6 +28,7 @@ mod order;
 pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
+mod sheet_metal;
 mod sketch;
 pub(crate) mod states;
 mod swept;
@@ -44,19 +47,18 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedK
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, SketchEntityId};
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
@@ -103,6 +105,7 @@ pub(crate) struct Part<'a> {
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
     /// The `Config-N` class map each lane continues, by lane id.
     pub(crate) configuration_maps: &'a ConfigurationMaps,
+    pub(crate) sheet_allowances: &'a [(String, [u8; 5])],
     /// The bodies of the current geometry: those of the active
     /// configuration.
     pub(crate) bodies: Vec<BodyId>,
@@ -129,6 +132,9 @@ pub(crate) struct Part<'a> {
     pub(crate) scan: Option<&'a ContainerScan<'a>>,
     /// The mark records of each partition site.
     pub(crate) marks: &'a StoredMarks<'a>,
+    /// The solves that the decode of the current state left, which the
+    /// replay of the saved states continues.
+    pub(crate) solves: &'a ReplaySolves,
 }
 
 /// What [`project`] stated.
@@ -147,7 +153,7 @@ pub(crate) struct Projection {
     /// features.
     pub(crate) annotations: Annotations,
     /// Decoded relations represented by a shared point, not a relation record.
-    pub(crate) shared_point_relations: Vec<cadmpeg_ir::sketches::SketchConstraintId>,
+    pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
 /// Build the design of a part document and its root definition. Each configuration that is
@@ -160,7 +166,9 @@ pub(crate) struct Projection {
 /// unproduced (§5.5); a part that states no scope has its equation-manager
 /// lines go to `losses`. Interim: a body the geometry of such a part holds
 /// outside the active configuration's bodies is one more unproduced body of
-/// its scope, and a loss names it. A feature node under a tree node that is
+/// its scope, and a loss names it. With a timeline, a body outside the current
+/// state whose configuration evaluation is unresolved is also unproduced,
+/// with a loss. A feature node under a tree node that is
 /// no timeline member states no design feature, and a loss names it, unless
 /// it owns a sketch that no timeline member restates: it is then a member of
 /// the sketches' `Group`. A reference-dimension parameter that no dimension
@@ -183,6 +191,7 @@ pub(crate) fn project(
         datums,
         configuration_datums,
         configuration_maps,
+        sheet_allowances,
         mut bodies,
         persistent,
         body_modifiers,
@@ -194,9 +203,27 @@ pub(crate) fn project(
         given_up_configurations,
         scan,
         marks,
+        solves,
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
+    if !timeline.unplaced_folders.is_empty() {
+        let folders = timeline
+            .unplaced_folders
+            .iter()
+            .map(|(id, name)| {
+                if name.is_empty() {
+                    id.clone()
+                } else {
+                    format!("{name} ({id})")
+                }
+            })
+            .collect::<Vec<_>>();
+        losses.push(SldprtLossCode::DesignFolderDropped.note(format!(
+            "{} feature folders have no readable run of timeline members and are kept only in native history: {}",
+            folders.len(), folders.join(", ")
+        )));
+    }
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
@@ -213,6 +240,23 @@ pub(crate) fn project(
              state no design feature: {skipped}",
             skipped.count()
         )));
+    }
+    for feature in timeline
+        .features
+        .iter()
+        .filter(|feature| sheet_metal::is_flat(feature))
+    {
+        losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
+            "feature {}: the flat-pattern fixed face is not resolved.",
+            feature.id
+        )));
+    }
+    for folder in &timeline.folders {
+        if sheet_metal::folder_has_flat(&timeline, folder) {
+            losses.push(SldprtLossCode::DesignFlatPatternFolderSplit.note(
+                "A display folder spans the folded and flat timelines; its grouping is not stated.",
+            ));
+        }
     }
     let listed = !timeline.features.is_empty();
     let global_parameters = parameter_histories
@@ -231,10 +275,13 @@ pub(crate) fn project(
             histories,
             lanes,
             marks,
+            solves,
         });
     let joins = sources
         .as_ref()
         .map(|sources| states::between::joins(sources, &timeline.features));
+    let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
+    let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -257,6 +304,7 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
+    readings.exact = sheet_metal::exact_lengths(histories, lanes, &timeline, &entries);
     entries.mark_configuration_only(
         configurations.active.as_ref(),
         configuration_samples,
@@ -264,6 +312,15 @@ pub(crate) fn project(
         lanes,
     );
     entries.hold(&readings);
+    let sheet_metal_rules = sheet_metal::rules(
+        histories,
+        &timeline,
+        &entries,
+        &definition,
+        sheet_allowances,
+        losses,
+    );
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -328,6 +385,11 @@ pub(crate) fn project(
         linear: ir.tolerances.linear.get(),
         configured: &configured,
         active: configurations.active.as_ref(),
+        sheet: sheet_metal::Inputs {
+            base_flanges: &base_flanges,
+            edge_flanges: &edge_flanges,
+            rules: &sheet_metal_rules,
+        },
     };
     let state = |timeline: &mut tree::Timeline| {
         let tessellations = &ir.model.tessellations;
@@ -350,12 +412,84 @@ pub(crate) fn project(
         folders_dropped = dropped;
         typed = state(&mut timeline)?;
     }
+    let removed = timeline
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| typed.sketches.block_instances.contains_key(&feature.id))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let mut folders = Vec::new();
+    for mut folder in std::mem::take(&mut timeline.folders) {
+        let kept = timeline
+            .features
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                u32::try_from(*index)
+                    .is_ok_and(|index| index >= folder.first && index <= folder.last)
+                    && !removed.contains(index)
+            })
+            .map(|(index, _)| index - removed.iter().filter(|removed| **removed < index).count())
+            .collect::<Vec<_>>();
+        let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
+            continue;
+        };
+        let (Ok(first), Ok(last)) = (u32::try_from(*first), u32::try_from(*last)) else {
+            continue;
+        };
+        folder.first = first;
+        folder.last = last;
+        folders.push(folder);
+    }
+    timeline.folders = folders;
+    let instances = &typed.sketches.block_instances;
+    let restated = |feature: &FeatureId| instances.contains_key(feature);
+    leave_timeline(
+        restated,
+        &mut timeline.features,
+        &mut typed.configured,
+        &mut typed.active,
+        &mut typed.inferred,
+    );
+    losses.extend(entries.release(restated));
+    let joins = sources
+        .as_ref()
+        .map(|sources| states::between::joins(sources, &timeline.features));
     losses.extend(folders_dropped);
     losses.extend(typed.loss);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);
     losses.extend(typed.sketch_notes);
     losses.extend(typed.operations);
+    for feature in &read.nodes {
+        if typed.sketches.block_instances.contains_key(&feature.id) {
+            continue;
+        }
+        if let crate::design_read::nodes::Role::Instance {
+            block, placement, ..
+        } = &feature.role
+        {
+            let reason = if block.is_none() {
+                "the definition is unresolved"
+            } else if placement.is_none() {
+                "the placement is unresolved"
+            } else if placement.is_some_and(|placement| {
+                let rows = placement.affine_rows();
+                rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
+            }) {
+                "the mirrored placement has no block-instance representation"
+            } else {
+                "the host sketch entity binding is unresolved"
+            };
+            losses.push(
+                SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
+                    "{}: the block instance remains native: {reason}.",
+                    feature.id
+                )),
+            );
+        }
+    }
     let mut sketches = typed.sketches;
     let names = typed.names;
     let inferred = typed.inferred;
@@ -393,6 +527,30 @@ pub(crate) fn project(
         &ir.tolerances,
     ));
     losses.extend(equations::link(&mut parameters, &linking));
+    let flanges = edge_flange::project(
+        &mut timeline.features,
+        &edge_flange::Brep {
+            surfaces: &ir.geometry.surfaces,
+            faces: &ir.geometry.faces,
+            loops: &ir.geometry.loops,
+            coedges: &ir.geometry.coedges,
+            edges: &ir.geometry.edges,
+            vertices: &ir.geometry.vertices,
+            points: &ir.geometry.points,
+        },
+        &edge_flange::Inputs {
+            edge_flanges: &edge_flanges,
+            rules: &sheet_metal_rules,
+            templates: &templates,
+            parameters: &parameters,
+            histories,
+            entries: &entries,
+            entities: &sketches.entities,
+            stated: read,
+        },
+    );
+    losses.extend(edge_flange::note(&flanges.unprojected));
+
     let design_features = timeline
         .features
         .iter()
@@ -429,10 +587,11 @@ pub(crate) fn project(
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
-        let members = timeline.members();
+        let members = sheet_metal::folded_members(&timeline);
         let (mut rollback, mut at) = match stated(&timeline.features, rollback) {
             Ok((built, None)) => {
-                let (rollback, at) = built_through(&id, &members, built);
+                let (rollback, at) =
+                    built_through(&id, &members, sheet_metal::folded_count(&timeline, built));
                 (Some(rollback), at)
             }
             Ok((_, Some(unread))) | Err(unread) => {
@@ -517,18 +676,17 @@ pub(crate) fn project(
             id,
             kind: OrderedKind::Timeline,
             members,
-            folders: timeline.folders,
+            folders: sheet_metal::folded_folders(&timeline),
             rollback,
             placement: None,
         };
-        (
-            vec![container],
-            current,
-            BTreeSet::new(),
-            table,
-            states,
-            between,
-        )
+        let unproduced = configurations::unassigned_bodies(
+            &ir.geometry.bodies,
+            &bodies,
+            &states.retired,
+            losses,
+        );
+        (vec![container], current, unproduced, table, states, between)
     } else {
         if let Some(note) = configurations::unplaced(&ir.geometry.bodies, &bodies) {
             losses.push(note);
@@ -556,12 +714,49 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
+    if let Some(flat) = sheet_metal::flat_timeline(&timeline) {
+        containers.push(flat);
+    }
     let mut features = timeline.features;
     if let Some((group, members)) = group {
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, histories, &entries, losses);
+    let stated_instances = sketches
+        .entities
+        .iter()
+        .filter(|entity| matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(_))))
+        .filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str))
+        .collect();
+    let insertions = sketches
+        .entities
+        .iter()
+        .flat_map(|entity| &entity.roles)
+        .filter(|role| {
+            matches!(
+                role.role,
+                cadmpeg_ir::design::ops::sketch::DefiningRole::Insertion
+            )
+        })
+        .map(|role| &role.of)
+        .collect::<HashSet<_>>();
+    let complete_instances = sketches.entities.iter().filter(|entity| {
+        insertions.contains(&entity.id)
+            && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
+                if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
+    }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
+    native_values::project(
+        &mut features,
+        &parameters,
+        histories,
+        parameter_histories,
+        &entries,
+        &native_values::BlockInstances {
+            stated: stated_instances,
+            complete: complete_instances,
+        },
+        losses,
+    );
     let roots = containers
         .iter()
         .map(|container| container.id().clone())
@@ -579,6 +774,7 @@ pub(crate) fn project(
         + sketches.constraints.len()
         + spatial
         + parameters.len()
+        + sheet_metal_rules.len()
         + configurations.records.len()
         + table.len()
         + states.evaluations.len()
@@ -609,6 +805,7 @@ pub(crate) fn project(
             .spatial_sketch_constraints
             .extend(restated.constraints);
     }
+    design.sheet_metal_rules.extend(sheet_metal_rules);
     design.parameters.extend(parameters);
     design.configurations.extend(configurations.records);
     design.evaluations.extend(states.evaluations);
@@ -626,6 +823,26 @@ pub(crate) fn project(
         shared_point_relations: sketches.single_point,
         annotations: annotations.build(),
     })
+}
+
+/// Drop the features that `gone` names from the timeline's `features` and from each list built
+/// from them before they left it: the features each configuration's lane states, those the active
+/// configuration's lane states, and the fields read as inferred. Each lane list stays aligned with
+/// `features` by position, which `configurations::definitions::project` indexes by.
+fn leave_timeline(
+    gone: impl Fn(&FeatureId) -> bool,
+    features: &mut Vec<Feature>,
+    configured: &mut [configurations::definitions::Stated],
+    active: &mut Vec<Feature>,
+    inferred: &mut Vec<(FeatureId, &'static str)>,
+) {
+    let stays = |feature: &Feature| !gone(&feature.id);
+    features.retain(stays);
+    for lane in configured {
+        lane.features.retain(stays);
+    }
+    active.retain(stays);
+    inferred.retain(|(feature, _)| !gone(feature));
 }
 
 /// The unordered `Group` whose members are `features`, the owners of the
@@ -647,6 +864,13 @@ fn group(features: Vec<Feature>) -> Option<(Container, Vec<Feature>)> {
     Some((container, features))
 }
 
+/// The geometry-only root projection and its unresolved body ownership losses.
+#[derive(Default)]
+pub(crate) struct CurrentModel {
+    pub(crate) retired: BTreeMap<String, ConfigurationId>,
+    pub(crate) losses: Vec<LossNote>,
+}
+
 /// States the part root and identifies its inactive geometry without replay.
 /// A part states its root where its history holds a feature or it holds a
 /// sketch, as [`project`] does.
@@ -656,29 +880,33 @@ pub(crate) fn state_current_model(
     read: &DesignRead,
     histories: &[FeatureHistory],
     length: Option<UnitSymbol>,
-    bodies: Vec<BodyId>,
-) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
+    mut bodies: Vec<BodyId>,
+) -> Result<CurrentModel, CodecError> {
     let retired = if tree::has_members(histories) {
         let Ok(retired) = ctx.run_part(|| {
             states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
         })?
         else {
-            return Ok(BTreeMap::new());
+            return Ok(CurrentModel::default());
         };
         retired
     } else if read.sketches.is_empty()
         && read.spatial_sketches.is_empty()
         && configurations::native_with_active(histories, ir.source.as_ref()).is_none()
     {
-        return Ok(BTreeMap::new());
+        return Ok(CurrentModel::default());
     } else {
         BTreeMap::new()
     };
+    let mut losses = Vec::new();
+    let unassigned =
+        configurations::unassigned_bodies(&ir.geometry.bodies, &bodies, &retired, &mut losses);
+    bodies.extend(unassigned);
     ctx.charge_entities(1, "root product definition")?;
     ir.model
         .product_definitions
         .push(root(root_definition(), length, bodies));
-    Ok(retired)
+    Ok(CurrentModel { retired, losses })
 }
 
 /// The root definition `definition`: a part in `length` units that holds

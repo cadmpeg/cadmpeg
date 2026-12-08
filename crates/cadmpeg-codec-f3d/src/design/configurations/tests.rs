@@ -13,7 +13,6 @@ use crate::test_support::configuration_table::{
 };
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::BodyId;
 use serde_json::Value;
 
@@ -169,8 +168,8 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     let mut natives = Natives::complete();
     natives.scopes[0] =
         DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
-    natives.neutral_features[0] = neutral_feature(&natives.scopes[0], "f3d:test:feature#s");
-    let mut inferred_suppressed = neutral_feature(&scope(315), "f3d:test:feature#a");
+    natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
+    let mut inferred_suppressed = neutral_feature(&scope(315));
     inferred_suppressed.suppressed = Some(true);
     let mut stored_scope = scope(316);
     stored_scope.tail_flags = Some(DesignScopeTailFlags {
@@ -183,8 +182,8 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
         no_result_offset: stored_scope.feature_ordinal_offset() + 4,
         envelope_offset: None,
     });
-    let stored = neutral_feature(&stored_scope, "f3d:test:feature#b");
-    let mut unlisted = neutral_feature(&scope(317), "f3d:test:feature#c");
+    let stored = neutral_feature(&stored_scope);
+    let mut unlisted = neutral_feature(&scope(317));
     unlisted.suppressed = Some(true);
     let mut thread_scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#318"),
@@ -195,19 +194,14 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
         value: false,
         offset: thread_scope.feature_ordinal_offset() + 62,
     });
-    let thread = neutral_feature(&thread_scope, "f3d:test:feature#d");
+    let thread = neutral_feature(&thread_scope);
     let mut sketch_scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#319"),
         DesignFeatureKind::Sketch,
         319,
     );
     sketch_scope.tail_flags = stored_scope.tail_flags;
-    let mut sketch = neutral_feature(&sketch_scope, "f3d:test:feature#e");
-    sketch
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-        }));
+    let sketch = neutral_feature(&sketch_scope);
     natives.scopes.extend([
         scope(315),
         stored_scope,
@@ -271,6 +265,55 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
         .is_some());
 }
 
+/// Active row `off` suppresses the `Assemble` scope 314, whose state bytes are
+/// clear, and activates the `Assemble` scope 315, whose state bytes mark it
+/// suppressed. The row supplies the state of 314 only.
+#[test]
+fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
+    let mut natives = Natives::complete();
+    let assemble = |id: &str, record_index, suppression| {
+        let mut scope = DesignParameterScope::empty(id, DesignFeatureKind::Assemble, record_index);
+        scope.tail_flags = Some(DesignScopeTailFlags {
+            suppression,
+            unevaluated: false,
+            wide_state: None,
+            state_offset: scope.feature_ordinal_offset() + 1,
+            no_result: false,
+            rolled_back: false,
+            no_result_offset: scope.feature_ordinal_offset() + 4,
+            envelope_offset: None,
+        });
+        scope
+    };
+    natives.scopes[0] = assemble(&natives.scopes[0].id, 314, [false, false]);
+    natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
+    let suppressed = assemble(&scope(315).id, 315, [true, false]);
+    natives.neutral_features.push(neutral_feature(&suppressed));
+    natives.scopes.push(suppressed);
+    let mut document = table(&table_document(
+        "1",
+        &[
+            ("F", object_target("314", "DcFeature")),
+            ("G", object_target("315", "DcFeature")),
+        ],
+        &[(
+            "off",
+            "Off",
+            vec![("F", bool_cell(false)), ("G", bool_cell(true))],
+        )],
+        &["off"],
+    ));
+    document.set_active_row(active("1", "off")).unwrap();
+
+    natives.attach(&[document]);
+    let configured = natives
+        .scopes
+        .iter()
+        .filter_map(|scope| Some((scope.record_index, scope.configured_suppression?)))
+        .collect::<Vec<_>>();
+    assert_eq!(configured, [(314, true)]);
+}
+
 /// Active row `off` suppresses scopes 314 and 315, whose tails store no
 /// suppression. The Base Feature of 314 carries the active state feature
 /// projection infers, and the feature of 315 states none. Each produces a
@@ -280,23 +323,18 @@ fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     let mut natives = Natives::complete();
     natives.scopes[0] =
         DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
-    let mut inferred = neutral_feature(&natives.scopes[0], "f3d:test:feature#s");
-    let mut unstated = neutral_feature(&scope(315), "f3d:test:feature#a");
+    let mut unstated = neutral_feature(&scope(315));
     unstated.suppressed = None;
-    for (feature, body) in [
-        (&mut inferred, "f3d:test:body#1"),
-        (&mut unstated, "f3d:test:body#2"),
-    ] {
-        feature
-            .evaluation
-            .edit(|_, outputs| outputs.extend([BodyId::mint(body).unwrap()]));
-    }
-    natives.neutral_features[0] = inferred.clone();
+    natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
     natives.scopes.push(scope(315));
-    for (scope, feature) in natives.scopes.iter_mut().zip([&inferred, &unstated]) {
-        scope.output_bodies = feature.evaluation.outputs().as_slice().to_vec();
+    for (scope, body) in natives
+        .scopes
+        .iter_mut()
+        .zip(["f3d:test:body#1", "f3d:test:body#2"])
+    {
+        scope.output_bodies = vec![BodyId::mint(body).unwrap()];
     }
-    natives.neutral_features.push(unstated.clone());
+    natives.neutral_features.push(unstated);
     let mut document = table(&table_document(
         "1",
         &[
@@ -468,7 +506,7 @@ fn configurations_without_history_are_reported_as_unscoped() {
             cadmpeg_core::decode::DecodeDepth::Design,
             &[],
             &std::collections::HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut losses,
         )
         .unwrap();

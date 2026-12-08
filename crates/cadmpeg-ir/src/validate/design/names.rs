@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::FeatureId;
 use crate::design::names::{
     GenerationRole, Generator, InstanceIndex, NameEntry, NameKind, TopoName,
 };
@@ -25,7 +26,6 @@ use crate::design::ops::shared::{
 use crate::design::options::SymmetricMeasure;
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::{PickTarget, Picks};
-use crate::features::FeatureId;
 use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};

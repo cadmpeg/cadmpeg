@@ -549,7 +549,7 @@ fn face_split(ir: &mut CadIr, split: &FaceSplit) {
             let pieces = split
                 .pieces
                 .iter()
-                .map(|(id, range)| over(source, id.clone(), FiniteVector::new(*range)?))
+                .map(|(id, range)| Some(over(source, id.clone(), FiniteVector::new(*range)?)))
                 .collect::<Option<Vec<_>>>()?;
             Some((range[1] > range[0], pieces))
         });

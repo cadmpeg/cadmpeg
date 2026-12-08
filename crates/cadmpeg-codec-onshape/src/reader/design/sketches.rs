@@ -5,9 +5,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchConstraintId;
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity, SketchPlane, SketchSolve};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchConstraintId;
 use cadmpeg_ir::CadIr;
 
 use super::super::sketch::SolvedSketch;

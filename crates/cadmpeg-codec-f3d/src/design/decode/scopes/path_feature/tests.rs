@@ -453,6 +453,12 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                 ],
                 record_indexes: vec![97580, 97583],
                 value_offsets: vec![1_152_647, 1_152_971],
+                orientation: Some(
+                    crate::records::feature::path_features::DesignSweepOrientation {
+                        value: 2,
+                        offset: 1_148_853,
+                    }
+                ),
             }
         )
     );
@@ -531,6 +537,26 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
                 ],
                 record_indexes: vec![91, 92],
                 value_offsets: value_offsets.clone(),
+                orientation: None,
+            }
+        )
+    );
+
+    // The orientation word follows the operation by 88 bytes.
+    let mut oriented = bytes.clone();
+    oriented[sweep_start + 109..sweep_start + 113].copy_from_slice(&1u32.to_le_bytes());
+    oriented[sweep_start + 113..sweep_start + 117].copy_from_slice(&1u32.to_le_bytes());
+    let Some(DesignPathFeatureConstruction::Sweep(oriented)) =
+        exact_path_feature_construction(&oriented, &records, &scope, &[])
+    else {
+        panic!("expected a sweep construction")
+    };
+    assert_eq!(
+        oriented.orientation,
+        Some(
+            crate::records::feature::path_features::DesignSweepOrientation {
+                value: 1,
+                offset: u64_from_index(sweep_start + 109),
             }
         )
     );
@@ -759,4 +785,201 @@ fn six_lane_sweep_reads_the_operation_of_its_prologue_form() {
         six_lane_sweep_operation(&[(15, 1), (21, 2), (25, 1)]),
         Some((DesignExtrudeOperation::Join, 225))
     );
+}
+
+const TYPED_REVOLVE_STREAM: &str = "f3d:synthetic.f3d@Design1/BulkStream.dat";
+const TYPED_REVOLVE_MEMBERS: [u32; 6] = [31, 40, 44, 53, 57, 60];
+const TYPED_REVOLVE_ANGLE_OWNER: u32 = 57;
+const TYPED_REVOLVE_OWNER_OFFSET: u64 = 4096;
+
+fn typed_revolve_scope(frame_length: u64, members: Vec<u32>) -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        &format!("{TYPED_REVOLVE_STREAM}:design-parameter-scope#0"),
+        crate::records::feature::scope::DesignFeatureKind::Revolve,
+        30,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = frame_length;
+            draft.frame_length = frame_length;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+fn typed_revolve_owner(
+    record_index: u32,
+    local_ordinal: u32,
+    angle: f64,
+) -> crate::records::parameters::DesignParameterOwner {
+    crate::records::parameters::DesignParameterOwner::try_from(
+        crate::records::parameters::DesignParameterOwnerWire {
+            id: format!(
+                "{TYPED_REVOLVE_STREAM}:design-parameter-owner#{TYPED_REVOLVE_OWNER_OFFSET}"
+            ),
+            byte_offset: TYPED_REVOLVE_OWNER_OFFSET,
+            frame_length: 104,
+            class_tag: "378".to_owned().try_into().unwrap(),
+            record_index,
+            scope_record_index: 30,
+            local_ordinal,
+            evaluated_value: angle,
+            evaluated_value_offset: TYPED_REVOLVE_OWNER_OFFSET + 40,
+            parameter_record_index: record_index + 1,
+            owned_ordinal: local_ordinal,
+            variant: Some(0),
+            companion_record_index: record_index + 2,
+        },
+    )
+    .unwrap()
+}
+
+/// The typed-reference prologue: the unmarked u32-one fields with the
+/// angle-owner reference at offset 34 in the 51-byte typed spelling.
+fn typed_revolve_bytes(operation: u32, extent_kind: u32, typed: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"334", 30);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&operation.to_le_bytes());
+    bytes.extend_from_slice(&extent_kind.to_le_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_reference(&mut bytes, u64::from(TYPED_REVOLVE_ANGLE_OWNER), typed);
+    bytes.resize(920, 0);
+    bytes
+}
+
+fn typed_revolve(
+    bytes: &[u8],
+    frame_length: u64,
+    members: Vec<u32>,
+    owners: &[crate::records::parameters::DesignParameterOwner],
+) -> Option<crate::records::feature::path_features::DesignRevolveConstruction> {
+    match exact_path_feature_construction(
+        bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+        &typed_revolve_scope(frame_length, members),
+        owners,
+    ) {
+        Some(DesignPathFeatureConstruction::Revolve(construction)) => Some(construction),
+        None => None,
+        other => panic!("Revolve construction: {other:?}"),
+    }
+}
+
+#[test]
+fn typed_reference_revolve_reads_operation_and_angle_owner() {
+    let owners = [typed_revolve_owner(
+        TYPED_REVOLVE_ANGLE_OWNER,
+        0,
+        std::f64::consts::TAU,
+    )];
+    let bytes = typed_revolve_bytes(4, 2, true);
+    let construction = typed_revolve(&bytes, 914, TYPED_REVOLVE_MEMBERS.to_vec(), &owners)
+        .expect("typed-reference Revolve");
+    assert_eq!(construction.operation, DesignExtrudeOperation::NewBody);
+    assert_eq!(construction.operation_offset, 21);
+    assert_eq!(construction.angle_record_index, TYPED_REVOLVE_ANGLE_OWNER);
+    assert_eq!(construction.angle_offset, TYPED_REVOLVE_OWNER_OFFSET + 40);
+    assert_eq!(
+        construction.travel,
+        crate::records::feature::path_features::DesignRevolveTravel::Angle(
+            cadmpeg_ir::scalar::PositiveAngle::FULL_TURN
+        )
+    );
+    assert!(!construction.reversed);
+    let joined = typed_revolve_bytes(1, 2, true);
+    assert_eq!(
+        typed_revolve(&joined, 914, TYPED_REVOLVE_MEMBERS.to_vec(), &owners)
+            .map(|construction| construction.operation),
+        Some(DesignExtrudeOperation::Join)
+    );
+}
+
+#[test]
+fn typed_reference_revolve_rejects_other_frames() {
+    let owners = [typed_revolve_owner(TYPED_REVOLVE_ANGLE_OWNER, 0, 1.5)];
+    let members = TYPED_REVOLVE_MEMBERS.to_vec();
+    let bytes = typed_revolve_bytes(4, 2, true);
+    assert!(typed_revolve(&bytes, 914, members.clone(), &owners).is_some());
+    // Another frame length is another form.
+    assert!(typed_revolve(&bytes, 913, members.clone(), &owners).is_none());
+    // The ordered table must hold six references.
+    assert!(typed_revolve(&bytes, 914, members[..5].to_vec(), &owners).is_none());
+    // Extent kind `1` ends at targets, not at an angle.
+    assert!(typed_revolve(
+        &typed_revolve_bytes(4, 1, true),
+        914,
+        members.clone(),
+        &owners
+    )
+    .is_none());
+    // The result operation is `1` through `4`.
+    assert!(typed_revolve(
+        &typed_revolve_bytes(0, 2, true),
+        914,
+        members.clone(),
+        &owners
+    )
+    .is_none());
+    // The angle reference has the typed spelling.
+    assert!(typed_revolve(
+        &typed_revolve_bytes(4, 2, false),
+        914,
+        members.clone(),
+        &owners
+    )
+    .is_none());
+    // The angle owner is a member of the ordered table at local ordinal zero.
+    let mut foreign = members.clone();
+    foreign[4] = 58;
+    assert!(typed_revolve(&bytes, 914, foreign, &owners).is_none());
+    let opposite = [typed_revolve_owner(TYPED_REVOLVE_ANGLE_OWNER, 1, 1.5)];
+    assert!(typed_revolve(&bytes, 914, members.clone(), &opposite).is_none());
+    let negative = [typed_revolve_owner(TYPED_REVOLVE_ANGLE_OWNER, 0, -1.5)];
+    assert!(typed_revolve(&bytes, 914, members, &negative).is_none());
+}
+
+fn six_lane_sweep_orientation(
+    prologue: &[(usize, u8)],
+) -> Option<crate::records::feature::path_features::DesignSweepOrientation> {
+    let (bytes, _) = six_lane_sweep_bytes(prologue);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    match exact_path_feature_construction(&bytes, &records, &six_lane_sweep_scope(), &[])? {
+        DesignPathFeatureConstruction::Sweep(sweep) => sweep.orientation,
+        _ => panic!("expected a sweep construction"),
+    }
+}
+
+#[test]
+fn six_lane_sweep_reads_its_section_orientation_after_the_operation() {
+    use crate::records::feature::path_features::DesignSweepOrientationKind;
+    let standard = |value| vec![(20, 1), (25, 1), (29, 1), (153, value), (157, 1)];
+    let compact = |value| vec![(21, 1), (25, 1), (26, 3), (149, value), (153, 1)];
+    for (value, kind) in [
+        (1, DesignSweepOrientationKind::Parallel),
+        (2, DesignSweepOrientationKind::Perpendicular),
+    ] {
+        let found = six_lane_sweep_orientation(&standard(value)).expect("standard orientation");
+        assert_eq!(found.value, u32::from(value));
+        assert_eq!(found.offset, 353);
+        assert_eq!(found.kind(), Some(kind));
+        let found = six_lane_sweep_orientation(&compact(value)).expect("compact orientation");
+        assert_eq!(found.offset, 349);
+        assert_eq!(found.kind(), Some(kind));
+    }
+    // An unknown orientation value stays unread.
+    assert_eq!(six_lane_sweep_orientation(&standard(0)), None);
+    assert_eq!(six_lane_sweep_orientation(&standard(3)), None);
+    // The word that follows the orientation must be one.
+    let mut prologue = standard(2);
+    prologue.pop();
+    assert_eq!(six_lane_sweep_orientation(&prologue), None);
+    // The word must follow the end of a marked reference.
+    let mut prologue = standard(2);
+    prologue.push((152, 1));
+    assert_eq!(six_lane_sweep_orientation(&prologue), None);
 }

@@ -41,6 +41,7 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
+use crate::design::ids::FeatureId;
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::NativeOption;
@@ -51,7 +52,6 @@ use crate::design::selection::{
     RuleTerm, Selection, SelectionRule, Unordered,
 };
 use crate::document::CadIr;
-use crate::features::FeatureId;
 use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::references::InstanceTarget;
 use crate::scalar::{FiniteReal, Length};

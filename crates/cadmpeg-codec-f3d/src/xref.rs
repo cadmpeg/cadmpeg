@@ -8,6 +8,7 @@
 //! a BREP-less placement assembly.
 
 pub(crate) mod api_export;
+pub(crate) mod lineage;
 pub(crate) mod operation_pose;
 
 use cadmpeg_core::container::ContainerRole;
@@ -207,6 +208,7 @@ impl ReferenceFieldsJson {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id,
             ordinal: ordinal_at(ordinal)?,
             occurrence_ordinal: 0,
@@ -404,7 +406,18 @@ fn reference_data(
         Err(_) => {
             let source = XrefSource::ManifestReferences;
             api_export::decode(ctx, scan)
-                .map(|table| table.map(|table| (table, source.clone())))
+                .map(|table| {
+                    table.map(|mut table| {
+                        // Only an absent table is replaced by identity; a listed but
+                        // unreadable table keeps the manifest paths.
+                        if !scan.lists_entry(REDIRECTIONS_ENTRY) {
+                            if let Some(index) = &scan.lineage_members {
+                                lineage::resolve(&mut table, index);
+                            }
+                        }
+                        (table, source.clone())
+                    })
+                })
                 .map_err(XrefFailure::of(source))
         }
     }
@@ -576,8 +589,9 @@ pub(crate) fn docstruct(
 }
 
 /// An outgoing XREF document with explicitly empty model-body maps is an
-/// assembly. Without that map state, require the document-type declaration
-/// and absence of BREP streams.
+/// assembly. Without that map state, require the absence of BREP streams and
+/// a document-type declaration that is either `assembly-design` or absent
+/// (the empty `Properties.dat` slot or no such entry).
 pub(crate) fn is_assembly(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -593,7 +607,7 @@ pub(crate) fn is_assembly(
     if crate::container::design_breps(scan).next().is_some() {
         return Ok(false);
     }
-    Ok(docstruct(ctx, scan)?.is_some_and(|docstruct| docstruct.doc_type == "assembly-design"))
+    Ok(docstruct(ctx, scan)?.is_none_or(|docstruct| docstruct.doc_type == "assembly-design"))
 }
 
 /// The lineage/version design entry for one reference: the entry whose
@@ -816,17 +830,13 @@ pub(crate) fn project_occurrences(
             let used = cadmpeg_core::decode::u64_from_index(local.len())
                 + cadmpeg_core::decode::u64_from_index(projection.occurrences.len());
             if used >= sources.limits.max_entities {
-                return Err(cadmpeg_core::decode::ResourceLimit {
-                    scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                        cadmpeg_core::decode::ResourceDimension::Entities,
-                    ),
-                    dimension: cadmpeg_core::decode::ResourceDimension::Entities,
-                    reason: cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
-                    limit: sources.limits.max_entities,
+                return Err(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                    cadmpeg_core::decode::ResourceDimension::Entities,
+                    sources.limits.max_entities,
                     used,
-                    additional: 1,
-                    operation: "expand F3D external occurrences",
-                }
+                    1,
+                    "expand F3D external occurrences",
+                )
                 .into());
             }
             let mut child = occurrence.clone();
@@ -906,24 +916,57 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
 }
 
 /// Return the occurrence bound to a construction carrier in its Design stream.
+/// A carrier that stores no equal matrix keeps its own placement, so only an
+/// equal repeated matrix requires the reference to carry the scope transform.
 pub(crate) fn component_insert_reference<'a>(
     references: &'a [XrefReference],
     stream: &str,
     construction: &DesignComponentInsertConstruction,
 ) -> Option<&'a XrefReference> {
+    let kept_placement = construction
+        .placement
+        .as_ref()
+        .is_some_and(|placement| placement.carrier_offset.is_none());
     let mut matches = references.iter().filter(|reference| {
         reference.neutron_role.as_str() == construction.neutron_role
             && reference.placement_source.as_ref().is_some_and(|source| {
                 source.stream == stream
                     && source.carrier_record_index == u64::from(construction.carrier_record_index)
             })
-            && reference
-                .transform
-                .map(crate::records::xref::XrefPlacementTransform::rows)
-                == Some((*construction.transform()).into())
+            && (kept_placement
+                || reference
+                    .transform
+                    .map(crate::records::xref::XrefPlacementTransform::rows)
+                    == Some((*construction.transform()).into())
+                || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
     matches.next().is_none().then_some(reference)
+}
+
+/// A Component Insert that was dragged and then moved by a joint can keep the
+/// insertion matrix in its carrier while the legacy attributed external
+/// carrier of the same record and role stores the moved pose. The decoder keeps
+/// that stored placement because it differs from the scope transform, so the
+/// reference binds the insert when it holds exactly its own frame's placement.
+fn legacy_carrier_kept_moved_pose(
+    reference: &XrefReference,
+    construction: &DesignComponentInsertConstruction,
+) -> bool {
+    let Some(source) = &reference.placement_source else {
+        return false;
+    };
+    let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
+        return false;
+    };
+    let kept = details.transform.unwrap_or(IDENTITY_ROWS);
+    details.carrier_record_index == u64::from(construction.carrier_record_index)
+        && details.role.eq_str(construction.neutron_role.as_str())
+        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
+        && reference.transform.map_or(
+            IDENTITY_ROWS,
+            crate::records::xref::XrefPlacementTransform::rows,
+        ) == kept
 }
 
 /// Return the unique projected instance of one native external placement.
@@ -1018,6 +1061,7 @@ fn bind_occurrences(
         .map(|placement| OccurrencePlacementFailure {
             carrier_record_index: Some(placement.carrier_record_index),
             link_names: placement.link_names.clone(),
+            pose_unstated: false,
         })
         .collect();
     let mut placement_overrides = Vec::new();
@@ -1175,7 +1219,7 @@ fn occurrence_records<'a>(
             .iter()
             .find(|candidate| candidate.name.strip_prefix(prefix) == Some("MetaStream.dat"))
     });
-    let (serializer_magic, headers, carriers) = if let Some(meta_entry) = meta_entry {
+    let (serializer_magic, headers, carriers, posed) = if let Some(meta_entry) = meta_entry {
         let in_meta = |error| XrefFailure::entry(&meta_entry.name, error);
         let meta = scan.parsed_metastream(&meta_entry.name).map_err(in_meta)?;
         let meta_bytes = scan.entry_bytes(&meta_entry.name).map_err(in_meta)?;
@@ -1186,13 +1230,20 @@ fn occurrence_records<'a>(
             typed_occurrence_placement_records(bytes, &meta).map_err(in_stream)?,
             typed_records(bytes, &meta, "CommonData", COMPONENT_PATH_TYPE_GUID)
                 .map_err(in_stream)?,
+            operation_table_targets(bytes, &meta).map_err(in_stream)?,
         )
     } else {
-        (None, Vec::new(), Vec::new())
+        (None, Vec::new(), Vec::new(), HashSet::new())
     };
-    let (placements, failures) =
-        occurrence_placements_with_failures(bytes, &headers, serializer_magic, None)
+    let (placements, mut failures) =
+        occurrence_placements_with_failures(bytes, &headers, serializer_magic, None, Some(&posed))
             .map_err(in_stream)?;
+    let poses = carriers
+        .iter()
+        .filter_map(|record| bytes.get(record.offset..record.end))
+        .filter_map(|body| component_path_pose(body, serializer_magic))
+        .collect::<Vec<_>>();
+    retain_unstated_poses(&mut failures, &poses);
     Ok(OccurrenceRecords {
         bytes,
         serializer_magic,
@@ -1201,6 +1252,20 @@ fn occurrence_records<'a>(
         failures,
         metadata_missing: meta_entry.is_none(),
     })
+}
+
+/// Drop the `pose_unstated` entries whose placement a component-path carrier
+/// names: that carrier states the current pose of the placement.
+fn retain_unstated_poses(
+    failures: &mut Vec<OccurrencePlacementFailure>,
+    poses: &[ComponentPathPose],
+) {
+    failures.retain(|failure| {
+        !failure.pose_unstated
+            || !poses
+                .iter()
+                .any(|pose| Some(pose.placement_record_index) == failure.carrier_record_index)
+    });
 }
 
 /// The component-path carriers that name one placement.
@@ -1266,7 +1331,10 @@ where
     constructions
         .into_iter()
         .filter(|(construction_stream, construction)| {
-            *construction_stream == stream && construction.neutron_role == role
+            // a carrier that moved after the insertion keeps its own current matrix
+            *construction_stream == stream
+                && construction.neutron_role == role
+                && !construction.carrier_moved()
         })
         .map(|(_, construction)| {
             (
@@ -1278,6 +1346,8 @@ where
 }
 
 /// Apply a scope transform once to its carrier and keep the other placements.
+/// A carrier that stores a placement other than the scope's insertion frame
+/// keeps its own placement.
 fn occurrence_transforms_with_precedence(
     direct: Vec<(u64, [[f64; 4]; 4])>,
     placements: &[OccurrencePlacement],
@@ -1297,7 +1367,9 @@ fn occurrence_transforms_with_precedence(
             if !overridden.insert(*carrier) {
                 continue;
             }
-            placement.transform = Some(*transform);
+            if placement.transform.unwrap_or(IDENTITY_ROWS) == *transform {
+                placement.transform = Some(*transform);
+            }
         }
         selected.push(placement);
     }
@@ -1316,7 +1388,8 @@ fn occurrence_transforms_with_precedence(
     selected
 }
 
-/// Count placements whose carrier also has a scope-bound transform.
+/// Count placements whose carrier also has a scope-bound transform equal to
+/// its own placement.
 fn superseded_placement_count(
     direct: &[(u64, [[f64; 4]; 4])],
     placements: &[OccurrencePlacement],
@@ -1326,11 +1399,43 @@ fn superseded_placement_count(
         .iter()
         .filter(|placement| {
             placement.link_names.iter().any(|name| name == role)
-                && direct
-                    .iter()
-                    .any(|(carrier, _)| *carrier == placement.carrier_record_index)
+                && direct.iter().any(|(carrier, transform)| {
+                    *carrier == placement.carrier_record_index
+                        && placement.transform.unwrap_or(IDENTITY_ROWS) == *transform
+                })
         })
         .count()
+}
+
+/// The occurrence-placement records that the admitted direct operation tables
+/// of one Design stream name.
+fn operation_table_targets(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<HashSet<u64>, CodecError> {
+    let mut versions = std::collections::HashMap::new();
+    for design_type in meta.types.iter().filter(|design_type| {
+        design_type.module == "Fusion"
+            && design_type
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(operation_pose::TYPE_GUID)
+    }) {
+        for &entity in design_type.entities.values() {
+            versions.insert(entity, design_type.version);
+        }
+    }
+    if versions.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
+    Ok(operation_pose::direct_table_targets(
+        frames.iter().filter_map(|frame| {
+            let version = *versions.get(&frame.entity_id)?;
+            let body = bytes.get(frame.start..frame.member_end)?;
+            (View::u64_le_at(body, 7) == Some(frame.entity_id)).then_some((version, body))
+        }),
+    ))
 }
 
 /// Return the `BulkStream` offsets whose type-table identity is the stable
@@ -1458,6 +1563,10 @@ pub(crate) struct OccurrencePlacementFailure {
     pub(crate) carrier_record_index: Option<u64>,
     /// Link names recovered from the valid target-path prefix.
     pub(crate) link_names: Vec<String>,
+    /// The record closes as a compact legacy placement, which stores only the
+    /// insertion frame, and no direct operation table names it. The placement
+    /// is admitted at the insertion frame.
+    pub(crate) pose_unstated: bool,
 }
 
 /// Parse every indexed record that closes exactly under the occurrence-placement
@@ -1480,18 +1589,23 @@ fn occurrence_placements_filtered(
     serializer_magic: Option<u32>,
     typed_offsets: Option<&HashSet<usize>>,
 ) -> Vec<OccurrencePlacement> {
-    occurrence_placements_with_failures(bytes, records, serializer_magic, typed_offsets)
+    occurrence_placements_with_failures(bytes, records, serializer_magic, typed_offsets, None)
         .expect("test placement parse")
         .0
 }
 
 /// Parse admitted placement records and retain role names from records whose
 /// target path is valid but whose remaining generation-specific payload is not.
+///
+/// With `posed`, a compact legacy placement that no direct operation table
+/// names also yields a `pose_unstated` entry in the failures: its matrix is
+/// the insertion frame, and the placement stays admitted at that frame.
 fn occurrence_placements_with_failures(
     bytes: &[u8],
     records: &[IndexedRecord],
     serializer_magic: Option<u32>,
     typed_offsets: Option<&HashSet<usize>>,
+    posed: Option<&HashSet<u64>>,
 ) -> Result<(Vec<OccurrencePlacement>, Vec<OccurrencePlacementFailure>), CodecError> {
     let mut placements = Vec::new();
     let mut failures = Vec::new();
@@ -1508,9 +1622,12 @@ fn occurrence_placements_with_failures(
         {
             continue;
         }
-        if let Some(placement) = occurrence_placement(body, serializer_magic)? {
-            placements.push(placement);
-        } else {
+        let unposed = posed.is_some_and(|posed| {
+            compact_legacy_placement(body)
+                && View::u64_le_at(body, 7).is_none_or(|record| !posed.contains(&record))
+        });
+        let placement = occurrence_placement(body, serializer_magic)?;
+        if placement.is_none() || unposed {
             let link_names = occurrence_path(body)
                 .map(|(names, _)| names)
                 .or_else(|| legacy_occurrence_role(body).map(|role| vec![role.to_string()]))
@@ -1518,8 +1635,10 @@ fn occurrence_placements_with_failures(
             failures.push(OccurrencePlacementFailure {
                 carrier_record_index: View::u64_le_at(body, 7),
                 link_names,
+                pose_unstated: placement.is_some(),
             });
         }
+        placements.extend(placement);
     }
     Ok((placements, failures))
 }
@@ -1536,6 +1655,15 @@ fn occurrence_placement(
     if let Some(details) = legacy_attributed_placement_details(body) {
         return Ok(Some(legacy_external_placement(body, details)));
     }
+    // A record that closes as the wide legacy envelope keeps the wide reading
+    // when it also closes as the compact member sequence: the compact reading
+    // would add an owner whose component-path pose then replaces the scope
+    // transform. Only the compact envelope proper takes the compact reading.
+    if legacy_occurrence_placement(body).is_none() || compact_legacy_placement(body) {
+        if let Some(details) = compact_legacy_placement_details(body) {
+            return Ok(Some(legacy_external_placement(body, details)));
+        }
+    }
     if let Some((role, transform)) = legacy_occurrence_placement(body) {
         let role = role.to_string();
         let link_names = [role].into_iter().collect::<Vec<_>>();
@@ -1547,9 +1675,6 @@ fn occurrence_placement(
             link_names,
             transform,
         }));
-    }
-    if let Some(details) = compact_legacy_placement_details(body) {
-        return Ok(Some(legacy_external_placement(body, details)));
     }
     if let Some(placement) = repeated_target_occurrence_placement(body)? {
         return Ok(Some(placement));
@@ -1710,8 +1835,7 @@ fn legacy_external_placement(
 /// grammar also closes is the typed placement (DR-1077).
 fn legacy_external_placement_details(body: &[u8]) -> Option<LegacyExternalPlacementDetails<'_>> {
     legacy_attributed_placement_details(body).or_else(|| {
-        legacy_occurrence_placement_details(body)
-            .is_none()
+        (legacy_occurrence_placement_details(body).is_none() || compact_legacy_placement(body))
             .then(|| compact_legacy_placement_details(body))
             .flatten()
     })
@@ -1836,11 +1960,6 @@ fn legacy_attributed_placement_generation(
     let attributes_len = legacy_placement_attributes_len(attributes)?;
     let members_start = legacy_prefix::LEN + attributes_len;
     let leading_len = if leading_placement {
-        if attributes_len
-            != crate::layout::legacy_attributed_external_placement_empty_attributes::LEN
-        {
-            return None;
-        }
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
             1 => 1,
@@ -2235,27 +2354,46 @@ pub(crate) fn repeated_target_component_insert(
     carrier_record_index: u32,
     expected_transform: [[f64; 4]; 4],
 ) -> Result<Option<(String, usize, Option<usize>)>, CodecError> {
+    let (role, role_offset, transform) = xref_some!(repeated_target_component_insert_carrier(
+        bytes,
+        carrier_at,
+        relation_at,
+        carrier_record_index
+    )?);
+    if transform.map_or(IDENTITY_ROWS, |(_, matrix)| matrix) != expected_transform {
+        return Ok(None);
+    }
+    Ok(Some((
+        role,
+        role_offset,
+        transform.map(|(offset, _)| offset),
+    )))
+}
+
+/// Role, role payload offset, and stored `(offset, matrix)` placement of an
+/// insert carrier; `None` placement is the stored identity form.
+pub(crate) type InsertCarrierPlacement = (String, usize, Option<(usize, [[f64; 4]; 4])>);
+
+/// The role, its payload offset, and the stored placement of the
+/// repeated-target occurrence carrier that ends at the relation record of a
+/// `Component Insert` scope. `None` placement is the stored identity form.
+pub(crate) fn repeated_target_component_insert_carrier(
+    bytes: &[u8],
+    carrier_at: usize,
+    relation_at: usize,
+    carrier_record_index: u32,
+) -> Result<Option<InsertCarrierPlacement>, CodecError> {
     let body = xref_some!(bytes.get(carrier_at..relation_at));
     if xref_some!(View::u64_le_at(body, 7)) != u64::from(carrier_record_index) {
         return Ok(None);
     }
     let details = xref_some!(repeated_target_occurrence_placement_details(body)?);
-    let transform = details.transform.map_or(
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-        |(_, matrix)| matrix,
-    );
-    if transform != expected_transform {
-        return Ok(None);
-    }
     Ok(Some((
         details.role,
         carrier_at + details.role_offset,
-        details.transform.map(|(offset, _)| carrier_at + offset),
+        details
+            .transform
+            .map(|(offset, matrix)| (carrier_at + offset, matrix)),
     )))
 }
 
@@ -2834,6 +2972,85 @@ pub(crate) fn contained_component_path_pose(
     })
 }
 
+/// The occurrence that an occurrence path names inside an external occurrence
+/// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContainedPath {
+    /// The contained occurrence's placement record in the referenced design;
+    /// `None` when it sits in a design that the referenced design places.
+    pub(crate) contained_record_index: Option<u64>,
+    /// This document's occurrence-placement record of the external occurrence.
+    pub(crate) placement_record_index: u64,
+    /// The local occurrence carriers that hold the external occurrence,
+    /// innermost first.
+    pub(crate) owner_record_indices: Vec<u64>,
+}
+
+/// Read a record whose occurrence path, after its indexed header and an
+/// LP-ASCII name, has one of the forms by which component-path carriers name
+/// an occurrence inside an external occurrence. The cross-document elements
+/// are qualified references, or legacy targets of one source occurrence
+/// identity.
+pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    if let Some((members, _)) = occurrence_path_members(body) {
+        let (elements, nested) = match ordered_contained_elements(&members) {
+            Some(elements) => (elements, false),
+            None => (nested_contained_elements(&members)?, true),
+        };
+        return Some(ContainedPath {
+            contained_record_index: (!nested).then_some(elements.contained_record_index),
+            placement_record_index: elements.placement_record_index,
+            owner_record_indices: elements.owner_record_indices,
+        });
+    }
+    legacy_contained_component_path(body)
+}
+
+/// The ordered contained path with legacy cross-document elements: the
+/// referenced design's root component, the contained occurrence's placement
+/// in that design, both of one source occurrence identity, then this
+/// document's occurrence placement and its local owners, innermost first.
+fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
+    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
+    if body.get(at) != Some(&1) {
+        return None;
+    }
+    let count = usize::try_from(View::u32_le_at(body, at + 1)?).ok()?;
+    if !(3..=4096).contains(&count) {
+        return None;
+    }
+    at += 5;
+    let mut legacy = |type_guid: &str| {
+        let target = take_legacy_occurrence_reference(body, &mut at)?;
+        View::u32_le_at(body, at)?;
+        at += 4;
+        (target.entity != 0
+            && target.source_occurrence_identity != 0
+            && target.type_guid.eq_ignore_ascii_case(type_guid))
+        .then_some((target.entity, target.source_occurrence_identity))
+    };
+    let (_, component_identity) = legacy(ROOT_COMPONENT_TYPE_GUID)?;
+    let (contained, identity) = legacy(OCCURRENCE_PLACEMENT_TYPE_GUID)?;
+    if identity != component_identity {
+        return None;
+    }
+    let mut locals = Vec::with_capacity(count - 2);
+    for _ in 2..count {
+        locals.push(typed_local_placement(&take_owned_reference(
+            body, &mut at,
+        )?)?);
+        View::u32_le_at(body, at)?;
+        at += 4;
+    }
+    let (&placement_record_index, owners) = locals.split_first()?;
+    Some(ContainedPath {
+        contained_record_index: Some(contained),
+        placement_record_index,
+        owner_record_indices: owners.to_vec(),
+    })
+}
+
 /// Whether a retained contained pose is a carrier of a nested design.
 pub(crate) fn contained_pose_is_nested(pose: &crate::records::xref::XrefContainedPose) -> bool {
     occurrence_path_members(&pose.frame_bytes)
@@ -3079,15 +3296,27 @@ pub(crate) fn local_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<LocalComponentPathPose> {
+    use crate::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
-    let [(component, _), (occurrence, _)] = members.as_slice() else {
-        return None;
-    };
-    let ((component_record_index, None), (occurrence_record_index, None)) =
-        (component.local()?, occurrence.local()?)
+    let [(component, component_discriminator), (occurrence, occurrence_discriminator)] =
+        members.as_slice()
     else {
         return None;
     };
+    let ((component_record_index, component_type), (occurrence_record_index, occurrence_type)) =
+        (component.local()?, occurrence.local()?);
+    // An element that states an inline type states a nonzero instance
+    // discriminator.
+    if (component_type.is_some() && *component_discriminator == 0)
+        || (occurrence_type.is_some() && *occurrence_discriminator == 0)
+    {
+        return None;
+    }
+    if !Kind::Component.admits_inline_type(component_type)
+        || !Kind::Occurrence.admits_inline_type(occurrence_type)
+    {
+        return None;
+    }
     if component_record_index == 0 || occurrence_record_index == 0 || body.get(at) != Some(&0) {
         return None;
     }
@@ -3125,6 +3354,10 @@ pub(crate) struct ComponentPathCarrier {
     pub(crate) carrier_record_index: u64,
     /// Record index and instance discriminator of each element, in path order.
     pub(crate) elements: Vec<(u64, u32)>,
+    /// The kind that each element's inline type GUID states, in path order.
+    /// `None` is an element without an inline type.
+    pub(crate) inline_types:
+        Vec<Option<crate::records::component_path::DesignComponentPathElementKind>>,
     /// `None` is the stored identity form.
     pub(crate) transform: Option<[[f64; 4]; 4]>,
     /// The complete carrier record, header included.
@@ -3140,16 +3373,26 @@ pub(crate) fn component_path_carrier(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<ComponentPathCarrier> {
+    use crate::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
     let mut elements = Vec::with_capacity(members.len());
+    let mut inline_types = Vec::with_capacity(members.len());
     for (element, discriminator) in &members {
-        let (record_index, None) = element.local()? else {
-            return None;
+        let (record_index, inline_type) = element.local()?;
+        let inline_kind = match inline_type {
+            None => None,
+            Some(_) if Kind::Component.admits_inline_type(inline_type) => Some(Kind::Component),
+            Some(_) if Kind::Occurrence.admits_inline_type(inline_type) => Some(Kind::Occurrence),
+            Some(_) => return None,
         };
+        if inline_kind.is_some() && *discriminator == 0 {
+            return None;
+        }
         if record_index == 0 {
             return None;
         }
         elements.push((record_index, *discriminator));
+        inline_types.push(inline_kind);
     }
     if body.get(at) != Some(&0) {
         return None;
@@ -3159,6 +3402,7 @@ pub(crate) fn component_path_carrier(
     Some(ComponentPathCarrier {
         carrier_record_index: View::u64_le_at(body, 7)?,
         elements,
+        inline_types,
         transform,
         frame_bytes: body.to_vec(),
     })
@@ -3195,6 +3439,14 @@ pub(crate) fn unadmitted_local_component_paths(
             .filter(|body| local_component_path_unadmitted(body, serializer_magic))
             .count(),
     )
+}
+
+/// Count the component-path records of one Design stream, whatever their form.
+pub(crate) fn stored_component_paths(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<usize, CodecError> {
+    Ok(typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?.len())
 }
 
 /// Count the component-path records of one Design stream that neither the
@@ -3310,6 +3562,13 @@ fn legacy_occurrence_placement(body: &[u8]) -> Option<(Utf16View<'_>, Option<[[f
         .map(|(link_name, _, transform)| (link_name, transform.map(|(_, matrix)| matrix)))
 }
 
+/// Whether a legacy typed placement has the compact envelope. Its matrix is the
+/// insertion frame; the occurrence's direct operation table states its pose.
+pub(crate) fn compact_legacy_placement(body: &[u8]) -> bool {
+    use crate::layout::legacy_attributed_external_placement_prefix as compact;
+    legacy_occurrence_placement_details(body).is_some() && body.get(compact::LEN) == Some(&0)
+}
+
 /// The legacy typed placement with the payload offset of its role and the
 /// offset of its matrix, relative to the record header.
 type LegacyPlacementDetails<'a> = (Utf16View<'a>, usize, Option<(usize, [[f64; 4]; 4])>);
@@ -3423,24 +3682,35 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
     }
     View::u32_le_at(body, at)?;
     at += 4;
-    if View::u32_le_at(body, at)? != 1 {
-        return None;
-    }
-    at += 4;
-    if body.get(at) != Some(&0) {
-        return None;
-    }
-    at += 1;
-    if insert {
-        if !matches!(body.get(at), Some(0 | 1)) || body.get(at + 1) != Some(&0) {
+    // The compact envelope ends the path at the instance discriminator and
+    // stores a positive ordinal; the wide envelope stores `u32 1`, the path
+    // terminator, and `u32 1`.
+    if !insert && body.get(at) == Some(&0) {
+        at += 1;
+        if View::u32_le_at(body, at)? == 0 {
             return None;
         }
-        at += 2;
+        at += 4;
+    } else {
+        if View::u32_le_at(body, at)? != 1 {
+            return None;
+        }
+        at += 4;
+        if body.get(at) != Some(&0) {
+            return None;
+        }
+        at += 1;
+        if insert {
+            if !matches!(body.get(at), Some(0 | 1)) || body.get(at + 1) != Some(&0) {
+                return None;
+            }
+            at += 2;
+        }
+        if View::u32_le_at(body, at)? != 1 {
+            return None;
+        }
+        at += 4;
     }
-    if View::u32_le_at(body, at)? != 1 {
-        return None;
-    }
-    at += 4;
     for _ in 0..2 {
         let (guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
         if !guid.is_guid_relaxed() {
