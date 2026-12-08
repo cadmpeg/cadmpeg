@@ -1114,8 +1114,12 @@ state is at the start of the Body container. A `Tip` that names an object with n
 object outside the Body, leaves rollback unspecified and states the current state after the Body
 container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Body membership gives each feature its product component.
-A sketch linked by a member also belongs to that component. A sketch used by
-members of two Bodies has no single product component. Suppressed, active,
+A Body listing in `Group` or `Model` takes precedence over operation use.
+For an unlisted sketch, the member operation operand properties `Profile`, `Sketch`,
+`Base`, and `Source` select candidate Bodies. Exactly one candidate gives the sketch
+that component. Zero or several candidates leave the component unset.
+`design.component-unstated` names the sketch and candidate Bodies for each inferred
+or withheld component. Geometry references do not select candidate Bodies. Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.

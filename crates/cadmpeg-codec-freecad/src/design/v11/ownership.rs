@@ -6,6 +6,9 @@ use std::collections::{BTreeSet, HashMap};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::products::ProductDefinition;
 
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, ProductNodeRecord, PropertyRecord};
 use crate::product::ParentMap;
 
@@ -15,6 +18,7 @@ pub(super) fn assign(
     properties: &[PropertyRecord],
     products: &[ProductNodeRecord],
     definitions: &[ProductDefinition],
+    losses: &mut Vec<LossNote>,
 ) {
     let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
@@ -52,6 +56,7 @@ pub(super) fn assign(
             owners.entry(member).or_default().insert(body.id().as_str());
         }
     }
+    let mut candidates = HashMap::<&str, BTreeSet<&str>>::new();
     for object in objects {
         let Some(&body) = members.get(object.id().as_str()) else {
             continue;
@@ -60,19 +65,29 @@ pub(super) fn assign(
             .get(object.id().as_str())
             .into_iter()
             .flatten()
+            .filter(|property| is_operand(&property.name))
             .flat_map(|property| property.links())
             .flatten()
             .filter(|link| link.document().is_none() && link.document_attribute().is_none())
             .filter_map(crate::native::LinkTarget::object);
-        for sketch in object
-            .dependencies
-            .iter()
-            .map(String::as_str)
-            .chain(linked)
-            .filter(|target| sketches.contains(target))
-        {
-            owners.entry(sketch).or_default().insert(body);
+        for sketch in linked.filter(|target| sketches.contains(target)) {
+            candidates.entry(sketch).or_default().insert(body);
         }
+    }
+    for sketch in sketches {
+        if owners.contains_key(sketch) {
+            continue;
+        }
+        let bodies = candidates.remove(sketch).unwrap_or_default();
+        let action = if bodies.len() == 1 {
+            "inferred"
+        } else {
+            "withheld"
+        };
+        losses.push(FreecadLossCode::DesignComponentUnstated.note(format!(
+            "sketch {sketch:?}: component {action}; candidate Bodies {bodies:?}"
+        )));
+        owners.insert(sketch, bodies);
     }
     let definitions = definitions
         .iter()
@@ -87,5 +102,24 @@ pub(super) fn assign(
             .and_then(BTreeSet::first)
             .and_then(|owner| definitions.get(owner).copied())
             .cloned();
+    }
+}
+
+fn is_operand(name: &str) -> bool {
+    matches!(name, "Profile" | "Sketch" | "Base" | "Source")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_operand;
+
+    #[test]
+    fn operand_properties_exclude_geometry_references() {
+        for name in ["Profile", "Sketch", "Base", "Source"] {
+            assert!(is_operand(name));
+        }
+        for name in ["ExternalGeometry", "Support", "Tip"] {
+            assert!(!is_operand(name));
+        }
     }
 }

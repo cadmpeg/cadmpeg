@@ -14,6 +14,12 @@ fn link(name: &str, target: &str) -> String {
     )
 }
 
+fn xlink(target: &str) -> String {
+    format!(
+        r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="{target}"/></Property>"#
+    )
+}
+
 fn group(name: &str, members: &[&str]) -> String {
     let mut links = String::new();
     for member in members {
@@ -51,8 +57,8 @@ fn decode(
             "Assembly",
             vec![group("Group", &["LinkA", "LinkB"])],
         ),
-        ("App::Link", "LinkA", vec![link("LinkedObject", "BodyA")]),
-        ("App::Link", "LinkB", vec![link("LinkedObject", "BodyB")]),
+        ("App::Link", "LinkA", vec![xlink("BodyA")]),
+        ("App::Link", "LinkB", vec![xlink("BodyB")]),
         (
             "PartDesign::Body",
             "BodyA",
@@ -63,16 +69,16 @@ fn decode(
             "BodyB",
             vec![group(membership, &members_b), link("Tip", "PadB")],
         ),
-        ("Sketcher::SketchObject", "SketchA", vec![]),
+        ("Sketcher::SketchObject", "SketchA", vec![r#"<Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="SketchB" sub="Edge1"/></LinkSubList></Property>"#.to_owned()]),
         ("Sketcher::SketchObject", "SketchB", vec![]),
         ("Sketcher::SketchObject", "Outside", vec![]),
         ("Sketcher::SketchObject", "Orphan", vec![]),
         ("PartDesign::Pad", "PadA", vec![link("Profile", "SketchA")]),
         ("PartDesign::Pad", "PadB", vec![link("Profile", profile_b)]),
         (
-            "PartDesign::Feature",
+            "PartDesign::Pad",
             "Extra",
-            vec![link("Profile", "Outside"), link("Sketch", "SketchA")],
+            vec![link("Profile", "Outside")],
         ),
         ("Part::Feature", "Free", vec![]),
     ];
@@ -180,6 +186,13 @@ fn linked_body_members_and_used_sketches_have_components() {
                 ] {
                     assert_owner(&decoded, object, Some(body));
                 }
+                assert_component_loss(&decoded, "Outside", "inferred", &["BodyA"]);
+                if grouped_sketches {
+                    assert_owner(&decoded, "SketchB", Some("BodyB"));
+                    assert!(!component_losses(&decoded)
+                        .iter()
+                        .any(|message| message.contains("#SketchB\"")));
+                }
                 assert_owner(&decoded, "Free", None);
                 assert_owner(&decoded, "Orphan", None);
             }
@@ -198,7 +211,10 @@ fn sketches_used_by_two_bodies_have_no_component() {
                 reverse,
                 LinkMode::Local,
             );
-            assert_owner(&decoded, "SketchA", None);
+            assert_owner(&decoded, "SketchA", grouped_sketches.then_some("BodyA"));
+            if !grouped_sketches {
+                assert_component_loss(&decoded, "SketchA", "withheld", &["BodyA", "BodyB"]);
+            }
             assert_owner(&decoded, "PadA", Some("BodyA"));
             assert_owner(&decoded, "PadB", Some("BodyB"));
             assert_owner(&decoded, "Outside", Some("BodyA"));
@@ -219,4 +235,33 @@ fn bodies_without_links_own_their_history() {
     ] {
         assert_owner(&decoded, object, Some(body));
     }
+}
+
+fn component_losses(decoded: &DecodeResult) -> Vec<&str> {
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "design.component-unstated")
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+fn assert_component_loss(decoded: &DecodeResult, sketch: &str, action: &str, bodies: &[&str]) {
+    let messages = component_losses(decoded);
+    let message = messages
+        .iter()
+        .find(|message| message.contains(&format!("#{sketch}\"")))
+        .expect("component loss");
+    assert!(message.contains(action));
+    for body in bodies {
+        assert!(message.contains(body));
+    }
+}
+
+#[test]
+fn unused_sketch_has_withheld_component_loss() {
+    let decoded = decode("SketchB", "Group", true, false, LinkMode::Local);
+    assert_owner(&decoded, "Orphan", None);
+    assert_component_loss(&decoded, "Orphan", "withheld", &[]);
 }

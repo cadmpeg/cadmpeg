@@ -684,10 +684,12 @@ fn omits_external_cache_without_its_reserved_axis_prefix() {
                 &DecodeOptions::default(),
             )
             .expect("live references do not depend on cache prefix");
-        assert!(decoded.report().losses.iter().any(|loss| loss.code
-            == crate::loss::FreecadLossCode::SketchExternalCacheUnresolved
-                .note("")
-                .code));
+        assert!(crate::test_support::non_component_losses(decoded.report())
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::FreecadLossCode::SketchExternalCacheUnresolved
+                    .note("")
+                    .code));
         let [entity] = decoded.ir().design.sketch_entities.as_slice() else {
             panic!("one linked geometry")
         };
@@ -831,10 +833,12 @@ fn unmatched_external_cache_retains_geometry_without_inventing_a_live_dependency
         })
         .expect("cached circle");
     assert_eq!(external_selector(cached), None);
-    assert!(decoded.report().losses.iter().any(|loss| loss.code
-        == crate::loss::FreecadLossCode::SketchExternalReferenceUnresolved
-            .note("")
-            .code));
+    assert!(crate::test_support::non_component_losses(decoded.report())
+        .iter()
+        .any(|loss| loss.code
+            == crate::loss::FreecadLossCode::SketchExternalReferenceUnresolved
+                .note("")
+                .code));
     assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
 }
 
@@ -1025,7 +1029,12 @@ fn an_unreadable_sketch_placement_leaves_the_frame_unresolved_and_keeps_the_curv
                     .starts_with("record fcstd:native:property#Sketch:Placement given up")
             })
             .count();
-        assert_eq!(given_up, 1, "{placement}: {:?}", result.report().losses);
+        assert_eq!(
+            given_up,
+            1,
+            "{placement}: {:?}",
+            crate::test_support::non_component_losses(result.report())
+        );
         assert_valid_document(ir);
     }
 }
@@ -1327,7 +1336,7 @@ pub(crate) fn transfers_full_and_bounded_sketch_conics() {
         &entities[5].definition,
         EntityDefinition::Free(PlanarCurve::Ellipse { range: Some(_), .. })
     ));
-    assert!(result.report().losses.is_empty());
+    assert!(crate::test_support::non_component_losses(result.report()).is_empty());
     assert_valid_document(result.ir());
 }
 
@@ -1601,13 +1610,15 @@ pub(crate) fn neutralizes_symmetric_locus_distance_and_point_on_object_constrain
     ] {
         assert_eq!(wire(index)["relation"]["kind"], kind, "constraint {index}");
     }
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code
-            == crate::loss::FreecadLossCode::DesignSketchLocusUnplaced
-                .note("")
-                .code
-            && loss.message.contains(":13")
-    }));
+    assert!(crate::test_support::non_component_losses(result.report())
+        .iter()
+        .any(|loss| {
+            loss.code
+                == crate::loss::FreecadLossCode::DesignSketchLocusUnplaced
+                    .note("")
+                    .code
+                && loss.message.contains(":13")
+        }));
     assert_eq!(
         wire(8)["native_options"]["fcstd:metadata"]["value"]["value"],
         r#"{"text":"R42","font":"Mono","isTextHeight":false}"#
@@ -1689,13 +1700,15 @@ fn neutralizes_line_midpoint_coincidence() {
         constraint.relation,
         cadmpeg_ir::design::ops::sketch::SketchRelation::Native { .. }
     ));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code
-            == crate::loss::FreecadLossCode::DesignSketchLocusUnplaced
-                .note("")
-                .code
-            && loss.message.contains(constraint.id.as_str())
-    }));
+    assert!(crate::test_support::non_component_losses(result.report())
+        .iter()
+        .any(|loss| {
+            loss.code
+                == crate::loss::FreecadLossCode::DesignSketchLocusUnplaced
+                    .note("")
+                    .code
+                && loss.message.contains(constraint.id.as_str())
+        }));
     assert_valid_document(result.ir());
 }
 
@@ -1791,10 +1804,12 @@ fn unreadable_external_cache_does_not_abort_live_sketch_geometry() {
                 cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
             )
         )));
-    assert!(decoded.report().losses.iter().any(|loss| loss.code
-        == crate::loss::FreecadLossCode::SketchExternalCacheUnresolved
-            .note("")
-            .code));
+    assert!(crate::test_support::non_component_losses(decoded.report())
+        .iter()
+        .any(|loss| loss.code
+            == crate::loss::FreecadLossCode::SketchExternalCacheUnresolved
+                .note("")
+                .code));
     assert_valid_document(decoded.ir());
     assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
 }
