@@ -398,9 +398,18 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
             anchor: DraftAnchor::NeutralPlane(path(4)),
             faces: vec![path(7), path(7), path(9)],
             pull_direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            roles_assumed: true,
         },
     );
-    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::FeatureDraftAddressedRolesAssumed,
+    )
+    .expect("addressed roles are assumed");
+    assert!(note
+        .message
+        .contains(timeline_feature(&timeline, "Draft1").id.as_str()));
     let Operation::Draft(draft) = &timeline_feature(&timeline, "Draft1").definition.operation
     else {
         panic!("draft")
