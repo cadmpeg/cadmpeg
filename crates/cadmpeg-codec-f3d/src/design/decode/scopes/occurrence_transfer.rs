@@ -7,7 +7,7 @@ use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOff
 use crate::layout::{
     copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
     cut_paste_prefix as cut_prefix, indexed_design_record_header as indexed_header,
-    paste_context_owner_tail as context_tail,
+    paste_context_owner_tail as context_tail, paste_typed_context_owner_tail as typed_context_tail,
 };
 use crate::records::feature::occurrence_transfer::{
     DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, COMPONENT_TYPE,
@@ -1070,10 +1070,14 @@ fn component_owner_partial(
             let Some(paired_length) = collection_at.checked_sub(paired) else {
                 continue;
             };
-            let reference_width = match paired_length {
-                30 => 11,
-                70 => crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
-                _ => continue,
+            let reference_width = if paired_length
+                == context_tail::LEN - context_tail::PAIRED_HEADER
+            {
+                11
+            } else if paired_length == typed_context_tail::LEN - typed_context_tail::PAIRED_HEADER {
+                crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            } else {
+                continue;
             };
             if next_indexed_record_offset(bytes, next_at) != Some(paired)
                 || records.first_at_or_after(next_at, context_record_index) != Some(paired)

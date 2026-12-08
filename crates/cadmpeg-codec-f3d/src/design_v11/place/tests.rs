@@ -513,6 +513,17 @@ fn an_unjoined_cut_paste_frame_keeps_the_full_operand_loss() {
 }
 
 #[test]
+fn an_unjoined_cut_paste_with_a_wide_locator_charges_only_the_occurrence_loss() {
+    let stated = Document::new([crate::test_support::cut_paste::scope_with_source_world()])
+        .occurrences(&["a"])
+        .stated();
+    assert!(stated.lost("the transferred occurrence"));
+    assert!(!stated.lost("earlier placement"));
+    assert!(!stated.lost("DR-1193"));
+    assert!(matches!(stated.operation, FeatureOperation::Native { .. }));
+}
+
+#[test]
 fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
     for active_x in [30.0, 50.0] {
         let scope = crate::test_support::cut_paste::scope_with_source_world();
