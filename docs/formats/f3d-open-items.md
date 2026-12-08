@@ -3697,7 +3697,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-489. UnStitch prologue flag and reference runs
 
-**Question.** Which setting does the selection flag of the compact and marked UnStitch prologues encode, and which records do their identity and source runs name? How many source references does an UnStitch store when it separates every face of two or more bodies?
+**Question.** Which setting does the selection flag of the compact and marked UnStitch prologues encode, and which records do their identity and source runs name? How many source references does an UnStitch store when its selection spans two or more bodies?
 
 **Known.** `f3d.md` §3.1 "An `UnStitch` scope separates selected faces" defines the three prologue forms, the three counted reference runs, the face group, and the flag and runs of the extended prologue. The extended prologue stores a source run of zero or one reference for a selection in one body.
 
@@ -3705,7 +3705,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The decoder separates the member faces of the face group. It records `feature.unstitch-prologue-controls-assumed` when it reads no extended prologue, and when the extended prologue names another face group, names a separated face count other than the member count, or stores chain selection with an empty source run. A body selection takes the second path.
+**Note.** The decoder separates the member faces of the face group and states the chain-selection flag of every extended prologue. It records `feature.unstitch-prologue-controls-assumed` when it reads no extended prologue, when the scope has no single face group with members, when a group member is no face operand, as in a body selection, and when the extended prologue names another face group, a separated-body count other than the member count, a separated body that repeats or that the group or the source run names, more than one source reference, or chain selection with an empty source run.
 
 ### DR-488. UnStitch frames outside the three prologue forms and incomplete face groups
 

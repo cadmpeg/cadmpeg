@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
+    face_operand, group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -89,7 +89,7 @@ fn an_unstitch_unsews_the_faces_of_its_group() {
 fn unstitch_prologue(
     chain: bool,
     separated: &[u32],
-    consumed: Option<u32>,
+    consumed: &[u32],
     face_group: u32,
 ) -> DesignScopePayload {
     let located = |value| Located { value, offset: 0 };
@@ -99,15 +99,21 @@ fn unstitch_prologue(
             offset: 0,
         },
         separated_bodies: separated.iter().copied().map(located).collect(),
-        consumed_body: consumed.map(located),
+        consumed_bodies: consumed.iter().copied().map(located).collect(),
         face_group: located(face_group),
     }))
 }
 
-fn unstitched(payload: DesignScopePayload, members: &[u32]) -> Stated {
-    Document::new([scope(payload)])
-        .groups([group(0, 100, members, FACES)])
-        .stated()
+/// The projection of `payload` with one face group 100 of `members`, of which
+/// the `faces` are face operands.
+fn unstitched(payload: DesignScopePayload, members: &[u32], faces: &[u32]) -> Stated {
+    let mut document = Document::new([scope(payload)]).groups([group(0, 100, members, FACES)]);
+    document.records.design_face_operands.extend(
+        faces
+            .iter()
+            .map(|&face| face_operand(face, i64::from(face))),
+    );
+    document.stated()
 }
 
 fn chain_selection(stated: &Stated) -> Option<&NativeOption> {
@@ -115,15 +121,16 @@ fn chain_selection(stated: &Stated) -> Option<&NativeOption> {
         panic!("expected an unsewing of faces")
     };
     unsew
-        .source_settings
+        .native_options
         .get(&cadmpeg_ir::codec_name!("f3d:chain_selection"))
 }
 
 #[test]
 fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_selection() {
-    for chain in [false, true] {
+    for (chain, consumed) in [(false, &[][..]), (false, &[300][..]), (true, &[300][..])] {
         let stated = unstitched(
-            unstitch_prologue(chain, &[201, 202], chain.then_some(300), 100),
+            unstitch_prologue(chain, &[201, 202], consumed, 100),
+            &[101, 102],
             &[101, 102],
         );
         assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
@@ -140,29 +147,69 @@ fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_sele
 
 #[test]
 fn an_unstitch_prologue_of_a_body_selection_keeps_the_assumption() {
-    let stated = unstitched(
-        unstitch_prologue(false, &[201, 202, 203], Some(300), 100),
-        &[101],
-    );
-    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-    assert_eq!(chain_selection(&stated), None);
+    for separated in [&[201, 202, 203][..], &[201][..]] {
+        let stated = unstitched(
+            unstitch_prologue(false, separated, &[300], 100),
+            &[101],
+            &[],
+        );
+        assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+        assert_eq!(
+            chain_selection(&stated),
+            Some(&NativeOption::Bool(Dimension::Literal(false)))
+        );
+    }
 }
 
 #[test]
 fn an_unstitch_prologue_that_disagrees_with_its_group_keeps_the_assumption() {
-    for (separated, consumed, face_group, members) in [
-        (&[201, 202, 203][..], None, 100, &[101, 102][..]),
-        (&[201, 202, 203][..], Some(300), 100, &[101, 102][..]),
-        (&[201, 202][..], Some(300), 110, &[101, 102][..]),
-        (&[201, 202][..], None, 100, &[101, 102][..]),
+    for (case, separated, consumed, face_group) in [
+        ("another face count", &[201, 202, 203][..], &[300][..], 100),
+        ("another face group", &[201, 202][..], &[300][..], 110),
+        (
+            "chain selection without a consumed body",
+            &[201, 202][..],
+            &[][..],
+            100,
+        ),
+        ("a repeated new body", &[201, 201][..], &[300][..], 100),
+        (
+            "a new body that is a member",
+            &[101, 202][..],
+            &[300][..],
+            100,
+        ),
+        (
+            "a new body that is consumed",
+            &[300, 202][..],
+            &[300][..],
+            100,
+        ),
+        ("two consumed bodies", &[201, 202][..], &[300, 301][..], 100),
     ] {
         let stated = unstitched(
             unstitch_prologue(true, separated, consumed, face_group),
-            members,
+            &[101, 102],
+            &[101, 102],
         );
-        assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-        assert_eq!(chain_selection(&stated), None);
+        assert!(
+            stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed),
+            "{case}"
+        );
+        assert!(chain_selection(&stated).is_some(), "{case}");
     }
+}
+
+#[test]
+fn an_unstitch_prologue_without_one_face_group_keeps_the_assumption() {
+    let stated = Document::new([scope(unstitch_prologue(false, &[201], &[], 100))])
+        .groups([group(0, 100, &[101], FACES), group(1, 110, &[111], FACES)])
+        .stated();
+    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+    assert!(stated
+        .losses
+        .iter()
+        .any(|note| note.message.contains("no single face group")));
 }
 
 fn extension(method_code: Option<u32>, edges: &[u32]) -> Stated {

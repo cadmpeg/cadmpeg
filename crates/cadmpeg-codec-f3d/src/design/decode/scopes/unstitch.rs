@@ -12,7 +12,6 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 const MARKED_REFERENCE_LEN: usize = 11;
 const COUNT_LEN: usize = 4;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
-const ADMITTED_CONSUMED_BODIES: usize = 1;
 
 /// The extended prologue of an `UnStitch` scope whose every stored field
 /// matches the layout and whose face group heads the ordered-reference table,
@@ -38,8 +37,8 @@ pub(super) fn decode(
     let chain_selection = flag(bytes, at(head::SELECTION_FLAG)?)?;
     let mut cursor = at(head::IDENTITY_COUNT)?;
     let separated_bodies = references(bytes, &mut cursor)?;
-    let consumed = references(bytes, &mut cursor)?;
-    if separated_bodies.is_empty() || consumed.len() > ADMITTED_CONSUMED_BODIES {
+    let consumed_bodies = references(bytes, &mut cursor)?;
+    if separated_bodies.is_empty() {
         return None;
     }
     let face_group = reference(bytes, cursor.checked_add(tail::FACE_GROUP)?)?;
@@ -60,7 +59,7 @@ pub(super) fn decode(
     Some(DesignUnstitchOperation {
         chain_selection,
         separated_bodies,
-        consumed_body: consumed.into_iter().next(),
+        consumed_bodies,
         face_group,
     })
 }

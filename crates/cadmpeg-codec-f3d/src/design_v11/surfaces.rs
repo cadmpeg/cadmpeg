@@ -86,24 +86,30 @@ pub(super) fn unstitch(
             "the frame is assumed not to change the separation of the faces",
         );
     }
-    let mut source_settings = NativeOptions::new();
+    let mut native_options = NativeOptions::new();
+    if let Some(stored) = stored {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:chain_selection"),
+            NativeOption::Bool(Dimension::Literal(stored.chain_selection.value)),
+        );
+    }
     match (stored, group) {
-        (Some(stored), Some(group)) if separates_group(stored, group) => {
-            source_settings.insert(
-                cadmpeg_ir::codec_name!("f3d:chain_selection"),
-                NativeOption::Bool(Dimension::Literal(stored.chain_selection.value)),
+        (Some(stored), Some(group)) if separates_group(stored, group, source) => {}
+        (Some(stored), group) => {
+            let held = group.map_or_else(
+                || "no single face group with members".to_owned(),
+                |group| format!("a face group of {} members", group.members().len()),
+            );
+            source.assume(
+                F3dLossCode::UnstitchPrologueControlsAssumed,
+                format_args!(
+                    "the prologue names {} separated faces, chain selection {}, and {} consumed bodies against {held}; the members are assumed to be the separated faces",
+                    stored.separated_bodies.len(),
+                    stored.chain_selection.value,
+                    stored.consumed_bodies.len(),
+                ),
             );
         }
-        (Some(stored), group) => source.assume(
-            F3dLossCode::UnstitchPrologueControlsAssumed,
-            format_args!(
-                "the prologue names {} separated faces, chain selection {}, and {} consumed bodies, which disagree with the {} members of the face group; the members are assumed to be the separated faces",
-                stored.separated_bodies.len(),
-                stored.chain_selection.value,
-                usize::from(stored.consumed_body.is_some()),
-                group.map_or(0, |group| group.members().len()),
-            ),
-        ),
         (None, _) => source.assume(
             F3dLossCode::UnstitchPrologueControlsAssumed,
             "the flags and the identity runs of the prologue are assumed to separate exactly the faces of the group",
@@ -111,21 +117,36 @@ pub(super) fn unstitch(
     }
     FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
         faces: source.members(group, "the separated faces"),
-        native_options: NativeOptions::new(),
-        source_settings,
+        native_options,
+        source_settings: NativeOptions::new(),
     }))
 }
 
 /// The prologue separates the member faces of `group`: it names the group,
-/// one separated face for each member, and the consumed body that chain
-/// selection implies.
+/// one new body for each face member, at most one consumed body, and the
+/// consumed body that chain selection implies.
 fn separates_group(
     stored: &DesignUnstitchOperation,
     group: &DesignConstructionOperandGroup,
+    source: &Source<'_>,
 ) -> bool {
+    let mut named: BTreeSet<u32> = group.members().iter().map(|member| member.value).collect();
+    named.insert(group.record_index);
+    named.extend(stored.consumed_bodies.iter().map(|body| body.value));
+    let new_bodies = stored
+        .separated_bodies
+        .iter()
+        .all(|body| named.insert(body.value));
+    let faces = group
+        .members()
+        .iter()
+        .all(|member| source.read.face(source.scope, member.value).is_some());
     stored.face_group.value == group.record_index
         && stored.separated_bodies.len() == group.members().len()
-        && (!stored.chain_selection.value || stored.consumed_body.is_some())
+        && new_bodies
+        && faces
+        && stored.consumed_bodies.len() <= 1
+        && (!stored.chain_selection.value || !stored.consumed_bodies.is_empty())
 }
 
 pub(super) fn extend(

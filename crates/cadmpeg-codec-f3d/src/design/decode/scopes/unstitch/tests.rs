@@ -67,6 +67,15 @@ fn marked(bytes: &mut Vec<u8>, record: u32) {
 }
 
 fn decoded(bytes: &[u8], table: Vec<u32>) -> Option<DesignUnstitchOperation> {
+    decoded_at(0, bytes, table)
+}
+
+/// The decoding of the scope `bytes` that start at `start` in the stream.
+fn decoded_at(start: usize, bytes: &[u8], table: Vec<u32>) -> Option<DesignUnstitchOperation> {
+    let mut stream = vec![0xA5_u8; start];
+    stream.extend_from_slice(bytes);
+    let bytes = stream.as_slice();
+    let start = u64::try_from(start).unwrap();
     let end = u64::try_from(bytes.len()).unwrap();
     let mut scope = DesignParameterScope::empty(
         &format!("f3d:test:design-parameter-scope#{SCOPE}"),
@@ -75,7 +84,7 @@ fn decoded(bytes: &[u8], table: Vec<u32>) -> Option<DesignUnstitchOperation> {
     );
     scope
         .try_edit(|draft| {
-            draft.byte_offset = 0;
+            draft.byte_offset = start;
             draft.reference_count_offset = end;
             let first = end + 5;
             let table_end = first + 11 * u64::try_from(table.len()).unwrap() + 7;
@@ -124,7 +133,7 @@ fn a_face_selection_reads_one_separated_body_for_each_face() {
                     offset: 46
                 }
             ],
-            consumed_body: None,
+            consumed_bodies: Vec::new(),
             face_group: Located {
                 value: 547,
                 offset: 65
@@ -144,11 +153,11 @@ fn a_chain_selection_reads_the_body_that_it_consumes() {
         }
     );
     assert_eq!(
-        operation.consumed_body,
-        Some(Located {
+        operation.consumed_bodies,
+        [Located {
             value: 281,
             offset: 50
-        })
+        }]
     );
     assert_eq!(
         operation.face_group,
@@ -168,13 +177,6 @@ fn an_unadmitted_prologue_is_refused() {
             "no separated face",
             Prologue {
                 separated: Vec::new(),
-                ..base()
-            },
-        ),
-        (
-            "two consumed bodies",
-            Prologue {
-                consumed: vec![281, 282],
                 ..base()
             },
         ),
@@ -204,8 +206,12 @@ fn every_fixed_head_and_tail_byte_is_checked() {
         24,
         26,
         29,
+        34,
+        40,
         tail,
         tail + 3,
+        tail + 4,
+        tail + 15,
         tail + 91,
         tail + 93,
     ] {
@@ -216,4 +222,34 @@ fn every_fixed_head_and_tail_byte_is_checked() {
     let mut longer = bytes;
     longer.push(0);
     assert_eq!(decoded(&longer, vec![547, 550, 554]), None);
+}
+
+#[test]
+fn a_scope_inside_the_stream_reads_offsets_from_the_stream_start() {
+    let prologue = Prologue {
+        consumed: vec![281, 282],
+        ..Prologue::chained()
+    };
+    let operation = decoded_at(37, &prologue.bytes(), vec![329, 550]).unwrap();
+    assert_eq!(
+        operation.chain_selection,
+        Located {
+            value: true,
+            offset: 37 + 25
+        }
+    );
+    assert_eq!(
+        operation.consumed_bodies,
+        [
+            Located {
+                value: 281,
+                offset: 37 + 50
+            },
+            Located {
+                value: 282,
+                offset: 37 + 61
+            }
+        ]
+    );
+    assert_eq!(operation.face_group.offset, 37 + 76);
 }
