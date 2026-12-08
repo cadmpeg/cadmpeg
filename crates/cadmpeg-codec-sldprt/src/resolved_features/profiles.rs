@@ -1016,11 +1016,9 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     );
                 } else {
                     if crossing {
-                        losses.push(
-                            crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
-                                "Sketch {sketch_id} profile crosses itself and is kept"
-                            )),
-                        );
+                        losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
+                            format!("Sketch {sketch_id} profile crosses itself and is kept"),
+                        ));
                     }
                     sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
@@ -1094,11 +1092,9 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 );
             } else {
                 if shape == CompactLoop::Crossing {
-                    losses.push(
-                        crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
-                            "Sketch {sketch_id} profile crosses itself and is kept"
-                        )),
-                    );
+                    losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
+                        format!("Sketch {sketch_id} profile crosses itself and is kept"),
+                    ));
                 }
                 sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
@@ -1144,8 +1140,7 @@ fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
     }
     let crossing = segments.iter().enumerate().any(|(index, &(a, b))| {
         segments[index + 1..].iter().any(|&(c, d)| {
-            opposite(side(a, b, c).0, side(a, b, d).0)
-                && opposite(side(c, d, a).0, side(c, d, b).0)
+            opposite(side(a, b, c).0, side(a, b, d).0) && opposite(side(c, d, a).0, side(c, d, b).0)
         })
     });
     if crossing {
