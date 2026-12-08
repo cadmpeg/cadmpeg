@@ -4395,7 +4395,11 @@ pub(super) fn exact_atomic_constraint(
                 && entities.iter().all(|entity| {
                     matches!(
                         entity.geometry,
-                        SketchGeometry::Curve(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+                        SketchGeometry::Curve(
+                            PlanarCurve::Circle { .. }
+                                | PlanarCurve::Arc { .. }
+                                | PlanarCurve::Ellipse { .. }
+                        )
                     )
                 })
             {
@@ -5538,6 +5542,7 @@ fn exact_centered_entity_relation(
         SketchGeometry::Curve(
             PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
         ) => Some((center.get(), Some(radius.get()))),
+        SketchGeometry::Curve(PlanarCurve::Ellipse { center, .. }) => Some((center.get(), None)),
         _ => None,
     };
     let (first_center, first_radius) = centered_geometry(first)?;

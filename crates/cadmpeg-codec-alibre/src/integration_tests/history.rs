@@ -824,12 +824,15 @@ mod synthetic {
     }
 
     #[test]
-    fn a_thickness_that_is_no_positive_length_states_no_rule_and_is_charged() {
+    fn a_thickness_that_is_no_positive_length_keeps_the_rule_without_thickness() {
         let (ir, losses) = project_of(&sheet_metal_history(0.0));
-        assert!(ir.design.sheet_metal_rules.is_empty());
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()));
+        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+            panic!("one rule");
+        };
+        assert!(rule.thickness.is_none());
+        assert!(losses.iter().any(|loss| loss.code
+            == AlibreLossCode::HistorySheetMetalSettingsUnmapped.kind()
+            && loss.message.contains("AD_Thickness")));
     }
 
     #[test]
