@@ -1,39 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Format-neutral CAD documents and the codec interfaces that produce them.
+//! Format-neutral CAD document model ([`CadIr`]), codec traits, validation,
+//! structural diffing, canonical JSON I/O, and fidelity/loss reporting.
 //!
-//! [`CadIr`] stores units, tolerances, and flat entity arenas connected by
-//! typed IDs. Its B-rep topology follows
-//! `body → region → shell → face → loop → coedge → edge → vertex`; topology
-//! references geometry carriers instead of nesting them. The document also
-//! carries neutral construction features, tessellation, appearance, source
-//! attributes, source-native namespaces, and uninterpreted [`UnknownRecord`]s.
+//! [`CadIr`] stores units (millimetres and radians), tolerances, and flat
+//! entity arenas connected by typed IDs. B-rep topology follows
+//! `body -> region -> shell -> face -> loop -> coedge -> edge -> vertex`, with
+//! geometry carriers referenced by ID. Additional arenas store product
+//! definitions and occurrences, design features (including assembly joints),
+//! tessellation, presentation, appearances, source attributes, native
+//! namespaces, and [`UnknownRecord`] payloads.
 //!
-//! Document state machine: [`draft::ModelDraft`] commits into [`CadIr`];
-//! [`validate_neutral()`] then yields a
-//! [`report::check::ValidationReport`]. Decode produces [`DecodeResult`]
-//! without embedding validation. Start a hand-built document with [`CadIr::empty`], populate its
-//! arenas, call [`CadIr::finalize`] to establish canonical identity order, then
-//! call [`validate_neutral()`]. Use [`CadIr::to_canonical_json`] (sorted view)
-//! to write the versioned JSON form and [`CadIr::read`] to read it, and
-//! [`diff()`] for identity-based structural comparison.
+//! Build documents from [`CadIr::empty`], call [`CadIr::finalize`] for
+//! canonical ID ordering, and validate with [`validate_neutral()`]. Serialize
+//! with [`CadIr::to_canonical_json`], deserialize with [`CadIr::read`], and
+//! compare structurally with [`diff()`].
 //!
-//! Format crates implement [`CodecBackend`]; callers use the sealed [`Codec`]
-//! entry points. Detection selects a codec from a byte prefix, inspection
-//! enumerates a container, and decoding returns a [`DecodeResult`].
+//! Codecs implement [`CodecBackend`]; callers use the sealed [`Codec`] trait
+//! for detection, container inspection, and decoding into [`DecodeResult`].
 //! [`DecodeFailure`] separates backend [`cadmpeg_core::CodecError`] values from
-//! strict-policy refusals that retain the completed report. A successful decode
-//! reports partial transfer through [`report::decode::DecodeReport`] and
-//! [`report::loss::LossNote`].
-//!
-//! [`Annotations`] records source locations and fidelity by globally unique
-//! entity ID. An omitted exactness entry means byte-exact; explicit entries
-//! distinguish derived, inferred, and unknown values. Native namespaces and
-//! unknown records retain source-specific data outside the neutral model.
-//!
-//! Product components, occurrence instancing, and assembly joints have neutral arenas.
-//! Product prototypes and occurrence trees retain assembly identity and
-//! placement. Joint and mate constraints are reserved.
+//! strict-policy refusals that keep the completed report. Partial transfer and
+//! diagnostics are reported via [`report::decode::DecodeReport`] and
+//! [`report::loss::LossNote`]. [`Annotations`] tracks per-entity provenance and
+//! exactness (omitted exactness implies byte-exact).
 
 extern crate self as cadmpeg_ir;
 
@@ -45,7 +33,7 @@ pub mod appearance;
 pub mod assets;
 pub mod attributes;
 pub mod bounds;
-pub mod bytes;
+pub(crate) mod bytes;
 pub mod codec;
 pub mod compare;
 pub mod container;
@@ -54,20 +42,23 @@ pub mod declared_measures;
 pub mod design;
 pub mod diff;
 pub mod document;
+#[doc(hidden)]
 pub mod draft;
 pub mod drawings;
+#[doc(hidden)]
 pub mod eval;
 pub mod examples;
-pub mod features;
 pub mod geometry;
 pub(crate) mod give_up;
 pub mod hash;
-pub mod history_body;
 
 pub mod ids;
+#[doc(hidden)]
 pub mod index;
 pub mod math;
+pub mod members;
 pub mod native;
+mod one_zero;
 pub mod physics;
 pub mod pmi;
 pub mod point_cloud;
@@ -79,10 +70,7 @@ pub mod references;
 pub mod report;
 pub mod scalar;
 pub mod schema;
-pub mod semantic_annotations;
-pub mod sketches;
 pub mod source_fidelity;
-pub mod spreadsheets;
 pub mod structural_order;
 pub mod subd;
 pub mod tessellation;
@@ -104,29 +92,23 @@ pub use document::read::{CadirRead, ReadFailure, ReadOptions};
 pub use document::{
     ArenaHome, ArenaName, CadIr, CensusKey, ScopeViolation, SourceMeta, IR_VERSION,
 };
+#[doc(hidden)]
 pub use draft::ModelDraft;
-pub use features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation, LoftGuidance,
-    ParameterId,
-};
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
 };
 pub use pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-};
-pub use presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
+    AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
+    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
+    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    AssemblyJoint, ExternalDocument, InstanceBodies, JointConnector, JointId, JointLimits,
-    JointOperand, JointOperands, Occurrence, OperandContainer, PairedJointKind, PlaneSense,
-    ProductDefinition, ProductDefinitionKind, Storage, TangentContact,
+    ExternalDocument, GeneratedFrom, InstanceBodies, JointId, ListedContent, MemberAction,
+    MemberRule, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
+    RepresentationContent, RepresentationDetail, RepresentationMember, RepresentationRef, Storage,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{
@@ -134,22 +116,10 @@ pub use provenance::{
     SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
     StaticStreamName, StreamName,
 };
-pub use references::{ReferenceSelection, ReferenceTarget};
 
-pub use sketches::{
-    NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
-    SketchConstraintId, SketchCoordinateAxis, SketchDistanceMeasurement, SketchDistancePair,
-    SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchId, SketchNativeOperand,
-    SketchPlacement, SpatialSketch, SpatialSketchEntity, SpatialSketchEntityId,
-    SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchId, SpatialSketchProfile,
-};
 pub use source_fidelity::{
     decode_sidecar_path, DecodeSidecar, DecodeSidecarParseError, RetainedBytes,
     RetainedSourceRecord, SourceFidelity,
-};
-pub use spreadsheets::{
-    CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
-    SpreadsheetRange,
 };
 pub use subd::{
     SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdFaceSide, SubdGripDirection, SubdGripWedge,
@@ -157,9 +127,10 @@ pub use subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
+#[doc(hidden)]
 pub use validate::admit::{
-    admit, admit_with_additional_native_identities, admit_with_annotations, Admission,
-    CATIA_ADMISSION, DRAFT_CORE, HISTORY_BODY_ADMISSION, RHINO_DRAFT, RHINO_INSTANCE,
+    admit, admit_closed_topology, admit_with_additional_native_identities, admit_with_annotations,
+    Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE,
 };
 pub use validate::{validate_neutral, validate_neutral_with_source_fidelity};
 
@@ -280,6 +251,8 @@ mod integration_tests;
 mod test_support;
 
 /// Reference edges used by graph queries.
+#[doc(hidden)]
 pub mod reference_walk;
 /// Reproducible document fragments and stable finding signatures.
+#[doc(hidden)]
 pub mod repro;

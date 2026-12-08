@@ -73,7 +73,7 @@ macro_rules! test_ctx {
         let $ctx = cadmpeg_core::decode::DecodeContext::new(
             &arena,
             &cadmpeg_core::decode::DecodePolicy::default(),
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
         );
     };
 }
@@ -235,8 +235,27 @@ fn line_pcurve(id: &str, direction: [f64; 2]) -> Pcurve {
             .expect("valid LinePcurve fixture"),
         ),
         metadata: PcurveMetadata::general(None, None, None),
-        native_ref: None,
     }
+}
+
+/// A line along u placed by a quarter turn holds u constant, so it is
+/// isoparametric as the line u = 0 is.
+#[test]
+fn a_placed_line_along_a_parameter_is_isoparametric() {
+    let basis = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            cadmpeg_ir::math::Point2::new(0.0, 0.0),
+            cadmpeg_ir::math::Point2::new(1.0, 0.0),
+        )
+        .expect("a line"),
+    );
+    let transform = cadmpeg_ir::transform::Transform2::affine([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]])
+        .expect("a rigid motion");
+    let placed = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
+        cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(Box::new(basis), transform)
+            .expect("a placed line"),
+    );
+    assert!(super::holds_one_parameter_constant(&placed));
 }
 
 #[test]
@@ -338,13 +357,13 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
     ir.geometry.points.extend([
         Point::new(
             point_start.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2_000_000.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2_000_000.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             point_end.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2_000_001.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2_000_001.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -354,13 +373,11 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
             id: vertex_start.clone(),
             point: point_start,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: vertex_end.clone(),
             point: point_end,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.curves.push(Curve {
@@ -374,7 +391,6 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
             .expect("valid LineCurve fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: EdgeId::mint("test:model:edge#line").expect("identity grammar"),
@@ -385,7 +401,6 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
             vertex_end,
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     let expected = 2_000_001.0 * WRITER_ENDPOINT_RELATIVE_TOLERANCE;
@@ -403,7 +418,7 @@ fn generated_global_uses_fixed_profile_and_emitted_coordinate_bound() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#global-profile").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(123.0, -4.0, 5.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(123.0, -4.0, 5.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -508,7 +523,7 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
         cadmpeg_ir::scalar::PositiveLength::new(2.5).expect("positive finite tolerance");
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#resolution-floor").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -1161,7 +1176,6 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry.loops = vec![
@@ -1176,7 +1190,6 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
         Loop {
             id: outer_id.clone(),
@@ -1189,7 +1202,6 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
     ];
 
@@ -1218,7 +1230,6 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry.loops = vec![
@@ -1233,7 +1244,6 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
         Loop {
             id: unclassified_id.clone(),
@@ -1246,7 +1256,6 @@ fn face_loop_order_does_not_promote_an_unclassified_loop() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         },
     ];
 

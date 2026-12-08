@@ -68,7 +68,7 @@ fn kernel_loss(host: &str) -> Value {
 fn report_view(layers: &DialectLayers, losses: &[Value]) -> Value {
     json!({
         "identity": {"kind": "classified", "dialects": layers},
-        "transfer": {"kind": "full", "geometry_transferred": true},
+        "transfer": {"kind": "design", "geometry_transferred": true},
         "losses": losses,
         "notes": []
     })

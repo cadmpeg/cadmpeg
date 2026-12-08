@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveNurbs},
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -15,6 +14,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
@@ -90,11 +90,7 @@ impl<'a> ModelSurfaceIndex<'a> {
 
     /// Return the only surface in the first namespace that names `face_id`.
     pub(in crate::decode) fn unique(&self, face_id: u32) -> Option<&'a Surface> {
-        (0..MODEL_SURFACE_PREFIXES.len())
-            .find_map(|namespace| self.positions.positions.get(&(face_id, namespace)))
-            .copied()
-            .flatten()
-            .map(|position| &self.surfaces[position])
+        self.positions.unique(self.surfaces, face_id)
     }
 
     /// Return the surfaces whose canonical identity is `prefix` followed by
@@ -151,6 +147,20 @@ impl ModelSurfacePositions {
                 }
             }
         }
+    }
+
+    /// Return the only surface of the indexed `surfaces` in the first
+    /// namespace that names `face_id`.
+    pub(in crate::decode) fn unique<'a>(
+        &self,
+        surfaces: &'a [Surface],
+        face_id: u32,
+    ) -> Option<&'a Surface> {
+        (0..MODEL_SURFACE_PREFIXES.len())
+            .find_map(|namespace| self.positions.get(&(face_id, namespace)))
+            .copied()
+            .flatten()
+            .map(|position| &surfaces[position])
     }
 
     /// Return the positions of the surfaces whose canonical identity is
@@ -261,11 +271,9 @@ pub(in crate::decode) fn canonicalized_pcurve_endpoints(
     let endpoint_sets = [face_0_endpoints, face_1_endpoints];
     std::array::from_fn(|side| {
         faces[side].map_or(endpoint_sets[side], |face| {
-            crate::legacy_geometry::canonicalize_legacy_cone_pcurve_endpoints(
-                &scan.surfaces.legacy_carriers,
-                face.get(),
-                endpoint_sets[side],
-            )
+            scan.surfaces
+                .legacy_pcurve_v_signs
+                .canonicalize(face.get(), endpoint_sets[side])
         })
     })
 }
@@ -439,7 +447,7 @@ pub(in crate::decode) fn mapped_pcurve_endpoints(
     Ok(pcurve_endpoint_evidence_from_mapped(&mapped.mapped, false).map(|evidence| evidence.points))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct PcurveEndpointEvidence {
     pub(super) points: [[f64; 3]; 2],
     pub(in crate::decode) complete: bool,
@@ -1488,9 +1496,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             ];
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    require_some!(cadmpeg_ir::features::geometry::FinitePoint3::new(
-                        Point3::from(point)
-                    )),
+                    require_some!(cadmpeg_ir::units::FinitePoint3::new(Point3::from(point))),
                     cylinder_surface.frame().axis().to_unit_length(),
                 ),
             )))
@@ -2018,6 +2024,12 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         }
     }
     let mut transferred = BTreeSet::new();
+    let mut curve_ids: BTreeSet<CurveId> = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .collect();
     for (curve_id, candidates) in candidates {
         if evaluable_path_counts.get(&curve_id).copied() != Some(candidates.len()) {
             continue;
@@ -2066,7 +2078,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             &crate::identity::VISIBGEOM_CURVE,
             curve_id,
         )?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if !curve_ids.insert(id.clone()) {
             continue;
         }
         annotate(
@@ -2093,7 +2105,6 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred.insert(id);
@@ -2259,41 +2270,57 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
         (agree(first, points[0]) && agree(second, points[1]))
             || (agree(first, points[1]) && agree(second, points[0]))
     };
-    loop {
-        let mut changed = false;
-        for (vertices, points) in constraints {
-            if vertices[0] == vertices[1] {
+    let mut vertex_constraints = BTreeMap::<u32, Vec<usize>>::new();
+    let mut pending = std::collections::VecDeque::new();
+    for (index, (vertices, _)) in constraints.iter().enumerate() {
+        if vertices[0] == vertices[1] {
+            continue;
+        }
+        for vertex in vertices {
+            vertex_constraints.entry(*vertex).or_default().push(index);
+        }
+        pending.push_back(index);
+    }
+    let mut queued = vec![true; constraints.len()];
+    while let Some(index) = pending.pop_front() {
+        queued[index] = false;
+        let (vertices, points) = &constraints[index];
+        let first = domains.get(&vertices[0]).map_or(&[][..], Vec::as_slice);
+        let second = domains.get(&vertices[1]).map_or(&[][..], Vec::as_slice);
+        let retained_first: Vec<[f64; 3]> = first
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                second
+                    .iter()
+                    .any(|other| compatible(*candidate, *other, *points))
+            })
+            .collect();
+        let retained_second: Vec<[f64; 3]> = second
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                first
+                    .iter()
+                    .any(|other| compatible(*other, *candidate, *points))
+            })
+            .collect();
+        let changed = [
+            retained_first.len() != first.len(),
+            retained_second.len() != second.len(),
+        ];
+        domains.insert(vertices[0], retained_first);
+        domains.insert(vertices[1], retained_second);
+        for (vertex, changed) in vertices.iter().zip(changed) {
+            if !changed {
                 continue;
             }
-            let (retained_first, retained_second, first_len, second_len) = {
-                let first = domains.get(&vertices[0]).map_or(&[][..], Vec::as_slice);
-                let second = domains.get(&vertices[1]).map_or(&[][..], Vec::as_slice);
-                let mut retained_first = Vec::new();
-                for candidate in first {
-                    if second
-                        .iter()
-                        .any(|other| compatible(*candidate, *other, *points))
-                    {
-                        retained_first.push(*candidate);
-                    }
+            for other in &vertex_constraints[vertex] {
+                if !queued[*other] {
+                    queued[*other] = true;
+                    pending.push_back(*other);
                 }
-                let mut retained_second = Vec::new();
-                for candidate in second {
-                    if first
-                        .iter()
-                        .any(|other| compatible(*other, *candidate, *points))
-                    {
-                        retained_second.push(*candidate);
-                    }
-                }
-                (retained_first, retained_second, first.len(), second.len())
-            };
-            changed |= retained_first.len() != first_len || retained_second.len() != second_len;
-            domains.insert(vertices[0], retained_first);
-            domains.insert(vertices[1], retained_second);
-        }
-        if !changed {
-            break;
+            }
         }
     }
     let mut solved = BTreeMap::new();
@@ -2498,7 +2525,7 @@ pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
     geometry: &mut CurveGeometry,
     incidence: (u32, [u32; 2]),
     candidates: &NativePcurveCandidates,
-    surfaces: &[Surface],
+    (surfaces, positions): (&[Surface], &ModelSurfacePositions),
     points: [[f64; 3]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
@@ -2506,7 +2533,8 @@ pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
 
     let mut selected = None;
     for face_id in faces {
-        let Some(surface) = unique_model_surface(surfaces, face_id)
+        let Some(surface) = positions
+            .unique(surfaces, face_id)
             .map(|surface| source_carriers.surface_geometry(surface))
         else {
             continue;
@@ -2877,7 +2905,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         (scan, ir)
     }
@@ -3051,7 +3078,6 @@ mod tests {
             id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(surface(
@@ -3185,7 +3211,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#7".to_string())
@@ -3199,7 +3224,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -3230,14 +3254,12 @@ mod tests {
             id: id.clone(),
             geometry: plane(1.0),
             source_object: None,
-            native_ref: None,
         });
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id,
             geometry: plane(25.4),
             source_object: None,
-            native_ref: None,
         });
 
         let mapped = crate::decode::with_service_context(|ctx| {
@@ -3299,7 +3321,6 @@ mod tests {
                     .expect("valid test surface"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#8".to_string())
@@ -3313,7 +3334,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
@@ -3406,7 +3426,6 @@ mod tests {
                     .expect("valid ConeSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#2".to_string())
@@ -3420,7 +3439,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let carriers = BTreeMap::from([
@@ -3531,7 +3549,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#11".to_string())
@@ -3545,7 +3562,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -3644,7 +3660,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
 
         let (evidence, diagnostics) = crate::decode::with_service_context(|ctx| {
@@ -3815,7 +3830,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#11".to_string())
@@ -3829,7 +3843,6 @@ mod tests {
                     .expect("valid PlaneSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
@@ -3998,7 +4011,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         }
     }
 
@@ -4015,7 +4027,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         }
     }
 
@@ -4272,7 +4283,6 @@ mod tests {
                 .expect("valid PlacedSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         }
     }
 
@@ -4487,7 +4497,6 @@ mod tests {
                     .expect("cylinder frame"),
                 )),
                 source_object: None,
-                native_ref: None,
             }];
             let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(

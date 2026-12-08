@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 //! Closed bodies that use an edge four times or a collapsed edge once.
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
@@ -12,6 +10,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Coedge, Edge, EdgeCarrier, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
     Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{box_faces, edge_touching_cubes, polyhedron};
 use std::io::Cursor;
@@ -21,7 +20,7 @@ use crate::F3dCodec;
 fn source_less_round_trip(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     let mut rooted = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut rooted);
-    let checked = cadmpeg_ir::validate::validate_neutral(&rooted, Vec::new()).unwrap();
+    let checked = cadmpeg_ir::validate::validate_neutral(&rooted).unwrap();
     assert!(checked.is_ok(), "fixture findings: {:?}", checked.findings);
     let mut encoded = Vec::new();
     F3dCodec
@@ -84,14 +83,12 @@ fn a_solid_with_a_collapsed_edge_loop_round_trips_as_a_solid() {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: edge.clone(),
         carrier: EdgeCarrier::Free,
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: coedge.clone(),
@@ -101,13 +98,11 @@ fn a_solid_with_a_collapsed_edge_loop_round_trips_as_a_solid() {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: apex_loop,
         face: top,
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-        native_ref: None,
     });
     ir.finalize();
 

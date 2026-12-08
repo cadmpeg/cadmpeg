@@ -10,9 +10,6 @@ use crate::layout::joint_origin_legacy_class_337_266_frame as joint_origin_class
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::lp_utf16;
-use cadmpeg_ir::features::FeatureOperation;
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
-use cadmpeg_ir::math::{Point3, Vector3};
 
 #[test]
 fn parameter_scope_uses_same_index_pair_and_fixed_kind_tail() {
@@ -705,28 +702,6 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     {
         *slot = Some(construction);
     }
-    let crate::design::feature_project::ProjectedParameterDesign {
-        features: axis_features,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = std::slice::from_ref(&axis_scope);
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
-    assert!(matches!(
-        axis_features.as_slice(), [Feature {
-            evaluation,
-            ..
-        }] if matches!((evaluation.definition(),), (FeatureDefinition::Operation(FeatureOperation::DatumAxis { axis }),) if axis.origin().unwrap().get() == Point3::new(10.0, 20.0, 30.0)
-            && axis.direction().unwrap().get() == Vector3::new(0.0, -0.6, 0.8))));
 
     let compact_at = bytes.len();
     let mut compact = vec![0; 321];

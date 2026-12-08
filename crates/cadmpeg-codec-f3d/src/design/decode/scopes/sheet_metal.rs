@@ -17,6 +17,7 @@ use crate::layout::hem_common_controls as hem_controls;
 use crate::layout::hem_gap_length_fixed_operation_section as hem_gap;
 use crate::layout::hem_rolled_fixed_operation_section as hem_rolled;
 use crate::layout::hem_teardrop_fixed_operation_section as hem_teardrop;
+use crate::layout::sheet_metal_scope_flange_side as flange_side_layout;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
 use crate::records::feature::sheet_metal::DesignBendPosition;
@@ -24,6 +25,7 @@ use crate::records::feature::sheet_metal::DesignEdgeFlangeHeightExtent;
 use crate::records::feature::sheet_metal::DesignEdgeFlangeOperation;
 use crate::records::feature::sheet_metal::DesignEdgeFlangeWidthParameterSource;
 use crate::records::feature::sheet_metal::DesignEdgeWidthMode;
+use crate::records::feature::sheet_metal::DesignFlangeSide;
 use crate::records::feature::sheet_metal::DesignHemOperation;
 use crate::records::feature::sheet_metal::DesignHemParameterOwners;
 use crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum;
@@ -31,6 +33,27 @@ use crate::records::parameters::DesignParameter;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+
+/// Material side stored in the two Boolean bytes of a `Face` or `BaseFlange`
+/// scope frame, or `None` when the frame stores no admitted pair.
+pub(super) fn flange_side(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+) -> Option<crate::records::identity::Located<DesignFlangeSide>> {
+    let at = start.checked_add(flange_side_layout::SECOND_SIDE)?;
+    if paired_at <= start.checked_add(flange_side_layout::CENTERED)? {
+        return None;
+    }
+    let side = DesignFlangeSide::from_bytes(
+        *bytes.get(at)?,
+        *bytes.get(start.checked_add(flange_side_layout::CENTERED)?)?,
+    )?;
+    Some(crate::records::identity::Located {
+        value: side,
+        offset: u64::try_from(at).ok()?,
+    })
+}
 
 pub(super) fn exact_base_flange_operation(
     bytes: &[u8],
@@ -524,6 +547,7 @@ fn legacy_edge_flange_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        resolved_bend_radius: None,
         height_datum,
         bend_position: DesignBendPosition::from_code(View::u32_le_at(
             bytes,
@@ -639,6 +663,7 @@ fn edge_flange_operation_at(
             settings_record_index,
             bend_radius,
             bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+            resolved_bend_radius: None,
             height_datum,
             bend_position,
             selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -797,6 +822,7 @@ fn edge_flange_to_object_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        resolved_bend_radius: None,
         height_datum,
         bend_position,
         selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -1005,7 +1031,7 @@ fn hem_gap_length_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1017,6 +1043,7 @@ fn hem_gap_length_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 
@@ -1074,7 +1101,7 @@ fn hem_radius_angle_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1086,6 +1113,7 @@ fn hem_radius_angle_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 
@@ -1139,7 +1167,7 @@ fn hem_gap_length_radius_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1152,6 +1180,7 @@ fn hem_gap_length_radius_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 

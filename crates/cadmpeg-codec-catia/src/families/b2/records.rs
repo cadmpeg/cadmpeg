@@ -10,7 +10,6 @@
 use crate::wire::records::ConsolidatedPcurve;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -18,6 +17,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, NonZeroReal, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -928,6 +928,27 @@ pub(crate) fn b2_reference_lists_from_records(
 fn b2_counted_owners(data: &[u8]) -> Vec<B2CountedOwner> {
     let records = consolidated_records(data);
     b2_counted_owners_from_records(data, &records)
+}
+
+pub(in crate::families) fn b2_counted_owner_payload(
+    payload: &[u8],
+) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+    let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
+    if count == 0 {
+        return None;
+    }
+    let mut at = 1;
+    let mut refs = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        let reference = allocation_reference(payload, &mut at)?;
+        refs.push((reference.value, reference.encoding));
+    }
+    let tail = payload.get(at..)?;
+    if tail.is_empty() {
+        return None;
+    }
+    super::counted_owner_tail::CountedOwnerTail::new(tail.to_vec())?;
+    Some(refs)
 }
 
 pub(crate) fn b2_counted_owners_from_records(

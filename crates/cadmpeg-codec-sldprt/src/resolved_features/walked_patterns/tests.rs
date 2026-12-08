@@ -30,6 +30,7 @@ fn parameter(class: &str, name: &str, value: f64) -> ParameterRecord {
 /// `D3` of `angle`, and a second direction `D4`, `D5`.
 fn pattern(name: &str, angle: f64) -> PatternSeeds {
     PatternSeeds {
+        at: 0,
         pattern: Some(name.to_owned()),
         seeds: vec![Some("Cut-Extrude2".to_owned())],
         parameters: vec![

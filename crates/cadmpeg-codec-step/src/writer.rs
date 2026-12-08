@@ -97,6 +97,10 @@ impl Emitter {
         }
     }
 
+    pub(crate) fn supports_operator_3d(&self) -> bool {
+        !matches!(self.schema, StepSchema::Ap203Edition1)
+    }
+
     /// Format `v` as a Part 21 real literal.
     ///
     /// A Part 21 real states a finite number only. For a non-finite `v` this
@@ -181,6 +185,46 @@ impl Emitter {
         let r = self.emit(type_, params);
         self.interned.insert(key, r);
         r
+    }
+
+    /// The instance `reference` with the representation item name `name`,
+    /// or `None` when its name is not the unset `''`. An interned instance
+    /// that an instance after it can use keeps its name and the named one is
+    /// a copy; the last instance emitted is named in place and is no longer
+    /// interned.
+    pub(crate) fn named(&mut self, reference: Ref, name: &str) -> Option<Ref> {
+        let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
+        let (line, tally) = self.lines.get(index)?.as_ref()?;
+        let tally = *tally;
+        let (_, body) = line.split_once(" = ")?;
+        let body = body.strip_suffix(';')?;
+        let named = if body.starts_with('(') {
+            let unset = "REPRESENTATION_ITEM('')";
+            (body.matches(unset).count() == 1).then(|| {
+                body.replacen(unset, &format!("REPRESENTATION_ITEM({})", string(name)), 1)
+            })?
+        } else {
+            let (entity, parameters) = body.split_once('(')?;
+            let rest = parameters.strip_prefix("''")?;
+            if !(rest.starts_with(',') || rest.starts_with(')')) {
+                return None;
+            }
+            format!("{entity}({}{rest}", string(name))
+        };
+        let interned = self
+            .interned
+            .iter()
+            .find(|(_, interned)| **interned == reference)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = interned {
+            if index + 1 < self.lines.len() {
+                return Some(self.emit_raw(tally, &named));
+            }
+            self.interned.remove(&key);
+        }
+        let id = reference.0;
+        self.lines[index] = Some((format!("#{id} = {named};"), tally));
+        Some(reference)
     }
 
     /// The number of instances emitted so far.
@@ -365,6 +409,8 @@ fn lists_members(tally: &str) -> bool {
         || matches!(
             tally,
             "DRAUGHTING_MODEL"
+                | "PRESENTATION_VIEW"
+                | "DRAWING_SHEET_REVISION"
                 | "GEOMETRIC_SET"
                 | "GEOMETRIC_CURVE_SET"
                 | "PRESENTATION_LAYER_ASSIGNMENT"

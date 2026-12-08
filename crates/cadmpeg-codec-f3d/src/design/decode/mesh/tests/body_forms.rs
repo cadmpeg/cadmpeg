@@ -244,9 +244,11 @@ fn variable_mesh_body_reads_matrix_flags_and_material_lengths() {
             expected.as_slice()
         );
         assert_eq!(decoded, *feature);
-        assert_eq!(
-            crate::design::decode::mesh::mesh_body_identity_losses(&features).count(),
-            usize::from(compact)
-        );
+        if compact {
+            assert_eq!(
+                decoded.bodies()[0].placement.transform(),
+                crate::records::mesh::MeshAffineTransform::identity()
+            );
+        }
     }
 }

@@ -1584,7 +1584,7 @@ mod tests {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::default();
         limits(&mut policy);
-        run(&DecodeContext::new(&arena, &policy, DecodeDepth::Full))
+        run(&DecodeContext::new(&arena, &policy, DecodeDepth::Design))
     }
 
     /// A session whose ceiling on the bytes expanded in all is `bytes`.

@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
-    CurveSource, CurveVisibility, DrawingCurve, DrawingCurveGeometry, DrawingKind, DrawingSheet,
+    CurveSource, CurveVisibility, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, SheetSize,
     TitleBlockField,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::loss::FreecadLossCode;
@@ -25,11 +27,18 @@ pub(crate) fn enrich(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     for drawing in &mut model.drawings {
+        let Some(owner) = drawing
+            .native_ref
+            .as_ref()
+            .map(|identity| identity.as_str().to_owned())
+        else {
+            continue;
+        };
         let owned: Vec<_> = properties
             .iter()
-            .filter(|p| p.owner == drawing.object.as_str())
+            .filter(|property| property.owner == owner)
             .collect();
-        if drawing.kind == DrawingKind::Template {
+        if let DrawingDefinition::Template(template) = &mut drawing.definition {
             let mut fields = Vec::new();
             if let Some(property) =
                 super::typed_property(&owned, "EditableTexts", "App::PropertyMap")?
@@ -55,16 +64,17 @@ pub(crate) fn enrich(
                     }
                 }
             }
+            template.fields = fields;
             let carrier = super::sole_named_property("drawing", &owned, "PageResult")?
                 .or(super::sole_named_property("drawing", &owned, "Template")?);
             if let Some(property) = carrier {
-                let sheet = if let [name] = property.side_entries() {
+                let size = if let [name] = property.side_entries() {
                     if let Some(bytes) = data.get(name.as_str()) {
                         match std::str::from_utf8(bytes.window()) {
                             Ok(text) => {
                                 let xml = ctx.parse_xml(text, "drawing sheet SVG");
                                 match xml {
-                                    Ok(xml) => sheet(xml.root_element(), fields),
+                                    Ok(xml) => sheet_size(xml.root_element()),
                                     Err(CodecError::ResourceLimit(limit)) => {
                                         return Err(CodecError::ResourceLimit(limit))
                                     }
@@ -79,38 +89,32 @@ pub(crate) fn enrich(
                 } else {
                     None
                 };
-                if sheet.as_ref().is_some_and(DrawingSheet::is_valid) {
-                    drawing.sheet = sheet;
-                } else {
-                    losses.push(
+                match (size, template.size) {
+                    (Some(size), stored) => {
+                        template.size = Some(size);
+                        if let Some(stored) = stored.filter(|stored| *stored != size) {
+                            let length = |length: PositiveLength| {
+                                NativeOption::Length(Dimension::Literal(Length::from(length)))
+                            };
+                            drawing.source_settings.extend([
+                                (cadmpeg_ir::codec_name!("fcstd:Width"), length(stored.width)),
+                                (
+                                    cadmpeg_ir::codec_name!("fcstd:Height"),
+                                    length(stored.height),
+                                ),
+                            ]);
+                        }
+                    }
+                    (None, Some(_)) => {}
+                    (None, None) => losses.push(
                         FreecadLossCode::DrawingSheetNotTransferred.note(property.id.clone()),
-                    );
+                    ),
                 }
             }
         }
         for property in owned {
-            let (record_tag, source, loss) = match property.type_name.as_str() {
-                "TechDraw::PropertyCosmeticEdgeList" => (
-                    "CosmeticEdge",
-                    CurveSource::Cosmetic,
-                    FreecadLossCode::DrawingCosmeticEdgeNotTransferred,
-                ),
-                "TechDraw::PropertyCenterLineList" => (
-                    "CenterLine",
-                    CurveSource::CenterLine,
-                    FreecadLossCode::DrawingCenterLineNotTransferred,
-                ),
-                "TechDraw::PropertyCosmeticVertexList" => (
-                    "CosmeticVertex",
-                    CurveSource::Cosmetic,
-                    FreecadLossCode::DrawingCosmeticVertexNotTransferred,
-                ),
-                "TechDraw::PropertyGeomFormatList" => (
-                    "GeomFormat",
-                    CurveSource::Cosmetic,
-                    FreecadLossCode::DrawingGeometryFormatNotTransferred,
-                ),
-                _ => continue,
+            let Some((record_tag, source, loss)) = curve_list(property) else {
+                continue;
             };
             let xml = ctx.parse_xml(property.xml.text(), "drawing curve XML")?;
             for record in xml
@@ -125,7 +129,11 @@ pub(crate) fn enrich(
                     _ => None,
                 };
                 if let Some(curve) = curve.filter(DrawingCurve::is_valid) {
-                    drawing.curves.push(curve);
+                    if let DrawingDefinition::View(view) = &mut drawing.definition {
+                        view.curves.push(curve);
+                    } else {
+                        losses.push(loss.note(format!("{}: {}", property.id, record_tag)));
+                    }
                 } else {
                     losses.push(loss.note(format!("{}: {}", property.id, record_tag)));
                 }
@@ -135,16 +143,47 @@ pub(crate) fn enrich(
     Ok(())
 }
 
-fn sheet(root: roxmltree::Node<'_, '_>, fields: Vec<TitleBlockField>) -> Option<DrawingSheet> {
+/// The element of a list of curves a view stores, with the source its curves
+/// state and the loss of one that does not transfer.
+fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {
+    Some(match property.type_name.as_str() {
+        "TechDraw::PropertyCosmeticEdgeList" => (
+            "CosmeticEdge",
+            CurveSource::Cosmetic,
+            FreecadLossCode::DrawingCosmeticEdgeNotTransferred,
+        ),
+        "TechDraw::PropertyCenterLineList" => (
+            "CenterLine",
+            CurveSource::CenterLine,
+            FreecadLossCode::DrawingCenterLineNotTransferred,
+        ),
+        "TechDraw::PropertyCosmeticVertexList" => (
+            "CosmeticVertex",
+            CurveSource::Cosmetic,
+            FreecadLossCode::DrawingCosmeticVertexNotTransferred,
+        ),
+        "TechDraw::PropertyGeomFormatList" => (
+            "GeomFormat",
+            CurveSource::Cosmetic,
+            FreecadLossCode::DrawingGeometryFormatNotTransferred,
+        ),
+        _ => return None,
+    })
+}
+
+/// Whether [`enrich`] states or charges each entry of `property`.
+pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
+    curve_list(property).is_some()
+}
+
+fn sheet_size(root: roxmltree::Node<'_, '_>) -> Option<SheetSize> {
     if !root.has_tag_name("svg") {
         return None;
     }
-    let sheet = DrawingSheet {
-        width_mm: svg_length(root.attribute("width")?)?,
-        height_mm: svg_length(root.attribute("height")?)?,
-        fields,
-    };
-    sheet.is_valid().then_some(sheet)
+    Some(SheetSize {
+        width: svg_length(root.attribute("width")?)?,
+        height: svg_length(root.attribute("height")?)?,
+    })
 }
 
 fn svg_length(text: &str) -> Option<PositiveLength> {
@@ -204,7 +243,6 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     let expected_source = match source {
         CurveSource::Cosmetic => 1.0,
         CurveSource::CenterLine => 2.0,
-        CurveSource::ProjectedModelEdge => return None,
     };
     if scalar(base, "Source")? != expected_source
         || scalar(base, "ExtractType")? != 0.0
@@ -242,8 +280,8 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     };
     Some(DrawingCurve {
         geometry,
-        visibility,
-        source,
+        visibility: Some(visibility),
+        source: Some(source),
         displayed: Some(displayed),
     })
 }

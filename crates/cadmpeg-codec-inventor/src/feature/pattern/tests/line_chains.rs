@@ -138,18 +138,15 @@ fn straight_chain_direction_projects_like_a_single_line() {
             .insert(("generated".into(), 87), Some(operand));
     })
     .expect("straight chain direction");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern {
-        pattern: construction,
+    let Operation::Pattern {
+        law: PatternLaw::Linear { direction, .. },
         ..
-    }) = feature.evaluation.definition()
+    } = feature
     else {
-        panic!("pattern");
-    };
-    let PatternTransform::Linear { direction, .. } = construction.definition() else {
-        panic!("linear");
+        panic!("linear")
     };
     assert_eq!(
-        direction.expect("resolved direction"),
+        direction.expect("resolved direction").get(),
         Vector3::new(0.0, -1.0, 0.0)
     );
 }

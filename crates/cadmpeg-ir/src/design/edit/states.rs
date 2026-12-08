@@ -3,9 +3,9 @@
 //! resolved through its chain of bases, and a delta composed with its base's
 //! (§5.4, §5.5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use serde_json::Value as Json;
+use cadmpeg_core::serde_erase::ErasedSerialize;
 
 use super::{malformed, EditError};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent, StateDelta};
@@ -15,9 +15,12 @@ use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::index::identities::FastBuildHasher;
 use crate::schema::ArenaRecord;
 use crate::transform::Transform;
 use crate::CadIr;
+
+mod strings;
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
 macro_rules! topology_arenas {
@@ -67,11 +70,16 @@ pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
 
 /// The records of a topology whose ids `keep` holds.
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
+    select_where(topology, |id| keep.contains(id))
+}
+
+/// The records of a topology whose ids `keep` accepts.
+fn select_where(topology: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
     let mut selected = Topology::default();
     macro_rules! copy {
         ($($field:ident $arm:ident),*) => {
             $(selected.$field = topology.$field.iter()
-                .filter(|record| keep.contains(record.record_identity()))
+                .filter(|record| keep(record.record_identity()))
                 .cloned()
                 .collect();)*
         };
@@ -198,85 +206,68 @@ pub(crate) fn reached(
     topology: &Topology,
     bodies: &[BodyId],
 ) -> Result<BTreeSet<String>, EditError> {
-    let known = ids(topology);
-    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for region in &topology.regions {
-        children
-            .entry(region.body.as_str())
-            .or_default()
-            .push(region.id.as_str());
-    }
-    for shell in &topology.shells {
-        children
-            .entry(shell.region.as_str())
-            .or_default()
-            .push(shell.id.as_str());
-    }
-    for face in &topology.faces {
-        children
-            .entry(face.shell.as_str())
-            .or_default()
-            .push(face.id.as_str());
-    }
-    for item in &topology.loops {
-        children
-            .entry(item.face.as_str())
-            .or_default()
-            .push(item.id.as_str());
-    }
-    for coedge in &topology.coedges {
-        children
-            .entry(coedge.owner_loop.as_str())
-            .or_default()
-            .push(coedge.id.as_str());
-    }
-    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    macro_rules! mentions {
+    Ok(reach(topology, bodies)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// [`reached`], borrowing the ids from `topology`. A record names each
+/// record id that is a string value of it other than its own id; of several
+/// records of one id, the last in arena order names for it.
+fn reach<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+) -> Result<HashSet<&'t str, FastBuildHasher>, EditError> {
+    let mut records: HashMap<&str, &dyn ErasedSerialize, FastBuildHasher> = HashMap::default();
+    macro_rules! index {
         ($($field:ident $arm:ident),*) => {
-            $(
-                for record in &topology.$field {
-                    let json = crate::hash::finite_json::to_json_value(record).map_err(malformed)?;
-                    let own = record.record_identity();
-                    let mut found = Vec::new();
-                    let mut stack = vec![&json];
-                    while let Some(node) = stack.pop() {
-                        match node {
-                            Json::String(text) if text != own && known.contains(text) => {
-                                found.push(text.clone());
-                            }
-                            Json::Array(items) => stack.extend(items),
-                            Json::Object(object) => stack.extend(object.values()),
-                            _ => {}
-                        }
-                    }
-                    names.insert(own.to_owned(), found);
-                }
-            )*
+            $(for record in &topology.$field {
+                records.insert(record.record_identity(), record);
+            })*
         };
     }
-    topology_arenas!(mentions);
-    let parents: BTreeSet<(&str, &str)> = children
+    topology_arenas!(index);
+    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> = HashMap::default();
+    let mut parents: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
+    macro_rules! adopt {
+        ($arena:ident, $parent:ident) => {
+            for record in &topology.$arena {
+                children
+                    .entry(record.$parent.as_str())
+                    .or_default()
+                    .push(record.id.as_str());
+                parents.insert((record.id.as_str(), record.$parent.as_str()));
+            }
+        };
+    }
+    adopt!(regions, body);
+    adopt!(shells, region);
+    adopt!(faces, shell);
+    adopt!(loops, face);
+    adopt!(coedges, owner_loop);
+    let mut held = HashSet::default();
+    let mut stack: Vec<&str> = bodies
         .iter()
-        .flat_map(|(parent, items)| items.iter().map(move |child| (*child, *parent)))
-        .collect();
-    let mut held: BTreeSet<String> = BTreeSet::new();
-    let mut stack: Vec<String> = bodies
-        .iter()
-        .map(|body| body.as_str().to_owned())
-        .filter(|body| known.contains(body))
+        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
         .collect();
     while let Some(id) = stack.pop() {
-        if !held.insert(id.clone()) {
+        if !held.insert(id) {
             continue;
         }
-        if let Some(items) = children.get(id.as_str()) {
-            stack.extend(items.iter().map(|child| (*child).to_owned()));
+        if let Some(items) = children.get(id) {
+            stack.extend(items);
         }
-        for named in names.get(&id).into_iter().flatten() {
-            if !parents.contains(&(id.as_str(), named.as_str())) {
-                stack.push(named.clone());
+        strings::string_values(records[id], &mut |text| {
+            if text != id {
+                if let Some((&named, _)) = records.get_key_value(text) {
+                    if !parents.contains(&(id, named)) {
+                        stack.push(named);
+                    }
+                }
             }
-        }
+        })
+        .map_err(malformed)?;
     }
     Ok(held)
 }
@@ -460,8 +451,8 @@ impl CadIr {
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<State, EditError> {
-        let reached = reached(&self.geometry, &current.bodies)?;
-        let records = select(&self.geometry, &reached);
+        let reached = reach(&self.geometry, &current.bodies)?;
+        let records = select_where(&self.geometry, |id| reached.contains(id));
         let names = self
             .design
             .names
@@ -643,3 +634,6 @@ impl CadIr {
         Ok(root)
     }
 }
+
+#[cfg(test)]
+mod tests;

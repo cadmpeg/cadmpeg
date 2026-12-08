@@ -8,45 +8,43 @@ fn sketch_id() -> SketchId {
     SketchId::mint("synthetic:test:id#exact-arc").unwrap()
 }
 
-fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
+fn entity(name: &str, definition: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#exact-arc-{name}")).unwrap(),
         sketch_id(),
-        SketchGeometry::try_from(definition).unwrap(),
+        definition,
     )
 }
 
 fn line(name: &str, start: Point2, end: Point2) -> SketchEntity {
-    entity(name, SketchGeometryDefinition::Line { start, end })
+    entity(name, SketchGeometry::line(start, end).unwrap())
 }
 
 fn arc(name: &str, center: Point2, radius: f64, start_angle: f64, end_angle: f64) -> SketchEntity {
     entity(
         name,
-        SketchGeometryDefinition::Arc {
+        SketchGeometry::arc(
             center,
-            radius: Length::new(radius).unwrap(),
-            start_angle: Angle::new(start_angle).unwrap(),
-            end_angle: Angle::new(end_angle).unwrap(),
-        },
+            Length::new(radius).unwrap(),
+            Angle::new(start_angle).unwrap(),
+            Angle::new(end_angle).unwrap(),
+        )
+        .unwrap(),
     )
 }
 
 fn circle(name: &str, center: Point2, radius: f64) -> SketchEntity {
     entity(
         name,
-        SketchGeometryDefinition::Circle {
-            center,
-            radius: Length::new(radius).unwrap(),
-        },
+        SketchGeometry::circle(center, Length::new(radius).unwrap()).unwrap(),
     )
 }
 
 fn quadratic_nurbs(name: &str, points: [Point2; 3], weights: Option<Vec<f64>>) -> SketchEntity {
     entity(
         name,
-        SketchGeometryDefinition::Nurbs {
-            curve: PcurveNurbs::from_lanes(
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
                 2,
                 vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
                 points.to_vec(),
@@ -54,7 +52,7 @@ fn quadratic_nurbs(name: &str, points: [Point2; 3], weights: Option<Vec<f64>>) -
                 false,
             )
             .unwrap(),
-        },
+        )),
     )
 }
 
@@ -93,15 +91,14 @@ fn sketch(profiles: &[&[SketchEntity]]) -> Sketch {
     Sketch {
         id: sketch_id(),
         name: None,
-        configuration: None,
         visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+        profiles,
         native_ref: None,
     }
 }
