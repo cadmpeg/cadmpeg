@@ -139,22 +139,4 @@ mod tests {
             assert_eq!(PrintableString::from_bytes(input).ok(), decoded);
         }
     }
-    #[test]
-    fn printablestring_serializes_the_checked_borrowed_and_owned_text() {
-        let text = "Name";
-        let borrowed = super::PrintableString::new(text).unwrap();
-        let owned = super::PrintableString::new(text.to_owned()).unwrap();
-        for _ in 0..3 {
-            assert_eq!(borrowed.as_str(), text);
-            assert_eq!(owned.as_str(), text);
-            assert_eq!(
-                serde_json::to_string(&borrowed).unwrap(),
-                serde_json::to_string(text).unwrap()
-            );
-            assert_eq!(
-                serde_json::to_string(&owned).unwrap(),
-                serde_json::to_string(text).unwrap()
-            );
-        }
-    }
 }

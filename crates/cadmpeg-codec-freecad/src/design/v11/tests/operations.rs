@@ -7,9 +7,16 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use super::{cadir_round_trip, decode, CORE_OPERATIONS, DESIGN_HISTORY};
 use crate::test_support::test_archive::{archive, archive_entries};
 
+const EPS_LENGTH: f64 = 1.0e-9;
+const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
+const EPS_ANGLE_LOOSE: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-12;
+
 #[test]
-fn native_features_keep_scalar_values_binder_controls_and_import_source() {
+fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
@@ -63,11 +70,10 @@ fn native_features_keep_scalar_values_binder_controls_and_import_source() {
         base["fcstd:Length"],
         NativeOption::Length(Dimension::Parameter(length.id.clone()))
     );
-    assert!(ir
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.id == length.id && parameter.expression == "6 mm * 2"));
+    let definition = json::to_value(&length.definition).unwrap();
+    assert_eq!(definition["kind"], "expression");
+    assert_eq!(definition["value"]["kind"], "neutral");
+    assert_eq!(definition["value"]["value"]["text"], "6[mm] * 2");
     assert_eq!(
         base["fcstd:Enabled"],
         NativeOption::Bool(Dimension::Literal(true))
@@ -89,29 +95,39 @@ fn native_features_keep_scalar_values_binder_controls_and_import_source() {
             cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
         ))
     );
-    let binder = options("#Bind");
-    assert_eq!(
-        binder["fcstd:Fuse"],
-        NativeOption::Bool(Dimension::Literal(true))
-    );
-    assert_eq!(
-        binder["fcstd:MakeFace"],
-        NativeOption::Bool(Dimension::Literal(false))
-    );
-    assert!(binder.contains_key("fcstd:Offset"));
-    assert!(
-        matches!(&binder["fcstd:Support"], NativeOption::OrderedSelection(selection)
+    let link = |name: &str| match &feature(name).definition.operation {
+        FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } => link,
+        _ => panic!("link {name}"),
+    };
+    assert!(matches!(&link("#Bind").source, Some(selection)
         if matches!(&selection.picks, cadmpeg_ir::design::selection::Picks::Named(picks)
             if matches!(picks.as_slice(), [pick] if matches!(&pick.target,
-                cadmpeg_ir::design::selection::PickTarget::Native { within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(id)) } if id == &feature("#Base").id))))
-    );
-    let imported = options("#Import");
-    assert!(
-        matches!(&imported["fcstd:FileName"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "source.step")
-    );
-    assert!(
-        matches!(&imported["fcstd:format"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "step")
-    );
+                cadmpeg_ir::design::selection::PickTarget::Native { within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(id)) } if id == &feature("#Base").id)))));
+    assert!(matches!(
+        feature("#Import").definition.operation,
+        FeatureOperation::Stored {
+            origin: StoredOrigin::Imported {},
+            ..
+        }
+    ));
+    for (name, keys) in [
+        (
+            "#Bind",
+            &["fcstd:Fuse", "fcstd:MakeFace", "fcstd:Offset"][..],
+        ),
+        ("#External", &[]),
+        ("#Import", &["fcstd:FileName", "fcstd:format"]),
+    ] {
+        let FeatureOperation::Stored { native_options, .. } = &feature(name).definition.operation
+        else {
+            panic!("stored {name}")
+        };
+        let stated = native_options.keys().map(CodecName::as_str);
+        assert_eq!(stated.collect::<Vec<_>>(), keys, "{name}");
+    }
     let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
         .note("")
         .code;
@@ -178,7 +194,7 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
             Some("Length")
         );
         assert!(
-            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - length).abs() < 1e-9)
+            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - length).abs() < EPS_LENGTH)
         );
         match name {
             "Pad" => assert!(matches!(extrude.output.boolean, Some(Boolean::NewBody))),
@@ -198,7 +214,7 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
 #[test]
 fn patterns_preserve_nonuniform_and_composite_runs() {
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout, Spacing};
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="3"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::LinearPattern" name="Custom"/><Object type="PartDesign::LinearPattern" name="TwoAxis"/></Objects><ObjectData Count="3"><Object name="Seed"><Properties Count="0"/></Object>
 <Object name="Custom"><Properties Count="6"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Mode" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="Offset" type="App::PropertyLength"><Float value="5"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property><Property name="Spacings" type="App::PropertyFloatList"><FloatList file="Spacings"/></Property></Properties></Object>
 <Object name="TwoAxis"><Properties Count="7"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="4"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property><Property name="Direction2" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property><Property name="Length2" type="App::PropertyLength"><Float value="6"/></Property><Property name="Occurrences2" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property></Properties></Object></ObjectData></Document>"#;
@@ -233,14 +249,12 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("intervals")
     };
     assert!(
-        matches!(intervals.as_slice(), [Dimension::Literal(a), Dimension::Literal(b)] if a.get() == 2.0 && b.get() == 7.0)
+        matches!(intervals.as_slice(), [Some(Dimension::Literal(a)), Some(Dimension::Literal(b))] if a.get() == 2.0 && b.get() == 7.0)
     );
     let FeatureOperation::Pattern(pattern) = operation("#TwoAxis") else {
         panic!("two-axis")
     };
-    assert!(
-        matches!(&pattern.layout, PatternLayout::Composite(stages) if matches!(stages.as_slice(), [CompositeStage::Linear(_), CompositeStage::Linear(_)]))
-    );
+    assert!(matches!(&pattern.layout, PatternLayout::Linear(layout) if layout.second.is_some()));
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
 
@@ -269,7 +283,7 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
         panic!("linear")
     };
     assert!(
-        matches!(layout.first.run.spacing, Spacing::Pitch { pitch: Dimension::Literal(value), .. } if value.get() == 5.0)
+        matches!(&layout.first.run.spacing, Spacing::List(gaps) if gaps.len() == 2 && gaps.iter().all(|gap| matches!(gap, Some(Dimension::Literal(value)) if value.get() == 5.0)))
     );
 }
 
@@ -306,7 +320,7 @@ fn multitransform_stage_keeps_unread_link_and_flip() {
         linear.first.direction.after.as_slice(),
         [PostStep::Flip(_)]
     ));
-    assert!((linear.first.direction.resolved.unwrap().as_raw().z + 1.0).abs() < 1e-9);
+    assert!((linear.first.direction.resolved.unwrap().as_raw().z + 1.0).abs() < EPS_AXIS_COMPONENT);
     let CompositeStage::Mirror(mirror) = &stages[1] else {
         panic!("mirror")
     };
@@ -366,15 +380,15 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
     assert!(matches!(
         layout.first.run.spacing,
         Spacing::Span {
-            count: Dimension::Parameter(_),
-            span: Dimension::Parameter(_)
+            count: Some(Dimension::Parameter(_)),
+            span: Some(Dimension::Parameter(_))
         }
     ));
     let FeatureOperation::Pattern(pattern) = operation("#Polar") else {
         unreachable!()
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Dimension::Parameter(_), span: Dimension::Parameter(_) }))
+        matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Some(Dimension::Parameter(_)), span: Some(Dimension::Parameter(_)) }))
     );
     let FeatureOperation::Pattern(pattern) = operation("#Mirror") else {
         unreachable!()
@@ -386,7 +400,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         unreachable!()
     };
     assert!(
-        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Dimension::Parameter(_)))
+        matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Some(Dimension::Parameter(_))))
     );
     let (written, _) = cadir_round_trip(&ir);
     assert_eq!(written.design.features, ir.design.features);
@@ -408,14 +422,14 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         let span = match &pattern.layout {
             PatternLayout::Linear(layout) => match &layout.first.run.spacing {
                 Spacing::Span { span, .. } => match span {
-                    Dimension::Parameter(id) => id,
+                    Some(Dimension::Parameter(id)) => id,
                     _ => panic!("length binding"),
                 },
                 _ => panic!("linear span"),
             },
             PatternLayout::Circular(layout) => match &layout.angular.spacing {
                 Spacing::Span {
-                    span: Dimension::Parameter(id),
+                    span: Some(Dimension::Parameter(id)),
                     ..
                 } => id,
                 _ => panic!("angle binding"),
@@ -466,7 +480,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
             after.as_slice(),
             [cadmpeg_ir::design::construction::PostStep::Flip(_)]
         ));
-        assert!((z + 1.0).abs() < 1e-9);
+        assert!((z + 1.0).abs() < EPS_AXIS_COMPONENT);
         assert!(
             matches!(&inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(property)))
         );
@@ -514,7 +528,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         panic!("linear")
     };
     let Spacing::Pitch {
-        pitch: Dimension::Parameter(id),
+        pitch: Some(Dimension::Parameter(id)),
         ..
     } = &layout.first.run.spacing
     else {
@@ -577,7 +591,7 @@ fn hole_states_counterdrill_thread_and_depth() {
         })
     ));
     assert!(
-        matches!(bore.taper, Some(Dimension::Literal(angle)) if (angle.get() - 30f64.to_radians()).abs() < 1e-9)
+        matches!(bore.taper, Some(Dimension::Literal(angle)) if (angle.get() - 30f64.to_radians()).abs() < EPS_ANGLE_LOOSE)
     );
     let thread = value.thread.as_ref().unwrap();
     assert_eq!(thread.hand, Some(Hand::Left));
@@ -680,7 +694,7 @@ fn draft_states_faces_neutral_plane_pull_and_angle() {
     assert!(
         matches!(&pull.inputs[0].role, Some(role) if matches!(role.relation, Relation::Parallel))
     );
-    assert!((pull.resolved.unwrap().as_raw().y - 1.0).abs() < 1e-9);
+    assert!((pull.resolved.unwrap().as_raw().y - 1.0).abs() < EPS_AXIS_COMPONENT);
     assert!(matches!(pull.after.as_slice(), [PostStep::Flip(_)]));
     assert!(!value
         .native_options
@@ -874,7 +888,7 @@ fn primitive_shapes_preserve_their_released_forms() {
         panic!("torus bounds")
     };
     for (dimension, name) in latitudes.iter().zip(["Angle2", "Angle1"]) {
-        let cadmpeg_ir::design::dimension::Dimension::Negated(id) = dimension else {
+        let Some(cadmpeg_ir::design::dimension::Dimension::Negated(id)) = dimension else {
             panic!("negated binding")
         };
         assert!(ir
@@ -920,8 +934,8 @@ fn primitives_and_lofts_state_released_operands() {
     };
     for (amount, expected) in size.iter().zip([10.0, 20.0, 30.0]) {
         let actual = match amount {
-            Dimension::Literal(value) => value.get(),
-            Dimension::Parameter(id) => match ir
+            Some(Dimension::Literal(value)) => value.get(),
+            Some(Dimension::Parameter(id)) => match ir
                 .design
                 .parameters
                 .iter()
@@ -932,7 +946,7 @@ fn primitives_and_lofts_state_released_operands() {
                 Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
                 _ => panic!("missing size"),
             },
-            Dimension::Negated(_) => panic!("unexpected sign"),
+            Some(Dimension::Negated(_)) | None => panic!("no positive size"),
         };
         assert_eq!(actual, expected);
     }
@@ -1239,7 +1253,7 @@ fn revolution_keeps_axis_and_two_bound_angles() {
             Some(name)
         );
         assert!(
-            matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - degrees.to_radians()).abs() < 1e-12)
+            matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - degrees.to_radians()).abs() < EPS_ANGLE)
         );
     }
 }
@@ -1261,16 +1275,16 @@ fn part_revolution_float_angle_binds_as_an_angle() {
         panic!("{:?}", feature.definition.operation);
     };
     let Some(Span::Symmetric {
-        amount: Dimension::Parameter(id),
+        amount: Some(Dimension::Parameter(id)),
         ..
     }) = &value.span
     else {
         panic!("{:?}", value.span);
     };
     let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < 1e-12)
+        matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < EPS_ANGLE)
     );
     let definition = json::to_value(&parameter.definition).unwrap();
     assert_eq!(definition["value"]["value"]["text"], "225[deg]");

@@ -43,9 +43,12 @@ fn the_archive_image_carries_what_its_members_leave_undecoded() {
         image_marks(DecodeDepth::Container),
         [ArenaClass::Model, ArenaClass::Design].into()
     );
-    assert!(image_marks(DecodeDepth::Full).is_empty());
+    assert!(image_marks(DecodeDepth::Design).is_empty());
     crate::decode::design_intent::inject_failure(malformed_design);
-    assert_eq!(image_marks(DecodeDepth::Full), [ArenaClass::Design].into());
+    assert_eq!(
+        image_marks(DecodeDepth::Design),
+        [ArenaClass::Design].into()
+    );
 }
 
 #[test]

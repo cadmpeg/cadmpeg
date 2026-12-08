@@ -38,7 +38,8 @@ impl Serialize for TSplineSurfaceConstruction {
             trailing_value: i64,
             discontinuities: &'a [Vec<FiniteReal>; 6],
             discontinuity_flag: bool,
-            cache: &'a CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            cache: &'a Option<CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>>,
         }
         Wire {
             parameter_ranges: &self.parameter_ranges,

@@ -212,22 +212,22 @@ pub(crate) fn plan(
              so no other target avoids it",
         ));
     }
-    Ok(ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: source.census(),
-        },
-        write_path: WritePath::Synthesized {
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(COVERAGE),
-        native: native_dispositions(input.ir),
-        losses,
-        notes: vec![format!("3DM archive version {}", version.value())],
-        written_row: None,
-        annotations: None,
+    Ok({
+        let mut body = ExportBody::new(
+            bytes,
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: source.census(),
+            },
+            WritePath::Synthesized {
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(COVERAGE),
+            native_dispositions(input.ir),
+        );
+        body.losses = losses;
+        body.notes = vec![format!("3DM archive version {}", version.value())];
+        body
     })
 }
 
@@ -259,7 +259,7 @@ fn native_dispositions(ir: &cadmpeg_ir::CadIr) -> NativeDispositions {
 /// `tessellations` because `WriterBodyMeshWithheld` accounts for the display
 /// meshes of bodies written as Breps.
 const COVERAGE: ArenaDispositions = {
-    use ArenaDisposition::{Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
         bodies: Written,
         regions: Written,
@@ -277,26 +277,11 @@ const COVERAGE: ArenaDispositions = {
         procedural_surfaces: Omitted,
         procedural_curves: Omitted,
         assets: Omitted,
-        features: Omitted,
-        feature_input_topologies: Omitted,
-        feature_result_topologies: Omitted,
-        configurations: Omitted,
-        parameters: Omitted,
-        sketches: Omitted,
-        sketch_entities: Omitted,
-        sketch_constraints: Omitted,
-        spatial_sketches: Omitted,
-        spatial_sketch_entities: Omitted,
-        spatial_sketch_constraints: Omitted,
-        spreadsheets: Omitted,
         product_definitions: Omitted,
         occurrences: Omitted,
-        assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Omitted,
         appearance_bindings: Omitted,
         attributes: Omitted,
@@ -311,5 +296,6 @@ const COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 };

@@ -4,6 +4,21 @@ use super::*;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
+/// A parameter whose expression is `text`.
+fn stated(text: &str) -> DesignParameter {
+    use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
+
+    let (decoded, _) = crate::integration_tests::configuration_wire::fixture(false);
+    let mut parameter = decoded.ir().design.parameters[0].clone();
+    parameter.definition =
+        cadmpeg_ir::design::parameter::ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text(text.into())],
+            unplaced: Vec::new(),
+        });
+    parameter
+}
+
 #[test]
 fn a_record_with_an_unreadable_header_is_left_alone() {
     let mut frame = crate::design::test_support::parameter_record(
@@ -18,8 +33,9 @@ fn a_record_with_an_unreadable_header_is_left_alone() {
     let id = neutral_parameter_id(&record);
     frame[0] = 0;
     let changed = Change {
-        expression: Some("19 mm".into()),
-        ..Default::default()
+        parameter: stated("19 mm"),
+        expression: true,
+        value: false,
     };
     assert!(replacement(
         &frame,
@@ -50,8 +66,9 @@ fn a_resize_moves_outer_and_nested_index_offsets_after_the_expression() {
         .unwrap();
     let id = neutral_parameter_id(&record);
     let changed = Change {
-        expression: Some("143 mm".into()),
-        ..Default::default()
+        parameter: stated("143 mm"),
+        expression: true,
+        value: false,
     };
     let edit = replacement(
         &frame,

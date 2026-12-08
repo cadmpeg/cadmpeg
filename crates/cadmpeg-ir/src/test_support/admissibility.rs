@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Accept/reject fixtures for the full validator and the admission subsets.
 
-use crate::features::geometry::FinitePoint3;
 use crate::ids::{IdentityError, PointId, RegionId, ShellId, VertexId};
 use crate::math::Point3;
 use crate::topology::{Point, Shell, Vertex};
+use crate::units::FinitePoint3;
 use crate::CadIr;
 
 /// Empty document: accepted by the full neutral validator.
@@ -19,7 +19,6 @@ pub(crate) fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityErro
         id: VertexId::mint(format!("{prefix}:vertex#0"))?,
         point: PointId::mint(format!("{prefix}:point#missing"))?,
         tolerance: None,
-        native_ref: None,
     });
     Ok(ir)
 }
@@ -37,7 +36,6 @@ pub(crate) fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityErr
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::with_free_vertex(
         ShellId::mint(format!("{prefix}:shell#0"))?,

@@ -55,14 +55,12 @@ fn assert_untransferred_primitive_size_reports_loss(style: super::PrimitiveStyle
         id: vertex.clone(),
         point: PointId::mint("fcstd:test:point#0").expect("point id"),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: EdgeId::mint("fcstd:test:edge#shape:0").expect("edge id"),
         carrier: EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     let mut plan = super::AppearancePlan::default();
     let mut losses = Vec::new();
@@ -147,7 +145,6 @@ fn negative_primitive_sizes_keep_native_values_and_report_neutral_losses() {
             cadmpeg_ir::identity_key!("shape").colon(cadmpeg_ir::identity_key!("p1")),
         ),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: EdgeId::compose(
@@ -160,7 +157,6 @@ fn negative_primitive_sizes_keep_native_values_and_report_neutral_losses() {
             vertex_id,
         )),
         tolerance: None,
-        native_ref: None,
     });
     let mut plan = super::AppearancePlan::default();
     let mut losses = Vec::new();
@@ -796,7 +792,14 @@ Co 1001000 +2 0 *
                 .model
                 .appearance_bindings
                 .iter()
-                .filter(|binding| binding.channels.contains_key("precedence"))
+                .filter(|binding| {
+                    matches!(
+                        &binding.target.entity,
+                        cadmpeg_ir::appearance::AppearanceTarget::Face(_)
+                            | cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
+                            | cadmpeg_ir::appearance::AppearanceTarget::Vertex(_)
+                    )
+                })
                 .count(),
             expected_valid_bindings
         );

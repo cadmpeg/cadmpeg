@@ -14,7 +14,6 @@ use super::surface_first_order;
 use super::surface_jet;
 use super::EvaluationFailure;
 use super::UNREACHED_POINT;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::surface_payloads::BlendSurfacePayload;
@@ -22,6 +21,7 @@ use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometr
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
 const SECTION_ITERATIONS: usize = 64;
@@ -1215,7 +1215,6 @@ mod tests {
             ),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         let index = crate::index::ModelIndex::new_model_only(&ir);
         let parameter = |x: f64| {

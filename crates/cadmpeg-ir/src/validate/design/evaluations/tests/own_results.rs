@@ -17,6 +17,7 @@ use crate::validate::design::fixture::{
 fn grouped() -> CadIr {
     let mut ir = document();
     ir.design.containers[0] = Container::Unordered {
+        name: None,
         id: id("container", "timeline"),
         kind: UnorderedKind::Group,
         members: [
@@ -30,7 +31,7 @@ fn grouped() -> CadIr {
 }
 
 fn places(ir: &mut CadIr, index: usize, family: OperationFamily) {
-    ir.design.features[index].definition.operation = FeatureOperation::Unresolved { family };
+    ir.design.features[index].definition.operation = FeatureOperation::unresolved(family);
 }
 
 #[track_caller]
@@ -69,9 +70,7 @@ fn a_state_base_after_a_member_with_no_result_in_any_configuration_is_an_error()
         FeatureStateOverride {
             suppressed: None,
             definition: Some(FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Fillet,
-                },
+                operation: FeatureOperation::unresolved(OperationFamily::Fillet),
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -113,6 +112,7 @@ fn after_an_unordered_container_names_no_state() {
 
     let mut ir = document();
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id("container", "group"),
         kind: UnorderedKind::Group,
         members: std::collections::BTreeSet::new(),

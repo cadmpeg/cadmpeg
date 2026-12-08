@@ -217,7 +217,44 @@ pub(super) fn extended_join(
             }
         }
     }
-    solution
+    if solution.is_some() {
+        return solution;
+    }
+    if matches!(sides[0].pcurve, PcurveGeometry::Line(_))
+        && matches!(sides[1].pcurve, PcurveGeometry::Line(_))
+    {
+        let da = delta(ends[0][0], ends[0][1]);
+        let db = delta(ends[1][0], ends[1][1]);
+        if let Some([s, t]) = line_intersection(delta(ends[0][0], ends[1][0]), da, db) {
+            let pair = [
+                super::interval_parameter(sides[0].range, s),
+                super::interval_parameter(sides[1].range, t),
+            ];
+            let p_int = world(sides[0].uv(pair[0])?)?;
+            let within_shift =
+                sides
+                    .into_iter()
+                    .zip(pair)
+                    .zip(stations)
+                    .all(|((side, param), station)| {
+                        let clamped = param.clamp(side.range[0], side.range[1]);
+                        let end_ok = side
+                            .uv(clamped)
+                            .and_then(&world)
+                            .is_some_and(|p| p.distance(p_int) <= super::GAP_MM);
+                        let station_ok = station.is_none_or(|st| {
+                            side.uv(st)
+                                .and_then(&world)
+                                .is_some_and(|p| p.distance(p_int) <= super::GAP_MM)
+                        });
+                        end_ok && station_ok
+                    });
+            if within_shift {
+                return connected_in_world(sides, pair, &world, KNOWN_VERTEX_JOIN_MM);
+            }
+        }
+    }
+    None
 }
 
 fn world_projection(

@@ -27,7 +27,7 @@ pub(crate) struct GraphArgs {
     /// JSON file, or `-` for standard input.
     file: std::path::PathBuf,
     /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
-    /// `design`, `native.<codec>.<arena>`, or bare `<arena>` as
+    /// `design`, or `process`, `native.<codec>.<arena>`, or bare `<arena>` as
     /// shorthand for the arena in its home. Same dotted names as
     /// `query counts --json`.
     arena: String,
@@ -41,8 +41,7 @@ pub(crate) struct GraphArgs {
     /// Comma-separated dotted field paths to follow. Omit to follow every
     /// string that equals another record's `id` in this document. Each path
     /// must match an extracted edge field exactly (`links`, `native_ref`,
-    /// `definition.parameters.segment_0_object`). Array members use the
-    /// array's path (`links`), not `links.0`. An array of objects uses the
+    /// `prototype`). Array members use the array's path (`links`), not `links.0`. An array of objects uses the
     /// nested field path without indices (`pcurves.pcurve`).
     #[arg(long, value_delimiter = ',', value_name = "PATH")]
     follow: Option<Vec<String>>,

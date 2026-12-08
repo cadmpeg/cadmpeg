@@ -253,8 +253,9 @@ fn compact_cycle_projection_uses_rectangle_fallback_for_incomplete_lines() {
 /// it.
 #[test]
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
-    use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement, SketchProfiles};
+    use crate::design_read::nodes::Role;
+    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+    use cadmpeg_ir::design::ids::SketchId;
 
     let (history, lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
@@ -298,7 +299,6 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
         id: markers.clone(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::Unresolved {},
         profiles: SketchProfiles::default(),
         native_ref: None,
@@ -311,9 +311,7 @@ fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     assert!(entities.is_empty());
     assert!(losses.is_empty());
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(id)),
-        }) if *id == markers
+        &feature.role,
+        Role::Sketch(Some(id)) if *id == markers
     ));
 }

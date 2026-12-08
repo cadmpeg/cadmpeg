@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::sketches::SketchGeometry;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId};
 use std::f64::consts::PI;
 
 fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
@@ -114,11 +115,7 @@ fn line(id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:edge#{id}")).unwrap(),
         SketchId::mint("synthetic:test:id#union").unwrap(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(start.0, start.1),
-            end: Point2::new(end.0, end.1),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
     )
 }
 
@@ -247,4 +244,51 @@ fn one_further_region_composes_no_first_region() {
     assert!(!composes(&halves[..1], &SIDES));
     let repeated = vec![halves[0].clone(), halves[0].clone()];
     assert!(!composes(&repeated, &SIDES));
+}
+
+fn loops(outer: u32, holes: &[u32]) -> SketchProfileRegion {
+    SketchProfileRegion::loops(outer, holes.to_vec()).unwrap()
+}
+
+#[test]
+fn whole_loop_regions_compose_a_first_region_that_skips_a_nested_loop() {
+    // Loop 0 holds loops 1 and 3, and loop 1 holds loop 2.
+    let further = [loops(0, &[1, 3]), loops(1, &[2]), loops(3, &[])];
+    assert!(further_loop_regions_compose_first(
+        &further,
+        &loops(0, &[2])
+    ));
+    assert!(further_loop_regions_compose_first(
+        &further[..2],
+        &loops(0, &[3, 2])
+    ));
+}
+
+#[test]
+fn whole_loop_regions_that_leave_part_of_the_first_region_do_not_compose_it() {
+    let further = [loops(0, &[1, 3]), loops(3, &[])];
+    assert!(!further_loop_regions_compose_first(
+        &further,
+        &loops(0, &[2])
+    ));
+    assert!(!further_loop_regions_compose_first(&[], &loops(0, &[2])));
+    assert!(!further_loop_regions_compose_first(
+        &[loops(0, &[2])],
+        &loops(0, &[2])
+    ));
+}
+
+#[test]
+fn repeated_further_regions_count_once() {
+    let further = [loops(0, &[1]), loops(1, &[]), loops(1, &[])];
+    assert!(further_loop_regions_compose_first(&further, &loops(0, &[])));
+}
+
+#[test]
+fn trimmed_regions_do_not_compose_whole_loop_regions() {
+    let further = [loops(0, &[1]), divided_disc().remove(0)];
+    assert!(!further_loop_regions_compose_first(
+        &further,
+        &loops(0, &[])
+    ));
 }

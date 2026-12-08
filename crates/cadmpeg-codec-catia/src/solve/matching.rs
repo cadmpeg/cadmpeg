@@ -25,6 +25,7 @@ fn charge_matching_work(budget: Option<&WorkBudget>) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MatchingEdgeConstraint {
     Exclude(usize, usize),
+    #[cfg(test)]
     Require(usize, usize),
 }
 
@@ -46,7 +47,11 @@ pub(crate) fn distinct_domain_matching_with_budget<'a>(
     let mut owner = ctx.alloc_filled(point_count, None, "catia_match_owners")?;
     let mut matched = ctx.alloc_filled(domains.len(), false, "catia_match_flags")?;
     let mut matched_count = 0usize;
+    #[cfg(not(test))]
+    let required_domain = None::<usize>;
+    #[cfg(test)]
     let mut required_domain = None;
+    #[cfg(test)]
     if let Some(MatchingEdgeConstraint::Require(domain, point)) = edge_constraint {
         if domain >= domains.len() || point >= point_count || !domains[domain].contains(&point) {
             return Ok(None);
@@ -620,7 +625,6 @@ mod tests {
         });
     }
 
-    use crate::solve::matching::unique_coordinate_bijection;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     use super::{
@@ -800,19 +804,5 @@ mod tests {
                 .expect("retain distinct matching supports")
                 .is_none()
         );
-    }
-
-    #[test]
-    fn symmetric_coordinate_domains_have_no_unique_bijection() {
-        use std::collections::HashSet;
-        let domains = [HashSet::from([0, 1]), HashSet::from([0, 1])];
-        let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
-        assert!(unique_coordinate_bijection(&ctx, &domains, &points)
-            .expect("compute the unique coordinate bijection")
-            .is_none());
     }
 }

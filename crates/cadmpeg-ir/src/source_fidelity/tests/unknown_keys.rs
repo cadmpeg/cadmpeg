@@ -29,7 +29,7 @@ fn fixture() -> Value {
         "ir_sha256": DIGEST,
         "report": {
             "identity": {"kind": "unclassified", "format": "synthetic"},
-            "transfer": {"kind": "full", "geometry_transferred": true},
+            "transfer": {"kind": "design", "geometry_transferred": true},
             "coverage": {"source_records": 2},
             "losses": [
                 {
@@ -124,10 +124,9 @@ fn complete_sidecar_refuses_unknown_fields_at_every_owned_object() {
                     "sentinel collision at {path}"
                 );
                 fields.insert("zz_bogus".into(), value);
-                let error = DecodeSidecar::read(&probe.to_string())
-                    .map(|(sidecar, _)| sidecar)
-                    .expect_err(&format!("unknown field at {path}"));
-                assert!(error.to_string().contains("zz_bogus"), "{path}: {error}");
+                let (sidecar, notes) = DecodeSidecar::read(&probe.to_string()).unwrap();
+                assert!(sidecar.fidelity.is_none(), "{path}");
+                assert!(notes[0].message.contains("zz_bogus"), "{path}");
             }
         }
     }

@@ -2,39 +2,79 @@
 //! Feature lengths of the NIST inch specimens: each is the stored metres
 //! value of its dimension, in millimetres.
 
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::construction::ScalarDimension;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
+use cadmpeg_ir::design::options::SymmetricMeasure;
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
-use serde_json::Value;
 
 use crate::test_support::nist::{ftc_06, ftc_08};
 
 const MM_PER_INCH: f64 = 25.4;
 const LENGTH_TOLERANCE_MM: f64 = 1.0e-9;
 
-fn operation(ir: &CadIr, name: &str) -> Value {
-    let feature = ir
-        .model
+fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
+    &ir.design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("missing feature {name}"));
-    let definition = json::to_value(feature.evaluation.definition())
-        .unwrap_or_else(|error| panic!("serialize {name}: {error}"));
-    definition["value"]["value"].clone()
+        .unwrap_or_else(|| panic!("missing feature {name}"))
+        .definition
+        .operation
+}
+
+fn length(ir: &CadIr, value: &Dimension<Length>) -> f64 {
+    let parameter = |id: &cadmpeg_ir::design::ids::ParameterId| {
+        let value = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| &parameter.id == id)
+            .unwrap()
+            .value
+            .as_ref();
+        let Some(ParameterValue::Number(value)) = value else {
+            panic!("no cached length for {id}")
+        };
+        value.get()
+    };
+    match value {
+        Dimension::Literal(value) => value.get(),
+        Dimension::Parameter(id) => parameter(id),
+        Dimension::Negated(id) => -parameter(id),
+    }
 }
 
 fn blind_depths(ir: &CadIr, name: &str) -> Vec<f64> {
-    let extent = &operation(ir, name)["extent"];
-    ["side", "first", "second"]
-        .iter()
-        .filter_map(|side| extent.get(side))
-        .filter(|side| side["termination"]["kind"] == "blind")
-        .map(|side| {
-            side["termination"]["length"]
-                .as_f64()
-                .expect("blind length")
-        })
-        .collect()
+    let FeatureOperation::Extrude(extrude) = operation(ir, name) else {
+        panic!("{name}: not an extrude")
+    };
+    match extrude.span.as_ref().expect("span") {
+        Span::Between { start, end } => [start, end]
+            .into_iter()
+            .filter_map(|limit| match &**limit {
+                Limit::Amount(value) => Some(length(ir, value)),
+                _ => None,
+            })
+            .collect(),
+        Span::Symmetric {
+            amount: Some(value),
+            measure,
+        } => {
+            let amount = length(ir, value);
+            let side = match measure {
+                Some(SymmetricMeasure::Total) => amount / 2.0,
+                Some(SymmetricMeasure::PerSide) => amount,
+                None => panic!("{name}: symmetric measure is unread"),
+            };
+            vec![side, side]
+        }
+        other @ Span::Symmetric { .. } => panic!("{name}: {other:?}"),
+    }
 }
 
 fn assert_inches(name: &str, actual: &[f64], inches: &[f64]) {
@@ -56,10 +96,35 @@ fn assert_depths(ir: &CadIr, expected: &[(&str, &[f64])]) {
 
 fn assert_field(ir: &CadIr, field: &[&str], expected: &[(&str, f64)]) {
     for (name, inches) in expected {
-        let value = field
-            .iter()
-            .fold(operation(ir, name), |value, key| value[*key].clone());
-        assert_inches(name, &[value.as_f64().expect("length field")], &[*inches]);
+        let value = match (field, operation(ir, name)) {
+            (["distance"], FeatureOperation::Datum(datum)) => {
+                let DatumElement::Plane(plane) = &datum.element else {
+                    panic!("{name}: not a plane")
+                };
+                plane
+                    .inputs
+                    .iter()
+                    .find_map(|input| match &input.value {
+                        Some(ScalarDimension::Length(value)) => Some(length(ir, value)),
+                        _ => None,
+                    })
+                    .expect("offset")
+            }
+            (["pattern", "spacing"], FeatureOperation::Pattern(pattern)) => {
+                let PatternLayout::Linear(layout) = &pattern.layout else {
+                    panic!("{name}: not linear")
+                };
+                let Spacing::Pitch {
+                    pitch: Some(value), ..
+                } = &layout.first.run.spacing
+                else {
+                    panic!("{name}: no pitch")
+                };
+                length(ir, value)
+            }
+            (_, operation) => panic!("{name}: {operation:?}"),
+        };
+        assert_inches(name, &[value], &[*inches]);
     }
 }
 

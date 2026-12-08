@@ -24,102 +24,6 @@ fn written_with_losses(ir: &CadIr, code: &str) -> (Vec<String>, CadIr) {
     (messages, read)
 }
 
-/// The CADIR wire leaves out the legacy features and their parent relations
-/// (§3.4): a relation the model refuses is content the writer does not
-/// write, so it charges no `export:record.invalid`, a write under
-/// `--reject-errors` admits it, and the bytes equal those of the document
-/// without the features.
-#[test]
-fn the_cadir_writer_does_not_check_feature_parent_relations_it_omits() {
-    use crate::features::tree::{FeatureTreeNodeRole, TreeChildren};
-    use crate::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
-    const PARENT: &str = "test:writer:feature#0-parent";
-    const CHILD: &str = "test:writer:feature#1-child";
-    let feature = |id: &str, ordinal: u64, definition: FeatureDefinition| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(definition),
-        native_ref: None,
-    };
-    let stored = || FeatureDefinition::Operation(FeatureOperation::StoredGeometry {});
-    let tree_node = || {
-        FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::History,
-            children: TreeChildren::new(vec![FeatureId::mint(CHILD).unwrap()], None).unwrap(),
-        })
-    };
-    let write = |ir: &CadIr| {
-        let reject_errors = Strictness::default().with_code("export:record.invalid");
-        let plan = CadirEncoder
-            .plan(EncodeInput::new(ir, None).with_strictness(&reject_errors))
-            .expect("the writer checks no relation it omits");
-        let invalid = plan
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "record.invalid")
-            .map(|loss| loss.message.clone())
-            .collect::<Vec<_>>();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        (bytes, invalid)
-    };
-    let (without_features, _) = write(&unit_cube().unwrap());
-    for mutation in [
-        "valid",
-        "missing parent",
-        "missing child",
-        "ordinal",
-        "tree ownership",
-        "two tree parents",
-    ] {
-        let mut ir = unit_cube().unwrap();
-        ir.model.features.push(feature(PARENT, 0, stored()));
-        ir.model.features.push(feature(CHILD, 1, stored()));
-        ir.model
-            .set_feature_regeneration_parent(
-                &FeatureId::mint(CHILD).unwrap(),
-                &FeatureId::mint(PARENT).unwrap(),
-            )
-            .unwrap();
-        let unit_cube_features = ir.model.features.len() - 2;
-        match mutation {
-            "valid" => {}
-            "missing parent" => {
-                ir.model.features.remove(unit_cube_features);
-            }
-            "missing child" => {
-                ir.model.features.remove(unit_cube_features + 1);
-            }
-            "ordinal" => ir.model.features[unit_cube_features + 1].ordinal = 0,
-            "tree ownership" => ir.model.features[unit_cube_features]
-                .evaluation
-                .set_definition(tree_node()),
-            "two tree parents" => {
-                ir.model
-                    .features
-                    .push(feature("test:writer:feature#2-node", 2, tree_node()));
-                ir.model
-                    .features
-                    .push(feature("test:writer:feature#3-node", 3, tree_node()));
-            }
-            _ => unreachable!(),
-        }
-        let (bytes, invalid) = write(&ir);
-        assert!(invalid.is_empty(), "{mutation}: {invalid:?}");
-        assert!(bytes == without_features, "{mutation}");
-    }
-}
-
 /// A procedural construction has one owning carrier (§3.4). The writer keeps
 /// a construction that two carriers name with the first of them in identity
 /// order and states the other as its retained cache (§3.3); it drops a
@@ -513,7 +417,7 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     state_document_fields(&mut ir);
     ir.design.parameters.push(negated_parameter("kept", 1));
     let mut value = json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -526,40 +430,6 @@ fn the_cadir_writer_writes_the_empty_document_where_the_scope_excludes_every_rec
     let (losses, written) = written_with_losses(&read, "output.empty");
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert_document_fields_without_records(&read, &written);
-}
-
-/// The CADIR wire leaves out the legacy model arenas (§3.4): a document whose
-/// records all lie in them writes no record, so its output is the CADIR
-/// document with its document-level fields and no records, with
-/// `export:output.empty`.
-#[test]
-fn the_cadir_writer_writes_the_empty_document_for_records_the_wire_omits() {
-    use crate::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
-    let mut ir = CadIr::empty();
-    state_document_fields(&mut ir);
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:writer:feature#legacy").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-        ),
-        native_ref: None,
-    });
-
-    let (losses, written) = written_with_losses(&ir, "output.empty");
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert_document_fields_without_records(&ir, &written);
 }
 
 /// A native record that names a record the scope excludes leaves the file
@@ -585,7 +455,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
         )
         .unwrap();
     let mut value = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
-    value["scope"] = cadmpeg_core::json!({"model": true, "design": false});
+    value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
         &crate::document::read::ReadOptions::default(),
@@ -660,96 +530,97 @@ fn the_cadir_writer_drops_the_annotations_of_the_records_it_leaves_out() {
     }
 }
 
-/// The annotations a CADIR write states are those of the document it writes
-/// (§3.2, §3.4): the key of a record of an arena the wire omits goes, and the
-/// key of a written design record or native record that shares its id with
-/// such a record stays, as do the keys of the other written records.
 #[test]
-fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
-    use crate::annotations::{Removed, StreamHandle};
-    use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
-    use crate::features::FeatureId;
-
-    const SHARED: &str = "test:writer:feature#shared";
-    const NATIVE: &str = "test:writer:feature#native";
-    const OMITTED: &str = "test:writer:feature#omitted";
-    let legacy = |id: &str| crate::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::StoredGeometry {},
-            ),
-        ),
-        native_ref: None,
-    };
-    let mut ir = crate::examples::unit_cube().unwrap();
-    ir.set_scope(cadmpeg_core::decode::ContentScope::full());
-    let point = ir.geometry.points[0].id.as_str().to_owned();
-    ir.model.features.push(legacy(OMITTED));
-    ir.model.features.push(legacy(SHARED));
-    ir.model.features.push(legacy(NATIVE));
-    ir.native
-        .namespace_mut(cadmpeg_core::text::CodecId::new("test".to_owned()).unwrap())
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::text::NonBlankString::new("records").unwrap(),
-            vec![crate::native::NativeRecord::from_identity(
-                crate::ids::Identity::new(NATIVE).unwrap(),
-                [],
-            )],
-        );
-    ir.design.features.push(Feature {
-        id: FeatureId::mint(SHARED).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        native_ref: None,
-    });
-    ir.finalize();
-    let stream = StreamHandle::new(crate::stream_name!("test:source"));
-    let mut builder = crate::AnnotationBuilder::new();
-    for key in [point.as_str(), SHARED, NATIVE, OMITTED] {
-        builder.note(key, &stream, 0, None);
-    }
-    assert_eq!(
-        Removed::omitted_by_the_wire(&ir),
-        Removed::before(&ir).after_writing(&ir),
-        "a write that changes nothing else removes what the wire omits"
-    );
-    let mut fidelity = SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"source"));
-    fidelity.annotations = builder.build();
-
+fn a_cadir_rewrite_names_records_lost_in_the_read_and_omits_its_stubs() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let point = wire["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("position");
+    point.insert("future_position".into(), cadmpeg_core::json!([0, 0, 0]));
+    let read = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap();
+    let (mut ir, report, fidelity) = read.without_sidecar();
+    let dropped: Vec<String> = report
+        .iter()
+        .filter_map(crate::unknown::part::charged)
+        .flat_map(|(_, ids)| ids.iter().cloned())
+        .collect();
+    assert!(!dropped.is_empty());
+    ir.tolerances.linear =
+        crate::scalar::PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
     let plan = CadirEncoder
         .plan(EncodeInput::new(&ir, Some(&fidelity)))
-        .expect("the write does not refuse");
-    let annotations = plan
-        .annotations()
-        .expect("a CADIR write with a fidelity states its annotations");
-    let mut keys: Vec<&str> = annotations
-        .provenance
-        .keys()
-        .map(crate::annotations::AnnotationKey::as_str)
-        .collect();
-    keys.sort_unstable();
-    let mut expected = vec![point.as_str(), SHARED, NATIVE];
-    expected.sort_unstable();
-    assert_eq!(keys, expected);
+        .unwrap();
+    let loss = plan
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "source.dropped")
+        .unwrap();
+    for id in dropped {
+        assert!(loss.message.contains(&id), "{id}: {}", loss.message);
+    }
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written = CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(written.native_unknowns("cadir").unwrap().is_empty());
+    assert!(crate::codec::write::loss::carried_source_losses(
+        Some(&fidelity),
+        &WritePath::VerbatimReplay
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let points = wire["geometry"]["points"].as_array_mut().unwrap();
+    let mut duplicate = points[0].clone();
+    duplicate["position"] = points[1]["position"].clone();
+    points.insert(1, duplicate);
+    let (ir, _, fidelity) = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap()
+    .without_sidecar();
+    assert_eq!(ir.native_unknowns("cadir").unwrap().len(), 2);
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    assert!(plan
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.dropped"));
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written = CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(written.native_unknowns("cadir").unwrap().is_empty());
+}
+
+#[test]
+fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let point = wire["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("id");
+    point.insert("future_member".into(), cadmpeg_core::json!(true));
+    let (ir, _, fidelity) = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap()
+    .without_sidecar();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    let loss = plan
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "source.dropped")
+        .unwrap();
+    assert!(loss.message.contains("geometry.points"), "{}", loss.message);
 }

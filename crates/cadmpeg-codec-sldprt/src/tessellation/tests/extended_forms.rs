@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::class;
 use crate::container::{Block, BlockName, PayloadFamily, Section};
-use crate::tessellation::{section_display_faces, summary_for_faces, DisplayFace, Summary};
+use crate::tessellation::{section_display_faces, DisplayFace};
 use crate::test_support::tessellation::descriptor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -53,7 +53,7 @@ fn varying() -> [[f32; 3]; 3] {
     [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
 }
 
-fn decode(records: &[Vec<u8>]) -> (Vec<DisplayFace>, Summary) {
+fn decode(records: &[Vec<u8>]) -> Vec<DisplayFace> {
     let mut payload = Vec::new();
     class(&mut payload, "uoTempFaceTessData_c", &[]);
     for record in records {
@@ -72,9 +72,7 @@ fn decode(records: &[Vec<u8>]) -> (Vec<DisplayFace>, Summary) {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&block.payload, &arena, &DecodePolicy::service()).unwrap();
-    let faces = section_display_faces(&ctx, Section::Block(&block)).expect("valid geometry");
-    let summary = summary_for_faces(&block.payload, &faces);
-    (faces, summary)
+    section_display_faces(&ctx, Section::Block(&block)).expect("valid geometry")
 }
 
 fn set_metadata(record: &mut [u8], offset: usize, bytes: &[u8]) {
@@ -82,13 +80,11 @@ fn set_metadata(record: &mut [u8], offset: usize, bytes: &[u8]) {
     record[start..start + bytes.len()].copy_from_slice(bytes);
 }
 
-fn assert_opaque(record: Vec<u8>) {
-    let (faces, summary) = decode(&[record]);
+fn assert_one_table(record: Vec<u8>) {
+    let faces = decode(&[record]);
     assert_eq!(faces.len(), 1);
-    assert_eq!(summary.vertices, 3);
-    assert_eq!(summary.triangles, 1);
-    assert_eq!(summary.extended_forms, [0; 4]);
-    assert_eq!(summary.opaque_extended_tables, 1);
+    assert_eq!(faces[0].mesh.vertex_count(), 3);
+    assert_eq!(faces[0].mesh.triangle_count(), 1);
     assert_eq!(faces[0].mesh.channels.len(), 6);
 }
 
@@ -100,11 +96,15 @@ fn four_extended_forms_require_matching_metadata_and_normal_bits() {
         record(0x0020_1b96, [1, 0, 1], &[[0.0, 0.0, 1.0]; 3]),
         record(0x0020_1e96, [0, 1, 1], &varying()),
     ];
-    let (faces, summary) = decode(&records);
+    let faces = decode(&records);
     assert_eq!(faces.len(), 4);
-    assert_eq!(summary.extended_forms, [1; 4]);
-    assert_eq!(summary.opaque_extended_tables, 0);
-    assert_eq!(summary.triangles, 4);
+    assert_eq!(
+        faces
+            .iter()
+            .map(|face| face.mesh.triangle_count())
+            .sum::<usize>(),
+        4
+    );
     for face in faces {
         assert_eq!(face.mesh.channels.len(), 6);
         assert_eq!(face.mesh.channels[2].data().len(), 36);
@@ -116,13 +116,13 @@ fn independent_metadata_word_does_not_select_the_form() {
     for value in [0_u32, 1, u32::MAX] {
         let mut bytes = record(0x0020_1a96, [0, 0, 1], &varying());
         set_metadata(&mut bytes, 100, &value.to_le_bytes());
-        assert_eq!(decode(&[bytes]).1.extended_forms, [0, 1, 0, 0]);
+        assert_one_table(bytes);
     }
 }
 
 #[test]
 fn unknown_forms_and_inconsistent_cells_preserve_geometry() {
-    assert_opaque(record(0x0020_ffff, [0, 0, 1], &varying()));
+    assert_one_table(record(0x0020_ffff, [0, 0, 1], &varying()));
     for abc in [
         [2, 0, 1],
         [0, 2, 1],
@@ -131,19 +131,19 @@ fn unknown_forms_and_inconsistent_cells_preserve_geometry() {
         [1, 0, 0],
         [0, 1, 0],
     ] {
-        assert_opaque(record(0x0020_1a96, abc, &varying()));
+        assert_one_table(record(0x0020_1a96, abc, &varying()));
     }
-    assert_opaque(record(0x0020_1296, [0, 0, 1], &varying()));
-    assert_opaque(record(0x0020_1b96, [1, 0, 1], &varying()));
-    assert_opaque(record(0x0020_1a96, [0, 0, 1], &[[0.0, 0.0, 1.0]; 3]));
+    assert_one_table(record(0x0020_1296, [0, 0, 1], &varying()));
+    assert_one_table(record(0x0020_1b96, [1, 0, 1], &varying()));
+    assert_one_table(record(0x0020_1a96, [0, 0, 1], &[[0.0, 0.0, 1.0]; 3]));
     for (offset, value) in [(96, 0_u32), (112, 1), (124, 0x8000_0000)] {
         let mut bytes = record(0x0020_1a96, [0, 0, 1], &varying());
         set_metadata(&mut bytes, offset, &value.to_le_bytes());
-        assert_opaque(bytes);
+        assert_one_table(bytes);
     }
     let mut bytes = record(0x0020_1a96, [0, 0, 1], &varying());
     bytes.truncate(bytes.len() - 1);
-    assert_opaque(bytes);
+    assert_one_table(bytes);
 }
 
 #[test]
@@ -159,20 +159,15 @@ fn extended_vector_form_requires_a_positive_finite_scalar_and_unit_vector() {
     ] {
         let mut bytes = record(0x0020_1e96, [0, 1, 1], &varying());
         set_metadata(&mut bytes, offset, &value.to_le_bytes());
-        assert_opaque(bytes);
+        assert_one_table(bytes);
     }
 }
 
 #[test]
 fn normal_constancy_compares_signed_zero_bits() {
     let normals = [[0.0, 0.0, 1.0], [-0.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
-    assert_eq!(
-        decode(&[record(0x0020_1a96, [0, 0, 1], &normals)])
-            .1
-            .extended_forms,
-        [0, 1, 0, 0]
-    );
-    assert_opaque(record(0x0020_1b96, [1, 0, 1], &normals));
+    assert_one_table(record(0x0020_1a96, [0, 0, 1], &normals));
+    assert_one_table(record(0x0020_1b96, [1, 0, 1], &normals));
 }
 
 #[test]
@@ -180,21 +175,23 @@ fn truncated_metadata_cannot_borrow_the_next_table_header() {
     let mut first = record(0x0020_1e96, [0, 1, 1], &varying());
     first.truncate(first.len() - 8);
     let second = record(0x0020_1a96, [0, 0, 1], &varying());
-    let (faces, summary) = decode(&[first, second]);
+    let faces = decode(&[first, second]);
     assert_eq!(faces.len(), 2);
-    assert_eq!(summary.extended_forms, [0, 1, 0, 0]);
-    assert_eq!(summary.opaque_extended_tables, 1);
-    assert_eq!(summary.triangles, 2);
+    assert_eq!(
+        faces
+            .iter()
+            .map(|face| face.mesh.triangle_count())
+            .sum::<usize>(),
+        2
+    );
 }
 
 #[test]
 fn absent_normal_lane_preserves_unshaded_geometry_and_raw_channel() {
-    let (faces, summary) = decode(&[record(0x0020_1a96, [0, 0, 1], &[])]);
+    let faces = decode(&[record(0x0020_1a96, [0, 0, 1], &[])]);
     assert_eq!(faces.len(), 1);
-    assert_eq!(summary.vertices, 3);
-    assert_eq!(summary.triangles, 1);
-    assert_eq!(summary.extended_forms, [0; 4]);
-    assert_eq!(summary.opaque_extended_tables, 1);
+    assert_eq!(faces[0].mesh.vertex_count(), 3);
+    assert_eq!(faces[0].mesh.triangle_count(), 1);
     assert!(faces[0].mesh.channels[2].data().is_empty());
 }
 
@@ -204,9 +201,13 @@ fn contradictory_later_header_still_bounds_the_previous_metadata() {
     first.truncate(first.len() - 8);
     let mut second = record(0x0020_1a96, [0, 0, 1], &varying());
     second[..4].copy_from_slice(&2_u32.to_le_bytes());
-    let (faces, summary) = decode(&[first, second]);
+    let faces = decode(&[first, second]);
     assert_eq!(faces.len(), 2);
-    assert_eq!(summary.triangles, 2);
-    assert_eq!(summary.extended_forms, [0; 4]);
-    assert_eq!(summary.opaque_extended_tables, 2);
+    assert_eq!(
+        faces
+            .iter()
+            .map(|face| face.mesh.triangle_count())
+            .sum::<usize>(),
+        2
+    );
 }

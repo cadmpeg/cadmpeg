@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Field access by schema name over one framed node.
 
-use super::{has_base_layout, PrimaryEnd, PrimaryRecord, PrimaryRecords};
+use super::{has_base_layout, has_mesh_body_layout, PrimaryEnd, PrimaryRecord, PrimaryRecords};
 use crate::records::{BaseVersion, DataType, SchemaPlan};
 use cadmpeg_core::decode::View;
 use std::ops::Range;
@@ -35,6 +35,12 @@ impl<'a> PrimaryRecords<'a> {
             record,
             version: self.version,
         }
+    }
+
+    /// The stream the node sequence frames.
+    #[must_use]
+    pub const fn source(&self) -> &'a [u8] {
+        self.source
     }
 
     /// Whether the node sequence ends at its terminator.
@@ -112,6 +118,13 @@ impl<'r> Node<'r> {
     #[must_use]
     pub fn has_base_layout(&self) -> bool {
         has_base_layout(self.version, self.record)
+    }
+
+    /// Whether the node is a BODY whose effective field list is the 34-,
+    /// 35-, or 36-field list, each base field in its base encoding and role.
+    #[must_use]
+    pub fn has_mesh_body_layout(&self) -> bool {
+        has_mesh_body_layout(self.version, self.record)
     }
 
     /// Where the node's first field starts, after its header.

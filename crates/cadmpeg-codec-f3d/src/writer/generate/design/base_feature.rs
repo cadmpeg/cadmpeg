@@ -321,7 +321,7 @@ impl BaseFeaturePlan<'_> {
         let indices = Indices::allocate(registry)?;
         let classes = Classes::register(registry, &indices, &bodies)?;
         let parameter_records =
-            parameters.encode(registry, &parameter_indices, Some(indices.collection))?;
+            parameters.encode(registry, &parameter_indices, Some(indices.collection), 0)?;
         let mut out = DesignRecords::default();
         let writer = Writer {
             indices: &indices,

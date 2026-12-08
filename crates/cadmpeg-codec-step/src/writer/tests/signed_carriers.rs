@@ -44,7 +44,6 @@ fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Lin
                 .unwrap(),
             ),
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         let coedge = format!("test:model:coedge#swept-{arc}-{edge}");
         ir.geometry
