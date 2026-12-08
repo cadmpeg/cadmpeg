@@ -265,6 +265,55 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
         .is_some());
 }
 
+/// Active row `off` suppresses the `Assemble` scope 314, whose state bytes are
+/// clear, and activates the `Assemble` scope 315, whose state bytes mark it
+/// suppressed. The row supplies the state of 314 only.
+#[test]
+fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
+    let mut natives = Natives::complete();
+    let assemble = |id: &str, record_index, suppression| {
+        let mut scope = DesignParameterScope::empty(id, DesignFeatureKind::Assemble, record_index);
+        scope.tail_flags = Some(DesignScopeTailFlags {
+            suppression,
+            unevaluated: false,
+            wide_state: None,
+            state_offset: scope.feature_ordinal_offset() + 1,
+            no_result: false,
+            rolled_back: false,
+            no_result_offset: scope.feature_ordinal_offset() + 4,
+            envelope_offset: None,
+        });
+        scope
+    };
+    natives.scopes[0] = assemble(&natives.scopes[0].id, 314, [false, false]);
+    natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
+    let suppressed = assemble(&scope(315).id, 315, [true, false]);
+    natives.neutral_features.push(neutral_feature(&suppressed));
+    natives.scopes.push(suppressed);
+    let mut document = table(&table_document(
+        "1",
+        &[
+            ("F", object_target("314", "DcFeature")),
+            ("G", object_target("315", "DcFeature")),
+        ],
+        &[(
+            "off",
+            "Off",
+            vec![("F", bool_cell(false)), ("G", bool_cell(true))],
+        )],
+        &["off"],
+    ));
+    document.set_active_row(active("1", "off")).unwrap();
+
+    natives.attach(&[document]);
+    let configured = natives
+        .scopes
+        .iter()
+        .filter_map(|scope| Some((scope.record_index, scope.configured_suppression?)))
+        .collect::<Vec<_>>();
+    assert_eq!(configured, [(314, true)]);
+}
+
 /// Active row `off` suppresses scopes 314 and 315, whose tails store no
 /// suppression. The Base Feature of 314 carries the active state feature
 /// projection infers, and the feature of 315 states none. Each produces a
@@ -457,7 +506,7 @@ fn configurations_without_history_are_reported_as_unscoped() {
             cadmpeg_core::decode::DecodeDepth::Design,
             &[],
             &std::collections::HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut losses,
         )
         .unwrap();
