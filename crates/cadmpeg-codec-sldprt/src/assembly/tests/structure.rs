@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    affine, assert_structure_given_up, codes, ctx, named_block, occurrence, owned, prototype,
-    reference, synthetic_scan, tree, tree_with, unresolved, IDENTITY,
+    affine, assert_structure_given_up, codes, ctx, named_block, owned, prototype, reference,
+    synthetic_scan, tree, tree_with, unresolved, IDENTITY,
 };
 use crate::assembly::project;
 use crate::loss::SldprtLossCode;
@@ -280,24 +280,6 @@ fn a_document_without_a_component_tree_states_the_exact_structure_loss() {
         &[stream],
         cadmpeg_ir::unknown::part::Cause::Unreadable,
     );
-}
-
-#[test]
-fn a_bill_of_materials_exclusion_and_visibility_are_reported() {
-    let references = format!(
-        r#"<swReference id="4" swName="Pin" swReferenceNumber="1" swModelRef="8" swHidden="NO" swExcludeFromBOM="YES" swTransform="{IDENTITY}"/>"#
-    );
-    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
-    assert_eq!(
-        occurrence(&projection, "sldprt:assembly:occurrence#4").visible,
-        Some(true)
-    );
-    assert!(codes(&projection).contains(
-        &SldprtLossCode::AssemblyBomExclusionNotTransferred
-            .kind()
-            .local_code()
-            .to_string()
-    ));
 }
 
 #[test]

@@ -149,6 +149,27 @@ fn virtual_hidden_and_inactive_states_are_reported() {
 }
 
 #[test]
+fn an_instance_keeps_its_bill_of_materials_exclusion_and_visibility() {
+    let stated = |id: &str, exclusion: &str| {
+        format!(
+            r#"<swReference id="{id}" swName="Pin" swReferenceNumber="{id}" swModelRef="8" swHidden="NO"{exclusion} swTransform="{IDENTITY}"/>"#
+        )
+    };
+    let references = [
+        stated("4", r#" swExcludeFromBOM="YES""#),
+        stated("5", r#" swExcludeFromBOM="NO""#),
+        stated("7", ""),
+    ]
+    .concat();
+    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
+    for (id, excluded) in [("4", Some(true)), ("5", Some(false)), ("7", None)] {
+        let placed = occurrence(&projection, &format!("sldprt:assembly:occurrence#{id}"));
+        assert_eq!(placed.excluded_from_bom, excluded, "instance {id}");
+        assert_eq!(placed.visible, Some(true), "instance {id}");
+    }
+}
+
+#[test]
 fn a_tree_without_one_active_configuration_transfers_nothing() {
     let text = tree().replace(
         r#"swMostRecentConfiguration="YES""#,
