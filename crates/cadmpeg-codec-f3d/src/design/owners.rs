@@ -19,7 +19,11 @@ use super::sketches::Sketches;
 use crate::design::feature_project::scope_order::ScopeHistoryGraph;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::{ids::native_stream, loss::F3dLossCode, native::F3dNative};
+use crate::{
+    ids::{native_scope_matches, native_stream},
+    loss::F3dLossCode,
+    native::F3dNative,
+};
 
 mod inputs;
 
@@ -39,7 +43,7 @@ struct Owned {
     placed: Option<SketchId>,
     /// The planar sketch of a Sketch scope.
     sketch: Option<SketchId>,
-    /// Whether the definition owns a part of the stored outputs only.
+    /// Whether `outputs` keeps a part of the stored outputs only.
     partial: bool,
 }
 
@@ -188,21 +192,49 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
             .into_iter()
             .map(|producer| {
                 let placed = placed.remove(producer.scope.id.as_str());
+                let consumed = consumed_bodies(native, producer.scope);
+                let stored = producer
+                    .results
+                    .unwrap_or_else(|| producer.scope.output_bodies.clone());
+                let outputs = stored
+                    .iter()
+                    .filter(|body| !consumed.contains(body))
+                    .cloned()
+                    .collect::<Vec<_>>();
                 Owned {
                     scope: positions[producer.scope.id.as_str()],
                     id: producer.id,
                     owner: None,
-                    outputs: producer
-                        .results
-                        .unwrap_or_else(|| producer.scope.output_bodies.clone()),
+                    partial: outputs.len() != stored.len(),
+                    outputs,
                     sketch: placed.clone().filter(|sketch| planar.contains(sketch)),
                     placed,
-                    partial: false,
                 }
             })
             .collect::<Vec<_>>();
     features.sort_by(|left, right| left.id.cmp(&right.id));
     features
+}
+
+/// The bodies of the browser-node records that the source run of an
+/// `UnStitch` scope names in its stream.
+fn consumed_bodies<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> HashSet<&'a BodyId> {
+    let Some(operation) = scope.unstitch_operation() else {
+        return HashSet::new();
+    };
+    let stream = native_stream(&scope.id);
+    native
+        .body_visibilities
+        .iter()
+        .filter(|visibility| {
+            stream.is_some_and(|stream| native_scope_matches(stream, visibility.stream()))
+                && operation
+                    .consumed_bodies
+                    .iter()
+                    .any(|body| u64::from(body.value) == visibility.browser_node_entity)
+        })
+        .map(|visibility| &visibility.body)
+        .collect()
 }
 
 /// The features of `native` with their owners.
