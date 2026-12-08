@@ -1102,7 +1102,7 @@ construction dependencies. A feature's `Shape` property holds its result shape. 
 containers are structural history nodes: the current `Group` or legacy `Model` is one `App::PropertyLinkList` membership
 carrier, and both aliases are malformed. Its scalar `App::PropertyLink` `Tip` has at most one
 local target. A link-list runtime type or multiple targets retains the body natively.
-An empty `Tip`, a `Link` with an empty or absent `value`, is the form of a Body with no active
+An empty `Tip`, a `Link` with an empty `value`, is the form of a Body with no active
 member: rollback is before the first member, or at the end of an empty Body, and the current
 state is at the start of the Body container. A `Tip` that names an object with no feature, or an
 object outside the Body, leaves rollback unspecified and states the current state after the Body
