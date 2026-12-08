@@ -3,15 +3,12 @@
 
 #![allow(clippy::doc_markdown)]
 
-use cadmpeg_test_support::EditableDecodeResult;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::test_support::test_a5a8::{
@@ -25,7 +22,6 @@ use crate::test_support::test_a5a8::{
     a8_surface_stream_with_pcurve, a8_surface_stream_with_u_count, a8_surface_tail,
     inner_no_directory_a8_catpart,
 };
-use crate::test_support::test_b5::a8_inline_surface_stream_with_native_vertex_chain;
 
 mod spline_headers;
 mod surface_suffix;
@@ -106,7 +102,6 @@ fn owned_surface_tail_reads_compact_patch_identifiers() {
 }
 
 use crate::test_support::test_bytes::le_f64;
-use crate::test_support::test_container::object_main_catpart;
 use crate::variant::Variant;
 use crate::CatiaCodec;
 

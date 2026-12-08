@@ -42,6 +42,7 @@ pub(super) enum OnshapeLossCode {
     MemberUnreadable,
     EdgeGeometryUnsampled,
     StepUnreadable,
+    StepTextUnavailable,
     RollbackUnread,
     AssemblyReferenceUnresolved,
     AssemblyRecordUnsupported,
@@ -96,6 +97,7 @@ impl OnshapeLossCode {
             Self::MemberUnreadable => "member.unreadable",
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
+            Self::StepTextUnavailable => "step.source-text-unavailable",
             Self::RollbackUnread => "history.rollback-unread",
             Self::AssemblyReferenceUnresolved => "assembly.reference-unresolved",
             Self::AssemblyRecordUnsupported => "assembly.record-unsupported",
@@ -127,9 +129,10 @@ impl OnshapeLossCode {
                     Self::AssemblyRecordUnsupported => {
                         LossTaxonomy::AssemblyPlacementsNotTransferred
                     }
-                    Self::EmptyMember | Self::MemberUnreadable | Self::HistoricalPartName => {
-                        LossTaxonomy::MetadataNotTransferred
-                    }
+                    Self::EmptyMember
+                    | Self::MemberUnreadable
+                    | Self::HistoricalPartName
+                    | Self::StepTextUnavailable => LossTaxonomy::MetadataNotTransferred,
                     _ => LossTaxonomy::FeatureHistoryRetained,
                 },
             ),

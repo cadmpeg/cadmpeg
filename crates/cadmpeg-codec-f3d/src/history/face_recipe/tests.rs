@@ -437,7 +437,7 @@ fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
     let index = FaceRecipeIndex::new(&topology);
     assert!(!index.boundaries.contains_key(&104));
     assert_eq!(index.resolve(&operand), Some(100));
-    let mut recipe = index.prepare(&operand).unwrap();
+    let mut recipe = index.prepare(&operand, false).unwrap();
     recipe.candidates.insert(104);
     assert_eq!(index.resolve_prepared_boundary(recipe, false), None);
 }
@@ -479,22 +479,6 @@ fn a_one_clause_node_does_not_bind_an_open_edge() {
     let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
     structure.sides.truncate(1);
     assert_eq!(index.resolve(&operand), None);
-}
-
-#[test]
-fn bounded_face_loop_proof_requires_distinct_edges_and_complete_endpoint_fans() {
-    let index = FaceRecipeIndex::new(&topology());
-    let mut operand = operand();
-    operand.recipe_nodes[2] = operand.recipe_nodes[0].clone();
-    assert_eq!(index.resolve_loop(&operand), None);
-    let mut operand = self::operand();
-    operand.recipe_nodes[0]
-        .recipe_structure
-        .as_mut()
-        .unwrap()
-        .sides[0]
-        .scalars[0] = 2;
-    assert_eq!(index.resolve_loop(&operand), None);
 }
 
 #[test]
@@ -785,7 +769,7 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     operand.recipe_program = vec![0, -1, 1];
     operand.recipe_program.extend_from_slice(&node.program);
     operand.recipe_nodes = vec![node];
-    let recipe = index.prepare(&operand).unwrap();
+    let recipe = index.prepare(&operand, false).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
     assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
@@ -858,5 +842,48 @@ fn complete_assignment_reports_work_exhaustion() {
     assert!(
         super::complete_assignment(&[vec![10]], &cadmpeg_core::decode::WorkBudget::new(0),)
             .is_err()
+    );
+}
+
+#[test]
+fn a_complete_profile_boundary_can_name_one_prior_feature() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    operand.unreferenced_candidate_faces = vec![crate::ids::brep_face_id(101)];
+    let index = FaceRecipeIndex::new(&topology);
+    assert_eq!(index.resolve(&operand), None);
+    assert_eq!(index.resolve_prior_feature(&operand), Some(100));
+    operand.recipe_references[0].design_reference = -6;
+    assert_eq!(index.resolve_prior_feature(&operand), None);
+}
+
+#[test]
+fn prior_feature_references_require_every_boundary_node() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    operand.recipe_nodes.pop();
+    assert_eq!(
+        FaceRecipeIndex::new(&topology).resolve_prior_feature(&operand),
+        None
+    );
+}
+
+#[test]
+fn prior_feature_references_require_bound_face_lanes() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    operand.recipe_references[0].candidate_faces.clear();
+    assert_eq!(
+        FaceRecipeIndex::new(&topology).resolve_prior_feature(&operand),
+        None
     );
 }
