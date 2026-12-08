@@ -337,12 +337,11 @@ pub(super) fn read_list(
             (Some(reader), Some(listed)) => reader.read(ctx, bytes, head.name_end, end, listed)?,
             _ => Vec::new(),
         };
-        for (side, stored) in sides.iter().enumerate() {
+        for (stored, number) in sides.iter().zip(1..) {
             if stored.class.is_none() {
-                mates.unread.push(format!(
-                    "{label}: wrapper class of side {}",
-                    side.saturating_add(1)
-                ));
+                mates
+                    .unread
+                    .push(format!("{label}: wrapper class of side {number}"));
             }
         }
 
