@@ -164,7 +164,7 @@ pub(super) fn sweep(
     if owners.len() != 1 {
         return Ok(None);
     }
-    let Some(helix) = context.sources.iter().find(|s| {
+    let Some(helix) = context.sources.features.iter().find(|s| {
         owners
             .iter()
             .any(|owner| crate::reader::id("feature", owner) == s.id)

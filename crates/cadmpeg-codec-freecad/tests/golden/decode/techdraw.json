@@ -2408,7 +2408,7 @@
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "__elided_authoring_path_sha256:5203480d666e0262bca394844ac6ae9708b8335982104b482b22047742705431"
+                "value": "techdraw-template.svg"
               }
             }
           },
@@ -2831,23 +2831,23 @@
       "__arena_sha256": {
         "fcstd": {
           "annotations": "68b75c41df6fa66b027985e54ae879b38f2c4cd9f938af9c95b404f7da959ee1",
-          "applications": "66de5d50355113b1393d73a4ccb7adda46610f5653f669efda2174b8157821b9",
-          "byte_coverage": "9205567ee05be048a2653a07cd232eb4e548ad9999b476717c54aaf5472a97d8",
+          "applications": "0bbcf0ac1cec149ac58353c2d4f4bfac3b32f08c0e884ed51be44ae7e8beed24",
+          "byte_coverage": "e9af92cd4e4e42464208d262d6a998fd20cee8d6fc7f0f50398de932ca8755c9",
           "carrier_census": "7d06a4bde9c8713ac37f69996b4d2a2c142332c4c992b6e3560336e3c18383f4",
           "document": "6f858ee6b2e86afbed818de68dbc980ed677b216825802860f13dd9da72dc246",
           "drawings": "e434aadff778d1ab72d028705438ef12ffa8bcdbb13d8e49f8019de5edd4fa04",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "5dca5ed67073317de6ba99debab263eb1ba86137cc68e679e8a994d2d3d08339",
+          "entries": "e52de453d9b8d786a1f70ceba5950e073d5089fb9e7b05d4427585b6fb1318b5",
           "extensions": "21af737f335b3574cf5c2e0e48fb1bed917107e7ecbfaa5d116daac2f7a425d5",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_view_providers": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "joints": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "logical_ledger": "82722a307af77b46fcf89a21ef9173094d99e15564bb01e9fce6184a8dc10634",
-          "objects": "0a48091f6af24cc89b9bb7fc88e6106ff52dccc360f960bcdcdc4ce2a9f9ed7e",
-          "physical_ledger": "9c865133a452626f7148342bb27586c79f0e1a6b196d4b1e61728f92879af3ff",
+          "logical_ledger": "aa068d47b9bced36e54c6b364f58372e4703cc2a0ab6e94562fe8ce6c60a7336",
+          "objects": "dc2473a75d2b01bf8e9fb3fd1fe397cc6d53ee9ae8bf0da9c45e321599648c8c",
+          "physical_ledger": "4be472bc2806a7c3790536cdf676d850a3b12aeb4ddb0d6f11cdf6cbc0421176",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "properties": "23287947ff33056497e333602378c51cb53ce5181f024ba8aa6464fcee684a90",
+          "properties": "8dc74d421d28a4502df3e08617ea21c503d02d5ea9039d46ace42457d341a4c0",
           "shape_payloads": "96df42130448d069751ab66eeccea6c29762af1bf00094cee0257327f5b004bb",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
@@ -3088,7 +3088,7 @@
       "fcstd_uncarried_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "50450fbe592989557b01a854f4c4b5916c46fa4654f85d78cae3817fda95879b",
+    "decode_digest": "757b3d8a748b554b639c7cf2e54c25de520672fb4c2f4adafa913a52f560e62b",
     "file_digests": {},
     "retained_records": {},
     "unrepresented": []

@@ -879,10 +879,11 @@ impl DesignComponentOccurrence {
         }
         match (frame.ordinal_prefix_bytes, frame.ordinal_prefix) {
             (2, _) => {}
-            (1, 0) if frame.guid_marker.is_none() => {}
-            (1, 1) if frame.guid_marker.is_none() && frame.persistent_key.is_some() => {}
+            (1, 0 | 1) if frame.guid_marker.is_none() => {}
             (1, _) => {
-                return Err("a one-byte ordinal prefix is zero, or one after an object prelude, and has no source flag".into());
+                return Err(
+                    "a one-byte ordinal prefix is zero or one and has no source flag".into(),
+                );
             }
             _ => return Err("an ordinal prefix is one or two bytes".into()),
         }
@@ -984,9 +985,9 @@ impl DesignComponentOccurrence {
             )))
     }
 
-    /// Whether the stored frame has the one-byte ordinal prefix value `1`
-    /// after its object prelude, read with the placement rules of value `0`.
-    pub(crate) fn has_keyed_ordinal_prefix_one(&self) -> bool {
+    /// Whether the stored frame has the one-byte ordinal prefix value `1`,
+    /// read with the placement rules of value `0`.
+    pub(crate) fn has_one_byte_ordinal_prefix_one(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if frame.ordinal_prefix_bytes == 1 && frame.ordinal_prefix == 1)
     }
 
