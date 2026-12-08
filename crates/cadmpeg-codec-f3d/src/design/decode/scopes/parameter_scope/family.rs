@@ -160,6 +160,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::RemoveBody,
     ),
     (
+        "8BD31492-18F4-45C9-8512-D720CCFC2450",
+        DesignFeatureKind::ReplaceFace,
+    ),
+    (
         "693D6578-4BCE-44F8-B15A-2CE5162A23EE",
         DesignFeatureKind::ReverseNormal,
     ),
@@ -167,6 +171,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         "E3849A15-2FC6-42A0-AF3A-2F1D7273B406",
         DesignFeatureKind::Revolve,
     ),
+    (super::super::rib::RIB_TYPE_GUID, DesignFeatureKind::Rib),
     (
         "548B7CBE-2184-4DB5-8B56-24418E5005DF",
         DesignFeatureKind::Scale,
@@ -224,6 +229,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::SurfacePatch,
     ),
     (
+        "BB4EDD5D-0BE0-4E13-B667-365B7C99C972",
+        DesignFeatureKind::SurfaceRuled,
+    ),
+    (
         "16722593-7399-4963-9EB3-656FE1949577",
         DesignFeatureKind::SurfaceStitch,
     ),
@@ -251,6 +260,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         "13BE0EF0-467B-4F5A-BFFB-E0976171B678",
         DesignFeatureKind::TorusPrimitive,
     ),
+    (super::super::rib::WEB_TYPE_GUID, DesignFeatureKind::Web),
     (
         "803DEC43-AEA6-42CC-B8D0-F593B5124BDD",
         DesignFeatureKind::WorkAxis,

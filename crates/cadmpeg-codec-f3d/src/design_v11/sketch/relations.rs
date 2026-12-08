@@ -76,7 +76,9 @@ pub(super) fn measure(
         | Kind::HorizontalDistance { parameter, .. }
         | Kind::VerticalDistance { parameter, .. }
         | Kind::Radius { parameter, .. }
-        | Kind::Diameter { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
+        | Kind::Diameter { parameter, .. }
+        | Kind::MajorRadius { parameter, .. }
+        | Kind::MinorRadius { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
         Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
         Kind::Native {
             parameter: Some(parameter),
@@ -223,6 +225,8 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
         Kind::Radius { entity, .. } => ("radius", vec![(entity, None)]),
         Kind::RepeatedRadius { entities: ids, .. } => ("repeated_radius", entities(ids)),
         Kind::Diameter { entity, .. } => ("diameter", vec![(entity, None)]),
+        Kind::MajorRadius { entity, .. } => ("major_radius", vec![(entity, None)]),
+        Kind::MinorRadius { entity, .. } => ("minor_radius", vec![(entity, None)]),
         Kind::RepeatedDiameter { entities: ids, .. } => ("repeated_diameter", entities(ids)),
         Kind::Native {
             native_kind,
@@ -386,6 +390,8 @@ pub(super) fn dimension(
         }
         Kind::Radius { entity, .. } => radial(entity, RadialMeasure::Radius),
         Kind::Diameter { entity, .. } => radial(entity, RadialMeasure::Diameter),
+        Kind::MajorRadius { entity, .. } => radial(entity, RadialMeasure::MajorRadius),
+        Kind::MinorRadius { entity, .. } => radial(entity, RadialMeasure::MinorRadius),
         Kind::Angle { first, second, .. } => Some(SketchRelation::Angle {
             between: AngleOperands::Between([points.entity(first), points.entity(second)]),
             sector: None,

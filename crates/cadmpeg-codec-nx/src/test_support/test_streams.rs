@@ -772,6 +772,71 @@ fn push_base_body(s: &mut Vec<u8>, node_id: u32, res_linear: f64) {
     }
 }
 
+/// A BODY at `xmt` whose first use declares the field list of edit-program
+/// `form` (27, 29, 34, 35, or 36). Each pointer is null and each integer is
+/// zero, except the fields `set` names; the BODY is a solid.
+pub(crate) fn declared_body(form: u8, xmt: u32, set: &[(&str, u32)]) -> Vec<u8> {
+    use super::test_bytes::encoded_xmt;
+    let (declaration, _, fields) = cadmpeg_parasolid::test_support::owned_deltas::body(form);
+    let mut s = declaration;
+    s.extend(encoded_xmt(xmt));
+    for (name, _) in fields {
+        let value = set
+            .iter()
+            .find_map(|(field, value)| (*field == name).then_some(*value));
+        match name {
+            "highest_node_id" | "index_map_offset" | "lowest_node_id" => {
+                s.extend(value.unwrap_or(0).to_be_bytes());
+            }
+            "res_size" => s.extend(1.0e3f64.to_be_bytes()),
+            "res_linear" => s.extend(1.0e-8f64.to_be_bytes()),
+            "state" => s.push(0),
+            "nom_geom_state" => s.push(1),
+            "body_type" => s.push(1),
+            _ => s.extend(encoded_xmt(value.unwrap_or(1))),
+        }
+    }
+    s
+}
+
+/// [`primary_terminated_topology_stream`] under an embedded-schema header,
+/// with its base-schema BODY 2 replaced by a [`declared_body`] of
+/// edit-program `form` that sets `set`. Each other node's first use states
+/// that it keeps its base fields.
+pub(crate) fn primary_terminated_declared_body_stream(form: u8, set: &[(&str, u32)]) -> Vec<u8> {
+    let base = primary_terminated_topology_stream([0.01, 0.02, 0.03]);
+    let mut body = Vec::new();
+    push_base_body(&mut body, 60, 1.0e-8);
+    let start = base
+        .windows(body.len())
+        .position(|window| window == body.as_slice())
+        .expect("fixture states its base BODY");
+    let mut s = b"PS".to_vec();
+    for field in [
+        ": TRANSMIT FILE (partition) created by modeller",
+        "SCH_999_999_13006",
+    ] {
+        s.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
+        s.extend(field.as_bytes());
+    }
+    s.extend(250u16.to_be_bytes());
+    s.extend(0u32.to_be_bytes());
+    s.extend(declared_body(form, 2, set));
+    let mut at = start + body.len();
+    let terminator = base.len() - 4;
+    // SHELL, FACE, LOOP, FIN, EDGE, PLANE, LINE, VERTEX, REGION, and the
+    // POINT, which runs to the terminator.
+    for length in [24, 39, 16, 23, 32, 91, 67, 28, 19, 0] {
+        let end = if length == 0 { terminator } else { at + length };
+        s.extend_from_slice(&base[at..at + 2]);
+        s.push(255);
+        s.extend_from_slice(&base[at + 2..end]);
+        at = end;
+    }
+    s.extend_from_slice(&base[at..]);
+    s
+}
+
 /// Writes `node_id`, when the record has one, and the null reference in
 /// each pointer cell of `record` at `pointers` that holds zero.
 fn base_fields(record: &mut [u8], node_id: Option<u32>, pointers: &[usize]) {
