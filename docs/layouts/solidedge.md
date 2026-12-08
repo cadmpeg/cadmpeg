@@ -971,6 +971,9 @@ Unstated regions:
 
 Spec §14.4 · layout: byte offsets · size: 291 B
 
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 122 | 8 | `x` | `f64` | little | spec | in metres at body offsets 122 and 130. |

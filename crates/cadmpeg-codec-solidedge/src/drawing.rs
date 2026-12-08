@@ -150,6 +150,11 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
 }
 
+use crate::layout::drawing_view_623_prefix as fixed_view;
+
+/// Body length of the view form whose prefix is settled.
+const FIXED_VIEW_BODY: usize = 623;
+
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -173,10 +178,10 @@ fn views(
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
         let mut position = None;
-        if body.len() == 623 {
-            view.scale = View::f64_le_at(body, 146).and_then(PositiveReal::new);
-            position = View::f64_le_at(body, 122)
-                .zip(View::f64_le_at(body, 130))
+        if body.len() == FIXED_VIEW_BODY {
+            view.scale = View::f64_le_at(body, fixed_view::SCALE).and_then(PositiveReal::new);
+            position = View::f64_le_at(body, fixed_view::X)
+                .zip(View::f64_le_at(body, fixed_view::Y))
                 .and_then(|(x, y)| FiniteVector::new([x * 1000.0, y * 1000.0]));
             if view.scale.is_none() {
                 losses.push(Loss::DrawingViewScaleUnread.note("view scale is invalid"));

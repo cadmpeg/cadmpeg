@@ -2312,6 +2312,7 @@ anchor = "puts the name count at `D + 75`"
 [[record]]
 name = "drawing_view_623_prefix"
 kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
 section = "14.4"
 anchor = "The 623-byte view body stores"
 size = 291
