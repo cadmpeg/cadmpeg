@@ -172,9 +172,8 @@ impl<'a> RseRecordFrame<'a> {
         self.payload = derived;
     }
 
-    pub(crate) fn type_index(&self) -> Result<u8, CodecError> {
-        u8::try_from(self.selector & 0xff)
-            .map_err(|_| CodecError::Malformed("RSe selector low byte exceeds u8".into()))
+    pub(crate) fn type_index(&self) -> u32 {
+        selector_type_index(self.selector)
     }
     pub(crate) fn payload_len(&self) -> Result<u32, CodecError> {
         u32::try_from(self.stored().window().len())
@@ -387,9 +386,8 @@ pub(crate) fn parse_meta_tables<'a>(
     }
 
     // Section 4 is a counted frame like sections 1 through 3, and its count is
-    // not bounded by the selector width: a record selector's low byte reaches
-    // only the first 256 descriptors, and later descriptors are retained
-    // without a record that selects them.
+    // not bounded by the selector's low byte: the selector page reaches
+    // descriptors from index 256.
     let mut types = Vec::new();
     if type_table.failure().is_none() {
         for index in 0..type_count {
@@ -501,6 +499,14 @@ pub(crate) fn bulk_part<'a>(
     }
 }
 
+/// The section 4 type index that record selector `selector` selects: the low
+/// byte on page 0 or 1, and `(page - 1) * 256` plus the low byte on a later
+/// page, where bits 8 to 15 are the page.
+pub(crate) fn selector_type_index(selector: u32) -> u32 {
+    let page = (selector >> 8) & 0xff;
+    (selector & 0xff) + page.saturating_sub(1) * 256
+}
+
 pub(crate) fn frame_bulk_records<'a>(
     bulk: View<'a>,
     tables: &MetaTables<'_>,
@@ -511,15 +517,16 @@ pub(crate) fn frame_bulk_records<'a>(
     let mut records = Vec::new();
     for block in tables.blocks.iter().filter(|block| block.stored) {
         let selector = cursor.u32("record type selector")?;
-        let type_index = u8::try_from(selector & 0xff).map_err(|_| {
-            CodecError::Malformed("Inventor numeric value exceeds target range".into())
-        })?;
-        let descriptor = tables.types.get(usize::from(type_index)).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "RSe record {} selects absent type index {type_index}",
-                block.ordinal
-            ))
-        })?;
+        let type_index = selector_type_index(selector);
+        let descriptor = usize::try_from(type_index)
+            .ok()
+            .and_then(|index| tables.types.get(index))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "RSe record {} selects absent type index {type_index}",
+                    block.ordinal
+                ))
+            })?;
         let payload_offset = cadmpeg_core::decode::u64_from_index(cursor.position());
         let payload = cursor.view(
             usize::try_from(block.payload_len).map_err(|_| {
@@ -886,7 +893,7 @@ mod tests {
 
     use super::{
         frame_bulk_records, parse_extended_record_trailer, parse_meta_tables,
-        synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
+        selector_type_index, synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
@@ -934,6 +941,56 @@ mod tests {
             assert_eq!(tables.types.len(), 300);
             assert_eq!(tables.types[299].index, 299);
             assert_eq!(tables.types[299].fields, [(1, 2), (3, 4)]);
+        });
+    }
+
+    #[test]
+    fn selector_page_extends_the_low_byte_past_256_types() {
+        for (selector, index) in [
+            (0x05, 5),
+            (0x105, 5),
+            (0x1ff, 255),
+            (0x200, 256),
+            (0x20c, 268),
+            (0x301, 513),
+            (0x0001_0105, 5),
+        ] {
+            assert_eq!(selector_type_index(selector), index, "{selector:#x}");
+        }
+    }
+
+    #[test]
+    fn a_page_two_selector_frames_the_record_with_its_paged_type() {
+        let mut meta = super::synthetic_meta_table_body_with_types(300);
+        // Forward sections 1 to 3 and the section 4 count precede the
+        // 28-byte type descriptors.
+        let descriptors = 14 + (4 + 2 * 4 + 4) + 8 + 8 + 4;
+        for (index, id) in [(0_usize, 0x10_u8), (256, 0x20)] {
+            let at = descriptors + index * 28;
+            meta[at..at + 16].fill(id);
+        }
+        with_view(&meta, |meta_view| {
+            let tables = parse_meta_tables(meta_view, None).expect("300 type descriptors frame");
+            let mut bulk = Vec::new();
+            for (selector, len) in [(0x100, 3_u8), (0x200, 5)] {
+                push_u32(&mut bulk, selector);
+                bulk.resize(bulk.len() + usize::from(len), 0x41);
+                push_u32(&mut bulk, u32::from(len));
+            }
+            push_u32(&mut bulk, u32::MAX);
+            with_view(&bulk, |bulk_view| {
+                let (records, _) = frame_bulk_records(bulk_view, &tables, 18, None)
+                    .expect("both pages frame");
+                assert_eq!(records.records[0].type_id, [0x10; 16]);
+                assert_eq!(records.records[1].type_id, [0x20; 16]);
+                assert_eq!(records.records[1].type_index(), 256);
+            });
+            bulk[11..15].copy_from_slice(&0x22c_u32.to_le_bytes());
+            with_view(&bulk, |bulk_view| {
+                let error = frame_bulk_records(bulk_view, &tables, 18, None)
+                    .expect_err("index 300 is past the table");
+                assert!(error.to_string().contains("absent type index 300"), "{error}");
+            });
         });
     }
 

@@ -1376,7 +1376,7 @@ pub(crate) struct RseRecordRecord {
     pub(crate) token: String,
     pub(crate) ordinal: u32,
     selector: u32,
-    type_index: u8,
+    type_index: u32,
     pub(crate) type_id: String,
     pub(crate) payload_offset: u64,
     pub(crate) payload_len: u64,
@@ -1396,7 +1396,7 @@ impl RseRecordRecord {
             token: token.to_owned(),
             ordinal: frame.ordinal,
             selector: frame.selector,
-            type_index: frame.type_index()?,
+            type_index: frame.type_index(),
             type_id: { crate::pmdc::type_id_string(frame.type_id) },
             payload_offset: frame.payload_offset,
             payload_len: u64::from(frame.payload_len()?),
@@ -1406,7 +1406,7 @@ impl RseRecordRecord {
             trailer_sha256: cadmpeg_ir::hash::sha256_hex(frame.trailer.window()),
         })
     }
-    pub(crate) fn type_index(&self) -> u8 {
+    pub(crate) fn type_index(&self) -> u32 {
         self.type_index
     }
     pub(crate) fn payload_len(&self) -> u64 {
@@ -1424,7 +1424,7 @@ struct RseRecordRecordWire {
     token: String,
     ordinal: u32,
     selector: u32,
-    type_index: u8,
+    type_index: u32,
     type_id: String,
     payload_offset: u64,
     payload_len: u64,
@@ -1437,10 +1437,7 @@ struct RseRecordRecordWire {
 impl TryFrom<RseRecordRecordWire> for RseRecordRecord {
     type Error = String;
     fn try_from(wire: RseRecordRecordWire) -> Result<Self, Self::Error> {
-        if wire.type_index
-            != u8::try_from(wire.selector & 0xff)
-                .map_err(|_| "selector low byte exceeds u8".to_string())?
-        {
+        if wire.type_index != crate::records::selector_type_index(wire.selector) {
             return Err("type_index disagrees with selector".into());
         }
         if wire.trailing_payload_len != 0
@@ -2001,6 +1998,24 @@ mod tests {
         let record: super::RseRecordRecord =
             json::from_value(expected.clone()).expect("valid fixture");
         assert_native_limit(&record, expected);
+    }
+
+    #[test]
+    fn rse_record_type_index_follows_the_selector_page() {
+        let record = |selector: u32, type_index: u32| {
+            json::from_value::<super::RseRecordRecord>(cadmpeg_core::json!({
+                "id": "inventor:rse:record#1", "token": "segment", "ordinal": 0,
+                "selector": selector, "type_index": type_index, "type_id": "type",
+                "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
+                "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
+            }))
+        };
+        assert_eq!(
+            record(0x20c, 268).expect("page 2 index").type_index(),
+            268
+        );
+        let error = record(0x20c, 12).expect_err("the low byte is not the page 2 index");
+        assert!(error.to_string().contains("type_index disagrees with selector"));
     }
 
     #[test]

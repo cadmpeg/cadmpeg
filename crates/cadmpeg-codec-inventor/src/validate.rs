@@ -2130,7 +2130,7 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
                 *counts.entry(record.token.as_str()).or_default() += 1;
                 if !type_keys.contains(&(
                     record.token.as_str(),
-                    u32::from(record.type_index()),
+                    record.type_index(),
                     record.type_id.as_str(),
                 )) {
                     findings.push(finding(
