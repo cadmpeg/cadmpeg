@@ -285,7 +285,7 @@ pub(crate) enum RelationDecision {
         first: SketchEntityId,
         second: SketchEntityId,
         parameter: ParameterId,
-        flags: u16,
+        sector: cadmpeg_core::text::NonBlankString,
     },
     Fixed(SketchEntityId),
     SameCoordinate {
@@ -486,13 +486,10 @@ fn design_relation(
             first,
             second,
             parameter,
-            flags,
+            sector,
         } => SketchRelation::Angle {
             between: AngleOperands::Between([entity(first), entity(second)]),
-            sector: Some(AngleSector::Native(
-                cadmpeg_core::text::NonBlankString::new(format!("inventor:angle-flags:{flags}"))
-                    .expect("angle flags"),
-            )),
+            sector: Some(AngleSector::Native(sector.clone())),
             value: Dimension::Parameter(parameter.clone()),
         },
         RelationDecision::Fixed(id) => SketchRelation::Fixed { of: entity(id) },
@@ -837,7 +834,10 @@ mod tests {
                         first: entity_id("first"),
                         second: entity_id("second"),
                         parameter: angle.clone(),
-                        flags,
+                        sector: cadmpeg_core::text::NonBlankString::new(format!(
+                            "inventor:angle-flags:{flags}"
+                        ))
+                        .expect("flags"),
                     },
                     None,
                 ),

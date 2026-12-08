@@ -2645,7 +2645,9 @@ fn project_constraint(
                     first: members[0].id.clone(),
                     second: members[1].id.clone(),
                     parameter,
-                    flags,
+                    sector: cadmpeg_core::text::NonBlankString::new(format!(
+                        "inventor:angle-flags:{flags}"
+                    ))?,
                 }
             } else {
                 native(
