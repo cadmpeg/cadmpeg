@@ -116,6 +116,19 @@ pub(crate) struct DesignComponentInsertMatrix {
 }
 
 impl DesignComponentInsertConstruction {
+    /// Whether the occurrence moved after the insertion: the scope keeps its
+    /// insertion matrix while the attributed carrier it names keeps another,
+    /// current one (a joint or move placed the occurrence later). The carrier
+    /// then holds the occurrence's pose and the scope matrix is history.
+    #[must_use]
+    pub(crate) fn carrier_moved(&self) -> bool {
+        self.occurrence_key.is_some()
+            && self
+                .placement
+                .as_ref()
+                .is_some_and(|matrix| matrix.carrier_offset.is_none())
+    }
+
     #[must_use]
     pub(crate) fn transform(&self) -> &SketchPlacementMatrix {
         self.placement
@@ -866,10 +879,11 @@ impl DesignComponentOccurrence {
         }
         match (frame.ordinal_prefix_bytes, frame.ordinal_prefix) {
             (2, _) => {}
-            (1, 0) if frame.guid_marker.is_none() => {}
-            (1, 1) if frame.guid_marker.is_none() && frame.persistent_key.is_some() => {}
+            (1, 0 | 1) if frame.guid_marker.is_none() => {}
             (1, _) => {
-                return Err("a one-byte ordinal prefix is zero, or one after an object prelude, and has no source flag".into());
+                return Err(
+                    "a one-byte ordinal prefix is zero or one and has no source flag".into(),
+                );
             }
             _ => return Err("an ordinal prefix is one or two bytes".into()),
         }
@@ -961,9 +975,19 @@ impl DesignComponentOccurrence {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if !frame.property_names.is_empty() && frame.guid_marker.is_none())
     }
 
-    /// Whether the stored frame has the one-byte ordinal prefix value `1`
-    /// after its object prelude, read with the placement rules of value `0`.
-    pub(crate) fn has_keyed_ordinal_prefix_one(&self) -> bool {
+    /// Whether this occurrence was read from an untyped attributed frame that
+    /// stores the path terminator in place of the attribute run.
+    pub(crate) fn lacks_attribute_run(&self) -> bool {
+        matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame)
+        if frame.component_guid_offset.checked_sub(self.byte_offset)
+            == Some(cadmpeg_core::decode::u64_from_index(
+                crate::layout::local_component_occurrence_unmarked_prefix::CARRIER_GUID + 4,
+            )))
+    }
+
+    /// Whether the stored frame has the one-byte ordinal prefix value `1`,
+    /// read with the placement rules of value `0`.
+    pub(crate) fn has_one_byte_ordinal_prefix_one(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if frame.ordinal_prefix_bytes == 1 && frame.ordinal_prefix == 1)
     }
 

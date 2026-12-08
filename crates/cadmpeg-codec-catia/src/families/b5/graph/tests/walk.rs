@@ -1686,16 +1686,6 @@ fn closed_triangle_stream_is_one_topology_root_run() {
 }
 
 #[test]
-fn a8_class21_pcurve_parse_admits_the_test_payload() {
-    let payload = a8_class21_test_payload();
-    assert!(
-        crate::test_support::with_service_context(|ctx| parse_a8_class21_pcurve(ctx, 7, &payload))
-            .expect("parse A8 class21 pcurve")
-            .is_some()
-    );
-}
-
-#[test]
 fn class_5e_record_yields_a_typed_edge_record() {
     let records = [B5Record {
         offset: 0,

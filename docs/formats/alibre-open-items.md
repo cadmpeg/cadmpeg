@@ -88,11 +88,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-09. Assembly constraints
 
-**Question.** How does an assembly store its constraints (mates)?
+**Question.** What do the logicals of a mate operation state, and what does a signature of an edge name?
 
-**Known.** `alibre.md` §5.2 lists the assembly entities. The `DESIGNASSEMBLY` entity has three lists, at attributes 21 to 23, that hold the empty list when the assembly has no constraint. The anchor of an occurrence is the logical at attribute 7 of its `DESIGNINCLUSION`. The decoder reports a non-empty list and every entity name that it does not know as `alibre/assembly.entities-unread`.
+**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. A bracketed signature is a face record of the `AUTOGRAPH_DATA` stream of the component, and the decoder resolves it to the face that the part names and states the joint: `Coincident` for a coincident or a distance mate of two planar faces (with the signed separation as the offset for a distance), `Concentric` for a concentric mate of two cylindrical faces or two datum axes, and `Angle` for an angle mate of two planar faces, each checked against the solved placements of the file. The decoder reports as `alibre/assembly.constraint-unresolved` an operand that no face of the component states, a face that is neither planar nor cylindrical, and a mate whose placements do not hold its value, and the logicals as `alibre/assembly.constraint-field-unmapped`. The integer after the second zero of a record is 3 in every specimen; the decoder compares it as stated.
 
-**Need.** Assemblies with one constraint of each kind (coincident, parallel, distance, angle, concentric), with the new entities and the three lists compared.
+**Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
 
 ### ALB-10. Component references and document streams of an assembly
 
@@ -106,9 +106,9 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** How do the configurations of an assembly differ in the state they give to each occurrence, and what does the configuration name of an inclusion select?
 
-**Known.** `alibre.md` §5.2 gives the suppressed and hidden lists of the `DESIGNASSEMBLYCONFIGURATION`. A new assembly holds one configuration, `Config<1>`, and an inclusion names the component configuration `Config<1>`. The decoder states the state of the active configuration on the occurrences and reports `alibre/assembly.configuration-unmapped` only when an inclusion names a configuration other than `Config<1>` or the assembly holds a configuration besides the active one.
+**Known.** `alibre.md` §5.2 gives the suppressed and hidden lists of the `DESIGNASSEMBLYCONFIGURATION`. A new assembly holds one configuration, `Config<1>`, and an inclusion names the component configuration `Config<1>`. The specimen `M05a` holds a second configuration, `Alt`, whose attributes differ from `Config<1>` only in attribute 1 (1 instead of 0); its lists are empty. The decoder states the state of the active configuration on the occurrences, states every other configuration as a design configuration that overrides the occurrences whose suppressed or visible state differs, and reports `alibre/assembly.configuration-unmapped` when an inclusion names a configuration other than `Config<1>`.
 
-**Need.** An assembly with a second configuration that suppresses and moves one occurrence, and a component with a second configuration that an inclusion selects, with the entities compared.
+**Need.** An assembly with a second configuration that suppresses and moves one occurrence, with the lists and the placement compared; a component with a second configuration that an inclusion selects.
 
 ### ALB-12. Flexible subassemblies and the state of nested occurrences
 

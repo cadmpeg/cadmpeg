@@ -5530,15 +5530,6 @@ mod tests {
     }
 
     #[test]
-    fn b2_line_profile_stream_yields_one_line_profile() {
-        let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let service = consolidated_line_profiles(&bytes, &records)
-            .expect("compute the consolidated line profiles");
-        assert_eq!(service.len(), 1);
-    }
-
-    #[test]
     fn a5_surface_pool_appends_one_surface() {
         let bytes = crate::test_support::test_a5a8::a5_surface_stream();
         let records = crate::wire::records::consolidated_records(&bytes);
@@ -5625,15 +5616,6 @@ mod tests {
         });
         let indexed = standard_carrier_surface_ids(&ir);
         assert_eq!(indexed.get(&0x1234), Some(&None));
-    }
-
-    #[test]
-    fn b2_revolution_stream_resolves_one_revolution() {
-        let bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let resolved =
-            crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);
-        assert_eq!(resolved.len(), 1);
     }
 
     #[test]

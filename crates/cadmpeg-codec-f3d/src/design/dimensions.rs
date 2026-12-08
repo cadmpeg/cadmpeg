@@ -608,15 +608,9 @@ fn project_all_dimension_constraints(
             }
         }
         if group.state == 0 {
-            let counted_definition = counted_role_relation_at_tolerance(
-                &locus_entities,
-                &group.owner_kinds(),
-                linear_tolerance,
-            );
-            if let Some(definition) = counted_definition {
-                return Some(definition);
-            }
-            if let Some(definition) = exact_counted_dimension_relation(&locus_entities) {
+            if let Some(definition) =
+                state_zero_group_relation(&locus_entities, group.owner_role, linear_tolerance)
+            {
                 return Some(definition);
             }
         }
@@ -5633,6 +5627,19 @@ fn exact_centered_entity_relation(
         first: first.id().clone(),
         second: second.id().clone(),
     })
+}
+
+/// The relation of a state-zero counted-locus group: the relation of its
+/// owner role, else the relation of its typed loci.
+fn state_zero_group_relation(
+    entities: &[&crate::design::sketches::SketchEntity],
+    owner_role: u32,
+    linear_tolerance: f64,
+) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+    let kinds =
+        crate::records::sketch_relations::constraint_kinds_from_state(u64::from(owner_role)).0;
+    counted_role_relation_at_tolerance(entities, &kinds, linear_tolerance)
+        .or_else(|| exact_counted_dimension_relation(entities))
 }
 
 fn exact_counted_dimension_relation(

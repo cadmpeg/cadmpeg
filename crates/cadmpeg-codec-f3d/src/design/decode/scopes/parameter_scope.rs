@@ -57,6 +57,7 @@ use super::replace_face::exact_replace_face_operation;
 use super::sheet_metal::bind_hem_operation_from_parameters;
 use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
+use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
 use super::surfaces::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
@@ -316,6 +317,17 @@ pub(crate) fn decode_parameter_scopes_for(
                     &mut losses,
                 )?;
                 if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
+                    *slot = operation;
+                }
+            }
+            if matches!(
+                scope.kind(),
+                scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
+            ) {
+                let operation = super::rib::decode(bytes, &scope, &stream_types);
+                if let scope::DesignScopePayloadMut::Rib(slot)
+                | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
+                {
                     *slot = operation;
                 }
             }
@@ -2677,6 +2689,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     first_at
                 },
             });
+        }
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::Face | scope::DesignFeatureKind::BaseFlange
+        ) {
+            scope.flange_side = flange_side(bytes, start, paired_at);
         }
         if let Some(prologue) = extrude_prologue {
             {

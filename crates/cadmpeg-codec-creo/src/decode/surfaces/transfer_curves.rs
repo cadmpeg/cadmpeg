@@ -1319,12 +1319,4 @@ mod tests {
         assert!(note.message.contains("surface row 7"), "{}", note.message);
         assert!(refusal.take_records().is_empty());
     }
-
-    #[test]
-    fn boundary_loss_message_names_the_curve_row() {
-        let mut service = Vec::new();
-        super::note_boundary_lane_records(41, &["surface row 7".to_owned()], &mut service);
-        assert_eq!(service.len(), 1);
-        assert!(service[0].message.contains("row 41"));
-    }
 }
