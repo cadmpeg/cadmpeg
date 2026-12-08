@@ -171,7 +171,13 @@ fn transfer_view_form(
     }
     let mut objects: Vec<_> = sheets
         .iter()
-        .map(|&id| drawing_sheet(id, 1, 0, "Sheet"))
+        .map(|&id| {
+            let mut sheet = drawing_sheet(id, 1, 0, "Sheet");
+            if sheets.len() == 1 {
+                sheet.body[..4].copy_from_slice(&4_u32.to_le_bytes());
+            }
+            sheet
+        })
         .collect();
     objects.push(drawing_group(sheets));
     objects.push(Object {
@@ -332,6 +338,111 @@ fn counted_prefix_rejects_invalid_counts_and_truncation() {
             assert!(view_prefix(&body).is_none());
             body[30..34].copy_from_slice(&u32::MAX.to_le_bytes());
             assert!(view_prefix(&body).is_none());
+        }
+    }
+}
+
+fn transfer_owned_views(lists: &[&[u32]]) -> (CadIr, Vec<LossNote>) {
+    let mut objects = Vec::new();
+    let mut sheets = Vec::new();
+    for (index, references) in lists.iter().enumerate() {
+        let sheet_id = u32::try_from(index + 1).expect("sheet identifier");
+        sheets.push(sheet_id);
+        let mut sheet = drawing_sheet(sheet_id, 1, 0, "Sheet");
+        let mut prefix = Vec::new();
+        for reference in *references {
+            prefix.extend_from_slice(&reference.to_le_bytes());
+        }
+        sheet.body.splice(..4, prefix);
+        objects.push(sheet);
+    }
+    objects.push(drawing_group(&sheets));
+    for view_id in [4, 5, 6] {
+        let mut body = vec![0; 623];
+        body[34..38].copy_from_slice(&8_u32.to_le_bytes());
+        for at in [50, 82, 114] {
+            body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        }
+        for (at, value) in [(122, 0.2_f64), (130, 0.15), (146, 0.5)] {
+            body[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        objects.push(Object {
+            id: view_id,
+            form: 3,
+            flags: 0,
+            body,
+        });
+    }
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).expect("space map");
+    let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+    let table = type_table(
+        &[
+            "JSheets Object",
+            "JSheet Object",
+            "CLSID_JSheetGroup",
+            "CLSID_JDrawingView3d",
+        ],
+        &[],
+    );
+    let types = TypeTable::parse(&table).expect("type table");
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &mut ir, &mut losses);
+    (ir, losses)
+}
+
+#[test]
+fn sheet_lists_place_one_and_two_views() {
+    let (ir, losses) = transfer_owned_views(&[&[4], &[5, 6, 6]]);
+    for (index, expected) in [(0, vec![id(4)]), (1, vec![id(5), id(6)])] {
+        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[index].definition else {
+            panic!("sheet");
+        };
+        assert_eq!(
+            sheet
+                .items
+                .iter()
+                .map(|item| item.drawing.clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for item in &sheet.items {
+            assert_eq!(item.position, FiniteVector::new([200.0, 150.0]));
+            assert!(item.rotation.is_none());
+        }
+    }
+    assert_eq!(loss_count(&losses, "drawing.view-owner-unread"), 0);
+}
+
+#[test]
+fn absent_and_multiple_sheet_owners_keep_views() {
+    for (lists, reason) in [
+        (
+            vec![vec![5], vec![6]],
+            "no sheet reference list names the view",
+        ),
+        (
+            vec![vec![4, 5], vec![4, 6]],
+            "more than one sheet reference list names the view",
+        ),
+    ] {
+        let lists: Vec<_> = lists.iter().map(Vec::as_slice).collect();
+        let (ir, losses) = transfer_owned_views(&lists);
+        assert_eq!(loss_count(&losses, "drawing.view-owner-unread"), 1);
+        assert_eq!(loss_count(&losses, reason), 1);
+        assert!(ir
+            .model
+            .drawings
+            .iter()
+            .any(|record| record.id == id(4)
+                && matches!(record.definition, DrawingDefinition::View(_))));
+        for record in &ir.model.drawings[..2] {
+            let DrawingDefinition::Sheet(sheet) = &record.definition else {
+                panic!("sheet");
+            };
+            assert_eq!(sheet.items.len(), 1);
+            assert_ne!(sheet.items[0].drawing, id(4));
         }
     }
 }

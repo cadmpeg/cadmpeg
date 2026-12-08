@@ -835,6 +835,9 @@ Spec §14.2 · layout: byte offsets · size: 12 B
 
 The size ends after the first reference. Further references follow.
 
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `first_reference` | `u32` | little | spec | sheet, the initial sequence of four-byte object references starts at object |

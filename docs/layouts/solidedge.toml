@@ -2040,6 +2040,7 @@ anchor = "the count is at offset 0 and the text starts"
 
 [[record]]
 name = "working_sheet_reference_prefix"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
 kind = "byte"
 section = "14.2"
 anchor = "offset 8. It includes the background wrapper and drawing content."

@@ -157,7 +157,7 @@ the opaque prefix and name-extension fields.
 ### DR-1252. Drawing view frame and document reference
 
 **Question.** Which fields store view scale, sheet position, direction,
-x direction, projection angle, derivation, sheet ownership and model reference?
+x direction, projection angle, derivation and model reference?
 
 **Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
 593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
@@ -182,6 +182,10 @@ scale text. The unshifted label byte count is zero. The numeric base is
 and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
 derivations. Parent references, detail circles and section planes remain
 unresolved. Direction and model reference remain unresolved.
+The initial sheet reference list settles view ownership: 12 of 12 views
+have exactly one owner, with zero views named by two sheet lists.
+Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
+1 and 3 for one-sheet groups.
 
 **Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
 only the projection angle. Read numeric fields in all object classes,

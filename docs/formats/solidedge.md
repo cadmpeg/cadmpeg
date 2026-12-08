@@ -1165,6 +1165,12 @@ The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collecti
 ### 14.4 Drawing views
 
 The drawing view class is `CLSID_JDrawingView3d`.
+A working sheet owns each view that its initial object-reference list names.
+Exactly one working sheet list names each owned view. Repeated references
+in one list name one owner. The view position uses that sheet's coordinate
+frame. The decoder charges `drawing.view-owner-unread` when no working
+sheet list or more than one working sheet list names the view; the note
+states which condition applies.
 
 The unshifted view prefix stores identity diagonal values at body offsets
 50, 82 and 114. These values select the most likely unshifted reading;

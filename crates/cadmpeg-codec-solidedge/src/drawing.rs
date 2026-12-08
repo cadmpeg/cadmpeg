@@ -91,6 +91,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     let mut set = DrawingSet::default();
     let mut seen = std::collections::BTreeSet::new();
     let mut found = false;
+    let mut owners = std::collections::BTreeMap::<u32, Vec<DrawingId>>::new();
     for object in cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JSheetGroup"))
@@ -125,6 +126,9 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
             if !seen.insert(target.id) {
                 continue;
             }
+            for reference in sheet_references(target.bytes) {
+                owners.entry(reference).or_default().push(id(target.id));
+            }
             let (name, size) = sheet(target.bytes, losses);
             let mut drawing = Drawing::new(
                 id(target.id),
@@ -144,7 +148,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     if !found {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
-    views(cluster, types, &set, ir, losses);
+    views(cluster, types, &owners, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
@@ -211,7 +215,7 @@ fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    set: &DrawingSet,
+    owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -254,9 +258,9 @@ fn views(
             losses.push(Loss::DrawingViewFormUnread.note("view prefix selector is unread"));
         }
         let drawing = id(object.id);
-        if let [owner] = set.sheets.as_slice() {
+        if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
             if let Some(sheet) = ir.model.drawings.iter_mut().find_map(|record| {
-                if record.id == owner.sheet {
+                if record.id == *owner {
                     if let DrawingDefinition::Sheet(sheet) = &mut record.definition {
                         return Some(sheet);
                     }
@@ -270,13 +274,36 @@ fn views(
                 });
             }
         } else {
-            losses.push(Loss::DrawingViewOwnerUnread.note("view sheet reference is unread"));
+            let reason = if owners.contains_key(&object.id) {
+                "more than one sheet reference list names the view"
+            } else {
+                "no sheet reference list names the view"
+            };
+            losses.push(Loss::DrawingViewOwnerUnread.note(format!("view {}: {reason}", object.id)));
         }
         ir.model.drawings.push(Drawing::new(
             drawing,
             DrawingDefinition::View(Box::new(view)),
         ));
     }
+}
+
+fn sheet_references(bytes: &[u8]) -> std::collections::BTreeSet<u32> {
+    let mut references = std::collections::BTreeSet::new();
+    let mut offset = refs::FIRST_REFERENCE;
+    while let Some(reference) = View::u32_le_at(bytes, offset) {
+        if reference == 0 {
+            break;
+        }
+        if reference != u32::MAX {
+            references.insert(reference);
+        }
+        let Some(next) = offset.checked_add(4) else {
+            break;
+        };
+        offset = next;
+    }
+    references
 }
 
 fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<SheetSize>) {
