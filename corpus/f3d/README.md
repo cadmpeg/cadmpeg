@@ -381,6 +381,88 @@ leaves 4000 mm³.
 | `extrude_sign_bottom_pos_reversed.f3d` | root XY, z 0 | `-( 6 mm )` | -6 mm | nothing |
 | `extrude_sign_user_parameter.f3d` | top face, z 10 | `neg`, user parameter `neg = -6 mm` | -6 mm | z 4 to z 10 |
 
+# Fusion API fixtures: thin Extrudes
+
+These files are CC0. Each was written through the Fusion API in Autodesk Fusion
+2706.1.17 from a new design. Sketch1 on the XY plane holds one slot centred at
+the origin, 10 x 4 mm overall: arcs of radius 2 mm centred at (±3, 0) and
+lines at y = ±2 mm. One New Body Extrude of the slot profile starts at the
+profile plane. The API read the body at the end of the timeline. For this
+profile, wall location Side1 lies inside the slot and Side2 outside it.
+
+- `thin_extrude_inside.f3d`: one side, +Z 5 mm, wall 1 mm at Side1.
+  107.124 mm³, 10 faces.
+- `thin_extrude_center.f3d`: one side, +Z 5 mm, wall 1 mm at Center.
+  122.832 mm³, 10 faces.
+- `thin_extrude_outside.f3d`: one side, +Z 5 mm, wall 1 mm at Side2.
+  138.540 mm³, 10 faces.
+- `thin_extrude_symmetric.f3d`: symmetric, 5 mm whole length, wall 1 mm at
+  Side1. 107.124 mm³, 10 faces.
+- `thin_extrude_two_sided.f3d`: two sides, side one +Z 5 mm with wall 1 mm at
+  Side1, side two -Z 3 mm with wall 2 mm at Side2. 292.221 mm³, 20 faces.
+- `thin_extrude_off.f3d`: one side, +Z 5 mm, made with wall 1 mm at Center,
+  then edited to a solid Extrude. 182.832 mm³, 6 faces.
+- `thin_extrude_to_object.f3d`: a New Body block over x, y in -15..15 mm and
+  z in 10..13 mm, then the slot extruded one side to the block's bottom face
+  with wall 1 mm at Side1. 214.248 mm³, 10 faces.
+- `thin_extrude_to_object_two_sided.f3d`: the same block, then the slot
+  extruded two sides: side one to the block's bottom face with wall 1 mm at
+  Side1, side two -Z 3 mm with wall 2 mm at Side2. 399.345 mm³, 20 faces.
+
+The following files hold other profiles. Each Extrude is New Body, one side,
+5 mm along the sketch normal, from the profile plane, with a 1 mm wall.
+
+- `thin_extrude_square_hole_ccw_side1.f3d`, `thin_extrude_square_hole_ccw_side2.f3d`:
+  a 20 mm square on XY centred at the origin, drawn counterclockwise seen
+  from +Z, around a circle of radius 3 mm; the profile is the region between
+  them. Wall at Side1: 489.956 mm³; at Side2: 498.540 mm³.
+- `thin_extrude_square_cw_side1.f3d`, `thin_extrude_square_cw_side2.f3d`: the
+  same square drawn clockwise, with no circle. Wall at Side1: 380 mm³; at
+  Side2: 420 mm³. For each closed profile, Side1 lies inside the region.
+- `thin_extrude_open_side1.f3d`, `thin_extrude_open_side2.f3d`: an open
+  profile of two lines on XY, (0, 0) to (20, 0) to (20, 10) mm. Wall at
+  Side1: 145 mm³, on the left of the lines; at Side2: 155 mm³, on the right.
+- `thin_extrude_open_xz_side1.f3d`, `thin_extrude_open_xz_side2.f3d`: the same
+  chain in the sketch coordinates of a sketch on the XZ plane, whose normal is
+  +Y and x axis +X. 145 mm³ and 155 mm³, on the left and the right.
+- `thin_extrude_open_face_side1.f3d`, `thin_extrude_open_face_side2.f3d`: a
+  New Body block over x, y in -15..15 mm and z in 0..5 mm, then the same chain
+  in the sketch coordinates of a sketch on the block's bottom face, whose
+  normal is -Z and x axis -X. 145 mm³ and 155 mm³, on the left and the right.
+  The left of a line is the cross product of the sketch normal and the line's
+  direction.
+
+The following files hold open chains on the XY plane unless stated. Each line
+is listed from its drawn start to its drawn end, and the profile chains the
+curves from the first one drawn. The volume and the box of the body follow.
+
+- `thin_extrude_open_far_end_side1.f3d`: (20, 10) to (20, 0) to (0, 0) mm,
+  wall at Side1. 145 mm³, x 0..20, y 0..10 mm: on the right of the lines.
+- `thin_extrude_open_opposed_side1.f3d`: (0, 0) to (20, 0), then a line drawn
+  from (20, 10) to (20, 0), wall at Side1. 145 mm³, x 0..20, y 0..10 mm.
+- `thin_extrude_open_arc_side1.f3d`, `thin_extrude_open_arc_side2.f3d`: (0, 0)
+  to (10, 0), a counterclockwise arc of radius 10 mm about (10, 10) to
+  (20, 10), and (20, 10) to (20, 20). Wall at Side1: 174.613 mm³, x 0..20,
+  y 0..20 mm; at Side2: 182.467 mm³, x 0..21, y -1..20 mm.
+- `thin_extrude_open_line_side1.f3d`: one line (0, 0) to (20, 0), wall at
+  Side1. 100 mm³, y 0..1 mm.
+- `thin_extrude_open_line_reversed_side1.f3d`: one line (20, 0) to (0, 0),
+  wall at Side1. 100 mm³, y -1..0 mm.
+- `thin_extrude_open_u_far_end_side1.f3d`: (20, 10) to (20, 0) to (0, 0) to
+  (0, 10) mm, wall at Side1. 190 mm³, x 0..20, y 0..10 mm.
+- `thin_extrude_open_xz_far_end_side1.f3d`: (20, 10) to (20, 0) to (0, 0) mm
+  in the sketch coordinates of a sketch on the XZ plane, whose normal is +Y
+  and x axis +X, wall at Side1. 145 mm³, x 0..20, y 0..5, z -10..0 mm.
+- `thin_extrude_open_s_far_end_side1.f3d`: (20, 10) to (10, 10) to (10, 0) to
+  (0, 0) mm, wall at Side1. 150 mm³, x 0..20, y -1..10 mm.
+- `thin_extrude_open_chord_crossing_side1.f3d`: (0, 0) to (30, 0) to (30, 10)
+  to (40, 10) to (40, 8) mm, wall at Side1. 265 mm³, x 0..41, y 0..11 mm.
+- `thin_extrude_open_chord_crossing_mirrored_side1.f3d`: (0, 0) to (30, 0) to
+  (30, -10) to (40, -10) to (40, -8) mm, wall at Side1. 265 mm³, x 0..41,
+  y -11..0 mm.
+- `thin_extrude_open_chord_crossing_z_side1.f3d`: (0, 0) to (10, 0) to
+  (10, 10) to (40, 10) mm, wall at Side1. 250 mm³, x 0..40, y -1..10 mm.
+
 # Fusion save: a part hidden inside a linked design
 
 `hidden_part_in_linked_design.f3z` (CC0). A linked sub-assembly of three

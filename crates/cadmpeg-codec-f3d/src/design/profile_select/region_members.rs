@@ -92,6 +92,7 @@ fn resolve_with_bridge(
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,
+            allow_assumptions,
         )?
         .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
     };
