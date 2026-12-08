@@ -220,4 +220,8 @@ entity matches, ambiguous matches and unmatched entities separately. Inspect
 DXF block definitions and insert transforms as well as top-level entities.
 For arcs, compare center, radius, endpoints and sweep. For splines, compare
 degree, knots, multiplicities, poles and weights. Repeat with one sheet curve
-to distinguish sheet membership from view membership.
+to distinguish sheet membership from view membership. Use a non-unit view
+scale and a nonzero view position to separate translated, scaled and unscaled
+coordinate candidates. Confirm each candidate reference at its record boundary;
+a bytewise object-ID match alone does not establish ownership. Report capped
+searches separately from unmatched tuples.
