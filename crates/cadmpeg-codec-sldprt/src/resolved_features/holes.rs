@@ -19,6 +19,8 @@ use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) mod catalog;
+
 const EPS_HOLE_POSITION: f64 = 1.0e-8;
 const EPS_HOLE_GEOMETRY: f64 = 1.0e-9;
 const EPS_HOLE_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -1314,6 +1316,66 @@ pub(crate) fn feature_object_byte_ranges<'a>(
         ranges.insert(feature.id.as_str(), (context_start, start, end));
     }
     ranges
+}
+
+/// The bytes of `feature`'s object block: from its object through the objects
+/// of its own descendant features (a hole's profile sketches, §2) to the next
+/// object of a feature that does not descend from it.
+pub(crate) fn feature_object_block(
+    histories: &[crate::records::FeatureHistory],
+    lane: &FeatureInputLane,
+    feature: &crate::records::Feature,
+) -> Option<(usize, usize)> {
+    let ranges = feature_object_byte_ranges(histories, lane);
+    feature_block_in(&ranges, histories, feature, lane.native_payload.len())
+}
+
+pub(super) fn feature_block_in<'h>(
+    ranges: &HashMap<&str, (usize, usize, usize)>,
+    histories: &'h [crate::records::FeatureHistory],
+    feature: &crate::records::Feature,
+    payload_len: usize,
+) -> Option<(usize, usize)> {
+    let &(_, start, _) = ranges.get(feature.id.as_str())?;
+    let features = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .map(|candidate| (candidate.id.as_str(), candidate))
+        .collect::<HashMap<_, _>>();
+    let child_of = |candidate: &crate::records::Feature| {
+        candidate.tree_parent_record_id() == Some(feature.id.as_str())
+            || feature.source_value().is_some_and(|source| {
+                candidate
+                    .parent_source_id()
+                    .and_then(crate::records::FeatureSource::value)
+                    == Some(source)
+            })
+    };
+    let descends = |start: &'h crate::records::Feature| {
+        let mut candidate = start;
+        for _ in 0..features.len() {
+            if child_of(candidate) {
+                return true;
+            }
+            match candidate
+                .tree_parent_record_id()
+                .and_then(|parent| features.get(parent))
+            {
+                Some(parent) => candidate = parent,
+                None => return false,
+            }
+        }
+        false
+    };
+    let end = ranges
+        .iter()
+        .filter(|(id, &(_, other, _))| {
+            other > start && !features.get(*id).is_some_and(|other| descends(other))
+        })
+        .map(|(_, &(_, other, _))| other)
+        .min()
+        .unwrap_or(payload_len);
+    Some((start, end))
 }
 
 fn resolved_support_component_frame(
