@@ -46,6 +46,7 @@ mod point_direction;
 pub(crate) mod position;
 mod replace_face;
 mod reverse_normal;
+mod rib;
 pub(in crate::design) mod shared_frames;
 pub(crate) mod sheet_metal;
 mod sheet_metal_rule;

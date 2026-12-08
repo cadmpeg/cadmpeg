@@ -34,6 +34,7 @@ pub(crate) mod path_features;
 pub(crate) mod patterns;
 pub(crate) mod position;
 pub(crate) mod primitives;
+pub(crate) mod rib;
 pub(crate) mod scope;
 pub(crate) mod scope_joint;
 pub(crate) mod sheet_metal;

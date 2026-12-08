@@ -1,9 +1,13 @@
 //! Face, edge, loop and vertex references.
 
 use super::super::reader::{bad, Reader, Res, V};
+use super::feature::before_named_string;
 
 #[cfg(test)]
 mod tests;
+
+/// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
+const REF_TRAILER_BEFORE_10000: usize = 4;
 
 const MARKER: [u8; 16] = [
     0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
@@ -31,6 +35,12 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
         r.ptr(None)?;
     }
     if !r.zeros(r.p, 8) {
+        // Below 10000 the entries end with four zero bytes; the structure after the reference
+        // can begin with four more, which the eight-byte read above takes in.
+        if !face && before_named_string(r) && r.zeros(r.p, 4) {
+            r.skip(REF_TRAILER_BEFORE_10000);
+            return Ok(V::map([("cnt", V::from(cnt))]));
+        }
         return Err(bad("trailer zeros"));
     }
     r.skip(8);

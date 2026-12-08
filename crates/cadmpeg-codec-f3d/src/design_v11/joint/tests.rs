@@ -165,6 +165,7 @@ fn unresolved(key: &str, joint: &ScopeJoint) -> Feature {
 fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> DesignJointMotion {
     DesignJointMotion {
         id: format!("{STREAM}:design-joint-motion#{ordinal}"),
+        activation: None,
         joint_record_index: ordinal - 1,
         joint_byte_offset: 0,
         motion_record_index: ordinal + 1,
@@ -1449,6 +1450,7 @@ fn a_joint_without_a_joint_feature_is_named() {
     );
 }
 
+mod motion_suppression;
 mod projection;
 
 #[test]

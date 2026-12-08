@@ -1306,6 +1306,7 @@ fn against_edge_chains(
                     direction: UseDirection::traversed(coedge.sense),
                     tolerance: topology_edge_explicit_tolerance(&index, edge),
                     owner: coedge.id.as_str(),
+                    coedge: Some(coedge),
                 }
                 .orientation(&coedge.pcurves)
             })
