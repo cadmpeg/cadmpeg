@@ -92,11 +92,12 @@ pub(super) fn joint_origin(
 const OFFSET_REF_TYPE: u32 = 2;
 
 /// The offset of a work plane whose placement has `refType` 2 from its parent
-/// plane: the `AlongDistance` parameter that the placement's one value names,
-/// where the placement is in its checked solved form and names no
-/// `ExtraOffset` owner or one whose `ExtraOffset` parameter is zero. `None`
-/// for a plane with another `refType` or no unique placement; otherwise why
-/// the offset is not stated, where it is not.
+/// plane: the evaluated `AlongDistance` parameter that the placement's one
+/// value names, where the placement is in its checked solved form, every
+/// `ExtraOffset` parameter of the plane is an evaluated zero, and the
+/// placement's `extraOffset` is absent, null, or names one of them. `None` for
+/// a plane with another `refType` or no unique placement; otherwise why the
+/// offset is not stated, where it is not.
 fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static str>> {
     use cadmpeg_ir::design::parameter::ParameterValue;
 
@@ -122,7 +123,7 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
     Some((|| {
         if crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
         {
-            return Err("its placement stores a flip or a periodic-face mode");
+            return Err("its placement has no checked solved frame");
         }
         let [along] = placement.fields.values.members.as_slice() else {
             return Err("its placement names no single AlongDistance owner");
@@ -130,18 +131,21 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
         let distance = owned(along, "AlongDistance")
             .filter(|parameter| value(parameter).is_some())
             .ok_or("its placement value names no evaluated AlongDistance parameter of the plane")?;
+        if source
+            .roles("ExtraOffset", &length)
+            .into_iter()
+            .any(|extra| value(extra) != Some(0.0))
+        {
+            return Err("an ExtraOffset parameter of the plane is not an evaluated zero");
+        }
         if let Some(extra) = placement
             .fields
             .extra_offset
             .as_ref()
             .filter(|extra| !extra.is_null())
         {
-            let extra = owned(extra, "ExtraOffset")
-                .and_then(value)
-                .ok_or("its extraOffset names no evaluated ExtraOffset parameter of the plane")?;
-            if extra != 0.0 {
-                return Err("its ExtraOffset is not zero");
-            }
+            owned(extra, "ExtraOffset")
+                .ok_or("its extraOffset names no ExtraOffset parameter of the plane")?;
         }
         Ok(ScalarDimension::Length(Dimension::Parameter(
             distance.id.clone(),
@@ -170,10 +174,10 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
             })
             .collect(),
         None => match plane_offset(source) {
-            Some(Ok(distance)) if scope.work_plane_reference().is_none() => {
+            Some(Ok(distance)) => {
                 source.assume(
                     F3dLossCode::WorkPlaneOffsetParentUnread,
-                    "the plane states its offset from its parent plane and leaves that parent unread; for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open",
+                    "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open",
                 );
                 vec![ConstructionInput {
                     value: Some(distance),
@@ -190,11 +194,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 };
                 let reason = match outcome {
                     Some(Err(reason)) => format!("; its offset is not stated because {reason}"),
-                    Some(Ok(_)) => {
-                        "; its offset is not stated because its frame names a reference record"
-                            .to_owned()
-                    }
-                    None => String::new(),
+                    _ => String::new(),
                 };
                 source.assume(
                     F3dLossCode::WorkPlaneConstructionUnread,

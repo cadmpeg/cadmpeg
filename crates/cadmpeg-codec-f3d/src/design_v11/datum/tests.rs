@@ -357,7 +357,6 @@ fn a_work_plane_without_a_construction_relation_names_it_unread() {
 fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::feature::scope::DesignWorkPlaneReference;
     use crate::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::construction::{InputRole, Relation, ScalarDimension, Subject};
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -382,7 +381,6 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
         owned: Vec<(u32, &'static str, Option<f64>)>,
         flip: bool,
         second_placement: bool,
-        frame_reference: bool,
         expect: Expect,
     }
     let local = |record: u32| {
@@ -408,7 +406,6 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
         ],
         flip: false,
         second_placement: false,
-        frame_reference: false,
         expect: Expect::Offset,
     };
     let length = ValueKind::Quantity(Quantity::LENGTH);
@@ -425,21 +422,51 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
             ..base()
         },
         Case {
+            extra: None,
+            ..base()
+        },
+        Case {
             owned: vec![
                 (ALONG, ALONG_ROLE, Some(5.0)),
                 (EXTRA, EXTRA_ROLE, Some(1.0)),
             ],
-            expect: Expect::Reason("its ExtraOffset is not zero"),
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
             ..base()
         },
         Case {
-            owned: vec![(ALONG, ALONG_ROLE, Some(5.0))],
-            expect: Expect::Reason("its extraOffset names no evaluated ExtraOffset"),
+            extra: Some(PlacementReference::null()),
+            owned: vec![
+                (ALONG, ALONG_ROLE, Some(5.0)),
+                (EXTRA, EXTRA_ROLE, Some(1.0)),
+            ],
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
+            ..base()
+        },
+        Case {
+            extra: None,
+            owned: vec![
+                (ALONG, ALONG_ROLE, Some(5.0)),
+                (EXTRA, EXTRA_ROLE, Some(1.0)),
+            ],
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
             ..base()
         },
         Case {
             owned: vec![(ALONG, ALONG_ROLE, Some(5.0)), (EXTRA, EXTRA_ROLE, None)],
-            expect: Expect::Reason("its extraOffset names no evaluated ExtraOffset"),
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
+            ..base()
+        },
+        Case {
+            owned: vec![(ALONG, ALONG_ROLE, Some(5.0))],
+            expect: Expect::Reason("its extraOffset names no ExtraOffset parameter"),
             ..base()
         },
         Case {
@@ -447,7 +474,7 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
                 (ALONG, ALONG_ROLE, Some(5.0)),
                 (EXTRA, ALONG_ROLE, Some(0.0)),
             ],
-            expect: Expect::Reason("its extraOffset names no evaluated ExtraOffset"),
+            expect: Expect::Reason("its extraOffset names no ExtraOffset parameter"),
             ..base()
         },
         Case {
@@ -477,12 +504,7 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
         },
         Case {
             flip: true,
-            expect: Expect::Reason("its placement stores a flip"),
-            ..base()
-        },
-        Case {
-            frame_reference: true,
-            expect: Expect::Reason("its frame names a reference record"),
+            expect: Expect::Reason("its placement has no checked solved frame"),
             ..base()
         },
         Case {
@@ -504,15 +526,6 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
         placement.fields.extra_offset = case.extra;
         let mut scopes = vec![crate::test_support::work_plane::scope(&placement)];
         assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
-        if case.frame_reference {
-            let DesignScopePayloadMut::WorkPlane(Some(frame)) = scopes[0].payload_mut() else {
-                panic!("a bound work plane")
-            };
-            frame.reference = Some(DesignWorkPlaneReference {
-                work_plane_reference: 99,
-                work_plane_reference_offset: 0,
-            });
-        }
         if case.flip {
             placement.fields.z_flip.value = 1;
         }
