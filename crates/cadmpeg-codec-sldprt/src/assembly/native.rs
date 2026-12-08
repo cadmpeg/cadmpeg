@@ -38,9 +38,19 @@ pub(crate) struct TreeSection<'a> {
 #[derive(Debug, Default)]
 pub(super) struct NativeAssembly {
     definitions: Vec<NativeDefinition>,
+    links: Vec<AssemblyLink>,
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+}
+
+/// The document and configuration of a sub-assembly definition, which
+/// neutral `Embedded` storage cannot name.
+#[derive(Debug, serde::Serialize)]
+pub(super) struct AssemblyLink {
+    pub(super) id: String,
+    pub(super) definition: ProductDefinitionId,
+    pub(super) document: ExternalDocument,
 }
 
 impl NativeAssembly {
@@ -81,6 +91,10 @@ impl NativeAssembly {
             )?);
         }
         Ok(assembly)
+    }
+
+    pub(super) fn push_link(&mut self, link: AssemblyLink) {
+        self.links.push(link);
     }
 
     pub(super) fn push_definition(&mut self, definition: NativeDefinition) {
@@ -155,6 +169,9 @@ impl NativeAssembly {
                         let mut definition =
                             ProductDefinition::new(id.clone(), Storage::External(external));
                         definition.source_name = document_stem(&document);
+                        if document.trim().is_empty() {
+                            definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                        }
                         definitions.push(definition);
                         id
                     })
@@ -164,10 +181,9 @@ impl NativeAssembly {
                         &unresolved_namespace(),
                         placement.key.clone(),
                     );
-                    definitions.push(ProductDefinition::new(
-                        id.clone(),
-                        Storage::External(ExternalDocument::default()),
-                    ));
+                    let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+                    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    definitions.push(definition);
                     id
                 }
             };
@@ -181,9 +197,11 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.suppressed = placement.suppressed;
             occurrences.push(occurrence);
         }
         AssemblyProjection {
+            links: self.links,
             definitions,
             occurrences,
             losses: self.losses,
@@ -313,6 +331,7 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    suppressed: Option<bool>,
 }
 
 impl NativePlacement {
@@ -341,6 +360,7 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            suppressed: None,
         }
     }
 
@@ -357,6 +377,17 @@ impl NativePlacement {
         self.name = Some(name);
         self.visible = visible;
         self
+    }
+
+    /// State whether the source holds the instance out of the product.
+    pub(super) fn with_suppression(mut self, suppressed: Option<bool>) -> Self {
+        self.suppressed = suppressed;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn suppressed(&self) -> Option<bool> {
+        self.suppressed
     }
 
     #[cfg(test)]

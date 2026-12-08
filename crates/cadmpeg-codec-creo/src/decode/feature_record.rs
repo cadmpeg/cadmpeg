@@ -3,10 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
-use super::arenas::ArenaCopy;
 use super::operation::Operation;
 use crate::feature::schema::SchemaClass;
 
@@ -35,15 +34,6 @@ pub(super) struct GeneratedEntity {
     pub(super) entity: u32,
     pub(super) source: u32,
     pub(super) class: u32,
-}
-
-/// The schema class the rows give a feature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum RowClass {
-    Unstated,
-    One(SchemaClass),
-    /// Rows that state classes which establish none.
-    Several(BTreeSet<SchemaClass>),
 }
 
 impl std::fmt::Display for RowValue {
@@ -97,7 +87,9 @@ pub(super) struct FeatureRecord {
     /// The name the file stores.
     pub(super) name: Option<String>,
     pub(super) operation: Operation,
-    pub(super) class: RowClass,
+    pub(super) class: Option<SchemaClass>,
+    /// Schema classes stated by the feature's rows, independently of consensus.
+    pub(super) row_classes: BTreeSet<SchemaClass>,
     /// The family in the display name the file stores for the operation.
     pub(super) family: Option<String>,
     /// Whether the rows hold choices of the feature, whose meaning the decoder
@@ -105,12 +97,15 @@ pub(super) struct FeatureRecord {
     pub(super) choices: bool,
     /// The values of the rows that name the feature, in row order.
     pub(super) parameters: Vec<RowParameter>,
+    /// The admitted source recipe and its exact stored name.
+    pub(super) recipe: Option<crate::feature::operations::FeatureRecipe>,
+    /// The admitted recipe's parent feature, when that feature is present.
+    pub(super) recipe_parent: Option<FeatureId>,
     /// The features the rows state that the feature builds on.
     pub(super) dependencies: Vec<FeatureId>,
     /// The bodies of the current geometry that the feature leaves.
     pub(super) outputs: Vec<BodyId>,
     pub(super) native_ref: Option<String>,
-    pub(super) copy: ArenaCopy,
 }
 
 impl FeatureRecord {
@@ -120,14 +115,16 @@ impl FeatureRecord {
             id,
             name: None,
             operation,
-            class: RowClass::Unstated,
+            class: None,
+            row_classes: BTreeSet::new(),
             family: None,
             choices: false,
             parameters: Vec::new(),
+            recipe: None,
+            recipe_parent: None,
             dependencies: Vec::new(),
             outputs: Vec::new(),
             native_ref: None,
-            copy: ArenaCopy::default(),
         }
     }
 }

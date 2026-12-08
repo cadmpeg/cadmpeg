@@ -70,6 +70,7 @@ fn a_loft_states_its_sections_its_rails_and_its_bodies() {
             group(9, 140, &[141], BODIES),
         ],
     );
+    assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
     assert!(stated.complete());
     assert_eq!(sections(&stated), [vec![111, 112], vec![101]]);
     let loft = loft(&stated);

@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind historical snapshots by replacing the dependency closure of each delta.
 
-use super::chamfer_supports::StreamChamferSenses;
-#[cfg(test)]
-use super::topology_rows::historical_topology_with_tags;
-use super::topology_rows::{
-    historical_topology_with_senses, historical_topology_with_tags_and_senses,
-};
+use super::topology_rows::{historical_topology, historical_topology_with_tags};
 use super::{
     archived_active_record_count, decode_record_archive_with_preframed,
     insert_only_active_record_count, walk_entity_versions_hashed, HistoricalRecordArchive,
@@ -63,6 +58,7 @@ pub(super) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(super) type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 mod indexed;
+mod lookahead;
 pub(crate) mod transition_geometry;
 use indexed::IndexedTopology;
 
@@ -95,7 +91,6 @@ pub(crate) fn bind(
     bind_with_cache_and_preframed(ctx, states, bytes, width, work, None).map(|(stats, _)| stats)
 }
 
-#[cfg(test)]
 pub(crate) fn bind_with_cache_and_preframed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
@@ -103,24 +98,6 @@ pub(crate) fn bind_with_cache_and_preframed(
     width: RefWidth,
     work: &WorkBudget,
     preframed: Option<&mut HashMap<usize, Record>>,
-) -> Result<
-    (
-        Statistics,
-        Option<crate::history_records::CachedRecordArchive>,
-    ),
-    cadmpeg_core::CodecError,
-> {
-    bind_with_cache_and_preframed_senses(ctx, states, bytes, width, work, preframed, None)
-}
-
-pub(super) fn bind_with_cache_and_preframed_senses(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &mut [AsmDeltaState],
-    bytes: &[u8],
-    width: RefWidth,
-    work: &WorkBudget,
-    preframed: Option<&mut HashMap<usize, Record>>,
-    mut chamfer_senses: Option<&mut StreamChamferSenses>,
 ) -> Result<
     (
         Statistics,
@@ -166,35 +143,36 @@ pub(super) fn bind_with_cache_and_preframed_senses(
     binder.header = parsed_header.as_ref();
     let workers = cadmpeg_core::parallelism().min(6);
     if workers > 1 && states.len() >= 8 {
-        if let Some(parallel_stats) = try_bind_parallel(
-            ctx,
-            states,
-            &ParallelBindEnv {
-                archive: &archive,
-                active_count,
-                archived_ids: &archived_ids,
-                source_subtypes: &source_subtypes,
-                header: parsed_header.as_ref(),
-                saved_limit,
-                bytes,
-                work,
-                workers,
-                started,
-            },
-            chamfer_senses.as_deref_mut(),
-        ) {
-            return Ok((
-                parallel_stats,
-                Some(crate::history_records::CachedRecordArchive {
-                    archive,
-                    subtypes: source_subtypes,
-                }),
-            ));
+        let env = ParallelBindEnv {
+            archive: &archive,
+            active_count,
+            archived_ids: &archived_ids,
+            source_subtypes: &source_subtypes,
+            header: parsed_header.as_ref(),
+            saved_limit,
+            bytes,
+            work,
+            workers,
+            started,
+        };
+        match plan_steps(states, &env) {
+            Planned::OverBudget(plans) => {
+                binder.lookahead = Some(lookahead::Lookahead::new(plans, workers));
+            }
+            planned => {
+                if let Some(parallel_stats) = try_bind_parallel(ctx, states, &env, planned) {
+                    drop(binder);
+                    return Ok((
+                        parallel_stats,
+                        Some(crate::history_records::CachedRecordArchive {
+                            archive,
+                            subtypes: source_subtypes,
+                        }),
+                    ));
+                }
+            }
         }
     }
-    binder.chamfer_senses = chamfer_senses
-        .as_ref()
-        .map(|_| StreamChamferSenses::default());
     let mut newer_index: Option<usize> = None;
     let mut current = IndexedTopology::default();
     let mut newer_versions = FastMap::default();
@@ -205,6 +183,9 @@ pub(super) fn bind_with_cache_and_preframed_senses(
         walk_entity_versions_hashed(states, active_count, &archived_ids, |ordinal, versions| {
             if !complete {
                 return;
+            }
+            if let Some(lookahead) = &mut binder.lookahead {
+                lookahead.advance();
             }
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
@@ -297,11 +278,6 @@ pub(super) fn bind_with_cache_and_preframed_senses(
             }
             newer_index = Some(ordinal);
         });
-    if let (Some(out), Some(collected)) = (chamfer_senses, binder.chamfer_senses.take()) {
-        if walked && complete && failure.is_none() {
-            out.extend(collected);
-        }
-    }
     drop(binder);
     if let Some(error) = failure {
         return Err(error);
@@ -957,7 +933,6 @@ fn container_rows(
     live: &Live<'_>,
     slots: &[i64],
     bytes: &[u8],
-    senses: Option<&mut StreamChamferSenses>,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     use cadmpeg_asm::brep::{
         emit::{emit_attributes, emit_containers, ContainerInputs},
@@ -1009,7 +984,7 @@ fn container_rows(
         },
     )?;
     emit_attributes(&mut out, &records, &by_index, &reach, crate::ids::ID_FORMAT)?;
-    Ok(historical_topology_with_senses(&out, senses)?.filter(IndexedTopology::ordered))
+    Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
 fn container_rows_precollected(
@@ -1017,7 +992,6 @@ fn container_rows_precollected(
     records: &[&Record],
     kept_faces: &[i64],
     bytes: &[u8],
-    senses: Option<&mut StreamChamferSenses>,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     use cadmpeg_asm::brep::{
         emit::{emit_attributes, emit_containers, ContainerInputs},
@@ -1049,7 +1023,7 @@ fn container_rows_precollected(
         },
     )?;
     emit_attributes(&mut out, &owned, &by_index, &reach, crate::ids::ID_FORMAT)?;
-    Ok(historical_topology_with_senses(&out, senses)?.filter(IndexedTopology::ordered))
+    Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
 fn decode_record_refs(
@@ -1058,7 +1032,6 @@ fn decode_record_refs(
     bytes: &[u8],
     header: Option<&cadmpeg_asm::kernel_header::KernelHeader>,
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
-    senses: Option<&mut StreamChamferSenses>,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     let owned: Vec<Record> = records.iter().map(|record| (*record).clone()).collect();
     let result = crate::brep::decode_history_with_subtypes(ctx, &owned, bytes, header, subtypes);
@@ -1067,10 +1040,7 @@ fn decode_record_refs(
         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(None),
     };
-    Ok(
-        historical_topology_with_tags_and_senses(&decoded, senses)?
-            .filter(IndexedTopology::ordered),
-    )
+    Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
 
 enum ParallelContainerPlan<'a> {
@@ -1181,14 +1151,25 @@ struct ParallelBindEnv<'a> {
     started: Instant,
 }
 
-fn try_bind_parallel(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &mut [AsmDeltaState],
-    env: &ParallelBindEnv<'_>,
-    chamfer_senses: Option<&mut StreamChamferSenses>,
-) -> Option<Statistics> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+/// The decode plans of a history's steps, measured against the work left.
+enum Planned<'a> {
+    /// Every step has a plan, and the plans together fit the work left.
+    Fits {
+        plans: Vec<ParallelStepPlan<'a>>,
+        initial_versions: FastMap<i64, i64>,
+        stats: Statistics,
+        total_work: usize,
+    },
+    /// The plans cost more than the work left. Holds the plans of the steps
+    /// before the step that takes the total past it.
+    OverBudget(Vec<ParallelStepPlan<'a>>),
+    /// A step has no plan.
+    Unplanned,
+}
 
+/// Plans each step, and stops at the first step whose plan takes the total
+/// past the work left.
+fn plan_steps<'a>(states: &[AsmDeltaState], env: &ParallelBindEnv<'a>) -> Planned<'a> {
     let ParallelBindEnv {
         archive,
         active_count,
@@ -1196,10 +1177,8 @@ fn try_bind_parallel(
         source_subtypes,
         header,
         saved_limit,
-        bytes,
         work,
-        workers,
-        started,
+        ..
     } = *env;
 
     let mut stats = Statistics::default();
@@ -1211,6 +1190,8 @@ fn try_bind_parallel(
     let mut initial_versions: FastMap<i64, i64> = FastMap::default();
     let mut newer_index: Option<usize> = None;
     let mut complete = true;
+    let work_left = work.remaining();
+    let mut total_work = Some(0_usize);
 
     let walked =
         walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
@@ -1251,6 +1232,7 @@ fn try_bind_parallel(
                     complete = false;
                     return;
                 };
+                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
                 plans.push(plan);
             } else {
                 if binder.update(&changed, versions).is_none() {
@@ -1265,24 +1247,63 @@ fn try_bind_parallel(
                     .filter_map(|slot| binder.live.table.get(slot).copied())
                     .collect();
                 initial_versions.clone_from(versions);
-                plans.push(ParallelStepPlan::Initial { ordinal, records });
+                let plan = ParallelStepPlan::Initial { ordinal, records };
+                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
+                plans.push(plan);
+            }
+            if total_work.is_none_or(|total| total > work_left) {
+                complete = false;
             }
             newer_index = Some(ordinal);
         });
     drop(binder);
 
-    if !walked || !complete || plans.is_empty() {
-        return None;
+    match total_work {
+        Some(total_work) if total_work <= work_left => {
+            if !walked || !complete || plans.is_empty() {
+                return Planned::Unplanned;
+            }
+            Planned::Fits {
+                plans,
+                initial_versions,
+                stats,
+                total_work,
+            }
+        }
+        _ => {
+            plans.pop();
+            Planned::OverBudget(plans)
+        }
     }
+}
 
-    let mut total_work = 0_usize;
-    for plan in &plans {
-        let next = total_work.checked_add(plan.work_cost())?;
-        total_work = next;
-    }
-    if total_work > work.remaining() {
+fn try_bind_parallel(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    states: &mut [AsmDeltaState],
+    env: &ParallelBindEnv<'_>,
+    planned: Planned<'_>,
+) -> Option<Statistics> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let ParallelBindEnv {
+        archive,
+        bytes,
+        header,
+        source_subtypes,
+        work,
+        workers,
+        started,
+        ..
+    } = *env;
+    let Planned::Fits {
+        plans,
+        initial_versions,
+        mut stats,
+        total_work,
+    } = planned
+    else {
         return None;
-    }
+    };
 
     // Schedule longest-processing-time jobs first so any full fallback overlaps
     // with the small incremental steps across all worker threads.
@@ -1290,7 +1311,6 @@ fn try_bind_parallel(
     order.sort_by(|&a, &b| plans[b].work_cost().cmp(&plans[a].work_cost()));
     let next_cursor = AtomicUsize::new(0);
     let checkpoint = ctx.checkpoint();
-    let collect_senses = chamfer_senses.is_some();
     let plans_ref = &plans;
     let order_ref = &order;
     let cursor_ref = &next_cursor;
@@ -1302,18 +1322,13 @@ fn try_bind_parallel(
                 scope.spawn(move || {
                     let arena = cadmpeg_core::decode::DecodeArena::new();
                     let local_ctx = cp.resume(&arena);
-                    let mut produced: Vec<(
-                        usize,
-                        Option<ParallelStepOutput>,
-                        Option<StreamChamferSenses>,
-                    )> = Vec::new();
+                    let mut produced: Vec<(usize, Option<ParallelStepOutput>)> = Vec::new();
                     let mut resource_err: Option<cadmpeg_core::CodecError> = None;
                     loop {
                         let pos = cursor_ref.fetch_add(1, Ordering::Relaxed);
                         let Some(&plan_idx) = order_ref.get(pos) else {
                             break;
                         };
-                        let mut step_senses = collect_senses.then(StreamChamferSenses::default);
                         let res = match &plans_ref[plan_idx] {
                             ParallelStepPlan::Initial { records, .. }
                             | ParallelStepPlan::ReplaceFull { records, .. } => {
@@ -1323,7 +1338,6 @@ fn try_bind_parallel(
                                     bytes,
                                     header,
                                     source_subtypes,
-                                    step_senses.as_mut(),
                                 )
                                 .map(|opt| opt.map(|t| ParallelStepOutput::Full(Box::new(t))))
                             }
@@ -1338,7 +1352,6 @@ fn try_bind_parallel(
                                     bytes,
                                     header,
                                     source_subtypes,
-                                    step_senses.as_mut(),
                                 )?
                                 else {
                                     return Ok(None);
@@ -1354,7 +1367,6 @@ fn try_bind_parallel(
                                             records,
                                             kept_faces,
                                             bytes,
-                                            step_senses.as_mut(),
                                         )?
                                         else {
                                             return Ok(None);
@@ -1368,7 +1380,6 @@ fn try_bind_parallel(
                                             bytes,
                                             header,
                                             source_subtypes,
-                                            step_senses.as_mut(),
                                         )?
                                         else {
                                             return Ok(None);
@@ -1383,7 +1394,7 @@ fn try_bind_parallel(
                             })(),
                         };
                         match res {
-                            Ok(output) => produced.push((plan_idx, output, step_senses)),
+                            Ok(output) => produced.push((plan_idx, output)),
                             Err(err) => {
                                 resource_err = Some(err);
                                 break;
@@ -1401,18 +1412,14 @@ fn try_bind_parallel(
     });
 
     let mut outputs: Vec<Option<ParallelStepOutput>> = (0..plans.len()).map(|_| None).collect();
-    let mut step_senses_by_plan: Vec<Option<StreamChamferSenses>> =
-        (0..plans.len()).map(|_| None).collect();
     let mut traces = Vec::with_capacity(worker_results.len());
     for outcome in worker_results {
         let (produced, resource_err, trace) = outcome?;
         if resource_err.is_some() {
             return None;
         }
-        for (idx, item, step_senses) in produced {
-            let item = item?;
-            outputs[idx] = Some(item);
-            step_senses_by_plan[idx] = step_senses;
+        for (idx, item) in produced {
+            outputs[idx] = Some(item?);
         }
         traces.push(trace);
     }
@@ -1669,11 +1676,6 @@ fn try_bind_parallel(
     for (ordinal, transition) in transitions {
         states[ordinal].transition = Some(transition);
     }
-    if let Some(out) = chamfer_senses {
-        for senses in step_senses_by_plan.into_iter().flatten() {
-            out.extend(senses);
-        }
-    }
     stats.elapsed = started.elapsed();
     Some(stats)
 }
@@ -1699,8 +1701,8 @@ fn decode_slots(
             work,
             subtypes,
         },
-        stats,
         None,
+        stats,
     )
 }
 
@@ -1716,17 +1718,31 @@ fn decode_ordered_slots(
     slots: &[i64],
     bytes: &[u8],
     env: &DecodeSlotsEnv<'_>,
+    lookahead: Option<&mut lookahead::Lookahead<'_>>,
     stats: &mut Statistics,
-    senses: Option<&mut StreamChamferSenses>,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     let records = slots
         .iter()
-        .filter_map(|slot| live.table.get(slot).map(|record| (*record).clone()))
+        .filter_map(|slot| live.table.get(slot).copied())
         .collect::<Vec<_>>();
     if !env.work.charge_by(work_units(records.len())) {
         return Ok(None);
     }
     stats.decoded_records += records.len();
+    if let (Some(lookahead), Some(subtypes)) = (lookahead, env.subtypes) {
+        if let Some(topology) = lookahead.take(
+            ctx,
+            &records,
+            &lookahead::DecodeInputs {
+                bytes,
+                header: env.header,
+                subtypes,
+            },
+        ) {
+            return Ok(Some(topology));
+        }
+    }
+    let records: Vec<Record> = records.into_iter().cloned().collect();
     let result = match env.subtypes {
         Some(table) => {
             crate::brep::decode_history_with_subtypes(ctx, &records, bytes, env.header, table)
@@ -1738,10 +1754,7 @@ fn decode_ordered_slots(
         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(None),
     };
-    Ok(
-        historical_topology_with_tags_and_senses(&decoded, senses)?
-            .filter(IndexedTopology::ordered),
-    )
+    Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
 
 struct Definition {
@@ -1766,7 +1779,7 @@ struct Binder<'a> {
     source_subtypes: Option<&'a cadmpeg_asm::nurbs::toks::SubtypeTable>,
     definitions: Vec<Definition>,
     work: &'a WorkBudget,
-    chamfer_senses: Option<StreamChamferSenses>,
+    lookahead: Option<lookahead::Lookahead<'a>>,
 }
 
 impl<'a> Binder<'a> {
@@ -1779,10 +1792,10 @@ impl<'a> Binder<'a> {
             saved_limit,
             header: None,
             work,
-            chamfer_senses: None,
             subtype_table: None,
             source_subtypes: None,
             definitions: Vec::new(),
+            lookahead: None,
             archive,
             live: Live::new(),
             units: Units::default(),
@@ -2739,8 +2752,8 @@ impl<'a> Binder<'a> {
                 work: self.work,
                 subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
             },
+            self.lookahead.as_mut(),
             stats,
-            self.chamfer_senses.as_mut(),
         )?
         else {
             *stats.fallbacks.entry("subset-decode").or_default() += 1;
@@ -2774,13 +2787,7 @@ impl<'a> Binder<'a> {
             None
         } else if fast_containers {
             let ordered_container_input = sorted_slots(&container_input);
-            match container_rows(
-                ctx,
-                &self.live,
-                &ordered_container_input,
-                bytes,
-                self.chamfer_senses.as_mut(),
-            ) {
+            match container_rows(ctx, &self.live, &ordered_container_input, bytes) {
                 Ok(Some(part)) => Some(part),
                 Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
                 Ok(None) | Err(_) => {
@@ -2804,8 +2811,8 @@ impl<'a> Binder<'a> {
                     work: self.work,
                     subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
                 },
+                self.lookahead.as_mut(),
                 stats,
-                self.chamfer_senses.as_mut(),
             )?
             else {
                 *stats.fallbacks.entry("container-decode").or_default() += 1;
@@ -2911,8 +2918,8 @@ impl<'a> Binder<'a> {
                 work: self.work,
                 subtypes: self.source_subtypes,
             },
+            self.lookahead.as_mut(),
             stats,
-            self.chamfer_senses.as_mut(),
         )
     }
 }

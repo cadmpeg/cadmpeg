@@ -4,8 +4,8 @@
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::Severity;
 
 use crate::test_support::base_envelope::{fixtures, RESULT_KEY, SOURCE_INDEX};
@@ -30,14 +30,13 @@ fn decode_over_chain(key: i64) -> CadIr {
 fn a_closed_chain_types_a_base_whose_final_model_holds_no_body() {
     let ir = decode_over_chain(RESULT_KEY);
     assert!(ir.geometry.bodies.is_empty());
-    assert_eq!(ir.model.features.len(), 2);
-    assert_eq!(ir.model.feature_result_topologies.len(), 2);
-    for feature in &ir.model.features {
+    assert_eq!(ir.design.features.len(), 2);
+    for feature in &ir.design.features {
         assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
+            feature.definition.operation,
+            FeatureOperation::Stored { .. }
         ));
-        assert!(feature.source_properties.contains_key("result_body_link"));
+        assert!(feature.native_ref.is_some());
     }
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -56,7 +55,6 @@ fn a_closed_chain_types_a_base_whose_final_model_holds_no_body() {
 #[test]
 fn a_closed_chain_that_introduces_another_key_leaves_the_base_native() {
     let ir = decode_over_chain(RESULT_KEY + 1);
-    assert!(ir.model.feature_result_topologies.is_empty());
     assert!(ir.design.evaluations.is_empty());
     assert_eq!(
         ir.design.scopes[0].current[0]
@@ -65,8 +63,8 @@ fn a_closed_chain_that_introduces_another_key_leaves_the_base_native() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some("inventor:history:state#2")
     );
-    assert!(ir.model.features.iter().all(|feature| matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
+    assert!(ir.design.features.iter().all(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
     )));
 }

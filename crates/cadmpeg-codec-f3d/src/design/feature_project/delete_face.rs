@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DeleteFace` and `SurfaceDeleteFace` scope projection.
 
-use super::unique_feature_match;
-use crate::design::face_resolve::{resolved_face_group, resolved_historical_face_group};
-use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::{
-    construction::DesignConstructionOperandGroup, extrude_selection::DesignOperandRole,
-    face::DesignFaceOperand,
-};
-use cadmpeg_core::CodecError;
 
 pub(super) fn face_scope_frame(scope: &DesignParameterScope) -> Option<(u64, u64)> {
     let count_offset = scope
@@ -89,78 +81,4 @@ pub(crate) fn known_delete_face_frame(scope: &DesignParameterScope) -> bool {
         .and_then(|units| units.checked_mul(2))
         .and_then(|bytes| tail_length.checked_sub(bytes))
         .is_some_and(|tail| matches!(tail, 76..=78))
-}
-
-pub(super) fn project_delete_face(
-    scope: &DesignParameterScope,
-    construction_groups: &[DesignConstructionOperandGroup],
-    face_operands: &[DesignFaceOperand],
-) -> Result<Option<cadmpeg_ir::features::FeatureDefinition>, CodecError> {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    let heal = match scope.kind_name() {
-        "DeleteFace" => true,
-        "SurfaceDeleteFace" => false,
-        _ => return Ok(None),
-    };
-    let faces = match selected_delete_faces(scope, construction_groups, face_operands, heal)? {
-        Some(faces) => faces,
-        None => FaceSelection::Native(scope.id.clone()),
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::DeleteFace { faces, heal },
-    )))
-}
-
-fn selected_delete_faces(
-    scope: &DesignParameterScope,
-    construction_groups: &[DesignConstructionOperandGroup],
-    face_operands: &[DesignFaceOperand],
-    heal: bool,
-) -> Result<Option<cadmpeg_ir::features::selections::FaceSelection>, CodecError> {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    let reference_count = scope.reference_members().len();
-    if reference_count < 2 {
-        return Ok(None);
-    }
-    let stream = or_none!(native_stream(&scope.id));
-    let matching = construction_groups.iter().filter(|group| {
-        native_stream(&group.id) == Some(stream) && group.scope_record_index == scope.record_index
-    });
-    let Some(group) = unique_feature_match(matching) else {
-        return Ok(None);
-    };
-    if group.scope_reference_ordinal != 0
-        || group.record_index != *or_none!(scope.reference_members().values().next())
-        || group.role() != DesignOperandRole::ROLE_0X10
-        || !group.members().iter().map(|member| member.value).eq(scope
-            .reference_members()
-            .values()
-            .skip(1)
-            .copied())
-    {
-        return Ok(None);
-    }
-    let faces = resolved_historical_face_group(
-        scope,
-        scope.previous_history_state_id(),
-        group,
-        face_operands,
-    )
-    .map_or_else(
-        || {
-            if heal {
-                Ok(None)
-            } else {
-                resolved_face_group(group, face_operands)
-            }
-        },
-        |face| Ok(Some(face)),
-    )?;
-    let faces = match faces {
-        Some(faces) => faces,
-        None => FaceSelection::Native(group.id.clone()),
-    };
-    Ok(Some(faces))
 }

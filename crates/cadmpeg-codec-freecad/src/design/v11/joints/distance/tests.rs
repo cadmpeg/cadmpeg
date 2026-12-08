@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{Alignment, JointKind, JointMotion};
-use cadmpeg_ir::features::ParameterId;
 
 use crate::loss::FreecadLossCode;
 

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cross-group partition of one treatment scope's transition edge set.
 
+use super::treatment_edges;
 use super::{group, identity, recipe_edge_operand};
-use crate::design::edge_resolve::arena::resolved_fillet_scope_groups;
+use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::edge_resolve::{
-    partition_leftover_treatment_groups, project_fixed_fillet_with_corners, ScopeGroupSelection,
+    fillet_scope_groups, partition_leftover_treatment_groups, ScopeGroupSelection,
     ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
 use crate::records::identity::Located;
@@ -12,32 +13,21 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeOperand,
 };
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::FeatureId;
 
 const RADIUS: f64 = 0.5;
 const TRANSITION: [i64; 5] = [101, 102, 103, 104, 105];
 
-fn feature() -> FeatureId {
-    FeatureId::mint("f3d:model:feature#leftover-partition").unwrap()
+/// The complete edges `slots` of state 7.
+fn historical(slots: &[i64]) -> GroupEdges {
+    GroupEdges::state(7, slots.iter().copied())
 }
 
-fn historical(native: &str, slots: &[i64]) -> EdgeSelection {
-    let feature = feature();
-    EdgeSelection::historical(
-        crate::ids::feature_input_topology_id(&feature, 7),
-        slots
-            .iter()
-            .map(|slot| {
-                crate::ids::history_input_edge_id(
-                    &crate::ids::feature_input_prefix(&feature, 7),
-                    *slot,
-                )
-            })
-            .collect(),
-        native.to_owned(),
-    )
-    .unwrap()
+/// The edges without the mark of an assumption, which the losses state.
+fn plain(mut edges: GroupEdges) -> GroupEdges {
+    if let GroupEdges::State { inferred, .. } = &mut edges {
+        *inferred = false;
+    }
+    edges
 }
 
 fn group_with_members(record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
@@ -94,7 +84,7 @@ fn scope() -> Scope {
     }
 }
 
-fn inputs<'a>(scope: &'a Scope, feature: &'a FeatureId) -> ScopeTreatmentInputs<'a> {
+fn inputs(scope: &Scope) -> ScopeTreatmentInputs<'_> {
     ScopeTreatmentInputs {
         groups: &scope.groups,
         operands: &scope.operands,
@@ -102,7 +92,6 @@ fn inputs<'a>(scope: &'a Scope, feature: &'a FeatureId) -> ScopeTreatmentInputs<
         vertex_operands: &[],
         histories: &[],
         previous_state_id: Some(7),
-        feature_id: feature,
     }
 }
 
@@ -122,21 +111,16 @@ fn scope_groups(scope: &Scope, radii: [Option<f64>; 2]) -> [ScopeTreatmentGroup<
 fn partition(
     scope: &Scope,
     radii: [Option<f64>; 2],
-    selections: &mut [EdgeSelection; 2],
+    selections: &mut [GroupEdges; 2],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let feature = feature();
     let mut resolved = selections.each_mut().map(|edges| ScopeGroupSelection {
-        edges: crate::test_support::treatments::group_edges(edges, &feature),
+        edges: edges.clone(),
         losses: Vec::new(),
     });
-    partition_leftover_treatment_groups(
-        &scope_groups(scope, radii),
-        &mut resolved,
-        inputs(scope, &feature),
-    );
+    partition_leftover_treatment_groups(&scope_groups(scope, radii), &mut resolved, inputs(scope));
     let mut losses = Vec::new();
-    for ((selection, resolved), group) in selections.iter_mut().zip(resolved).zip(&scope.groups) {
-        *selection = resolved.edges.arena(&feature, &group.id);
+    for (selection, resolved) in selections.iter_mut().zip(resolved) {
+        *selection = plain(resolved.edges);
         losses.extend(resolved.losses);
     }
     losses
@@ -144,12 +128,11 @@ fn partition(
 
 /// The selections and losses of a scope read through the Fillet scope
 /// resolution.
-fn resolve_scope(scope: &Scope) -> ([EdgeSelection; 2], Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let feature = feature();
+fn resolve_scope(scope: &Scope) -> ([GroupEdges; 2], Vec<cadmpeg_ir::report::loss::LossNote>) {
     let resolved = crate::test_support::with_decode_context(|ctx| {
-        resolved_fillet_scope_groups(
+        fillet_scope_groups(
             &scope_groups(scope, [Some(RADIUS), Some(RADIUS)]),
-            inputs(scope, &feature),
+            inputs(scope),
             ctx,
         )
     })
@@ -159,7 +142,7 @@ fn resolve_scope(scope: &Scope) -> ([EdgeSelection; 2], Vec<cadmpeg_ir::report::
     for selection in resolved {
         let selection = selection.expect("every group is present");
         losses.extend(selection.losses);
-        selections.push(selection.edges);
+        selections.push(plain(selection.edges));
     }
     (selections.try_into().unwrap(), losses)
 }
@@ -170,19 +153,16 @@ fn leftover_loss(native: &str) -> cadmpeg_ir::report::loss::LossNote {
     ))
 }
 
-fn native(scope: &Scope) -> EdgeSelection {
-    EdgeSelection::Native(scope.groups[1].id.clone())
+fn native() -> GroupEdges {
+    GroupEdges::Unread
 }
 
 #[test]
 fn native_identity_group_takes_the_transition_edges_of_no_other_group() {
     let scope = scope();
-    let mut selections = [historical(&scope.groups[0].id, &[101, 103]), native(&scope)];
+    let mut selections = [historical(&[101, 103]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(
-        selections[1],
-        historical(&scope.groups[1].id, &[102, 104, 105])
-    );
+    assert_eq!(selections[1], historical(&[102, 104, 105]));
     assert_eq!(
         losses,
         vec![crate::loss::F3dLossCode::HistoricalEdgeSelectionLeftoverAssumed.note(
@@ -195,9 +175,9 @@ fn native_identity_group_takes_the_transition_edges_of_no_other_group() {
 fn lost_sibling_group_leaves_the_whole_transition_to_the_native_group() {
     let mut scope = scope();
     scope.groups[0].lost_edge_references = vec!["f3d:test:lost-edge-reference#1".to_owned()];
-    let mut selections = [EdgeSelection::Unresolved, native(&scope)];
+    let mut selections = [GroupEdges::Unresolved, native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], historical(&scope.groups[1].id, &TRANSITION));
+    assert_eq!(selections[1], historical(&TRANSITION));
     assert_eq!(losses.len(), 1);
 }
 
@@ -205,21 +185,18 @@ fn lost_sibling_group_leaves_the_whole_transition_to_the_native_group() {
 fn lost_sibling_group_keeps_the_edges_it_resolves() {
     let mut scope = scope();
     scope.groups[0].lost_edge_references = vec!["f3d:test:lost-edge-reference#1".to_owned()];
-    let mut selections = [historical(&scope.groups[0].id, &[101, 102]), native(&scope)];
+    let mut selections = [historical(&[101, 102]), native()];
     partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(
-        selections[1],
-        historical(&scope.groups[1].id, &[103, 104, 105])
-    );
+    assert_eq!(selections[1], historical(&[103, 104, 105]));
 }
 
 #[test]
 fn leftover_partition_refuses_a_transition_group_outside_the_scope_list() {
     let mut scope = scope();
     scope.identities.push(transition_identity(30, 4));
-    let mut selections = [historical(&scope.groups[0].id, &[101]), native(&scope)];
+    let mut selections = [historical(&[101]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native(&scope));
+    assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
 
@@ -227,22 +204,18 @@ fn leftover_partition_refuses_a_transition_group_outside_the_scope_list() {
 fn leftover_partition_requires_complete_sibling_selections() {
     let scope = scope();
     for sibling in [
-        EdgeSelection::Unresolved,
-        EdgeSelection::Native(scope.groups[0].id.clone()),
-        EdgeSelection::historical_partial(
-            crate::ids::feature_input_topology_id(&feature(), 7),
-            vec![crate::ids::history_input_edge_id(
-                &crate::ids::feature_input_prefix(&feature(), 7),
-                101,
-            )],
-            vec![scope.operands[0].id.clone()],
-            scope.groups[0].id.clone(),
-        )
-        .unwrap(),
+        GroupEdges::Unresolved,
+        GroupEdges::Unread,
+        GroupEdges::State {
+            state_id: 7,
+            slots: vec![101],
+            unresolved: vec![scope.operands[0].id.clone()],
+            inferred: false,
+        },
     ] {
-        let mut selections = [sibling, native(&scope)];
+        let mut selections = [sibling, native()];
         let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-        assert_eq!(selections[1], native(&scope));
+        assert_eq!(selections[1], native());
         assert!(losses.is_empty());
     }
 }
@@ -250,30 +223,27 @@ fn leftover_partition_requires_complete_sibling_selections() {
 #[test]
 fn leftover_partition_refuses_sibling_edges_outside_the_transition() {
     let scope = scope();
-    let mut selections = [historical(&scope.groups[0].id, &[101, 199]), native(&scope)];
+    let mut selections = [historical(&[101, 199]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native(&scope));
+    assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
 
 #[test]
 fn leftover_partition_requires_one_edge_per_member() {
     let scope = scope();
-    let mut selections = [
-        historical(&scope.groups[0].id, &[101, 102, 103, 104]),
-        native(&scope),
-    ];
+    let mut selections = [historical(&[101, 102, 103, 104]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native(&scope));
+    assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
 
 #[test]
 fn leftover_partition_requires_the_group_radius_on_every_leftover_edge() {
     let scope = scope();
-    let mut selections = [historical(&scope.groups[0].id, &[101]), native(&scope)];
+    let mut selections = [historical(&[101]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(2.0 * RADIUS)], &mut selections);
-    assert_eq!(selections[1], native(&scope));
+    assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
 
@@ -290,9 +260,9 @@ fn leftover_partition_refuses_resolved_or_recipe_backed_target_members() {
         .transition_edge_candidates
         .pop();
     for scope in [resolved, with_recipe, other_transition] {
-        let mut selections = [historical(&scope.groups[0].id, &[101]), native(&scope)];
+        let mut selections = [historical(&[101]), native()];
         let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-        assert_eq!(selections[1], native(&scope));
+        assert_eq!(selections[1], native());
         assert!(losses.is_empty());
     }
 }
@@ -302,19 +272,20 @@ fn bounded_face_group_keeps_the_edge_that_an_edge_group_selects() {
     let mut scope = scope();
     scope.identities[1].resolved_edge_slots = vec![101, 102, 103];
     scope.identities[2].resolved_edge_slots = vec![101, 104, 105];
-    let face_group = crate::design::edge_resolve::arena::resolved_edge_treatment_group(
-        &scope.groups[1],
-        &scope.groups,
-        &scope.operands,
-        &scope.identities,
-        Some(7),
-        &feature(),
-        Some(RADIUS),
-    )
-    .unwrap();
-    let face_selection = historical(&scope.groups[1].id, &[101, 102, 103, 104, 105]);
+    let face_group = plain(
+        treatment_edges(
+            &scope.groups[1],
+            &scope.groups,
+            &scope.operands,
+            &scope.identities,
+            Some(7),
+            Some(RADIUS),
+        )
+        .unwrap(),
+    );
+    let face_selection = historical(&[101, 102, 103, 104, 105]);
     assert_eq!(face_group, face_selection);
-    let mut selections = [historical(&scope.groups[0].id, &[101]), face_group];
+    let mut selections = [historical(&[101]), face_group];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
     assert_eq!(selections[1], face_selection);
     assert!(losses.is_empty());
@@ -323,9 +294,9 @@ fn bounded_face_group_keeps_the_edge_that_an_edge_group_selects() {
 #[test]
 fn leftover_partition_requires_a_constant_target_radius() {
     let scope = scope();
-    let mut selections = [historical(&scope.groups[0].id, &[101]), native(&scope)];
+    let mut selections = [historical(&[101]), native()];
     let losses = partition(&scope, [Some(RADIUS), None], &mut selections);
-    assert_eq!(selections[1], native(&scope));
+    assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
 
@@ -336,9 +307,9 @@ fn leftover_partition_requires_distinct_target_members() {
         .try_set_members([0, 11].map(|offset| Located { value: 20, offset }).to_vec())
         .unwrap();
     scope.identities.pop();
-    let mut selections = [historical(&scope.groups[0].id, &[101]), native(&scope)];
+    let mut selections = [historical(&[101]), native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(selections[1], native(&scope));
+    assert_eq!(selections[1], native());
     assert!(losses.is_empty());
 }
 
@@ -346,22 +317,15 @@ fn leftover_partition_requires_distinct_target_members() {
 fn lost_sibling_group_contributes_its_partial_selection() {
     let mut scope = scope();
     scope.groups[0].lost_edge_references = vec!["f3d:test:lost-edge-reference#1".to_owned()];
-    let partial = EdgeSelection::historical_partial(
-        crate::ids::feature_input_topology_id(&feature(), 7),
-        vec![crate::ids::history_input_edge_id(
-            &crate::ids::feature_input_prefix(&feature(), 7),
-            101,
-        )],
-        vec!["f3d:test:lost-edge-reference#1".to_owned()],
-        scope.groups[0].id.clone(),
-    )
-    .unwrap();
-    let mut selections = [partial, native(&scope)];
+    let partial = GroupEdges::State {
+        state_id: 7,
+        slots: vec![101],
+        unresolved: vec!["f3d:test:lost-edge-reference#1".to_owned()],
+        inferred: false,
+    };
+    let mut selections = [partial, native()];
     let losses = partition(&scope, [Some(RADIUS), Some(RADIUS)], &mut selections);
-    assert_eq!(
-        selections[1],
-        historical(&scope.groups[1].id, &[102, 103, 104, 105])
-    );
+    assert_eq!(selections[1], historical(&[102, 103, 104, 105]));
     assert_eq!(losses, vec![leftover_loss(&scope.groups[1].id)]);
 }
 
@@ -383,10 +347,7 @@ fn fillet_scope_gives_the_native_group_the_leftover_of_a_shared_transition() {
     let (selections, losses) = resolve_scope(&scope);
     assert_eq!(
         selections,
-        [
-            historical(&scope.groups[0].id, &[101]),
-            historical(&scope.groups[1].id, &[102, 103, 104, 105]),
-        ]
+        [historical(&[101]), historical(&[102, 103, 104, 105]),]
     );
     assert_eq!(losses, vec![leftover_loss(&scope.groups[1].id)]);
 }
@@ -397,71 +358,7 @@ fn fillet_scope_without_a_leftover_partition_keeps_radius_candidate_proofs() {
     let (selections, losses) = resolve_scope(&scope);
     assert_eq!(
         selections,
-        [
-            historical(&scope.groups[0].id, &TRANSITION),
-            historical(&scope.groups[1].id, &TRANSITION),
-        ]
+        [historical(&TRANSITION), historical(&TRANSITION),]
     );
     assert!(losses.is_empty());
-}
-
-#[test]
-fn fixed_fillet_pair_gives_the_face_group_the_leftover_of_a_shared_transition() {
-    let fixed = super::fixed_scope();
-    let feature = crate::ids::neutral_feature_id(&fixed);
-    let radius = 3.0;
-    let mut edge_group = group(2, 10);
-    edge_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B,
-        );
-    let face_group = group(3, 20);
-    let mut edge_identity = transition_identity_at(10, 2, radius);
-    edge_identity.resolved_edge_slot = Some(101);
-    let groups = [edge_group, face_group];
-    let identities = [edge_identity, transition_identity_at(20, 3, radius)];
-    let mut losses = Vec::new();
-    let definition = crate::test_support::with_decode_context(|ctx| {
-        project_fixed_fillet_with_corners(
-            &fixed,
-            &groups,
-            &[],
-            &identities,
-            &[],
-            &[],
-            (ctx, &mut losses),
-        )
-    })
-    .unwrap()
-    .expect("fixed Fillet pair");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Fillet { groups: fillet },
-    ) = definition
-    else {
-        panic!("expected Fillet");
-    };
-    let expected = |native: &str, slots: &[i64]| {
-        EdgeSelection::historical(
-            crate::ids::feature_input_topology_id(&feature, 7),
-            slots
-                .iter()
-                .map(|slot| {
-                    crate::ids::history_input_edge_id(
-                        &crate::ids::feature_input_prefix(&feature, 7),
-                        *slot,
-                    )
-                })
-                .collect(),
-            native.to_owned(),
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        fillet.iter().map(|group| &group.edges).collect::<Vec<_>>(),
-        [
-            &expected(&groups[0].id, &[101]),
-            &expected(&groups[1].id, &[102, 103, 104, 105]),
-        ]
-    );
-    assert_eq!(losses, vec![leftover_loss(&groups[1].id)]);
 }

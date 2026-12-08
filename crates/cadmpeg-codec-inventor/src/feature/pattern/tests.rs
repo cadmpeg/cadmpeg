@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::feature::tests::copies;
+use crate::design::ParameterValue;
+use crate::feature::maps::BodyDecision;
+use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::{Operation, PatternLaw, Seed};
 use crate::feature::tests::{
-    neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
+    cache, neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
 };
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternSeed, PatternTransform};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::Length;
 
 fn suppression(version: u8, pairs: &[[u32; 2]]) -> Vec<u8> {
@@ -241,10 +241,90 @@ fn raw_records(operands: &Operands) -> Vec<crate::native::RseRecordRecord> {
         .collect()
 }
 
+fn pattern_signature(operation: &Operation) -> serde_json::Value {
+    let Operation::Pattern {
+        seeds,
+        law:
+            PatternLaw::Linear {
+                direction,
+                spacing,
+                count,
+                symmetric,
+                second,
+                omitted,
+            },
+    } = operation
+    else {
+        panic!("linear pattern")
+    };
+    let seeds = seeds
+        .iter()
+        .map(|seed| match seed {
+            Seed::Feature(id) => cadmpeg_core::json!(["feature", id.as_str()]),
+            Seed::Bodies(bodies) => match &bodies.decision {
+                BodyDecision::Local { native, names } => {
+                    cadmpeg_core::json!(["local", native, names])
+                }
+                _ => panic!("local seed"),
+            },
+        })
+        .collect::<Vec<_>>();
+    let second = second.as_ref().map(|axis| cadmpeg_core::json!({
+        "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric
+    }));
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::NonzeroVector3::get),
+        "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
+}
+
+/// The raw and read spacing parameters of the fixture, at ordinals 70 and 71.
+fn spacing_parameters(
+    spacings: [f64; 2],
+) -> [(crate::design::PmDcParameter, crate::design::ReadParameter); 2] {
+    [(70, spacings[0]), (71, spacings[1])].map(|(ordinal, spacing)| {
+        let raw = raw_parameter(ordinal);
+        let read = neutral_parameter(
+            &raw,
+            ParameterValue::Length(Length::new(spacing).expect("valid synthetic pattern fixture")),
+        );
+        (raw, read)
+    })
+}
+
+/// A fixed-spacing pattern projected through [`super::project`], with the
+/// property records and the raw and read spacing parameters of its fixture.
+pub(crate) struct ProjectedPattern {
+    pub(crate) source: PmDcPatternFeature,
+    pub(crate) operation: Operation,
+    pub(crate) properties: Vec<PmDcFeatureProperty>,
+    pub(crate) parameters: Vec<crate::design::PmDcParameter>,
+    pub(crate) reads: Vec<crate::design::ReadParameter>,
+}
+
+/// The fixture pattern of segment major `version`, with a second direction
+/// when `second` is true and computation mode `mode`, projected with spacings
+/// 6 and 4.
+pub(crate) fn projected_pattern(version: u8, second: bool, mode: u32) -> ProjectedPattern {
+    let source = pattern(version, second);
+    let mut properties = Vec::new();
+    let operation = project_fixture(&source, |_, _, stated| {
+        set_computation_mode(stated, mode);
+        properties.clone_from(stated);
+    })
+    .expect("fixed-spacing pattern projects");
+    let (parameters, reads) = spacing_parameters([6.0, 4.0]).into_iter().unzip();
+    ProjectedPattern {
+        source,
+        operation,
+        properties,
+        parameters,
+        reads,
+    }
+}
+
 fn project_fixture(
     source: &PmDcPatternFeature,
     change: impl FnOnce(&mut Operands, &mut history::History, &mut Vec<PmDcFeatureProperty>),
-) -> Option<Feature> {
+) -> Option<Operation> {
     project_fixture_with_spacings(source, [6.0, 4.0], change)
 }
 
@@ -252,7 +332,7 @@ fn project_fixture_with_spacings(
     source: &PmDcPatternFeature,
     spacings: [f64; 2],
     change: impl FnOnce(&mut Operands, &mut history::History, &mut Vec<PmDcFeatureProperty>),
-) -> Option<Feature> {
+) -> Option<Operation> {
     let mut properties = vec![
         test_property(
             82,
@@ -310,21 +390,7 @@ fn project_fixture_with_spacings(
             },
         ),
     ];
-    let raw = [raw_parameter(70), raw_parameter(71)];
-    let neutral = [
-        neutral_parameter(
-            &raw[0],
-            ParameterValue::Length(
-                Length::new(spacings[0]).expect("valid synthetic pattern fixture"),
-            ),
-        ),
-        neutral_parameter(
-            &raw[1],
-            ParameterValue::Length(
-                Length::new(spacings[1]).expect("valid synthetic pattern fixture"),
-            ),
-        ),
-    ];
+    let (raw, neutral): (Vec<_>, Vec<_>) = spacing_parameters(spacings).into_iter().unzip();
     let transform = Located::new(
         crate::sketch::PmDcTransformPayload {
             save_version_major: source.save_version_major,
@@ -411,17 +477,10 @@ fn project_fixture_with_spacings(
     let transforms = [transform];
     let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &transforms, &[]);
     let projected = with_bytes(&[], |ctx, _| {
-        copies::pattern(ctx, source, None, &index, &operands, &history)
+        super::project(ctx, source, &index, &operands, &history)
     });
     let Some(projected) = projected else {
-        let native = with_bytes(&[], |ctx, _| {
-            copies::native_feature(ctx, &source.identity, None, source.id())
-        })
-        .expect("native feature");
-        let losses = native_losses(
-            std::iter::once(source),
-            crate::test_support::records::read(&[native]),
-        );
+        let losses = native_losses(std::iter::once(source), Nodes::EMPTY, &properties);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code.local_code(),
@@ -429,37 +488,42 @@ fn project_fixture_with_spacings(
         );
         return None;
     };
-    let (feature, result) = projected.expect("synthetic pattern projection succeeds");
+    let result = projected.expect("synthetic pattern projection succeeds");
+    let feature = index
+        .operations
+        .borrow()
+        .get(&source.id())
+        .cloned()
+        .expect("pattern operation");
+    let signature = pattern_signature(&feature);
     let reads = |source: &PmDcPatternFeature, index: &ProjectionIndex<'_>, operands: &Operands| {
         with_bytes(&[], |ctx, _| {
-            copies::pattern(ctx, source, None, index, operands, &history)
+            super::project(ctx, source, index, operands, &history)
         })
         .and_then(Result::ok)
-        .is_some_and(|(read, read_result)| {
-            read.evaluation.definition() == feature.evaluation.definition() && read_result == result
+        .is_some_and(|read_result| {
+            index
+                .operations
+                .borrow()
+                .get(&source.id())
+                .is_some_and(|read| pattern_signature(read) == signature)
+                && read_result == result
         })
     };
     assert!(reads(source, &index, &operands));
-    if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        feature.evaluation.definition()
-    {
-        if let [PatternSeed::Bodies(source_selection)] = seeds.as_slice() {
-            use cadmpeg_ir::features::selections::BodySelection;
-            let BodySelection::Local {
-                bodies: selections,
-                native,
-            } = source_selection
-            else {
-                panic!("local body seed");
+    if let Operation::Pattern { seeds, .. } = &feature {
+        if let [Seed::Bodies(source_selection)] = seeds.as_slice() {
+            let BodyDecision::Local { names, native } = &source_selection.decision else {
+                panic!("local body seed")
             };
-            assert_eq!(result.native_ref.as_deref(), Some(native.as_str()));
+            assert_eq!(&result.native_ref, native);
             assert_eq!(
                 result
-                    .bodies()
+                    .bodies
                     .iter()
                     .map(cadmpeg_core::text::NonBlankString::as_str)
                     .collect::<Vec<_>>(),
-                selections.iter().map(String::as_str).collect::<Vec<_>>()
+                names.iter().map(String::as_str).collect::<Vec<_>>()
             );
         }
     }
@@ -576,7 +640,11 @@ fn project_fixture_with_spacings(
 
     assert!(native_losses(
         std::iter::once(source),
-        crate::test_support::records::read(std::slice::from_ref(&feature))
+        Nodes {
+            nodes: &[Node::feature(&source.identity, source.id(), 0, None).expect("node")],
+            operations: &std::collections::BTreeMap::from([(source.id(), feature.clone())])
+        },
+        &properties,
     )
     .is_empty());
     for number in 0..source.property_slots.len() {
@@ -649,9 +717,12 @@ fn project_fixture_with_spacings(
     for axis in 0..axes {
         for spacing in [0.0, -1.0] {
             let mut altered = neutral.clone();
-            altered[axis].value = Some(ParameterValue::Length(
-                Length::new(spacing).expect("finite spacing"),
-            ));
+            cache(
+                &mut altered[axis],
+                Some(ParameterValue::Length(
+                    Length::new(spacing).expect("finite spacing"),
+                )),
+            );
             let altered_index =
                 test_projection_index(&properties, &raw, &altered, &[], &[], &[], &transforms, &[]);
             assert!(!reads(source, &altered_index, &operands));
@@ -697,19 +768,15 @@ fn project_fixture_with_spacings(
     let shifted_index =
         test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &shifted, &[]);
     assert!(!reads(source, &shifted_index, &operands));
-    assert!(with_bytes(&[], |ctx, _| copies::pattern(
+    assert!(with_bytes(&[], |ctx, _| super::project(
         ctx,
         source,
-        None,
         &shifted_index,
         &operands,
         &history
     ))
     .is_none());
-    let losses = native_losses(
-        std::iter::once(source),
-        crate::test_support::records::read(&[]),
-    );
+    let losses = native_losses(std::iter::once(source), Nodes::EMPTY, &properties);
     assert_eq!(
         losses[0].code.local_code(),
         "feature.rectangular-pattern-operands-native"
@@ -723,51 +790,36 @@ fn rectangular_patterns_keep_exact_seeds_and_both_directions() {
         for second in [false, true] {
             let feature = project_fixture(&pattern(version, second), |_, _, _| {})
                 .expect("valid synthetic pattern fixture");
-            let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
-                feature.evaluation.definition()
-            else {
-                panic!("pattern");
-            };
-            assert_eq!(
+            let Operation::Pattern {
                 seeds,
-                &[
-                    PatternSeed::Feature(
-                        cadmpeg_ir::features::FeatureId::mint(
-                            "inventor:design:feature#generated-2"
-                        )
-                        .expect("valid synthetic pattern fixture")
-                    ),
-                    PatternSeed::Feature(
-                        cadmpeg_ir::features::FeatureId::mint(
-                            "inventor:design:feature#generated-7"
-                        )
-                        .expect("valid synthetic pattern fixture")
-                    )
-                ]
-            );
-            let PatternTransform::Linear {
-                direction,
-                spacing,
-                count,
-                second: actual,
-                omitted_instances,
-                ..
-            } = pattern.definition()
+                law:
+                    PatternLaw::Linear {
+                        direction,
+                        spacing,
+                        count,
+                        second: actual,
+                        omitted,
+                        ..
+                    },
+            } = feature
             else {
-                panic!("linear pattern");
+                panic!("linear pattern")
             };
-            assert!(omitted_instances.is_empty());
-            assert_eq!(*count, 3);
+            assert!(
+                matches!(seeds.as_slice(), [Seed::Feature(first), Seed::Feature(second)] if first.as_str() == "inventor:design:feature#generated-2" && second.as_str() == "inventor:design:feature#generated-7")
+            );
+            assert!(omitted.is_empty());
+            assert_eq!(count, 3);
             assert_eq!(spacing.get(), 6.0);
             assert_eq!(
-                direction.expect("valid synthetic pattern fixture"),
+                direction.expect("direction").get(),
                 Vector3::new(1.0, 0.0, 0.0)
             );
             assert_eq!(actual.is_some(), second);
             if let Some(actual) = actual {
                 assert_eq!(actual.count, 2);
                 assert_eq!(actual.spacing.get(), 4.0);
-                assert_eq!(actual.direction, Vector3::new(0.0, -1.0, 0.0));
+                assert_eq!(actual.direction.get(), Vector3::new(0.0, -1.0, 0.0));
             }
         }
     }
@@ -909,10 +961,7 @@ fn four_cached_lines_keep_the_pattern_native_with_the_pinned_loss() {
                 .insert(("generated".into(), 89), Some(operand));
         })
         .is_none());
-        let losses = native_losses(
-            std::iter::once(&source),
-            crate::test_support::records::read(&[]),
-        );
+        let losses = native_losses(std::iter::once(&source), Nodes::EMPTY, &[]);
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.namespace(), "inventor");
         assert_eq!(
@@ -1136,7 +1185,7 @@ fn cached_work_axes_use_the_shared_grammar_and_direct_axes_stay_native() {
     let mut operands = Operands::default();
     assert!(direction(&source, 22, &index, &operands).is_none());
     operands.note_record("generated", 87, WORK_AXIS_TYPE);
-    let actual = FeatureDirection3::from(
+    let actual = NonzeroVector3::from(
         axis_direction(&properties[0], 25).expect("valid synthetic work axis"),
     );
     assert_eq!(actual, Vector3::new(0.0, 0.0, -1.0));
@@ -1165,16 +1214,15 @@ fn cached_work_axes_use_the_shared_grammar_and_direct_axes_stay_native() {
         properties.push(cached_axis);
     })
     .expect("valid synthetic pattern fixture");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-        feature.evaluation.definition()
+    let Operation::Pattern {
+        law: PatternLaw::Linear { direction, .. },
+        ..
+    } = feature
     else {
-        panic!("pattern");
-    };
-    let PatternTransform::Linear { direction, .. } = pattern.definition() else {
-        panic!("linear");
+        panic!("linear")
     };
     assert_eq!(
-        direction.expect("valid synthetic pattern fixture"),
+        direction.expect("direction").get(),
         Vector3::new(0.0, 0.0, -1.0)
     );
 }
@@ -1198,18 +1246,15 @@ fn rectangular_pattern_direction_reversal_comes_from_its_selection() {
         ));
     })
     .expect("valid synthetic pattern fixture");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern {
-        pattern: construction,
+    let Operation::Pattern {
+        law: PatternLaw::Linear { direction, .. },
         ..
-    }) = feature.evaluation.definition()
+    } = feature
     else {
-        panic!("pattern");
-    };
-    let PatternTransform::Linear { direction, .. } = construction.definition() else {
-        panic!("linear");
+        panic!("linear")
     };
     assert_eq!(
-        direction.expect("valid synthetic pattern fixture"),
+        direction.expect("direction").get(),
         Vector3::new(-1.0, 0.0, 0.0)
     );
     assert!(project_fixture(&pattern(19, false), |operands, _, _| {
@@ -1384,10 +1429,7 @@ fn pattern_header_shape_and_extensions_gate_projection_and_validation() {
 #[test]
 fn missing_history_patterns_keep_the_pinned_native_loss() {
     let source = pattern(19, true);
-    let notes = native_losses(
-        std::iter::once(&source),
-        crate::test_support::records::read(&[]),
-    );
+    let notes = native_losses(std::iter::once(&source), Nodes::EMPTY, &[]);
     assert_eq!(notes.len(), 1);
     let code = crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative;
     assert_eq!(code.code(), "feature.rectangular-pattern-operands-native");
@@ -1395,11 +1437,7 @@ fn missing_history_patterns_keep_the_pinned_native_loss() {
     let mut payload = (*source).clone();
     payload.family = PmDcPatternFamily::Mirror;
     let mirror = Located::new(payload, source.identity.type_id.clone(), segment(), 20);
-    assert!(native_losses(
-        std::iter::once(&mirror),
-        crate::test_support::records::read(&[])
-    )
-    .is_empty());
+    assert!(native_losses(std::iter::once(&mirror), Nodes::EMPTY, &[]).is_empty());
 }
 
 #[test]
@@ -1427,25 +1465,24 @@ fn both_pattern_directions_apply_each_reversal_independently() {
                 }
             })
             .expect("two directions");
-            let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-                feature.evaluation.definition()
-            else {
-                panic!("pattern");
-            };
-            let PatternTransform::Linear {
-                direction: Some(first),
-                second: Some(second),
+            let Operation::Pattern {
+                law:
+                    PatternLaw::Linear {
+                        direction: Some(first),
+                        second: Some(second),
+                        ..
+                    },
                 ..
-            } = pattern.definition()
+            } = feature
             else {
-                panic!("two directions");
+                panic!("two directions")
             };
             assert_eq!(
-                *first,
+                first.get(),
                 Vector3::new(if reversed_first { -1.0 } else { 1.0 }, 0.0, 0.0)
             );
             assert_eq!(
-                second.direction,
+                second.direction.get(),
                 Vector3::new(0.0, if reversed_second { 1.0 } else { -1.0 }, 0.0)
             );
         }
@@ -1558,6 +1595,191 @@ fn integer_count_and_computation_words_must_agree() {
             *record = Located::new(payload, record.identity.type_id.clone(), segment(), ordinal);
         })
         .is_none());
+    }
+}
+
+/// The slot-2 integer variable of the fixture, with nominal word `nominal`
+/// and model word `model`.
+fn computation_words(nominal: u32, model: u32) -> PmDcFeatureProperty {
+    test_property(
+        82,
+        PmDcFeaturePropertyKind::RdxVariable {
+            name: String::new(),
+            name_value: 0,
+            nominal_value: nominal,
+            model_value: model,
+        },
+    )
+}
+
+/// The slot-2 computation-mode variable of the fixture, with equal nominal and
+/// model words `mode`.
+fn computation_mode_property(mode: u32) -> PmDcFeatureProperty {
+    computation_words(mode, mode)
+}
+
+fn set_computation_variable(properties: &mut [PmDcFeatureProperty], variable: PmDcFeatureProperty) {
+    let record = properties
+        .iter_mut()
+        .find(|record| record.identity.record_ordinal == 82)
+        .expect("computation-mode variable");
+    *record = variable;
+}
+
+fn set_computation_mode(properties: &mut [PmDcFeatureProperty], mode: u32) {
+    set_computation_variable(properties, computation_mode_property(mode));
+}
+
+#[test]
+fn computation_modes_project_one_direction_with_adjust_and_optimized_assumed() {
+    for version in [19, 20, 23, 29] {
+        for mode in [0, 1, 2] {
+            let source = pattern(version, false);
+            let feature = project_fixture(&source, |_, _, properties| {
+                set_computation_mode(properties, mode);
+            })
+            .expect("pattern with a known computation mode projects");
+            let Operation::Pattern {
+                seeds,
+                law:
+                    PatternLaw::Linear {
+                        direction,
+                        spacing,
+                        count,
+                        second,
+                        omitted,
+                        symmetric,
+                    },
+            } = feature.clone()
+            else {
+                panic!("linear pattern")
+            };
+            assert!(
+                matches!(seeds.as_slice(), [Seed::Feature(first), Seed::Feature(next)] if first.as_str() == "inventor:design:feature#generated-2" && next.as_str() == "inventor:design:feature#generated-7")
+            );
+            assert_eq!(
+                direction.expect("direction").get(),
+                Vector3::new(1.0, 0.0, 0.0)
+            );
+            assert_eq!(spacing.get(), 6.0);
+            assert_eq!(count, 3);
+            assert!(second.is_none());
+            assert!(omitted.is_empty());
+            assert!(!symmetric);
+            let nodes = [Node::feature(&source.identity, source.id(), 0, None).expect("node")];
+            let operations = std::collections::BTreeMap::from([(source.id(), feature.clone())]);
+            assert!(native_losses(
+                std::iter::once(&source),
+                Nodes {
+                    nodes: &nodes,
+                    operations: &operations,
+                },
+                &[computation_mode_property(mode)],
+            )
+            .is_empty());
+            let loss = computation_assumed_loss(&source, &[computation_mode_property(mode)]);
+            if mode == 0 {
+                assert!(loss.is_none());
+            } else {
+                let loss = loss.expect("computation loss");
+                assert_eq!(
+                    loss.code,
+                    crate::loss::InventorLossCode::FeatureRectangularPatternComputationAssumed
+                        .kind()
+                );
+                let option = if mode == 1 { "Adjust" } else { "Optimized" };
+                assert!(loss.message.contains(option));
+                assert!(loss.message.contains(&format!("computation mode {mode}")));
+                assert!(loss
+                    .message
+                    .contains("instances are read as translated copies of the seeds"));
+                assert!(!loss.message.contains("pitch"));
+            }
+        }
+    }
+    let source = pattern(19, false);
+    let mut payload = (*source).clone();
+    payload.family = PmDcPatternFamily::Mirror;
+    let mirror = Located::new(payload, source.identity.type_id.clone(), segment(), 20);
+    assert!(computation_assumed_loss(&mirror, &[computation_mode_property(2)]).is_none());
+}
+
+#[test]
+fn unread_computation_modes_keep_the_pattern_native_and_name_the_mode() {
+    for mode in [3, 7, u32::MAX] {
+        let source = pattern(19, false);
+        assert!(project_fixture(&source, |_, _, properties| {
+            set_computation_mode(properties, mode);
+        })
+        .is_none());
+        let losses = native_losses(
+            std::iter::once(&source),
+            Nodes::EMPTY,
+            &[computation_mode_property(mode)],
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.kind()
+        );
+        assert!(losses[0]
+            .message
+            .contains(&format!("computation mode {mode} has no construction rule")));
+    }
+    let source = pattern(19, false);
+    for (nominal, model) in [(1, 2), (2, 1), (0, 1)] {
+        assert!(project_fixture(&source, |_, _, properties| {
+            set_computation_variable(properties, computation_words(nominal, model));
+        })
+        .is_none());
+    }
+    for properties in [
+        vec![computation_mode_property(0)],
+        vec![computation_words(1, 2)],
+        vec![computation_words(3, 4)],
+        Vec::new(),
+    ] {
+        let unresolved = native_losses(std::iter::once(&source), Nodes::EMPTY, &properties);
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(
+            unresolved[0].code,
+            crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative.kind()
+        );
+        assert!(unresolved[0]
+            .message
+            .contains("construction operands are unresolved"));
+        assert!(!unresolved[0].message.contains("computation mode"));
+    }
+}
+
+#[test]
+fn nonzero_computation_modes_keep_suppression_and_the_second_direction() {
+    for version in [19, 23, 29] {
+        for mode in [1, 2] {
+            let feature = project_fixture(&pattern(version, true), |operands, _, properties| {
+                set_computation_mode(properties, mode);
+                operands.records.insert(
+                    ("generated".into(), 81),
+                    Some(Operand::Suppression {
+                        pairs: vec![[2, 1]],
+                    }),
+                );
+            })
+            .expect("two-direction pattern with a suppression projects");
+            let Operation::Pattern {
+                law: PatternLaw::Linear {
+                    second, omitted, ..
+                },
+                ..
+            } = feature
+            else {
+                panic!("linear pattern")
+            };
+            let second = second.expect("second direction");
+            assert_eq!(second.count, 2);
+            assert_eq!(second.spacing.get(), 4.0);
+            assert_eq!(omitted, [[1, 0]]);
+        }
     }
 }
 

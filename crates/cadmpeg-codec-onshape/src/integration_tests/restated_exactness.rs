@@ -96,14 +96,6 @@ fn a_timeline_member_states_suppression_only_where_the_source_does() {
             },
         );
         let result = crate::test_support::review::decode(&bytes);
-        let model = result
-            .ir()
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.id.as_str() == sketch)
-            .expect("the sketch has a model feature");
-        assert_eq!(model.suppressed, key.map(|_| false), "{key:?}");
         let wire = crate::test_support::review::wire(&result);
         let design = wire["design"]["features"]
             .as_array()

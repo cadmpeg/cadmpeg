@@ -103,3 +103,5 @@ mod tests {
         assert_eq!(json::to_value(lines).unwrap(), wire);
     }
 }
+
+one_zero_record!(LineDirections; {dimension_line, extension_lines});

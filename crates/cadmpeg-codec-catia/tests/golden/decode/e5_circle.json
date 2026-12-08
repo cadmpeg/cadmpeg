@@ -616,19 +616,9 @@
         }
       },
       "provenance": {
-        "catia:e5:curve#0": {
-          "offset": 32,
-          "stream": "catia:e5_0d_03",
-          "tag": "circle_carrier"
-        },
-        "catia:e5:surf#0": {
-          "offset": 32,
-          "stream": "catia:e5_0d_03",
-          "tag": "analytic_surface"
-        },
         "catia:payload:unknown#e5": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:e5-stream"
         }
       }
@@ -644,7 +634,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

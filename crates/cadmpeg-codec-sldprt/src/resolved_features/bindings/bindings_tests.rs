@@ -2,9 +2,8 @@
 
 use super::super::{LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use super::{
-    bind_detached_legacy_sketch_objects, bind_mirror_surface_planes, bind_pattern_inputs,
-    bind_resolved_curve_vertices, bind_scalar_operands, normalize_indexed_curve_entities,
-    represented_sketch_features,
+    bind_detached_legacy_sketch_objects, bind_resolved_curve_vertices, bind_scalar_operands,
+    normalize_indexed_curve_entities, represented_sketch_features,
 };
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
@@ -12,25 +11,10 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputClass, FeatureInputComponentPathEntry,
     FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, FeatureInputName, FeatureInputScalar,
-    FeatureInputScalarRole, FeatureInputSurfaceSelection, SketchInputEntity, SketchInputKind,
+    FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
 };
-use cadmpeg_ir::features::{
-    patterns::{PatternKind, PatternSeed, PatternTransform},
-    Feature, FeatureDefinition, FeatureId, FeatureOperation,
-};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Face, Sense};
 use std::collections::{BTreeMap, HashSet};
-
-fn bind_pattern_inputs_test(
-    features: &mut [Feature],
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
-    bind_pattern_inputs(features, histories, lanes)
-}
 
 #[test]
 fn dissected_profile_scalar_tail_belongs_to_parent_extrusion() {
@@ -103,9 +87,9 @@ fn dissected_profile_scalar_tail_belongs_to_parent_extrusion() {
         feature_ref: None,
         ordinal: 0,
         offset,
-        object_id: 20,
+        object_id: Some(20),
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(0.001).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.001).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: Vec::new(),
         archive_class: None,
@@ -176,216 +160,6 @@ fn dissected_profile_scalar_tail_belongs_to_parent_extrusion() {
 }
 
 #[test]
-fn mirror_plane_binds_through_one_persistent_face_identity() {
-    let mut signature = [0; 12];
-    signature[4..8].copy_from_slice(&45u32.to_le_bytes());
-    let selection = FeatureInputSurfaceSelection {
-        id: "selection".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        selector: 0,
-        kind: crate::records::FeatureInputSurfaceSelectionKind::Component,
-        object_name_ref: "name".into(),
-        feature_ref: "mirror-native".into(),
-        producer_feature_refs: Vec::new(),
-        terminal_feature_ref: None,
-        components: vec![FeatureInputComponentPathEntry {
-            instance: None,
-            type_signature: signature.into(),
-            local_id: Some(7),
-        }],
-    };
-    let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: vec![selection],
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-    let mut feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#mirror").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::UNRESOLVED_MIRROR,
-            }),
-        ),
-        native_ref: Some("mirror-native".into()),
-    };
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![NativeFeature {
-            id: "mirror-native".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(50),
-            ordinal: 0,
-            name: "Mirror".into(),
-            kind: "Mirror".into(),
-            input_class: Some("moMirrorSolid_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    };
-    let face = Face {
-        id: FaceId::mint("test:model:entity#face").expect("identity grammar"),
-        shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
-        surface: SurfaceId::mint("test:model:entity#surface").expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
-    let transform = cadmpeg_ir::transform::Transform::affine([
-        [1.0, 0.0, 0.0, 12.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("affine transform");
-    let surface = Surface {
-        id: SurfaceId::mint("test:model:entity#surface").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
-            cadmpeg_ir::geometry::PlacedSurface::try_new(
-                Box::new(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(1.0, 2.0, 3.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .unwrap(),
-                )),
-                transform,
-            )
-            .expect("placed surface"),
-        )),
-        source_object: None,
-    };
-
-    bind_mirror_surface_planes(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &[(
-            cadmpeg_ir::ids::FaceId::mint("test:model:entity#face").expect("identity grammar"),
-            crate::brep::PersistentFaceIdentity {
-                feature_source_id: 45_u32.try_into().unwrap(),
-                local_id: 7,
-                trailing_fields: Vec::new(),
-            },
-        )],
-        std::slice::from_ref(&face),
-        std::slice::from_ref(&surface),
-    )
-    .unwrap();
-    assert!(matches!(&(feature.evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Mirror {
-                plane_origin,
-                plane_normal,
-            } if *plane_origin == Point3::new(13.0, 2.0, 3.0)
-                && *plane_normal == Vector3::new(0.0, 0.0, 1.0))
-    ));
-
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::UNRESOLVED_MIRROR,
-        }));
-    let mut nonmirror_history = history.clone();
-    nonmirror_history.features[0].input_class = Some("moCirPattern_c".into());
-    bind_mirror_surface_planes(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&nonmirror_history),
-        std::slice::from_ref(&lane),
-        &[(
-            cadmpeg_ir::ids::FaceId::mint("test:model:entity#face").expect("identity grammar"),
-            crate::brep::PersistentFaceIdentity {
-                feature_source_id: 45_u32.try_into().unwrap(),
-                local_id: 7,
-                trailing_fields: Vec::new(),
-            },
-        )],
-        std::slice::from_ref(&face),
-        std::slice::from_ref(&surface),
-    )
-    .unwrap();
-    assert!(matches!(&(feature.evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Unresolved { form: Some(cadmpeg_ir::features::patterns::PatternForm::Mirror) })
-    ));
-
-    let mut second_face = face.clone();
-    second_face.id = FaceId::mint("test:model:entity#other-face").expect("identity grammar");
-    bind_mirror_surface_planes(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &[
-            (
-                cadmpeg_ir::ids::FaceId::mint("test:model:entity#face").expect("identity grammar"),
-                crate::brep::PersistentFaceIdentity {
-                    feature_source_id: 45_u32.try_into().unwrap(),
-                    local_id: 7,
-                    trailing_fields: Vec::new(),
-                },
-            ),
-            (
-                cadmpeg_ir::ids::FaceId::mint("test:model:entity#other-face")
-                    .expect("identity grammar"),
-                crate::brep::PersistentFaceIdentity {
-                    feature_source_id: 45_u32.try_into().unwrap(),
-                    local_id: 7,
-                    trailing_fields: Vec::new(),
-                },
-            ),
-        ],
-        &[face, second_face],
-        std::slice::from_ref(&surface),
-    )
-    .unwrap();
-    assert!(matches!(&(feature.evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Unresolved { form: Some(cadmpeg_ir::features::patterns::PatternForm::Mirror) })
-    ));
-}
-
-#[test]
 fn circular_pattern_seed_binds_from_generated_identity_path() {
     let signature = |source: u32, identity: u32| {
         let mut signature = [0; 12];
@@ -435,7 +209,7 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         configurations: Vec::new(),
         features: vec![pattern_native, seed_native],
     };
-    let mut lane = FeatureInputLane {
+    let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,
         native_payload: vec![0; 256].into(),
@@ -478,74 +252,21 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    let mut features = vec![
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#pattern").expect("identity grammar"),
-            ordinal: 0,
-            name: Some("CirPattern1".into()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    seeds: Vec::new(),
-                    pattern: PatternKind::UNRESOLVED_CIRCULAR,
-                }),
-            ),
-            native_ref: Some("pattern-native".into()),
-        },
-        Feature {
-            product_definition: None,
-            id: FeatureId::mint("synthetic:test:id#seed").expect("identity grammar"),
-            ordinal: 1,
-            name: Some("HoleWizard1".into()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    seeds: Vec::new(),
-                    pattern: PatternKind::UNRESOLVED,
-                }),
-            ),
-            native_ref: Some("seed-native".into()),
-        },
-    ];
-
-    bind_pattern_inputs_test(
-        &mut features,
+    let operands = crate::resolved_features::patterns::pattern_operands(
         std::slice::from_ref(&history),
-        std::slice::from_mut(&mut lane),
+        std::slice::from_ref(&lane),
     )
     .unwrap();
-
+    let pattern = &operands["pattern-native"];
     assert_eq!(
-        features[0].dependencies.as_slice(),
-        vec![FeatureId::mint("synthetic:test:id#seed").expect("identity grammar")]
+        pattern
+            .seeds
+            .iter()
+            .map(|seed| seed.id.as_str())
+            .collect::<Vec<_>>(),
+        ["seed-native"]
     );
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern: admitted_pattern })
-            if matches!(
-                admitted_pattern.definition(),
-                PatternTransform::Unresolved {
-                    form: Some(cadmpeg_ir::features::patterns::PatternForm::Circular)
-                }
-                    if seeds
-                    == &[
-                        PatternSeed::Feature(
-                            FeatureId::mint("synthetic:test:id#seed").expect("identity grammar")
-                        )
-                    ]
-            )
-    ));
+    assert!(pattern.axes.is_empty());
 }
 
 #[test]
@@ -628,48 +349,16 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    let mut features = vec![Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#pattern").expect("identity grammar"),
-        ordinal: 0,
-        name: Some("CirPattern1".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-            FeatureId::mint("synthetic:test:id#seed").expect("identity grammar"),
-        ])
-        .unwrap(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: vec![PatternSeed::Feature(
-                    FeatureId::mint("synthetic:test:id#seed").expect("identity grammar"),
-                )],
-                pattern: PatternKind::UNRESOLVED_CIRCULAR,
-            }),
-        ),
-        native_ref: Some("pattern-native".into()),
-    }];
-
-    bind_pattern_inputs_test(&mut features, std::slice::from_ref(&history), &[lane]).unwrap();
-
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Circular {
-                axis_origin,
-                axis_dir,
-                angle,
-                count,
-            } if *axis_origin == Point3::new(100.0, 200.0, 300.0)
-            && *axis_dir == Vector3::new(0.0, 1.0, 0.0)
-            && angle.get() == std::f64::consts::FRAC_PI_2
-            && *count == 4)
-    ));
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        std::slice::from_ref(&history),
+        std::slice::from_ref(&lane),
+    )
+    .unwrap();
+    let [axis] = operands["pattern-native"].axes.as_slice() else {
+        panic!("one axis");
+    };
+    assert_eq!(axis.origin.get(), Point3::new(100.0, 200.0, 300.0));
+    assert_eq!(*axis.direction.as_raw(), Vector3::new(0.0, 1.0, 0.0));
 }
 
 #[test]
@@ -863,9 +552,9 @@ fn detached_spatial_relation_group_binds_by_its_complete_dimension_signature() {
         feature_ref: None,
         ordinal: index,
         offset: 300 + 20 * u64::from(index),
-        object_id: index,
+        object_id: Some(index),
         name: format!("name-{index}"),
-        value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar"),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite test scalar")),
         role: FeatureInputScalarRole::Driving,
         operands: Vec::new(),
         archive_class: None,
