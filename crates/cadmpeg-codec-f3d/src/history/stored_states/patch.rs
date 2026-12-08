@@ -960,7 +960,7 @@ impl Patch {
             attributes,
         )?;
         let mut notes = Vec::new();
-        geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)?;
+        let projected_ends = geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)?;
 
         let unique = Arenas::unique(&matches, &self.graph);
         let procedurals = (
@@ -976,9 +976,11 @@ impl Patch {
         };
         Ok(Patched {
             records: StateRecords {
+                projected_ends,
                 records: scratch.geometry,
                 unknowns: std::mem::take(&mut graph.unknowns),
                 notes,
+                helix_axes_assumed: asm.stats.helix_axes_assumed,
                 sequence,
                 dirty,
             },

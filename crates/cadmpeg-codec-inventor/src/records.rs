@@ -8,8 +8,10 @@ use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
 use crate::layout::meta_body_prefix as meta_prefix;
+use crate::layout::meta_reverse_header as reverse_header;
 use crate::layout::meta_type_descriptor as type_desc;
 
+pub(crate) mod long_references;
 pub(crate) mod references;
 
 const SECTION_COUNT: usize = 11;
@@ -141,6 +143,7 @@ pub(crate) struct MetaTables<'a> {
     pub(crate) terminal_id: [u8; 16],
     pub(crate) block_table: PartOutcome<'a>,
     pub(crate) type_table: PartOutcome<'a>,
+    pub(crate) long_references: Vec<long_references::Entry>,
     pub(crate) references: [ReferenceTable<'a>; 3],
 }
 
@@ -151,17 +154,30 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
+    /// The stored payload bytes when `payload` holds a derived grammar form.
+    stored_payload: Option<View<'a>>,
     trailing_length_written: bool,
     pub(crate) trailer: View<'a>,
 }
 
-impl RseRecordFrame<'_> {
+impl<'a> RseRecordFrame<'a> {
+    /// The payload bytes as the bulk stream stores them.
+    pub(crate) fn stored(&self) -> View<'a> {
+        self.stored_payload.unwrap_or(self.payload)
+    }
+
+    /// Replaces the grammar payload with `derived` and keeps the stored bytes.
+    pub(crate) fn derive_payload(&mut self, derived: View<'a>) {
+        self.stored_payload = Some(self.stored());
+        self.payload = derived;
+    }
+
     pub(crate) fn type_index(&self) -> Result<u8, CodecError> {
         u8::try_from(self.selector & 0xff)
             .map_err(|_| CodecError::Malformed("RSe selector low byte exceeds u8".into()))
     }
     pub(crate) fn payload_len(&self) -> Result<u32, CodecError> {
-        u32::try_from(self.payload.window().len())
+        u32::try_from(self.stored().window().len())
             .map_err(|_| CodecError::Malformed("RSe payload length exceeds u32".into()))
     }
     pub(crate) fn trailing_payload_len(&self) -> Result<u32, CodecError> {
@@ -175,8 +191,22 @@ impl RseRecordFrame<'_> {
 
 #[derive(Debug)]
 pub(crate) struct RseRecordTable<'a> {
+    /// The records that the record grammars read.
     pub(crate) records: Vec<RseRecordFrame<'a>>,
+    /// The `PmDc` records of a segment major version with class-offset words
+    /// that have no class-offset layout. They keep their stored bytes and their
+    /// identity, and no record grammar reads them.
+    pub(crate) unread: Vec<RseRecordFrame<'a>>,
     pub(crate) stream_trailer: View<'a>,
+}
+
+impl<'a> RseRecordTable<'a> {
+    /// Every framed record, read or unread, in ordinal order.
+    pub(crate) fn all_records(&self) -> Vec<&RseRecordFrame<'a>> {
+        let mut all = self.records.iter().chain(&self.unread).collect::<Vec<_>>();
+        all.sort_by_key(|record| record.ordinal);
+        all
+    }
 }
 
 // resource-cap: MAX_METADATA_SECTION_ENTRIES = 2
@@ -401,6 +431,7 @@ pub(crate) fn parse_meta_tables<'a>(
         block_table,
         type_table,
         references,
+        long_references: Vec::new(),
     })
 }
 
@@ -514,6 +545,7 @@ pub(crate) fn frame_bulk_records<'a>(
             type_id: descriptor.id,
             payload_offset,
             payload,
+            stored_payload: None,
             trailing_length_written: trailing_payload_len != 0,
             trailer,
         });
@@ -532,6 +564,7 @@ pub(crate) fn frame_bulk_records<'a>(
     Ok((
         RseRecordTable {
             records,
+            unread: Vec::new(),
             stream_trailer,
         },
         trailer,
@@ -549,7 +582,7 @@ fn reverse_section<'a>(
     // The two subtractions state that sum without forming it: the chain holds
     // the section only when `end` covers the header and then the payload.
     let header = end
-        .checked_sub(8)
+        .checked_sub(reverse_header::LEN)
         .and_then(|after_header| after_header.checked_sub(*payload_len))
         .ok_or_else(|| CodecError::Malformed("RSe metadata section chain underflows".into()))?;
     let mut view = crate::reader::at(body, body.start() + header, "metadata section back span")?;
@@ -563,7 +596,12 @@ fn reverse_section<'a>(
             "RSe metadata section {number} has invalid back span {previous_span}"
         )));
     }
-    let payload = child(body, header + 8, *end, "metadata section payload")?;
+    let payload = child(
+        body,
+        header + reverse_header::LEN,
+        *end,
+        "metadata section payload",
+    )?;
     *end = header;
     *payload_len = previous_span - 4;
     Ok(MetaSection {
@@ -607,6 +645,12 @@ fn counted_section<'a>(
 /// Content checks for bounded reverse sections whose facts the `RSe` inventory
 /// retains in its native section directory.
 pub(crate) fn validate_auxiliary_section(section: &MetaSection<'_>) -> Result<(), CodecError> {
+    if matches!(
+        section.number,
+        MetaSectionNumber::Five | MetaSectionNumber::Six
+    ) {
+        return Ok(());
+    }
     let count = section.discriminator;
     if count > MAX_METADATA_SECTION_ENTRIES {
         return Err(CodecError::NotImplemented(format!(
@@ -1035,12 +1079,29 @@ mod tests {
     }
 
     #[test]
+    fn opaque_auxiliary_discriminators_are_not_counts() {
+        for number in [
+            super::MetaSectionNumber::Five,
+            super::MetaSectionNumber::Six,
+        ] {
+            let bytes = [0x35, 0xa2, 0x17];
+            let section = super::MetaSection {
+                number,
+                discriminator: u32::MAX,
+                payload: View::over_retained(&bytes),
+            };
+            assert!(super::validate_auxiliary_section(&section).is_ok());
+            assert_eq!(section.payload.window(), &bytes);
+        }
+    }
+
+    #[test]
     fn malformed_auxiliary_contents_keep_their_established_section_frame() {
         use cadmpeg_ir::unknown::part::Cause;
 
         for (number, count, payload_len, cause) in [
             (
-                super::ReverseSectionNumber::Six,
+                super::ReverseSectionNumber::Ten,
                 super::MAX_METADATA_SECTION_ENTRIES + 1,
                 0,
                 Cause::Undecoded,

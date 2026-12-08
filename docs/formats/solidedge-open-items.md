@@ -8,13 +8,13 @@
 
 **Need.** Establish the site-to-partition reference and the saved delta-state selector.
 
-### DR-1011. Governing versions and length units
+### DR-1011. Governing versions
 
-**Question.** Which outer version fields govern document streams, and which field declares document display units?
+**Question.** Which outer version fields govern document streams?
 
-**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar. Kernel geometry uses metres, which the reader converts to CADIR millimetres.
+**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar.
 
-**Need.** Establish the outer version record fields, version admission rules, and display-unit declaration.
+**Need.** Save a part after a change to the document version setting. Compare the outer version record fields and the document stream forms to establish version admission rules.
 
 ### DR-1013. Intersection direction without a chart
 
@@ -31,3 +31,21 @@
 **Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction.
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
+
+### DR-1017. Group feature kind and feature operands
+
+**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, and where does a feature store its profile, extent and direction?
+
+**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2.
+
+**Need.** Mirror and pattern documents that differ in one parameter, and extrude documents that differ only in depth or direction.
+
+### DR-1097. Body role values and the position of body records
+
+**Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet body or a design wire body carry, which field locates the first body record in a `CLSID_JMPartOwner` object, and what do the other bits of the flag word of a body entry state?
+
+**Known.** The role numbers 86 and 96 are stated in §7.1. Body records and body entries are stated in §7.2 and §7.3. The position of the first body record differs between objects of different content.
+
+**Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
+
+**Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.

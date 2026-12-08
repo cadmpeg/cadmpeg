@@ -109,7 +109,7 @@ fn configured_extent_extrusion(
 
 /// An extent fixture whose consumed sketch is placed by `matrix`, in
 /// centimetres. The sketch direction record and the feature direction record
-/// are the same +z direction unless the slots say otherwise.
+/// are the sketch normal, +z for the identity, unless the slots say otherwise.
 fn placed_extent_extrusion(
     extent: u16,
     symmetric: bool,
@@ -257,7 +257,22 @@ fn build_extent_extrusion(
         segment(),
         50,
     );
-    let neutral_sketch = test_sketch(&raw_sketch);
+    let mut neutral_sketch = test_sketch(&raw_sketch);
+    neutral_sketch.axes = crate::sketch::read::SketchAxes::new(
+        Point3::new(
+            matrix[0][3] * 10.0,
+            matrix[1][3] * 10.0,
+            matrix[2][3] * 10.0,
+        ),
+        Vector3::new(matrix[0][2], matrix[1][2], matrix[2][2]),
+        Vector3::new(matrix[0][0], matrix[1][0], matrix[2][0]),
+    )
+    .expect("valid test fixture");
+    neutral_sketch.frame = crate::sketch::read::frame_value(
+        neutral_sketch.axes.origin,
+        neutral_sketch.axes.normal,
+        neutral_sketch.axes.u_axis,
+    );
     let direction = Located::new(
         crate::sketch::PmDcDirectionPayload {
             save_version_major: 19,
@@ -265,11 +280,9 @@ fn build_extent_extrusion(
             entity_flags: 0,
             parameter: cadmpeg_ir::scalar::FiniteReal::ZERO,
             extension: None,
-            direction: [
-                cadmpeg_ir::scalar::FiniteReal::ZERO,
-                cadmpeg_ir::scalar::FiniteReal::ZERO,
-                cadmpeg_ir::scalar::FiniteReal::ONE,
-            ],
+            // The sketch normal: the third column of the placement matrix, +z
+            // for the identity.
+            direction: reals([matrix[0][2], matrix[1][2], matrix[2][2]]),
         },
         crate::record_identity::RecordTypeId::try_from(
             "40df52ced011d0d20008ccbc0663dc09".to_owned(),
@@ -1759,4 +1772,14 @@ fn has_native_profile(operation: &Operation) -> bool {
             ..
         }
     )
+}
+
+#[test]
+fn extent_and_hole_form_type_values_follow_the_segment_major_version() {
+    for (major, extent) in [(10, 10), (13, 10), (15, 11), (21, 11), (22, 12), (31, 12)] {
+        assert_eq!(crate::feature::extent_type_value(major), extent, "{major}");
+    }
+    for (major, hole) in [(10, 2), (13, 3), (16, 3), (31, 3)] {
+        assert_eq!(crate::feature::hole_type_value(major), hole, "{major}");
+    }
 }

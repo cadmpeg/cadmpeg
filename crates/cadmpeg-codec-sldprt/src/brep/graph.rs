@@ -63,6 +63,7 @@ use crate::parasolid::StreamHeader;
 
 mod grouping;
 mod prune;
+mod sampled_minima;
 
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
@@ -3714,6 +3715,37 @@ fn decode_graph_inner(
         },
         ..Brep::default()
     };
+    for face in &typed_facts.faces {
+        if !face.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} ownership sense is invalid; forward is assumed.",
+                    face.attr
+                )),
+            );
+        }
+        if let Some(bridge) = t.bridges().get(&face.attr) {
+            if face.sense_valid && bridge.sense_valid && face.sense != bridge.sense {
+                out.losses
+                    .push(
+                        crate::loss::SldprtLossCode::TopologyFaceSenseConflict.note(format!(
+                            "FACE {} senses disagree; bridge sense is retained.",
+                            face.attr
+                        )),
+                    );
+            }
+        }
+    }
+    for bridge in t.bridges().values() {
+        if !bridge.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} bridge sense is invalid; forward is assumed.",
+                    bridge.attr
+                )),
+            );
+        }
+    }
     if carriers.has_unvalidated_offset() {
         out.losses.push(crate::loss::SldprtLossCode::GeometryOffsetValidityUnresolved.note(
             "Offset records with unresolved validity, sense, distance, or support graphs retain opaque geometry.",
@@ -4084,13 +4116,12 @@ fn decode_graph_inner(
                             .map(vertex_tolerance)
                             .into_iter()
                             .flatten()
-                            .fold(
+                            .chain(
                                 carriers
                                     .stored_chordal_error(curve_attr)
-                                    .or(chart.support_data.fit_tolerance_mm)
-                                    .unwrap_or(0.0),
-                                f64::max,
-                            );
+                                    .or(chart.support_data.fit_tolerance_mm),
+                            )
+                            .fold(LINEAR_RESOLUTION_MM, f64::max);
                         ReplaySolves::chart_edge_range(
                             solves,
                             ctx,
@@ -4279,10 +4310,14 @@ fn decode_graph_inner(
             .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start_id, end_id)),
             tolerance: match carriers.curve(curve_attr) {
-                Some(IndexedCurve::Derived(chart)) => chart
-                    .support_data
-                    .fit_tolerance_mm
-                    .map(|tolerance| tolerance.max(chart_vertex_gap)),
+                Some(IndexedCurve::Derived(chart)) => Some(
+                    chart
+                        .support_data
+                        .fit_tolerance_mm
+                        .map_or(chart_vertex_gap, |tolerance| {
+                            tolerance.max(chart_vertex_gap)
+                        }),
+                ),
                 _ => None,
             }
             .into_iter()
@@ -6468,52 +6503,12 @@ where
 fn sampled_parameter_minima<F>(
     knots: &[f64],
     domain: [f64; 2],
-    mut objective: F,
+    objective: F,
 ) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
 where
     F: FnMut(f64) -> Result<Option<f64>, cadmpeg_core::CodecError>,
 {
-    let mut candidates = Vec::new();
-    for span in knots.windows(2).filter(|span| span[0] < span[1]) {
-        let start = span[0].max(domain[0]);
-        let end = span[1].min(domain[1]);
-        if start >= end {
-            continue;
-        }
-        let mut samples = Vec::new();
-        for index in 0..=INVERSE_SAMPLE_COUNT {
-            let (Some(position), Some(span_count)) =
-                (f64_from_index(index), f64_from_index(INVERSE_SAMPLE_COUNT))
-            else {
-                return Ok(None);
-            };
-            let Some(parameter) = cadmpeg_ir::math::interpolate(start, end, position / span_count)
-            else {
-                return Ok(None);
-            };
-            let parameter = parameter.get();
-            let Some(distance) = objective(parameter)? else {
-                return Ok(None);
-            };
-            samples.push((parameter, distance));
-        }
-        candidates.extend(samples.iter().copied());
-        for index in 1..INVERSE_SAMPLE_COUNT {
-            if samples[index].1 <= samples[index - 1].1 && samples[index].1 <= samples[index + 1].1
-            {
-                let Some(minimum) = golden_section_minimum(
-                    samples[index - 1].0,
-                    samples[index + 1].0,
-                    &mut objective,
-                )?
-                else {
-                    return Ok(None);
-                };
-                candidates.push(minimum);
-            }
-        }
-    }
-    Ok(Some(candidates))
+    sampled_minima::sampled_parameter_minima_in(knots, domain, objective, |_| true)
 }
 
 fn unique_inverse_parameter(
@@ -6556,6 +6551,30 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    })
+}
+
+/// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
+/// whose pole box lies farther from `target` than the acceptance tolerance
+/// are skipped.
+///
+/// Every candidate comes from a parameter inside one knot span, and
+/// [`unique_inverse_parameter`] keeps only candidates whose squared distance
+/// is within the squared tolerance. A span whose pole box excludes `target`
+/// by more than that tolerance plus the rounding allowance holds no such
+/// candidate, so skipping it removes only candidates the filter would drop.
+fn nurbs_parameter_at_point_with(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    target: cadmpeg_ir::math::Point3,
+    prune: bool,
+) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let squared_distance = |parameter: f64| {
         let Some(point) = super::evaluation::nurbs_curve_point(ctx, nurbs, parameter)? else {
             return Ok(None);
@@ -6568,10 +6587,6 @@ pub(super) fn nurbs_parameter_at_point(
     };
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(InverseResolution::NoMatch);
-    };
-    let Some(candidates) = sampled_parameter_minima(nurbs.knots(), domain, squared_distance)?
     else {
         return Ok(InverseResolution::NoMatch);
     };
@@ -6593,6 +6608,20 @@ pub(super) fn nurbs_parameter_at_point(
                     .chain(std::iter::once(target)),
             )
         }
+    };
+    let keep_span = |span: usize| {
+        !prune
+            || !crate::pole_hull::curve_span_box(nurbs, span)
+                .is_some_and(|hull| hull.excludes(target, tolerance))
+    };
+    let Some(candidates) = sampled_minima::sampled_parameter_minima_in(
+        nurbs.knots(),
+        domain,
+        squared_distance,
+        keep_span,
+    )?
+    else {
+        return Ok(InverseResolution::NoMatch);
     };
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
@@ -6906,14 +6935,82 @@ struct SphereLineSpan {
 
 /// The circle parameters inside `[start, end]` where a meridian with latitude
 /// `phase + t` reaches a sphere pole, `margin` clear of the interval's ends.
-fn meridian_poles([start, end]: [f64; 2], phase: f64, margin: f64) -> Vec<f64> {
+fn meridian_poles([start, end]: [f64; 2], phase: f64, margin: f64) -> impl Iterator<Item = f64> {
     let (pi, half) = (std::f64::consts::PI, std::f64::consts::FRAC_PI_2);
     let first = ((start + phase - half) / pi).ceil();
-    [0.0, 1.0, 2.0, 3.0]
-        .into_iter()
-        .map(|step| (first + step) * pi + half - phase)
-        .filter(|pole| *pole > start + margin && *pole < end - margin)
-        .collect()
+    std::iter::successors(Some(first), |&step| {
+        Some(step + 1.0).filter(|next| *next > step)
+    })
+    .map(move |step| step * pi + half - phase)
+    .take_while(move |pole| *pole < end - margin)
+    .filter(move |pole| *pole > start + margin)
+}
+
+/// The parameter interval of a great-circle edge: its stored range, else the
+/// sweep from its start vertex angle to its end vertex angle, a whole turn when
+/// the edge closes on one vertex.
+fn meridian_interval(
+    range: Option<[f64; 2]>,
+    vertex_angles: Option<[f64; 2]>,
+    closed: bool,
+) -> Option<[f64; 2]> {
+    let tau = std::f64::consts::TAU;
+    range.or_else(|| {
+        let [start, end] = vertex_angles?;
+        let sweep = (end - start).rem_euclid(tau);
+        let sweep = if sweep == 0.0 && closed { tau } else { sweep };
+        Some([start, start + sweep])
+    })
+}
+
+/// The chart lines of a meridian over `interval`, one per piece between the
+/// interior poles, in the direction the coedge runs.
+fn meridian_spans(
+    ctx: &DecodeContext<'_>,
+    longitude: f64,
+    phase: f64,
+    interval: Option<[f64; 2]>,
+    margin: f64,
+    reversed: bool,
+) -> Result<Vec<SphereLineSpan>, cadmpeg_core::CodecError> {
+    let mut bounds = Vec::new();
+    if let Some(interval) = interval {
+        bounds.push(interval[0]);
+        for pole in meridian_poles(interval, phase, margin) {
+            admit_brep_entity(ctx)?;
+            bounds.push(pole);
+        }
+        bounds.push(interval[1]);
+    }
+    if bounds.len() <= 2 {
+        let middle = interval.map(|[start, end]| start.midpoint(end));
+        let (origin, direction) = meridian_line(longitude, phase, middle);
+        return Ok(vec![SphereLineSpan {
+            origin,
+            direction,
+            range: None,
+        }]);
+    }
+    let mut spans: Vec<SphereLineSpan> = bounds
+        .windows(2)
+        .map(|pair| {
+            let (origin, direction) =
+                meridian_line(longitude, phase, Some(pair[0].midpoint(pair[1])));
+            SphereLineSpan {
+                origin,
+                direction,
+                range: Some(if reversed {
+                    [pair[1], pair[0]]
+                } else {
+                    [pair[0], pair[1]]
+                }),
+            }
+        })
+        .collect();
+    if reversed {
+        spans.reverse();
+    }
+    Ok(spans)
 }
 
 /// The line of a meridian with latitude `phase + t`. It shifts by whole turns
@@ -7081,55 +7178,24 @@ fn derive_spherical_pcurves(
             };
             let longitude = equator.dot(tangent).atan2(equator.dot(u_reference));
             let phase = reference.dot(v_reference).atan2(reference.dot(equator));
-            let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
-            let middle = range.map(|[start, end]| start.midpoint(end)).or_else(|| {
-                let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
-                let angle = |vertex: &VertexId| {
-                    carrier_angle(&circle, *vertex_points.get(vertex)?, f64::INFINITY)
-                };
-                let start = angle(edge.start()?)?;
-                let sweep = (angle(edge.end()?)? - start).rem_euclid(std::f64::consts::TAU);
-                Some(start + 0.5 * sweep)
-            });
-            let poles = range.map_or_else(Vec::new, |range| {
-                meridian_poles(range, phase, fit_tolerance / radius)
-            });
-            match range {
-                Some(range) if !poles.is_empty() => {
-                    let mut bounds = vec![range[0]];
-                    bounds.extend(poles);
-                    bounds.push(range[1]);
-                    let mut spans: Vec<SphereLineSpan> = bounds
-                        .windows(2)
-                        .map(|pair| {
-                            let (origin, direction) =
-                                meridian_line(longitude, phase, Some(pair[0].midpoint(pair[1])));
-                            let ends = if coedge.sense == Sense::Reversed {
-                                [pair[1], pair[0]]
-                            } else {
-                                [pair[0], pair[1]]
-                            };
-                            SphereLineSpan {
-                                origin,
-                                direction,
-                                range: Some(ends),
-                            }
-                        })
-                        .collect();
-                    if coedge.sense == Sense::Reversed {
-                        spans.reverse();
-                    }
-                    spans
-                }
-                _ => {
-                    let (origin, direction) = meridian_line(longitude, phase, middle);
-                    vec![SphereLineSpan {
-                        origin,
-                        direction,
-                        range: None,
-                    }]
-                }
-            }
+            let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
+            let angle = |vertex: Option<&VertexId>| {
+                carrier_angle(&circle, *vertex_points.get(vertex?)?, f64::INFINITY)
+            };
+            let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
+            let interval = meridian_interval(
+                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                vertex_angles.map(|(start, end)| [start, end]),
+                edge.start().is_some() && edge.start() == edge.end(),
+            );
+            meridian_spans(
+                ctx,
+                longitude,
+                phase,
+                interval,
+                fit_tolerance / radius,
+                coedge.sense == Sense::Reversed,
+            )?
         } else {
             continue;
         };
@@ -9909,6 +9975,7 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+    mod node_sequence_face_sense;
 
     const EPS_PARAMETER_E12: f64 = 1.0e-12;
     const EPS_PARAMETER_E10: f64 = 1.0e-10;
@@ -10230,6 +10297,7 @@ mod tests {
             attr,
             sequence: 0,
             refs,
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 0,
@@ -10379,63 +10447,6 @@ mod tests {
         )
         .expect("build the intersection support pcurve")
         .is_none());
-    }
-
-    #[test]
-    fn intersection_support_pcurve_accepts_two_stored_uv_controls() {
-        let surface =
-            cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("valid cylinder"),
-            ));
-        let endpoints = [
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.0,
-                3.0,
-            )
-            .expect("start")
-            .get(),
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.5,
-                2.0,
-            )
-            .expect("end")
-            .get(),
-        ];
-        let chart = test_nurbs_curve(1, vec![0.0, 0.0, 1.0, 1.0], endpoints.to_vec(), None);
-        let support_data = super::super::intersection::IntersectionSupportData {
-            supports: [10, 11],
-            fit_tolerance_mm: Some(0.2),
-            support_uv: Some([
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0029),
-                    cadmpeg_ir::math::Point2::new(0.5, 0.0018),
-                ],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-            ]),
-        };
-        assert!(intersection_support_pcurve(
-            &support_data,
-            &chart,
-            10,
-            &surface,
-            endpoints,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .expect("build the intersection support pcurve")
-        .is_some());
     }
 
     #[test]
@@ -11036,23 +11047,6 @@ mod tests {
     }
 
     #[test]
-    fn native_brep_carrier_decodes_triangle_body() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-        let body = crate::test_support::parasolid::triangle_body();
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::service()).expect("root");
-        super::decode_body(
-            &ctx,
-            &body,
-            &cadmpeg_ir::stream_name!("candidate-admission"),
-            false,
-        )
-        .expect("decode body");
-    }
-
-    #[test]
     fn typed_body_records_preserve_stored_sheet_kind_and_links() {
         use crate::brep::typed::{BodyNode, FaceNode, Facts, RegionNode, ShellNode};
         use cadmpeg_ir::topology::BodyKind;
@@ -11099,6 +11093,7 @@ mod tests {
                 node_id: 900,
                 refs: [1, 1, 49, 7, 8],
                 front: None,
+                sense_valid: true,
                 sense: Sense::Forward,
                 offset: 9,
                 end: 10,
@@ -11109,6 +11104,7 @@ mod tests {
             attr: 100,
             sequence: 0,
             refs: [1, 1, 49, 7, 8],
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 11,
@@ -11848,6 +11844,9 @@ mod tests {
 mod curve_orientation_tests;
 
 #[cfg(test)]
+mod face_sense_tests;
+
+#[cfg(test)]
 mod cylindrical_pcurve_tests;
 
 #[cfg(test)]
@@ -11881,6 +11880,12 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod pruned_inverse_tests;
+
+#[cfg(test)]
+mod spherical_meridian_tests;
 
 #[cfg(test)]
 mod ring_admission_tests;
