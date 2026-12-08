@@ -100,6 +100,7 @@ const EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_DIMENSION_DEFINITION_AT_TOLERANCE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_LOCUS_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
+const EPS_DIMENSIONS_ANNOTATION_ELLIPSE_RADIUS_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9: f64 = 1.0e-9;
@@ -937,6 +938,17 @@ fn project_all_dimension_constraints(
                         scope,
                         curves,
                         &projected,
+                        linear_tolerance,
+                    )
+                })
+                .or_else(|| {
+                    let [index] = indices.as_slice() else {
+                        return None;
+                    };
+                    annotation_ellipse_radius_definition(
+                        frame,
+                        projected.get(&(scope, *index)).copied()?,
+                        (parameter, &parameter_id),
                         linear_tolerance,
                     )
                 })
@@ -2497,6 +2509,8 @@ pub(crate) fn constraint_parameters(
         | Definition::Radius { parameter, .. }
         | Definition::RepeatedRadius { parameter, .. }
         | Definition::Diameter { parameter, .. }
+        | Definition::MajorRadius { parameter, .. }
+        | Definition::MinorRadius { parameter, .. }
         | Definition::RepeatedDiameter { parameter, .. } => [Some(parameter), None, None, None],
         Definition::RectangularPattern { pattern } => {
             let [first, second] = &pattern.directions;
@@ -3806,6 +3820,60 @@ fn radial_dimension_definition_at_tolerance(
             entity: entity.id().clone(),
             parameter,
         }
+    })
+}
+
+/// The major or minor radius of an ellipse that a linear annotation with kind
+/// mask `0x1000000` or `0x2000000` measures from its null locus, where the
+/// evaluated parameter equals that radius of the solved ellipse.
+fn annotation_ellipse_radius_definition(
+    frame: &DesignDimensionAnnotationFrame,
+    entity: &crate::design::sketches::SketchEntity,
+    parameter: (&DesignParameter, &cadmpeg_ir::design::ids::ParameterId),
+    linear_tolerance: f64,
+) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    let (parameter, parameter_id) = parameter;
+    let major = match frame.kind_mask()? {
+        ELLIPSE_MAJOR_RADIUS_KIND => true,
+        ELLIPSE_MINOR_RADIUS_KIND => false,
+        _ => return None,
+    };
+    let [first, second] = frame.operands() else {
+        return None;
+    };
+    if first.geometry_record_index.is_some()
+        || second.geometry_record_index.is_none()
+        || !parameter.source_kind_str().starts_with("Linear Dimension")
+        || !design_dimension_unit(parameter)
+        || !linear_tolerance.is_finite()
+        || linear_tolerance < 0.0
+    {
+        return None;
+    }
+    let SketchGeometry::Curve(PlanarCurve::Ellipse {
+        radii: [major_radius, minor_radius],
+        ..
+    }) = &entity.geometry
+    else {
+        return None;
+    };
+    let measured = if major { major_radius } else { minor_radius }.get();
+    let evaluated = parameter.evaluated_value().get() * 10.0;
+    let tolerance = linear_tolerance.max(
+        EPS_DIMENSIONS_ANNOTATION_ELLIPSE_RADIUS_DEFINITION_E9
+            * (1.0 + measured.abs().max(evaluated.abs())),
+    );
+    if !evaluated.is_finite() || (measured - evaluated).abs() > tolerance {
+        return None;
+    }
+    let entity = entity.id().clone();
+    let parameter = parameter_id.clone();
+    Some(if major {
+        Definition::MajorRadius { entity, parameter }
+    } else {
+        Definition::MinorRadius { entity, parameter }
     })
 }
 
@@ -5477,6 +5545,8 @@ fn circular_entity_contains_point(
 
 /// The kind mask of a linear diameter (f3d.md §3.1, Sketch dimensions).
 const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
+const ELLIPSE_MAJOR_RADIUS_KIND: u64 = 0x100_0000;
+const ELLIPSE_MINOR_RADIUS_KIND: u64 = 0x200_0000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;

@@ -206,6 +206,8 @@ pub(crate) enum SldprtLossCode {
     FeatureSplitOperandsUnread,
     /// Split prefix is read as a counted surface-reference list.
     FeatureSplitSurfacePrefixAssumed,
+    /// Configuration lanes read different Split prefixes; the fields they disagree on are dropped.
+    FeatureSplitSurfacePrefixConflict,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -221,6 +223,9 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
+    FeatureBoundingBoxBodyListNative,
+    FeatureDetailCabinetTailUnresolved,
+    FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
     /// edges are not established, so the selection keeps the paths.
@@ -748,6 +753,7 @@ impl SldprtLossCode {
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
             Self::FeatureSplitSurfacePrefixAssumed => "feature.split-surface-prefix-assumed",
+            Self::FeatureSplitSurfacePrefixConflict => "feature.split-surface-prefix-conflict",
             Self::FeatureSplitOperandsUnread => "feature.split-operands-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
@@ -758,6 +764,9 @@ impl SldprtLossCode {
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
+            Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
@@ -1059,6 +1068,7 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureSplitSurfacePrefixAssumed
+            | Self::FeatureSplitSurfacePrefixConflict
             | Self::FeatureSplitOperandsUnread
             | Self::FeatureNativeKindRetained
             | Self::SplitBodyOperandsUnread
@@ -1069,6 +1079,9 @@ impl SldprtLossCode {
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1424,6 +1437,7 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureSplitSurfacePrefixAssumed
+            | Self::FeatureSplitSurfacePrefixConflict
             | Self::FeatureSplitOperandsUnread
             | Self::FeatureNativeKindRetained
             | Self::SplitBodyOperandsUnread
@@ -1434,6 +1448,9 @@ impl SldprtLossCode {
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1702,6 +1719,7 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.split-operands-unread",
                 "feature.split-surface-prefix-assumed",
+                "feature.split-surface-prefix-conflict",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
@@ -1711,6 +1729,9 @@ mod tests {
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.bounding-box-body-list-native",
+                "feature.detail-cabinet-tail-unresolved",
+                "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",

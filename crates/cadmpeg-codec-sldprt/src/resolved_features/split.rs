@@ -199,6 +199,52 @@ fn read_prefix<'a>(
     found
 }
 
+/// The prefix values of each Split feature over the lanes that name it, and
+/// the features whose lanes read different prefixes. A lane whose span yields
+/// no prefix is no evidence about the feature: only lanes that read a prefix
+/// are compared, and a field two of them disagree on is not stated.
+fn merge_prefixes<'a>(
+    readings: impl IntoIterator<Item = (String, Option<SurfacePrefix<'a>>)>,
+) -> (
+    std::collections::HashMap<String, PrefixValues<'a>>,
+    std::collections::BTreeSet<String>,
+) {
+    let mut values: std::collections::HashMap<String, PrefixValues<'a>> =
+        std::collections::HashMap::new();
+    let mut conflicting = std::collections::BTreeSet::new();
+    for (id, prefix) in readings {
+        let Some(prefix) = prefix else {
+            continue;
+        };
+        let value = PrefixValues::from(prefix);
+        let Some(previous) = values.get_mut(&id) else {
+            values.insert(id, value);
+            continue;
+        };
+        let mut disagree = false;
+        if previous.count != value.count {
+            previous.count = None;
+            disagree = true;
+        }
+        if previous.token != value.token {
+            previous.token = None;
+            disagree = true;
+        }
+        if previous.class != value.class {
+            previous.class = None;
+            disagree = true;
+        }
+        if previous.identity_words != value.identity_words {
+            previous.identity_words = None;
+            disagree = true;
+        }
+        if disagree {
+            conflicting.insert(id);
+        }
+    }
+    (values, conflicting)
+}
+
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -213,35 +259,24 @@ pub(crate) fn enrich(
     if split_ids.is_empty() {
         return;
     }
-    let mut values: std::collections::HashMap<String, PrefixValues<'_>> =
-        std::collections::HashMap::new();
+    let mut readings = Vec::new();
     for lane in lanes {
         for (id, (_, start, end)) in feature_object_byte_ranges(histories, lane) {
-            if !split_ids.contains(id) {
-                continue;
+            if split_ids.contains(id) {
+                readings.push((
+                    id.to_owned(),
+                    read_prefix(&lane.native_payload, start, end, |at| {
+                        surface_class(lane, at)
+                    }),
+                ));
             }
-            let value = read_prefix(&lane.native_payload, start, end, |at| {
-                surface_class(lane, at)
-            })
-            .map_or_else(PrefixValues::default, PrefixValues::from);
-            values
-                .entry(id.to_owned())
-                .and_modify(|previous| {
-                    if previous.count != value.count {
-                        previous.count = None;
-                    }
-                    if previous.token != value.token {
-                        previous.token = None;
-                    }
-                    if previous.class != value.class {
-                        previous.class = None;
-                    }
-                    if previous.identity_words != value.identity_words {
-                        previous.identity_words = None;
-                    }
-                })
-                .or_insert(value);
         }
+    }
+    let (values, conflicting) = merge_prefixes(readings);
+    for id in &conflicting {
+        losses.push(SldprtLossCode::FeatureSplitSurfacePrefixConflict.note(format!(
+            "configuration lanes read different Split prefixes for {id}; the fields they disagree on are not stated"
+        )));
     }
     for feature in histories
         .iter_mut()

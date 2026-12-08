@@ -192,3 +192,35 @@ fn reads_extended_factory_and_producer_tags() {
         ])
     );
 }
+
+#[test]
+fn a_lane_without_a_prefix_keeps_the_other_lanes_values() {
+    let read = || Some(expected(2, 0x8123, Some("moFaceRef_c")));
+    let (values, conflicting) =
+        super::merge_prefixes([("split".to_owned(), read()), ("split".to_owned(), None)]);
+    let value = &values["split"];
+    assert_eq!(value.count, Some(2));
+    assert_eq!(value.token, Some(0x8123));
+    assert_eq!(value.class, Some("moFaceRef_c"));
+    assert!(conflicting.is_empty());
+    let (values, conflicting) = super::merge_prefixes([("split".to_owned(), None)]);
+    assert!(values.is_empty() && conflicting.is_empty());
+}
+
+#[test]
+fn lanes_that_read_different_prefixes_drop_the_fields_they_disagree_on() {
+    let (values, conflicting) = super::merge_prefixes([
+        (
+            "split".to_owned(),
+            Some(expected(2, 0x8123, Some("moFaceRef_c"))),
+        ),
+        (
+            "split".to_owned(),
+            Some(expected(3, 0x8123, Some("moFaceRef_c"))),
+        ),
+    ]);
+    let value = &values["split"];
+    assert_eq!(value.count, None);
+    assert_eq!(value.token, Some(0x8123));
+    assert!(conflicting.contains("split"));
+}

@@ -549,10 +549,6 @@ pub(super) fn replace_faces(
     let mut native_options = NativeOptions::new();
     match stored {
         Some(stored) => {
-            source.assume(
-                F3dLossCode::ReplaceFaceTangentChainAssumed,
-                "the prefix Boolean is read as the tangent chain of the replaced faces (DR-810)",
-            );
             if let Some(word) = stored.flagged_prefix_word {
                 source.assume(
                     F3dLossCode::ReplaceFaceFlaggedPrefixWordAssumed,
