@@ -40,7 +40,11 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod patterns;
 pub(in crate::reader::design) mod picks;
+mod solid;
+mod split;
+mod surface;
 
 use picks::{pick, selection};
 
@@ -55,6 +59,8 @@ pub(super) struct Context<'c, 'a> {
     pub(super) entities: &'c std::collections::BTreeMap<&'c str, &'c str>,
     /// The sketches of the earlier timeline members.
     pub(super) preceding: &'c BTreeSet<String>,
+    /// The earlier projected features that are not suppressed.
+    pub(super) seeds: &'c BTreeSet<String>,
     /// The parameter each feature owns for an input, by the feature and the
     /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
@@ -116,13 +122,15 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "hole" => OperationFamily::Hole,
         "linearPattern" | "circularPattern" | "curvePattern" | "mirror" => OperationFamily::Pattern,
         "booleanBodies" => OperationFamily::Combine,
-        "splitPart" => OperationFamily::Split,
+        "split" | "splitPart" => OperationFamily::Split,
         "deleteBodies" => OperationFamily::DeleteBodies,
         "transform" => OperationFamily::TransformBodies,
         "moveFace" => OperationFamily::MoveFaces,
         "deleteFace" => OperationFamily::DeleteFaces,
         "replaceFace" => OperationFamily::ReplaceFaces,
-        "fill" => OperationFamily::BoundaryFill,
+        "fill" => OperationFamily::Patch,
+        "extendSurface" => OperationFamily::Extend,
+        "enclose" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
         _ => return None,
     })
@@ -195,6 +203,8 @@ pub(super) fn project(
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -206,7 +216,17 @@ pub(super) fn project(
             Some("hole") => Some(dressup::hole(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
+            Some("offsetSurface") => Some(surface::offset(source, context)),
+            Some("extendSurface") => Some(surface::extend(source, context)),
+            Some("fill" | "boundarySurface" | "ruledSurface") => {
+                return Err(surface::native(source));
+            }
             Some("booleanBodies") => Some(combine(source, context)),
+            Some("deleteBodies") => Some(solid::delete(source)),
+            Some("transform") => Some(solid::transform(source, context)),
+            Some("mirror") => Some(solid::mirror(source)),
+            Some("thicken") => Some(solid::thicken(source, context)),
+            Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),
             _ => None,
         };
@@ -293,7 +313,20 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
+    let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+        OnshapeLossCode::DesignOperationUnresolved
+    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.ends_with(" is absent") {
+        OnshapeLossCode::PatternDefaultMissing
+    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
+    {
+        OnshapeLossCode::PatternCenteredUnresolved
+    } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
+        OnshapeLossCode::PatternNotSupported
+    } else if matches!(source.kind(), Some("split" | "splitPart" | "deleteFace")) {
+        OnshapeLossCode::SplitDeleteFaceNotSupported
+    } else if let Some(code) = solid::loss(source.kind()).filter(|_| refusal.cause == Cause::Form) {
+        code
+    } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {
         OnshapeLossCode::DesignOperationNative
@@ -687,14 +720,12 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
 }
 
 fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    if source.tag("bodyType") != Some("SOLID") {
-        return Err("bodyType is outside the solid revolve form".into());
-    }
+    let sheet = match source.tag("bodyType") {
+        Some("SOLID") => false,
+        Some("SURFACE") => true,
+        _ => return Err("bodyType is outside the solid and surface revolve forms".into()),
+    };
     source.usage.account(&[
-        "surfaceEntities",
-        "surfaceOperationType",
-        "defaultSurfaceScope",
-        "booleanSurfaceScope",
         "wallShape",
         "midplane",
         "flipWall",
@@ -702,7 +733,25 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         "thickness1",
         "thickness2",
     ]);
-    let profile = source_profile(source, "entities", context)?;
+    let output_boolean = if sheet {
+        source
+            .usage
+            .account(&["entities", "operationType", "defaultScope", "booleanScope"]);
+        surface::boolean(source)?
+    } else {
+        source.usage.account(&[
+            "surfaceEntities",
+            "surfaceOperationType",
+            "defaultSurfaceScope",
+            "booleanSurfaceScope",
+        ]);
+        boolean(source)?
+    };
+    let profile = source_profile(
+        source,
+        if sheet { "surfaceEntities" } else { "entities" },
+        context,
+    )?;
     let queries = features::queries(source.record, "axis")?;
     let sketch_axis = queries.iter().any(|query| {
         crate::reader::query::resolved(query)
@@ -811,8 +860,12 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         span: Some(span),
         fit: None,
         output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(boolean(source)?),
+            body: Some(if sheet {
+                BodyForm::Sheet
+            } else {
+                BodyForm::Solid
+            }),
+            boolean: Some(output_boolean),
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

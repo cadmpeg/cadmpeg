@@ -177,3 +177,11 @@ Question: Which analytic frame or surface from a rollback face can accompany its
 Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a planar face's surface has an origin and a normal in metres and model coordinates. The face's loops name edges of the same rollback body.
 
 Need: The public contract for the face surface and trim domains on the rollback body-details response and their frames in a Part Studio.
+
+## ONSHAPE-033 — Centered pattern counts
+
+Question: Do centered patterns store per-side or total counts and extents?
+
+Known: Linear and circular patterns store `isCentered`, `instanceCount` and a distance or angle. A second linear run stores the corresponding `Two` controls.
+
+Need: Save a five-instance pattern with centering disabled and enabled. Compare the parameter rows and instance placements. Repeat with a circular pattern and a second linear direction.

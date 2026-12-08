@@ -422,7 +422,7 @@ impl MergeSession<'_, '_> {
                     reference.relative_path.as_str(),
                     self.decoded,
                 ) {
-                    Ok((component, component_poses, component_sources, component_joints)) => {
+                    Ok((component, component_poses, component_sources, component_joints, _)) => {
                         for (key, pair) in component_sources {
                             let key = rescope(&key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z scene source identity")
@@ -521,6 +521,7 @@ impl MergeSession<'_, '_> {
                         child_table
                     },
                 };
+                crate::cam::project::merge_native(&mut parent_ir.native, &mut component_ir.native);
                 extend_native(
                     self.ctx,
                     &mut parent_ir.native,
@@ -707,7 +708,7 @@ impl MergeSession<'_, '_> {
         }
         let (component, component_joints) =
             match self.session.take_member(self.ctx, path, self.decoded) {
-                Ok((component, component_poses, component_sources, component_joints)) => {
+                Ok((component, component_poses, component_sources, component_joints, _)) => {
                     for (key, pair) in component_sources {
                         let key = rescope(&key, &occurrence).ok_or_else(|| {
                             CodecError::malformed("invalid F3Z scene source identity")
@@ -746,13 +747,11 @@ impl MergeSession<'_, '_> {
             body: mut component_report,
             source_fidelity: component_fidelity,
         } = component;
-        scope_document_parameters(self.ctx, &mut component_ir.model)?;
         let definition = define_member(self.ctx, &mut component_ir, label, path)?;
         self.linear_tolerances.insert(
             format!("{occurrence}@"),
             component_ir.tolerances.linear.get(),
         );
-        append_feature_history(&parent_ir.model, &mut component_ir.model)?;
         let targets = native_record_targets(&component_ir.native, &occurrence);
         let mut member_parts = std::collections::BTreeSet::new();
         for stub in component_ir.native_unknowns_iter("f3d") {
@@ -767,9 +766,6 @@ impl MergeSession<'_, '_> {
                 }
             }
         }
-        rescope_partial_pattern_sources(&mut component_ir.model, &|text| {
-            rescope(text, &occurrence)
-        });
         let native_text = TextReplacements::build(targets.iter())?;
         let mut scope = OccurrenceScope {
             native_text: &native_text,

@@ -93,6 +93,26 @@ impl<'a> LaneGeometryWork<'a> {
         }
     }
 
+    /// Lane work that logs its blend-cache accesses, with a cache that
+    /// starts empty, for [`super::lanes`].
+    pub(super) fn recording(ctx: &'a DecodeContext<'_>, lane_limit: usize) -> Self {
+        Self {
+            ctx,
+            lane_limit,
+            blend_frame_cache: Rc::new(RefCell::new(
+                super::blend::BlendSurfaceFrameCache::recording(),
+            )),
+        }
+    }
+
+    pub(super) fn lane_limit(&self) -> usize {
+        self.lane_limit
+    }
+
+    pub(super) fn blend_frame_cache(&self) -> &RefCell<super::blend::BlendSurfaceFrameCache> {
+        self.blend_frame_cache.as_ref()
+    }
+
     /// A new budget of `limit` units for one lane attempt.
     pub(super) fn lane(&self, limit: usize) -> GeometryWorkBudget<'_> {
         GeometryWorkBudget {
