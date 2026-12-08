@@ -61,10 +61,12 @@ use super::typed::RegionKind;
 use super::{CurveCarrier, LEN_TO_MM};
 use crate::parasolid::StreamHeader;
 
+mod fin_link;
 mod grouping;
 mod prune;
 mod sampled_minima;
 
+use fin_link::{ring_forward_linked, ring_forward_reciprocal, tolerant_fin_curve};
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
     note_body_precision, region_of, shell_face_components, state_unbuilt_records, stated_face_ids,
@@ -1552,12 +1554,6 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
     }
 }
 
-/// Whether every FIN of a ring carries a forward link.
-fn ring_forward_linked(ring: &[u32], t: &topology::Tables) -> bool {
-    ring.iter()
-        .all(|ce_attr| t.coedges().get(ce_attr).is_some_and(|ce| ce.refs[2] > 1))
-}
-
 fn closed_edge_start(
     ctx: &DecodeContext<'_>,
     curve: Option<&IndexedCurve>,
@@ -1859,24 +1855,6 @@ pub(super) fn chart_edge_range(
     })
 }
 
-/// Whether every walked FIN's forward link is reciprocal when present.
-///
-/// A null forward link carries no claim. A present one must name a FIN of
-/// the same loop whose backward link returns.
-fn ring_forward_reciprocal(ring: &[u32], loop_ref: u32, t: &topology::Tables) -> bool {
-    ring.iter().all(|ce_attr| {
-        let Some(forward) = t.coedges().get(ce_attr).map(|ce| ce.refs[2]) else {
-            return false;
-        };
-        if forward <= 1 {
-            return true;
-        }
-        t.coedges()
-            .get(&forward)
-            .is_some_and(|next| next.refs[1] == loop_ref && next.refs[3] == *ce_attr)
-    })
-}
-
 fn edge_parameter_range(
     ctx: &DecodeContext<'_>,
     carrier: &CurveCarrier,
@@ -1952,42 +1930,6 @@ fn edge_parameter_range(
         (false, true) => Ok(Some((range, true))),
         (false, false) => Ok(None),
     }
-}
-
-/// The fin curve (`refs[7]`) a tolerant edge reads its geometry from (spec
-/// §7.6): the canonical fin's, else its partner's, a `decoded` one first.
-fn tolerant_edge_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    decoded: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    let fin = coedges.get(&canonical)?;
-    let partner = coedges
-        .get(&fin.refs[5])
-        .filter(|partner| partner.refs[6] == fin.refs[6]);
-    let curves = [Some(fin), partner]
-        .into_iter()
-        .flatten()
-        .map(|fin| fin.refs[7])
-        .filter(|curve| *curve > 1)
-        .collect::<Vec<_>>();
-    curves
-        .iter()
-        .copied()
-        .find(|curve| decoded(*curve))
-        .or_else(|| curves.first().copied())
-}
-
-/// [`tolerant_edge_curve`], taking a curve on a surface carrier first.
-fn tolerant_fin_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    stated: impl Fn(u32) -> bool,
-    decodes: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    tolerant_edge_curve(canonical, coedges, &stated)
-        .filter(|curve| stated(*curve))
-        .or_else(|| tolerant_edge_curve(canonical, coedges, decodes))
 }
 
 /// Bare `SP_CURVE`s named by edge curve slots and admitted by their vertices
