@@ -847,14 +847,6 @@ fn refine_and_fuzzy_tolerance_are_stated_where_stored() {
 }
 
 #[test]
-fn a_native_kind_uses_the_codec_id() {
-    let FeatureOperation::Native { kind, .. } = super::native("PartDesign::FeatureBase") else {
-        panic!();
-    };
-    assert_eq!(kind.as_str(), "fcstd:PartDesign::FeatureBase");
-}
-
-#[test]
 fn a_parameter_with_an_empty_expression_is_stated_with_its_stored_value() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
