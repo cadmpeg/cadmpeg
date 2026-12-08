@@ -6520,7 +6520,13 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    })
 }
 
 /// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
