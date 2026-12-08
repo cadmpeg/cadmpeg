@@ -6,6 +6,7 @@ mod align;
 mod archive_session;
 mod attribute_colors;
 mod body_reference_tails;
+mod cam;
 mod cc0_controller;
 mod component_insert_moved;
 mod configuration_parameters;

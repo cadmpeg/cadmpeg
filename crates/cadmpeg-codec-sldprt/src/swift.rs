@@ -162,6 +162,21 @@ impl TopologyIdentityIndex {
             edges,
             vertices,
         } = topology;
+        let face_ids = AttributeIds::new(
+            faces.iter().map(|face| &face.id),
+            "sldprt:brep:face#",
+            FaceId::as_str,
+        );
+        let edge_ids = AttributeIds::new(
+            edges.iter().map(|edge| &edge.id),
+            "sldprt:brep:edge#",
+            EdgeId::as_str,
+        );
+        let vertex_ids = AttributeIds::new(
+            vertices.iter().map(|vertex| &vertex.id),
+            "sldprt:brep:vertex#",
+            VertexId::as_str,
+        );
         let mut index = Self::default();
         for body in bodies {
             index.insert_primary_id(
@@ -188,19 +203,22 @@ impl TopologyIdentityIndex {
             );
         }
         for &(sequence, attr) in face_bridge_sequences {
-            let target = face_id_for_attribute(faces, attr)
+            let target = face_ids
+                .get(attr)
                 .cloned()
                 .map(|face| PmiTarget::Face { face });
             index.insert_sequence_target(sequence, target);
         }
         for &(sequence, attr) in edge_use_sequences {
-            let target = edge_id_for_attribute(edges, attr)
+            let target = edge_ids
+                .get(attr)
                 .cloned()
                 .map(|edge| PmiTarget::Edge { edge });
             index.insert_sequence_target(sequence, target);
         }
         for &(sequence, attr) in vertex_use_sequences {
-            let target = vertex_id_for_attribute(vertices, attr)
+            let target = vertex_ids
+                .get(attr)
                 .cloned()
                 .map(|vertex| PmiTarget::Vertex { vertex });
             index.insert_sequence_target(sequence, target);
@@ -245,51 +263,63 @@ impl TopologyIdentityIndex {
     }
 }
 
-fn face_id_for_attribute(faces: &[Face], attr: u32) -> Option<&FaceId> {
-    let prefix = format!("sldprt:brep:face#{attr}");
-    unique_id_for_attribute(faces.iter().map(|face| &face.id), &prefix, FaceId::as_str)
+/// The ids of one arena, grouped by the attribute number they name.
+///
+/// An id names attribute `n` when it is `<prefix>n` (exact) or `<prefix>n@...`
+/// (alternate). One pass groups every id, so a lookup does not scan the arena.
+struct AttributeIds<'a, T> {
+    groups: BTreeMap<&'a str, AttributeCandidates<'a, T>>,
 }
 
-fn edge_id_for_attribute(edges: &[Edge], attr: u32) -> Option<&EdgeId> {
-    let prefix = format!("sldprt:brep:edge#{attr}");
-    unique_id_for_attribute(edges.iter().map(|edge| &edge.id), &prefix, EdgeId::as_str)
+/// The ids that name one attribute number.
+struct AttributeCandidates<'a, T> {
+    exact: Option<&'a T>,
+    alternate: Option<(&'a str, &'a T)>,
+    ambiguous: bool,
 }
 
-fn vertex_id_for_attribute(vertices: &[Vertex], attr: u32) -> Option<&VertexId> {
-    let prefix = format!("sldprt:brep:vertex#{attr}");
-    unique_id_for_attribute(
-        vertices.iter().map(|vertex| &vertex.id),
-        &prefix,
-        VertexId::as_str,
-    )
-}
-
-fn unique_id_for_attribute<'a, T: 'a>(
-    ids: impl IntoIterator<Item = &'a T>,
-    prefix: &str,
-    as_str: impl Fn(&T) -> &str,
-) -> Option<&'a T> {
-    let mut exact = None;
-    let mut alternate = None;
-    let mut ambiguous = false;
-    for id in ids {
-        let name = as_str(id);
-        if name == prefix {
-            exact = Some(id);
-        } else if name
-            .strip_prefix(prefix)
-            .is_some_and(|suffix| suffix.starts_with('@'))
-        {
-            match alternate {
-                Some((first_name, _)) if first_name != name => ambiguous = true,
-                _ => alternate = Some((name, id)),
+impl<'a, T> AttributeIds<'a, T> {
+    fn new(
+        ids: impl IntoIterator<Item = &'a T>,
+        prefix: &str,
+        as_str: impl Fn(&T) -> &str,
+    ) -> Self {
+        let mut groups: BTreeMap<&'a str, AttributeCandidates<'a, T>> = BTreeMap::new();
+        for id in ids {
+            let name = as_str(id);
+            let Some(rest) = name.strip_prefix(prefix) else {
+                continue;
+            };
+            let (number, alternate) = match rest.split_once('@') {
+                Some((number, _)) => (number, true),
+                None => (rest, false),
+            };
+            let group = groups.entry(number).or_insert(AttributeCandidates {
+                exact: None,
+                alternate: None,
+                ambiguous: false,
+            });
+            if alternate {
+                match group.alternate {
+                    Some((first_name, _)) if first_name != name => group.ambiguous = true,
+                    _ => group.alternate = Some((name, id)),
+                }
+            } else {
+                group.exact = Some(id);
             }
         }
+        Self { groups }
     }
-    if ambiguous {
-        exact
-    } else {
-        exact.or_else(|| alternate.map(|(_, id)| id))
+
+    /// The id that names `attr`: the exact id, or the alternate id when it is
+    /// the only alternate name and no exact id exists.
+    fn get(&self, attr: u32) -> Option<&'a T> {
+        let group = self.groups.get(attr.to_string().as_str())?;
+        if group.ambiguous {
+            group.exact
+        } else {
+            group.exact.or_else(|| group.alternate.map(|(_, id)| id))
+        }
     }
 }
 
