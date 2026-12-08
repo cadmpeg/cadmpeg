@@ -389,7 +389,6 @@ pub(crate) enum F3dLossCode {
     /// Decoded feature scopes have no neutral construction-history feature.
     FeatureScopeUnprojected,
     FeaturePointDirectionInputsUnrepresented,
-    HoleReferenceDimensionsNative,
     HoleParametersIndependentAssumed,
     HoleExtentLeadingWordAssumed,
     /// A tapped Hole without a thread minor diameter keeps its stored diameter.
@@ -1458,7 +1457,6 @@ impl F3dLossCode {
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
             }
-            Self::HoleReferenceDimensionsNative => "feature.hole-reference-dimensions-native",
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
@@ -2225,7 +2223,6 @@ impl F3dLossCode {
             | Self::SheetMetalRuleControlsNative
             | Self::BaseFlangeSideAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
-            | Self::HoleReferenceDimensionsNative
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleTappedDiameterStored
@@ -2768,7 +2765,6 @@ impl F3dLossCode {
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
-            | Self::HoleReferenceDimensionsNative
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleTappedDiameterStored
@@ -3422,7 +3418,6 @@ mod tests {
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",
-                "feature.hole-reference-dimensions-native",
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-tapped-diameter-stored",
