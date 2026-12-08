@@ -135,3 +135,9 @@ id = "onshape"
 names = ["OnshapeCodec"]
 fuzz = "absent"
 fuzz_reason = "synthetic bundles exercise OnshapeCodec"
+
+[[crate]]
+id = "xt"
+names = ["XtCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls XtCodec directly"

@@ -126,6 +126,7 @@ Replaying or patching retained records marked `untyped` charges `export:source.c
 | `cadmpeg-codec-solidedge` | Solid Edge `.par`/`.psm`/`.asm` compound and Parasolid decode. |
 | `cadmpeg-codec-step` | STEP Part 21 (AP203/AP214/AP242) decode and semantic writing. |
 | `cadmpeg-codec-usd` | OpenUSD USDA/USDC/USDZ decode, composition, physics, materials, and writing. |
+| `cadmpeg-codec-xt` | Standalone Parasolid `.x_b` and `.x_t` transmit-file decode through the shared XT driver, and `.x_b` writing. |
 | `cadmpeg-fuzz` | Nightly `cargo-fuzz` targets (excluded from default workspace). |
 
 The `cadmpeg-parasolid` boundary: the crate owns the Parasolid XT stream grammar and model. It reads the schema token and the base or embedded schema field lists, the node-sequence and emitted compact record framing, the Deltas grammar, XMT identity and pointers, the carrier and topology model, and the neutral IR projection with its host policy. It also owns the XT stream emitter and the decode driver. NX, SLDPRT, and the standalone transmit file are hosts: each owns its container extraction, stream selection and merge, native object model, source attachments, loss vocabulary, and report prose.

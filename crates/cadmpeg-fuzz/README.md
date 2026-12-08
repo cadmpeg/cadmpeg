@@ -82,7 +82,7 @@ decoding:
 - `sat_container`
 - `pvz_container`
 - `usd_container`, `usd_crate`, `usd_package`
-- `solidedge_codec`, `ironcad_codec`
+- `solidedge_codec`, `ironcad_codec`, `xt_codec`
 
 Native writing and replay:
 

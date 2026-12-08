@@ -535,6 +535,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-xt"
+version = "0.7.4"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "cadmpeg-test-support",
+]
+
+[[package]]
 name = "cadmpeg-container"
 version = "0.7.4"
 dependencies = [
@@ -665,6 +675,7 @@ dependencies = [
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-xt",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
