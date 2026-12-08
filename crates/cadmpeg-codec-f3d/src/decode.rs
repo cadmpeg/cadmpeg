@@ -457,6 +457,17 @@ fn design_projection_gaps(
         .filter(|curve| ellipses.contains(curve.id.as_str()))
         .filter_map(|curve| Some((crate::ids::native_stream(&curve.id)?, curve.record_index)))
         .collect::<std::collections::HashSet<_>>();
+    let typed_constraint_refs = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            !matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Native { .. }
+            )
+        })
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
     let withheld_equal_ellipse_groups = native
         .design_dimension_locus_groups
         .iter()
@@ -469,10 +480,10 @@ fn design_projection_gaps(
                     group.owner_role,
                 ))
                 .0 == [crate::records::sketch_relations::SketchConstraintKind::Equal]
-                && matches!(group.loci.as_slice(), [first, second]
-                    if first.geometry_record_index != second.geometry_record_index
-                        && elliptical_records.contains(&(stream, first.geometry_record_index))
-                        && elliptical_records.contains(&(stream, second.geometry_record_index)))
+                && typed_constraint_refs.contains(group.id.as_str())
+                && group.loci.iter().any(|locus| {
+                    elliptical_records.contains(&(stream, locus.geometry_record_index))
+                })
         })
         .count();
     for constraint in &sketches.spatial_constraints {
@@ -1187,7 +1198,7 @@ fn report_design_projection_gaps(
         F3dLossCode::SketchEqualEllipsesNative,
         gaps.withheld_equal_ellipse_groups,
         format_args!(
-            "{} dimension locus group(s) with only the equal owner role on two elliptical entities keep the relation of their loci and no equal relation, because the neutral equal relation takes only lines and circular entities.",
+            "{} dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
             gaps.withheld_equal_ellipse_groups
         ),
     )?;
