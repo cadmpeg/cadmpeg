@@ -17042,6 +17042,19 @@ Parsed by:
 | 19 | 4 | `type_guid_length` | `u32` | little | spec | A cross-document typed reference element follows · value `36` |
 | 23 | 36 | `type_guid_ascii` | `bytes[36]` | little | spec | A cross-document typed reference element follows |
 
+## `operation_table_path_ordinals`
+
+Spec §1.4 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `marker` | `u8` | little | spec | byte `02`, a u32 equal to the path count · value `2` |
+| 1 | `count` | `u32` | little | spec | a u32 equal to the path count |
+| 2 | `ordinals` | `array` | little | spec | that many u32 path ordinals |
+
 ## `cut_paste_identity_frame`
 
 Spec §3.1 · layout: byte offsets · size: 266 B

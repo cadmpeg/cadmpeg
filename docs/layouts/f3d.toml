@@ -59531,6 +59531,32 @@ source = "spec"
 anchor = "A cross-document typed reference element follows"
 
 [[record]]
+name = "operation_table_path_ordinals"
+kind = "slot"
+section = "1.4"
+anchor = "a u32 equal to the path count"
+parsed_by = "crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs"
+
+[[record.field]]
+name = "marker"
+type = "u8"
+value = 2
+source = "spec"
+anchor = "byte `02`, a u32 equal to the path count"
+
+[[record.field]]
+name = "count"
+type = "u32"
+source = "spec"
+anchor = "a u32 equal to the path count"
+
+[[record.field]]
+name = "ordinals"
+type = "array"
+source = "spec"
+anchor = "that many u32 path ordinals"
+
+[[record]]
 name = "cut_paste_identity_frame"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
 kind = "byte"
