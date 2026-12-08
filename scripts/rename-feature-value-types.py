@@ -119,9 +119,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args()
     changed = []
-    for path in sorted((args.root / "crates").rglob("*.rs")):
-        if "target" in path.relative_to(args.root).parts:
-            continue
+    for path in use_tools.sources(args.root):
         original = path.read_text()
         updated = rewrite(original)
         if original != updated:

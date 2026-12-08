@@ -94,8 +94,8 @@ mod tests {
             parameters(record),
             Some(
                 [
-                    Value::String(b"datum target".to_vec()),
-                    Value::List(vec![Value::Reference(2), Value::Reference(3)]),
+                    Value::String(b"datum target".to_vec().into()),
+                    Value::List(vec![Value::Reference(2), Value::Reference(3)].into()),
                     Value::Reference(4),
                 ]
                 .as_slice()

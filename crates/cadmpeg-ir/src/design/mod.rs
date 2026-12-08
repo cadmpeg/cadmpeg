@@ -8,10 +8,9 @@
 //! states, structured names, selections, constructions, expressions,
 //! dimensions, units, and the shared option types of the feature vocabulary.
 //!
-//! Each type has the wire form of §2.5 of the CADIR v11 specification. Read a
-//! document that holds them through [`read::from_str`], which reads a
-//! document as deep as the bounds of §2.5 admit and walks each chain of state
-//! bases under [`cadmpeg_core::decode::ResourceLimits`].
+//! Each type has the wire form of §2.5 of the CADIR v11 specification. Read one
+//! design value with [`read::from_str`]; read a whole CADIR document with
+//! [`crate::CadIr::read`].
 
 pub mod configuration;
 pub mod construction;

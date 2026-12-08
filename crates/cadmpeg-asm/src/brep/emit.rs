@@ -3344,6 +3344,7 @@ fn emit_carrier_curve(
     });
     let surface_start = out.surfaces.len();
     let curve_start = out.curves.len();
+    let mut helix_axis_assumed = false;
     let procedural = match procedural_curve_defs.remove(&i) {
         Some(super::ProceduralCurveSource::Cached {
             construction,
@@ -3701,7 +3702,10 @@ fn emit_carrier_curve(
                     ProceduralCurveConstruction::Exact => {
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Exact { cache: None }
                     }
-                    ProceduralCurveConstruction::Helix(helix) => helix.into_definition()?,
+                    ProceduralCurveConstruction::Helix(helix) => {
+                        helix_axis_assumed = helix.stores_zero_axis();
+                        helix.into_definition()?
+                    }
                     ProceduralCurveConstruction::Unknown(native_kind) => {
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
                             native_kind: Some(native_kind),
@@ -3742,9 +3746,11 @@ fn emit_carrier_curve(
         None => return Ok(()),
     };
     match procedural {
-        Ok(procedural) => out
-            .procedural_curves
-            .push((<CurveId>::from(id(format, i)), procedural)),
+        Ok(procedural) => {
+            out.stats.helix_axes_assumed += usize::from(helix_axis_assumed);
+            out.procedural_curves
+                .push((<CurveId>::from(id(format, i)), procedural));
+        }
         Err(CarrierCurveError::Resource(error)) => return Err(error),
         Err(CarrierCurveError::Invalid(cause)) => {
             out.surfaces.truncate(surface_start);
@@ -4271,6 +4277,7 @@ pub(super) fn emit_carrier_records(
         forward_curve_refs,
     } = senses;
     for r in records {
+        out.mark(super::units::Pass::Carriers, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4319,6 +4326,7 @@ pub(super) fn emit_pcurves(
         ..
     } = reach;
     for r in records {
+        out.mark(super::units::Pass::Pcurves, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4405,6 +4413,7 @@ pub(super) fn emit_points(
         ..
     } = reach;
     for r in records {
+        out.mark(super::units::Pass::Points, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4456,6 +4465,7 @@ pub(super) fn emit_vertices(
         ..
     } = reach;
     for r in records {
+        out.mark(super::units::Pass::Vertices, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4588,6 +4598,7 @@ pub(super) fn emit_edges(
         }
     };
     for r in records {
+        out.mark(super::units::Pass::Edges, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4759,6 +4770,7 @@ pub(super) fn emit_coedges(
         ..
     } = reach;
     for r in records {
+        out.mark(super::units::Pass::Coedges, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4921,6 +4933,7 @@ pub(super) fn emit_loops(
         ..
     } = reach;
     for r in records {
+        out.mark(super::units::Pass::Loops, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -4960,6 +4973,7 @@ pub(super) fn emit_faces(
     let attribute_color = |entity: &Record| attribute_chain_color(entity, by_index);
     let attribute_name = |entity: &Record| retained_attribute_name(ctx, entity, by_index);
     for r in records {
+        out.mark(super::units::Pass::FaceRows, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -5099,6 +5113,7 @@ pub fn emit_containers(
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
 
     for r in records.iter().filter(|record| record.head() == "shell") {
+        out.mark(super::units::Pass::Shells, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -5138,6 +5153,7 @@ pub fn emit_containers(
         emitted_shells.insert(i);
     }
     for r in records.iter().filter(|record| record.head() != "shell") {
+        out.mark(super::units::Pass::Containers, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -5219,6 +5235,9 @@ pub fn emit_containers(
         }
     }
     for &edge in saved_free_edges {
+        let record = usize::try_from(edge)
+            .map_err(|_| cadmpeg_core::CodecError::malformed("ASM saved edge index is negative"))?;
+        out.mark(super::units::Pass::SavedEdges, record);
         let body_id = BodyId::compose(&format.brep_namespace(&SAVED_EDGE_BODY_ORIGIN), edge);
         let region_id = brep_id!(format, RegionId, "saved-edge-region", edge);
         let shell_id = brep_id!(format, ShellId, "saved-edge-shell", edge);
@@ -5266,6 +5285,7 @@ pub fn emit_attributes(
     let mut emitted_attributes = HashSet::new();
     let mut attribute_targets = HashMap::new();
     for record in records {
+        out.mark(super::units::Pass::Attributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -5326,6 +5346,7 @@ pub fn emit_attributes(
     }
 
     for record in records {
+        out.mark(super::units::Pass::InheritedAttributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -5382,6 +5403,7 @@ pub(super) fn emit_passthrough_unknowns(
         ..
     } = reach;
     for r in records {
+        out.mark(super::units::Pass::Unknowns, r.index);
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;

@@ -40,7 +40,7 @@ pub(super) fn flat_placement(
     geometry: &GeometryData,
     id: u64,
 ) -> Option<(Transform, bool)> {
-    let record = exchange.records().get(&id)?;
+    let record = exchange.records().get(id)?;
     let point = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)?.reference()?;
     let [x, y] = pair(exchange, point, "CARTESIAN_POINT")?;
     let scale = geometry.units.length([id, point]).get();
@@ -62,7 +62,7 @@ pub(super) fn flat_placement(
 }
 
 fn pair(exchange: &Exchange, id: u64, entity: &str) -> Option<[f64; 2]> {
-    let record = exchange.records().get(&id)?;
+    let record = exchange.records().get(id)?;
     let values = named_parameter(record, entity, 1)?.list()?;
     match values {
         [x, y] => Some([x.number()?, y.number()?]),
@@ -359,7 +359,7 @@ fn items_of(record: &RawRecord) -> Option<Vec<u64>> {
 
 /// The items of the draughting model that the mapped item `item` images.
 fn imaged_items(exchange: &Exchange, item: u64) -> Vec<u64> {
-    let mapped = exchange.records().get(&item).and_then(|record| {
+    let mapped = exchange.records().get(item).and_then(|record| {
         let source = match record.simple_name() {
             Some("MAPPED_ITEM" | "CAMERA_IMAGE" | "CAMERA_IMAGE_2D_WITH_SCALE") => {
                 record.parameter(1)
@@ -367,12 +367,12 @@ fn imaged_items(exchange: &Exchange, item: u64) -> Vec<u64> {
             Some(_) => None,
             None => named_parameter(record, "MAPPED_ITEM", 0),
         };
-        let map = exchange.records().get(&source?.reference()?)?;
+        let map = exchange.records().get(source?.reference()?)?;
         let representation = match map.partial("REPRESENTATION_MAP") {
             Some(partial) => partial.parameters.get(1),
             None => map.parameter(1),
         };
-        let model = exchange.records().get(&representation?.reference()?)?;
+        let model = exchange.records().get(representation?.reference()?)?;
         model.partial("DRAUGHTING_MODEL")?;
         items_of(model)
     });

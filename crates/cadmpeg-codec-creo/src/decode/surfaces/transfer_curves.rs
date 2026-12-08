@@ -20,10 +20,10 @@ use super::super::uniqueness::exactly_one;
 use crate::decode::analytic::carriers::placed_carriers;
 use crate::decode::analytic::equations::{CarrierEquation, CylinderEquation, PlaneEquation};
 use crate::decode::analytic::pcurves::{
-    canonicalized_pcurve_endpoints, pcurve_edge_endpoint_evidence, ModelSurfaceIndex,
+    canonicalized_pcurve_endpoints, ModelSurfaceIndex, ModelSurfacePositions, NamedSurfaces,
 };
 use crate::decode::analytic::vertices::{
-    finite_model_point, model_points_agree, solved_topological_vertices,
+    finite_model_point, model_points_agree, solve_topological_vertices, SolvedTopologicalVertices,
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 
@@ -427,6 +427,15 @@ fn mapped_planar_face_paths(
     Ok(paths)
 }
 
+/// The identities of the curves of `ir`.
+fn model_curve_ids(ir: &CadIr) -> BTreeSet<CurveId> {
+    ir.geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .collect()
+}
+
 pub(in super::super) fn transfer_carrier_intersection_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -437,7 +446,11 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
 ) -> Result<BTreeSet<CurveId>, cadmpeg_core::CodecError> {
     let mut transferred = BTreeSet::new();
     let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
+    let SolvedTopologicalVertices {
+        points: solved_vertices,
+        endpoint_evidence,
+        ..
+    } = solve_topological_vertices(
         ctx,
         scan,
         ir,
@@ -445,7 +458,6 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
         nurbs_endpoint_witnesses,
         source_carriers,
     )?;
-    let endpoint_evidence = pcurve_edge_endpoint_evidence(ctx, scan, ir, source_carriers)?;
     let edge_vertices =
         crate::topology::edge_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let mut shared_carrier_lines = std::collections::BTreeMap::new();
@@ -505,6 +517,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             }
         }
     }
+    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
@@ -549,7 +562,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             continue;
         };
         let id = curve_id;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if !curve_ids.insert(id.clone()) {
             continue;
         }
         annotate(
@@ -673,6 +686,8 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         extrusion_plane_section_generator_count: 0,
         shared_extrusion_generator_count: 0,
     };
+    let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
+    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
@@ -687,14 +702,10 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             continue;
         };
         let geometry = |surface_id| {
-            exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-                crate::identity::matches_numbered_identity(
-                    surface.id.as_str(),
-                    "creo:visibgeom:surface#",
-                    surface_id,
-                )
-            }))
-            .map(|surface| source_carriers.surface_geometry(surface))
+            surface_positions
+                .named("creo:visibgeom:surface#", surface_id)
+                .and_then(NamedSurfaces::unique)
+                .map(|position| source_carriers.surface_geometry(&ir.geometry.surfaces[position]))
         };
         let Some(first_geometry) = geometry(first.id) else {
             continue;
@@ -754,7 +765,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         };
         let id =
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if !curve_ids.insert(id.clone()) {
             continue;
         }
         annotate(

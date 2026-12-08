@@ -1566,8 +1566,9 @@ impl<'ir> Writer<'ir> {
     )> {
         let query = cadmpeg_ir::index::StandardIndex;
         let mut out = Vec::new();
+        let lists = self.index.child_lists();
         for region in self.ordered(
-            self.index.ir().geometry.stated_body_regions(&body.id),
+            lists.stated_body_regions(&body.id).iter().copied(),
             |region| region.id.as_str(),
         ) {
             for shell in self.ordered(
@@ -1577,7 +1578,7 @@ impl<'ir> Writer<'ir> {
                 |shell| shell.id.as_str(),
             ) {
                 for face in self.ordered(
-                    self.index.ir().geometry.stated_shell_faces(&shell.id),
+                    lists.stated_shell_faces(&shell.id).iter().copied(),
                     |face| face.id.as_str(),
                 ) {
                     let surface = self.index.surfaces(face.surface.as_str(), query);
@@ -1945,7 +1946,11 @@ impl<'ir> Writer<'ir> {
         let index = &self.index;
         let mut edges = Vec::new();
         for region in self.ordered(
-            index.ir().geometry.stated_body_regions(&body.id),
+            index
+                .child_lists()
+                .stated_body_regions(&body.id)
+                .iter()
+                .copied(),
             |region| region.id.as_str(),
         ) {
             for shell in self.ordered(
