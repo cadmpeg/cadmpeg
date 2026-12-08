@@ -1,29 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: rectilinear sweep extent carrier reconciliation.
 
+use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
     generated_rectilinear_plane_extent, rectilinear_extent_from_section_plane,
     RectilinearPlaneFamily, RectilinearPlaneStation,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 const STATION_TOLERANCE: f64 = 1e-9;
 
 fn expected_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(42.0)
-                        .expect("nonzero length fixture"),
-                },
-                draft: None,
-            },
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::new(42.0).expect("nonzero length fixture")),
         [0.0, -1.0, 0.0],
     )
 }
@@ -43,13 +36,8 @@ fn section() -> crate::feature::definitions::FeatureSection3d {
     }
 }
 
-fn blind(length: f64) -> ExtrudeSide {
-    ExtrudeSide {
-        termination: LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(length).expect("nonzero length fixture"),
-        },
-        draft: None,
-    }
+fn blind(length: f64) -> NonZeroLength {
+    NonZeroLength::new(length).expect("nonzero length fixture")
 }
 
 fn rectilinear_family(stations: &[(f64, bool)]) -> RectilinearPlaneFamily {
@@ -94,7 +82,6 @@ fn generated_fixture(
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();
@@ -161,10 +148,7 @@ fn rectilinear_section_offsets_select_all_extent_forms() {
             false,
             STATION_TOLERANCE,
         ),
-        Some((
-            ExtrudeExtent::OneSided { side: blind(8.0) },
-            [0.0, 1.0, 0.0],
-        ))
+        Some((ExtrudeExtent::OneSided(blind(8.0)), [0.0, 1.0, 0.0],))
     );
     assert_eq!(
         rectilinear_extent_from_section_plane(
@@ -190,10 +174,7 @@ fn rectilinear_section_offsets_select_all_extent_forms() {
             false,
             STATION_TOLERANCE,
         ),
-        Some((
-            ExtrudeExtent::Symmetric { side: blind(14.0) },
-            [0.0, 1.0, 0.0],
-        ))
+        Some((ExtrudeExtent::Symmetric(blind(14.0)), [0.0, 1.0, 0.0],))
     );
     assert_eq!(
         rectilinear_extent_from_section_plane(
@@ -245,10 +226,7 @@ fn generated_rectilinear_extent_uses_unique_section_origin() {
                 Some(&section)
             )
             .expect("admitted extent"),
-            Some((
-                ExtrudeExtent::Symmetric { side: blind(14.0) },
-                [0.0, 1.0, 0.0],
-            ))
+            Some((ExtrudeExtent::Symmetric(blind(14.0)), [0.0, 1.0, 0.0],))
         );
     };
 }
@@ -315,7 +293,6 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let mut scan = crate::test_support::empty_container_scan();
         scan.surfaces.rows.extend([
@@ -334,7 +311,6 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
                     .expect("identity grammar"),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
             plane(31, Point3::new(0.0, 6.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(32, Point3::new(0.0, 48.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),

@@ -9,8 +9,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumReferences, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
-    PmiTarget,
+    DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiTarget,
 };
 
 use cadmpeg_ir::report::loss::LossNote;
@@ -37,7 +36,6 @@ const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const WIDE_STRING_COUNT: u8 = 0xff;
 const FRAME_TEMPLATE_TOKEN: &str = "<Gtol>";
 const MODIFIER_PREFIX: &str = "<MOD-";
-const COMPOSITE_LOWER_TIER_SUFFIX: &str = ":lower-tier";
 const EPS_TIER_RATIO_E9: f64 = 1.0e-9;
 const EPS_INTERNAL_FLATNESS_UNIT_RELATIVE: f64 = 1.0e-9;
 
@@ -618,18 +616,25 @@ pub(super) fn annotations(
         {
             internal_flatness = internal_flatness.checked_add(1).ok_or_else(overflow)?;
         }
-        let id = PmiId::mint(format!("sldprt:model:pmi#display-{:x}", display.offset))
-            .map_err(|_| CodecError::malformed("invalid SWIFT display ID"))?;
+        let id = PmiId::mint(format!(
+            "{}display-{:x}",
+            super::PMI_ID_PREFIX,
+            display.offset
+        ))
+        .map_err(|_| CodecError::malformed("invalid SWIFT display ID"))?;
         presentations.push(PmiAnnotation {
+            unstated: semantics
+                .is_none()
+                .then_some(cadmpeg_ir::topology::Unstated::Members),
             id,
             name: display.name.clone(),
             visible: None,
             targets: Vec::new(),
-            definition: PmiDefinition::Presentation {
-                text: display.note.clone(),
-                placement: None,
-                semantics: semantics.unwrap_or_default(),
-            },
+            definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+                display.note.clone(),
+                None,
+                semantics.unwrap_or_default(),
+            )),
             native_ref: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -676,7 +681,7 @@ fn face_index(
 
 fn apply_datum_systems(
     projected: &mut Vec<PmiAnnotation>,
-    systems: Vec<(PmiId, DatumReferences)>,
+    systems: Vec<(PmiId, Vec<DatumReference>)>,
 ) -> Result<(), CodecError> {
     for (tolerance, references) in systems {
         let system = PmiId::mint(format!("{}:datum-system", tolerance.as_str()))
@@ -693,6 +698,7 @@ fn apply_datum_systems(
         };
         *datum_system = Some(system.clone());
         projected.push(PmiAnnotation {
+            unstated: None,
             id: system,
             name: None,
             visible: None,
@@ -709,8 +715,9 @@ fn apply_datum_systems(
 /// One projected geometric tolerance.
 struct Tolerance<'a> {
     id: &'a PmiId,
+    composite_of: Option<&'a PmiId>,
     kind: &'a GeometricToleranceKind,
-    magnitude: f64,
+    magnitude: Option<f64>,
     datum_system: Option<&'a PmiId>,
     faces: BTreeSet<&'a FaceId>,
 }
@@ -769,11 +776,13 @@ impl<'a> SemanticIndex<'a> {
                     tolerance,
                     magnitude,
                     datum_system,
+                    composite_of,
                     ..
                 } => tolerances.push(Tolerance {
                     id: &annotation.id,
+                    composite_of: composite_of.as_ref(),
                     kind: tolerance,
-                    magnitude: magnitude.get().value.get(),
+                    magnitude: magnitude.map(|magnitude| magnitude.get().value.get()),
                     datum_system: datum_system.as_ref(),
                     faces: annotation
                         .targets
@@ -784,7 +793,9 @@ impl<'a> SemanticIndex<'a> {
                         })
                         .collect(),
                 }),
-                PmiDefinition::Datum { identification } => datums
+                PmiDefinition::Datum {
+                    identification: Some(identification),
+                } => datums
                     .entry(identification.as_str())
                     .or_default()
                     .push(&annotation.id),
@@ -818,10 +829,10 @@ impl<'a> SemanticIndex<'a> {
     ) -> impl Iterator<Item = &'s Tolerance<'a>> + 's {
         self.tolerances.iter().filter(move |tolerance| {
             tolerance
-                .id
+                .composite_of
+                .unwrap_or(tolerance.id)
                 .as_str()
-                .strip_prefix("sldprt:model:pmi#")
-                .map(|id| id.strip_suffix(COMPOSITE_LOWER_TIER_SUFFIX).unwrap_or(id))
+                .strip_prefix(super::PMI_ID_PREFIX)
                 == Some(source)
         })
     }
@@ -906,7 +917,7 @@ impl<'a> SemanticIndex<'a> {
             let mut stored = depicted
                 .iter()
                 .map(|tolerance| tolerance.magnitude)
-                .collect::<Vec<_>>();
+                .collect::<Option<Vec<_>>>()?;
             displayed.sort_by(f64::total_cmp);
             stored.sort_by(f64::total_cmp);
             let scale = stored.first()? / displayed.first()?;
@@ -986,7 +997,7 @@ impl<'a> SemanticIndex<'a> {
         &self,
         display: &GtolDisplay,
         depicted: &[PmiId],
-    ) -> Vec<(PmiId, DatumReferences)> {
+    ) -> Vec<(PmiId, Vec<DatumReference>)> {
         let tolerances = depicted
             .iter()
             .filter_map(|id| self.tolerances.iter().find(|tolerance| tolerance.id == id))
@@ -1056,13 +1067,9 @@ fn pair_rows<'r, 't, 'a>(
     let ([upper_row, lower_row], [first, second]) = (rows, tolerances) else {
         return None;
     };
-    let (upper, lower) = if second.id.as_str().strip_suffix(COMPOSITE_LOWER_TIER_SUFFIX)
-        == Some(first.id.as_str())
-    {
+    let (upper, lower) = if second.composite_of == Some(first.id) {
         (*first, *second)
-    } else if first.id.as_str().strip_suffix(COMPOSITE_LOWER_TIER_SUFFIX)
-        == Some(second.id.as_str())
-    {
+    } else if first.composite_of == Some(second.id) {
         (*second, *first)
     } else {
         return None;
@@ -1076,13 +1083,13 @@ fn pair_rows<'r, 't, 'a>(
             .filter(|value| *value > 0.0)
     };
     let displayed = literal(upper_row)? / literal(lower_row)?;
-    let stored = upper.magnitude / lower.magnitude;
+    let stored = upper.magnitude? / lower.magnitude?;
     ((displayed - stored).abs() <= EPS_TIER_RATIO_E9 * stored.abs().max(1.0))
         .then(|| vec![(upper_row, upper), (lower_row, lower)])
 }
 
-fn datum_references(datums: &[&PmiId]) -> Option<DatumReferences> {
-    let references = datums
+fn datum_references(datums: &[&PmiId]) -> Option<Vec<DatumReference>> {
+    datums
         .iter()
         .enumerate()
         .map(|(index, datum)| {
@@ -1092,12 +1099,10 @@ fn datum_references(datums: &[&PmiId]) -> Option<DatumReferences> {
             Some(DatumReference {
                 datum: (*datum).clone(),
                 precedence,
-                common_group: None,
                 modifiers: Vec::new(),
             })
         })
-        .collect::<Option<Vec<_>>>()?;
-    DatumReferences::try_from(references).ok()
+        .collect()
 }
 
 fn row_kind(token: &str) -> Option<GeometricToleranceKind> {

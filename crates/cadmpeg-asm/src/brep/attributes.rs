@@ -167,7 +167,6 @@ pub fn source_attribute(
         target: target.into(),
         name: record.name.clone(),
         values,
-        native_ref: None,
     })
 }
 

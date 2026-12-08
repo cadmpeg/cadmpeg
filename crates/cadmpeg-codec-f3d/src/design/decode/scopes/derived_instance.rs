@@ -311,7 +311,7 @@ fn read_relation(
         let Some(frame) = bytes.get(*origin..end) else {
             continue;
         };
-        match relation_frame(ctx, frame, scope.record_index) {
+        match relation_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
             Ok(value) => {
                 if found.is_some() {
                     return Ok(None);
@@ -368,6 +368,7 @@ fn relation_frame(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     scope_record_index: u32,
+    owner_type: &str,
 ) -> ReadResult<DesignDerivedInstanceRelation> {
     if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
         return Err(ReadError::Form);
@@ -394,7 +395,7 @@ fn relation_frame(
     let scope_reference = read_reference(ctx, frame, &mut at)?;
     if at != frame.len()
         || scope_reference.target != u64::from(scope_record_index)
-        || !scope_reference.matches_type(SCOPE_TYPE_GUID)
+        || !scope_reference.matches_type(owner_type)
     {
         return Err(ReadError::Form);
     }
@@ -404,4 +405,28 @@ fn relation_frame(
         scope_reference,
         carrier: None,
     })
+}
+
+pub(in crate::design::decode) fn group_relation(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    group_record_index: u32,
+    group_type: &str,
+) -> Result<Option<DesignDerivedInstanceRelation>, CodecError> {
+    match relation_frame(ctx, frame, group_record_index, group_type) {
+        Ok(relation)
+            if relation.carrier_reference.type_guid.is_none()
+                && relation.middle_reference.type_guid.is_none()
+                && relation.scope_reference.type_guid.is_none()
+                && frame.get(
+                    prefix_layout::REFERENCE_MARKER + reference_layout::LEN
+                        ..prefix_layout::REFERENCE_MARKER + reference_layout::LEN + 2,
+                ) == Some(&[0; 2]) =>
+        {
+            Ok(Some(relation))
+        }
+        Ok(_) => Ok(None),
+        Err(ReadError::Form) => Ok(None),
+        Err(ReadError::Codec(error)) => Err(error),
+    }
 }

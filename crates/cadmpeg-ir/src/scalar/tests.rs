@@ -614,8 +614,8 @@ fn checked_knots_and_vectors_hand_out_finite_reals_without_a_check() {
 
 #[test]
 fn a_vector_charts_by_the_binade_of_its_largest_component() {
-    use crate::features::geometry::FiniteVector3;
     use crate::math::Vector3;
+    use crate::units::FiniteVector3;
 
     // 4 lies in [2^2, 2^3), so the chart divides by 8.
     let ([x, y, z], exponent) = FiniteVector3::new(Vector3::new(3.0, -4.0, 0.5))
@@ -636,8 +636,8 @@ fn a_vector_charts_by_the_binade_of_its_largest_component() {
 
 #[test]
 fn a_unit_component_below_the_normal_range_is_one_quotient_of_its_component() {
-    use crate::features::geometry::FiniteVector3;
     use crate::math::Vector3;
+    use crate::units::FiniteVector3;
 
     // The chart halves (1, 1e-320, 0): 1e-320 charts below the normal range,
     // so its unit component is 1e-320 over the chart's norm 1/2, times 1/2,

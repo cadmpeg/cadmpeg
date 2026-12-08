@@ -162,7 +162,7 @@ pub fn semantic_roundtrip<C>(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     assert!(
         !source_fidelity

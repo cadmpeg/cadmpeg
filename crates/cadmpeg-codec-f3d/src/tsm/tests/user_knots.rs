@@ -65,3 +65,14 @@ fn invalid_user_knot_runs_stay_unprojected() {
         assert!(parse_cage(text.as_bytes()).is_err());
     }
 }
+
+#[test]
+fn fusion_edges_do_not_state_sector_coefficients() {
+    let parsed = parse_cage(source(QUAD_TOPOLOGY, "").as_bytes()).expect("T-spline cage");
+    assert!(parsed
+        .surface
+        .cage
+        .edges()
+        .iter()
+        .all(|edge| edge.sector_coefficients().is_none()));
+}

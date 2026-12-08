@@ -6,10 +6,10 @@ use super::axis::SectionAxis;
 use crate::feature::definitions::VariableType;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::decode::section::SectionGeometry;
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 
 use super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
@@ -473,7 +473,7 @@ pub(super) fn section_arc_carrier(
 pub(in crate::decode) fn section_axis_line_carrier_with_points(
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     matches!(
         segment.kind,
         crate::feature::definitions::FeatureSegmentKind::Line(_)
@@ -491,7 +491,7 @@ fn section_fixed_coordinate_line_carrier(
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
     fixed_coordinate: SectionAxis,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     (matches!(
         segment.kind,
         crate::feature::definitions::FeatureSegmentKind::Line(_)
@@ -512,17 +512,9 @@ fn section_fixed_coordinate_line_carrier(
     ((first - second).abs() <= EPS_RADIUS_AGREEMENT * scale)
         .then(|| {
             if fixed_coordinate == SectionAxis::U {
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                    origin: Point2::new(first, 0.0),
-                    direction: Point2::new(0.0, 1.0),
-                })
-                .ok()
+                SectionGeometry::reference_line(Point2::new(first, 0.0), Point2::new(0.0, 1.0)).ok()
             } else {
-                SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                    origin: Point2::new(0.0, first),
-                    direction: Point2::new(1.0, 0.0),
-                })
-                .ok()
+                SectionGeometry::reference_line(Point2::new(0.0, first), Point2::new(1.0, 0.0)).ok()
             }
         })
         .flatten()
@@ -532,7 +524,7 @@ fn section_proven_axis_line_carrier(
     definition: &crate::feature::definitions::FeatureDefinition,
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     if let Some(geometry) = section_axis_line_carrier_with_points(variable_points, segment) {
         Some(geometry)
     } else {
@@ -546,7 +538,7 @@ pub(in crate::decode) fn section_axis_reference_line_geometry(
     definition: &crate::feature::definitions::FeatureDefinition,
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     if !section_degenerate_axis_line(definition, segment) {
         return section_proven_axis_line_carrier(definition, variable_points, segment);
     }
@@ -577,7 +569,7 @@ pub(in crate::decode) fn section_axis_reference_line_geometry(
         } else {
             (Point2::new(0.0, value), Point2::new(1.0, 0.0))
         };
-        SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine { origin, direction }).ok()
+        SectionGeometry::reference_line(origin, direction).ok()
     })()
 }
 
@@ -586,9 +578,9 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
     radii: &BTreeMap<u32, f64>,
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-    missing_line: Option<&(usize, SketchGeometry)>,
+    missing_line: Option<&(usize, SectionGeometry)>,
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     if let Some(geometry) = resolved_section_segment_geometry_with_missing_line(
         definition,
         points,
@@ -603,13 +595,12 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
     (|| {
         let carrier = section_arc_carrier(radii, points, segment)
             .or_else(|| saved_section_arc_carrier(definition, segment))?;
-        SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
+        Some(SectionGeometry::Arc {
             center: carrier.center,
             radius: carrier.radius,
             start_angle: Angle::ZERO,
             end_angle: Angle::FULL_TURN,
         })
-        .ok()
     })()
 }
 
@@ -660,6 +651,7 @@ pub(in crate::decode) fn trim_segment_id(
 
 #[cfg(test)]
 mod tests {
+    use crate::decode::section::SectionGeometry;
     #[test]
     fn numerical_followup_arc_radius_evidence_requires_matching_endpoints() {
         for radius in [1e-6, 1.0] {
@@ -917,11 +909,9 @@ mod tests {
         assert_eq!(
             section_proven_axis_line_carrier(&definition, &variable_points, &line,),
             Some(
-                cadmpeg_ir::sketches::SketchGeometry::try_from(
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::ReferenceLine {
-                        origin: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                        direction: cadmpeg_ir::math::Point2::new(0.0, 1.0),
-                    }
+                SectionGeometry::reference_line(
+                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    cadmpeg_ir::math::Point2::new(0.0, 1.0)
                 )
                 .expect("valid test fixture")
             )

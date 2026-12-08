@@ -22,9 +22,9 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 
 /// Decode the `BodiesRoot` member list following the doubled `BodiesRoot`
@@ -770,16 +770,34 @@ fn parse_snapshot_body_map_frame(
     Ok(None)
 }
 
-/// Parse every exactly indexed BREP body-map record in a Design `BulkStream`.
-///
-/// The type GUID names a family with more than one record frame. The
-/// `MetaStream` entity list and primary record index select exact candidate
-/// extents. A candidate is a body map only when one supported reserved-zero
-/// width makes its count, pair run, tail, and basename consume that extent.
+/// The body maps of a Design `BulkStream`: [`BodyMapCarriers::maps`].
 fn body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyMapRecord>, CodecError> {
+    Ok(body_map_carriers(bytes, meta)?.maps)
+}
+
+/// The body-map carriers of one Design `BulkStream`.
+struct BodyMapCarriers {
+    /// Carriers that bind bodies, and carriers with zero pairs and an empty
+    /// basename.
+    maps: Vec<BodyMapRecord>,
+    /// Carriers with zero pairs and a `.smbh` basename. Such a carrier
+    /// selects no body.
+    zero_pair_named: Vec<BodyMapRecord>,
+}
+
+/// Parse every exactly indexed BREP body-map carrier in a Design `BulkStream`.
+///
+/// The type GUID names a family with more than one record frame. The
+/// `MetaStream` entity list and primary record index select exact candidate
+/// extents. A candidate is a carrier only when one supported reserved-zero
+/// width makes its count, pair run, tail, and basename consume that extent.
+fn body_map_carriers(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<BodyMapCarriers, CodecError> {
     let record_frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
 
     let mut primary_by_entity = HashMap::<u64, Option<usize>>::new();
@@ -790,7 +808,10 @@ fn body_map_records(
             .or_insert(Some(ordinal));
     }
 
-    let mut out = Vec::new();
+    let mut out = BodyMapCarriers {
+        maps: Vec::new(),
+        zero_pair_named: Vec::new(),
+    };
     let mut typed_entities = HashSet::new();
     for (type_ordinal, design_type) in meta.types.iter().enumerate() {
         if !design_type
@@ -885,7 +906,11 @@ fn body_map_records(
                 }
             }
             if let Some(record) = matched {
-                out.push(record);
+                if record.bindings.is_empty() && !record.blob_name.is_empty() {
+                    out.zero_pair_named.push(record);
+                } else {
+                    out.maps.push(record);
+                }
             }
         }
     }
@@ -961,6 +986,7 @@ fn select_flagged_snapshot_records(
 }
 
 pub(crate) struct ModelBodySelection {
+    pub(crate) body_count: Option<usize>,
     pub(crate) blob_names: Vec<String>,
     pub(crate) explicitly_empty: bool,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -986,9 +1012,12 @@ pub(crate) fn design_model_selection(
     }
     let mut model_names = Vec::new();
     let mut carrier_counts = HashMap::<String, usize>::new();
+    let mut zero_pair_names = HashSet::<String>::new();
     let mut saw_modern_map = false;
     let mut saw_snapshot_map = false;
     let mut selected_maps_empty = true;
+    let mut body_count = 0usize;
+    let mut inventory_complete = true;
     let mut losses = Vec::new();
     for entry in scan
         .entries
@@ -999,9 +1028,16 @@ pub(crate) fn design_model_selection(
         let Some(metadata) =
             crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
         else {
+            inventory_complete = false;
             continue;
         };
-        let modern = body_map_records(bytes, &metadata)?;
+        let BodyMapCarriers {
+            maps: modern,
+            zero_pair_named,
+        } = body_map_carriers(bytes, &metadata)?;
+        for record in zero_pair_named {
+            zero_pair_names.insert(record.blob_name);
+        }
         saw_modern_map |= !modern.is_empty();
         let mut snapshots = snapshot_body_map_records(bytes, &metadata)?;
         saw_snapshot_map |= !snapshots.is_empty();
@@ -1037,6 +1073,10 @@ pub(crate) fn design_model_selection(
             None if modern.is_empty() => &snapshots,
             None => &modern,
         };
+        body_count += selected
+            .iter()
+            .map(|record| record.bindings.len())
+            .sum::<usize>();
         selected_maps_empty &= selected
             .iter()
             .all(|record| record.bindings.is_empty() && record.blob_name.is_empty());
@@ -1056,9 +1096,17 @@ pub(crate) fn design_model_selection(
         names.sort();
         return Ok(ModelBodySelection {
             blob_names: names,
+            body_count: None,
             explicitly_empty: false,
             losses,
         });
+    }
+    // A zero-pair carrier with a basename classifies the archive entry of that
+    // basename when no other carrier names it.
+    for name in zero_pair_names {
+        if archive_counts.contains_key(&name) {
+            carrier_counts.entry(name).or_insert(1);
+        }
     }
     if carrier_counts != archive_counts || archive_counts.values().any(|count| *count != 1) {
         return Err(CodecError::malformed(
@@ -1069,6 +1117,7 @@ pub(crate) fn design_model_selection(
     model_names.dedup();
     Ok(ModelBodySelection {
         blob_names: model_names,
+        body_count: inventory_complete.then_some(body_count),
         explicitly_empty: saw_modern_map && selected_maps_empty,
         losses,
     })
@@ -1124,8 +1173,7 @@ fn parse_body_map_frame(
         };
         Ok((name_end == end
             && ((pair_count == 0 && blob_name.is_empty())
-                || (pair_count > 0
-                    && is_brep_blob_basename(&blob_name)
+                || (is_brep_blob_basename(&blob_name)
                     && std::path::Path::new(&blob_name).extension()
                         == Some(std::ffi::OsStr::new("smbh")))))
         .then_some((name_at, blob_name)))
@@ -1221,7 +1269,11 @@ pub(crate) fn decode_design_body_bindings(
         let hidden_by_entity =
             typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
         let consumed = match scan.entry_view(&entry.name) {
-            Some(root) => super::body_consumers::consumed_body_entities(root, &metadata)?,
+            Some(root) => {
+                super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
+                    memberships.owners.contains_key(&entity)
+                })?
+            }
             None => std::collections::HashMap::new(),
         };
         for record in selected_body_map_records(bytes, &metadata)? {
@@ -1921,6 +1973,7 @@ mod tests {
         with_scan(&archive, |scan| {
             let selection = super::design_model_selection(scan).unwrap();
             assert_eq!(selection.blob_names, ["BREP.first.smb", "BREP.second.smb"]);
+            assert_eq!(selection.body_count, Some(2));
             assert!(!selection.explicitly_empty);
         });
     }
@@ -2202,6 +2255,7 @@ mod tests {
         with_scan(&archive, |scan| {
             let selection = super::design_model_selection(scan).unwrap();
             assert!(selection.explicitly_empty);
+            assert_eq!(selection.body_count, Some(0));
             assert!(selection.blob_names.is_empty());
         });
     }
@@ -2357,14 +2411,7 @@ mod tests {
             BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
         };
         const MOVE_TYPE_GUID: &str = "64E40C8E-E564-469C-8690-5C4E77C1B02C";
-        let consumer = |scope_type_guid| BodyConsumer {
-            scope_type_guid,
-            entity: 350,
-            hidden: 1,
-            flag: 1,
-            selection_owner: Some(BODY_CONSUMER_SCOPE),
-            registered_node: true,
-        };
+        let consumer = BodyConsumer::of;
         for (cluster, container, row, selected, expected) in [
             (
                 true,
@@ -2509,24 +2556,108 @@ mod tests {
     fn a_consumer_removes_only_the_pair_it_names() {
         use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
         use crate::test_support::component_body_fixture::{
-            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
+            BodyConsumer, HistoryOnlyContainer as Container,
         };
         assert_eq!(
             bindings_with_consumer(
                 &[(0, 350, None), (1, 351, Some(true))],
                 Container::Lists(&[]),
                 true,
-                Some(BodyConsumer {
-                    scope_type_guid: COMBINE_TYPE_GUID,
-                    entity: 350,
-                    hidden: 1,
-                    flag: 1,
-                    selection_owner: Some(BODY_CONSUMER_SCOPE),
-                    registered_node: true,
-                }),
+                Some(BodyConsumer::of(COMBINE_TYPE_GUID)),
             ),
             [(350, true), (351, false)]
         );
+    }
+
+    #[test]
+    fn a_join_extrude_participant_leaves_the_model_with_a_bound_cluster() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        const CUT: u32 = 2;
+        let target = BodyConsumer {
+            others: &[(0, 351)],
+            ..BodyConsumer::extrude(JOIN)
+        };
+        for (container, selected, expected) in [
+            (Container::Lists(&[]), target, true),
+            (Container::Lists(&[350]), target, false),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    others: &[(0, 351)],
+                    ..BodyConsumer::extrude(CUT)
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    hidden: 0,
+                    ..target
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    scope_version: 7,
+                    ..target
+                },
+                false,
+            ),
+            (
+                Container::Lists(&[]),
+                BodyConsumer {
+                    extrude_operation: None,
+                    ..target
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(
+                bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
+                [(350, expected)],
+            );
+        }
+    }
+
+    #[test]
+    fn a_join_extrude_consumes_hidden_participants_beside_a_kept_one() {
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container,
+        };
+        const JOIN: u32 = 1;
+        let pairs = [(0, 350, None), (1, 351, None)];
+        for (container, others, expected) in [
+            (Container::Lists(&[]), &[][..], [(350, false), (351, false)]),
+            (
+                Container::Lists(&[]),
+                &[(1, 351)][..],
+                [(350, false), (351, false)],
+            ),
+            (
+                Container::Lists(&[]),
+                &[(0, 351)][..],
+                [(350, true), (351, false)],
+            ),
+            (
+                Container::Lists(&[351]),
+                &[(1, 351)][..],
+                [(350, true), (351, false)],
+            ),
+        ] {
+            let selected = BodyConsumer {
+                others,
+                ..BodyConsumer::extrude(JOIN)
+            };
+            assert_eq!(
+                bindings_with_consumer(&pairs, container, true, Some(selected)),
+                expected,
+                "{others:?}"
+            );
+        }
     }
 
     #[test]

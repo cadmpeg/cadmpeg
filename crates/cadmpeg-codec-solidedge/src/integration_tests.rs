@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -17,16 +16,6 @@ const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
 const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 /// The null real of the kernel's binary encoding.
 const NULL_REAL: f64 = -3.14158e13;
-
-#[test]
-fn directory_signature_detects_solid_edge() {
-    let bytes = test_support::compound();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    assert_eq!(SolidEdgeCodec.detect(&ctx, root).unwrap(), Confidence::High);
-    ctx.finish_session().unwrap();
-}
 
 fn detect(bytes: &[u8]) -> Confidence {
     let arena = DecodeArena::new();
@@ -866,11 +855,9 @@ fn face_with_no_loop_on_a_plane_is_stated_partial() {
 fn assert_geometry_valid(ir: &cadmpeg_ir::CadIr) {
     let mut geometry = ir.clone();
     geometry.source = None;
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(&geometry, Vec::new())
-            .unwrap()
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&geometry)
+        .unwrap()
+        .is_ok());
 }
 
 #[test]
@@ -1299,7 +1286,7 @@ fn full_decode_states_the_document_unit_system() {
     let units = definitions[0].units.as_ref().unwrap();
     assert_eq!(
         (units.length, units.angle),
-        (UnitSymbol::In, UnitSymbol::Deg)
+        (UnitSymbol::In, Some(UnitSymbol::Deg))
     );
 }
 

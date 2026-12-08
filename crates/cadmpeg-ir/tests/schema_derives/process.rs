@@ -18,7 +18,7 @@ use cadmpeg_ir::process::limits::{
 use cadmpeg_ir::process::operation::{
     DrillingClass, GeometryCombine, GeometryRole, GeometrySource, MillingClass, ModifierKind,
     Operation, OperationClass, OperationKind, Phase, ProcessGeometry, ProfileCurve,
-    ToolAxisControl, Tooling, TurningClass,
+    ProfileGeometry, ToolAxisControl, Tooling, TurningClass,
 };
 use cadmpeg_ir::process::settings::{
     CycleSettings, HoleDepth, Lead, LeadAlong, LeadAngleFrom, Leads, LineTurn, Linking,
@@ -107,6 +107,7 @@ fn every_process_type_has_a_schema() {
     generates::<GeometryCombine>(&mut generator);
     generates::<GeometrySource>(&mut generator);
     generates::<ProfileCurve>(&mut generator);
+    generates::<ProfileGeometry>(&mut generator);
     generates::<HeightRole>(&mut generator);
     generates::<Height>(&mut generator);
     generates::<RadiusRole>(&mut generator);

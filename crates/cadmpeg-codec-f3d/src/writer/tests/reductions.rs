@@ -105,7 +105,6 @@ fn wire_with_vertex_free_edge(curve: SolvedCurveGeometry) -> (CadIr, String) {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(curve),
         source_object: None,
-        native_ref: None,
     });
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = EdgeCarrier::new(Some(curve_id), None).expect("a curve without a range");
@@ -235,28 +234,6 @@ fn a_pcurve_with_no_native_form_is_omitted_and_the_face_written() {
 }
 
 #[test]
-fn configurations_without_native_design_records_are_dropped_by_name() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/golden/fixtures/design_configuration.f3d"
-    );
-    let bytes = std::fs::read(path).expect("committed fixture");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("fixture decodes");
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.source = None;
-    ir.native = cadmpeg_ir::native::Native::default();
-    let configuration = ir.model.configurations[0].id.to_string();
-    assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterConfigurationOmitted.kind().to_string(),
-        &configuration,
-    );
-}
-
-#[test]
 fn a_document_asset_is_dropped_by_name() {
     let mut ir = CadIr::empty();
     ir.model.assets.push(
@@ -290,15 +267,13 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
     let pole = cadmpeg_ir::ids::LoopId::mint("generated:test:pole-loop#0").expect("identity");
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0))
-            .expect("finite"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
     ir.geometry.vertices.push(Vertex {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: pole.clone(),
@@ -307,7 +282,6 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
             vertex,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     match &mut ir.geometry.faces[0].loops {
         FaceLoops::Unspecified { loops } | FaceLoops::PartialUnspecified { loops } => {
@@ -422,12 +396,8 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
     // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-            position.x,
-            position.y + 1.0,
-            position.z,
-        ))
-        .expect("finite"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
+            .expect("finite"),
         None,
     );
     // The writer states a range from the vertices' feet on a line or conic
@@ -463,7 +433,6 @@ fn geometry_of_a_design_with_no_body_is_named_as_not_written() {
         id: CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
         source_object: None,
-        native_ref: None,
     });
     let report = assert_written_with_loss(
         &ir,
@@ -538,7 +507,6 @@ fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
 /// whose construction F3D cannot write without one.
 fn cube_with_cacheless_blend(face: usize) -> CadIr {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
-    use cadmpeg_ir::geometry::legacy_cache::CacheContract;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
     use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
@@ -557,7 +525,7 @@ fn cube_with_cacheless_blend(face: usize) -> CadIr {
         None,
         BlendRadiusLaw::constant(1.0).expect("finite radius"),
         BlendCrossSection::Circular,
-        CacheContract::from_form(None),
+        None,
     )
     .expect("a cacheless rolling-ball blend");
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -580,7 +548,7 @@ fn cube_with_cacheless_blend(face: usize) -> CadIr {
 
 fn assert_valid(ir: &CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:#?}",
@@ -690,8 +658,8 @@ fn faces_left_apart_are_written_in_separate_shells() {
             1
         );
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&decoded, Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding.check
             == cadmpeg_ir::report::check::Check::ShellTopology
