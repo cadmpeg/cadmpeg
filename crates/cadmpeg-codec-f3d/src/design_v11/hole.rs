@@ -507,12 +507,14 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     (faces.len() > 1
         && named(&follower.candidate_faces)
         && named(&follower.unreferenced_candidate_faces)
-        && within(&follower.preceding_candidate_faces)
+        && named(&follower.preceding_candidate_faces)
         && within(&follower.changed_candidate_faces)
-        && follower
-            .historical_support_contexts
-            .iter()
-            .all(|context| slots.contains(&context.active_face_slot)))
+        && follower.historical_support_contexts.iter().all(|context| {
+            std::iter::once(&context.active_face_slot)
+                .chain(&context.preceding_face_slots)
+                .chain(&context.changed_preceding_face_slots)
+                .all(|slot| slots.contains(slot))
+        }))
     .then_some(BodyFollower {
         record,
         names_body: true,

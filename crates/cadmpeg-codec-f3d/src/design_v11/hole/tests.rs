@@ -701,7 +701,38 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
         ),
         native
     );
-    let refused: [&dyn Fn(&mut DesignFaceOperand); 11] = [
+    assert_eq!(
+        extent(
+            &|follower| follower.candidate_faces = face_ids(&[8, 8, 13, 19]),
+            &[21],
+            bodies()
+        ),
+        assumed
+    );
+    let unslotted = || {
+        let mut faces = face_ids(&body);
+        faces[0] = FaceId::mint("f3d:brep:entity#top").unwrap();
+        faces
+    };
+    let mut unslotted_body = body_recipe(21, 1, &body);
+    for reference in unslotted_body.reference_bindings_mut() {
+        *reference.preceding_candidate_faces = unslotted();
+    }
+    let unslotted_follower = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = unslotted();
+        follower.unreferenced_candidate_faces = unslotted();
+        follower.preceding_candidate_faces = unslotted();
+        follower.historical_support_contexts.remove(0);
+    };
+    assert_eq!(
+        extent(
+            &unslotted_follower,
+            &[21],
+            vec![unslotted_body, body_recipe(29, 9, &body)]
+        ),
+        native
+    );
+    let refused: [&dyn Fn(&mut DesignFaceOperand); 15] = [
         &|follower| {
             follower.candidate_faces = face_ids(&[8, 13, 19, 40]);
             follower.unreferenced_candidate_faces = face_ids(&[8, 13, 19, 40]);
@@ -711,6 +742,12 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
                 .historical_support_contexts
                 .push(support_context(40));
         },
+        &|follower| follower.historical_support_contexts[0].preceding_face_slots = vec![40],
+        &|follower| {
+            follower.historical_support_contexts[0].changed_preceding_face_slots = vec![40];
+        },
+        &|follower| follower.preceding_candidate_faces.clear(),
+        &|follower| follower.preceding_candidate_faces = face_ids(&[8, 13]),
         &|follower| follower.first_reference_support_contexts = vec![support_context(8)],
         &|follower| follower.candidate_faces = face_ids(&[8, 13]),
         &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
