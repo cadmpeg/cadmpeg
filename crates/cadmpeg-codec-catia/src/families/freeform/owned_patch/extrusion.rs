@@ -72,25 +72,65 @@ impl Extrusion {
                 .into_iter()
                 .zip(self.bounds[0])
                 .all(|(a, b)| near(a, b))
-            || result[0] < from[0] - BOUND_AGREEMENT
-            || result[1] > from[1] + BOUND_AGREEMENT
+            || result[1] - result[0] > from[1] - from[0] + 2.0 * BOUND_AGREEMENT
         {
             return None;
         }
-        Some((source, DirectrixOffset { from, distance }))
+        Some((
+            source,
+            DirectrixOffset {
+                from,
+                result,
+                distance,
+            },
+        ))
+    }
+
+    pub(super) fn expanded_to_include(&self, bounds: [[f64; 2]; 2]) -> Self {
+        Self {
+            directrix: self.directrix,
+            direction: self.direction,
+            bounds: std::array::from_fn(|axis| {
+                [
+                    self.bounds[axis][0].min(bounds[axis][0]),
+                    self.bounds[axis][1].max(bounds[axis][1]),
+                ]
+            }),
+        }
+    }
+
+    pub(super) fn extends_source(&self, offset: &DirectrixOffset) -> bool {
+        let [lo, hi] = self.bounds[0].map(|t| offset.source_parameter(t));
+        lo < offset.from[0] - BOUND_AGREEMENT || hi > offset.from[1] + BOUND_AGREEMENT
     }
 
     pub(super) fn surface(
         &self,
         offset: &DirectrixOffset,
+        knot_domain: [f64; 2],
         point: impl Fn(f64) -> Option<Point3>,
     ) -> Option<NurbsSurface> {
+        let domain = if self.extends_source(offset) {
+            knot_domain
+        } else {
+            offset.from
+        };
+        let source_bounds = self.bounds[0].map(|t| offset.source_parameter(t));
+        if !source_bounds.iter().all(|t| t.is_finite())
+            || source_bounds[0] < knot_domain[0] - BOUND_AGREEMENT
+            || source_bounds[1] > knot_domain[1] + BOUND_AGREEMENT
+            || source_bounds[0] < domain[0] - BOUND_AGREEMENT
+            || source_bounds[1] > domain[1] + BOUND_AGREEMENT
+        {
+            return None;
+        }
         let axis = *self.direction.as_raw();
         let curve = fit_edge_with_error(
             self.bounds[0],
             |t| {
-                let a = point((t - TANGENT_STEP).max(offset.from[0]))?;
-                let b = point((t + TANGENT_STEP).min(offset.from[1]))?;
+                let t = offset.source_parameter(t).clamp(domain[0], domain[1]);
+                let a = point((t - TANGENT_STEP).max(domain[0]))?;
+                let b = point((t + TANGENT_STEP).min(domain[1]))?;
                 let unit =
                     UnitVector3::normalized_by_largest_component(b.vector_from(a).cross(axis))?;
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);
@@ -119,7 +159,23 @@ impl Extrusion {
 
 pub(super) struct DirectrixOffset {
     pub(super) from: [f64; 2],
+    pub(super) result: [f64; 2],
     distance: f64,
+}
+
+impl DirectrixOffset {
+    pub(super) fn maps_result(&self) -> bool {
+        self.result[0] < self.from[0] - BOUND_AGREEMENT
+            || self.result[1] > self.from[1] + BOUND_AGREEMENT
+    }
+
+    fn source_parameter(&self, result_parameter: f64) -> f64 {
+        if !self.maps_result() {
+            return result_parameter;
+        }
+        let fraction = (result_parameter - self.result[0]) / (self.result[1] - self.result[0]);
+        (self.from[1] - self.from[0]).mul_add(fraction, self.from[0])
+    }
 }
 
 pub(super) fn identity_source(bytes: &[u8], from: [f64; 2]) -> Option<[AllocationReference; 2]> {
@@ -379,92 +435,4 @@ pub(super) fn compact_3d_curve(bytes: &[u8]) -> Option<NurbsCurve> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_ir::math::Point2;
-
-    #[test]
-    fn direct_extrusion_reads_record_wrapper_and_builds_planar_nurbs() {
-        let mut bytes = vec![0x05];
-        for value in [0.0_f64, 0.0, 1.0, -10.0, 20.0, 1.0, 0.0, 0.0, 1.0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend(1_u32.to_le_bytes());
-        let extrusion = DirectExtrusion::read(&bytes).expect("direct extrusion");
-
-        let mut wrapper = vec![0x81, 0x09, 0x0f];
-        wrapper.extend(0.0_f64.to_le_bytes());
-        wrapper.extend(5.0_f64.to_le_bytes());
-        let (pcurve_ref, range) = DirectExtrusion::wrapper_curve(&wrapper).expect("wrapper");
-        assert_eq!(pcurve_ref.value, 2);
-        assert_eq!(range, [0.0, 5.0]);
-
-        let pcurve = PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 5.0, 5.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(5.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("linear pcurve");
-        let surface = extrusion
-            .planar_nurbs_surface(&pcurve, |[u, v]| Some(Point3::new(u, v, 0.0)))
-            .expect("extruded surface");
-        let mid = cadmpeg_ir::eval::decode::surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface),
-            ),
-            2.5,
-            5.0,
-        )
-        .expect("evaluated extruded point")
-        .get();
-        assert!(mid.distance(Point3::new(2.5, 0.0, 5.0)) < 1e-12);
-    }
-
-    #[test]
-    fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
-        let mut ext_bytes = vec![0x05];
-        for value in [0.0_f64, 0.0, 1.0, 0.0, 12.0, 1.0, 0.0, 0.0, 4.0] {
-            ext_bytes.extend(value.to_le_bytes());
-        }
-        ext_bytes.extend([0x05, 0x09]); // compact first_arc=1, last_arc=2
-        let ext = DirectExtrusion::read(&ext_bytes).expect("compact direct extrusion");
-
-        // Degree-5 3D curve with 3 distinct knots [10.0, 12.0, 14.0] and explicit mults [6, 2, 6] => 8 poles.
-        let mut curve_bytes = vec![0x15, 0x0d, 0x04];
-        for knot in [10.0_f64, 12.0, 14.0] {
-            curve_bytes.extend(knot.to_le_bytes());
-        }
-        curve_bytes.extend([0x19, 0x09, 0x19]);
-        curve_bytes.push(0x01); // polynomial
-        for i in 0..8_u32 {
-            let x = f64::from(i);
-            for coord in [x, 2.0, 0.0] {
-                curve_bytes.extend(coord.to_le_bytes());
-            }
-        }
-        curve_bytes.extend([0x05, 0x09]); // spans 1..=2
-        for value in [0.0_f64, 2.0, 1.0, 0.0] {
-            curve_bytes.extend(value.to_le_bytes());
-        }
-        curve_bytes.extend([0x00, 0x07]);
-        let curve = compact_3d_curve(&curve_bytes).expect("explicit-mult 3D curve");
-        let surface = ext
-            .nurbs_curve_surface(&curve)
-            .expect("extruded NURBS surface");
-        let pt = cadmpeg_ir::eval::decode::surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface),
-            ),
-            10.0,
-            6.0,
-        )
-        .expect("evaluated point")
-        .get();
-        assert!(pt.distance(Point3::new(0.0, 2.0, 6.0)) < 1e-12);
-    }
-}
+mod tests;
