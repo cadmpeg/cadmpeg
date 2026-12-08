@@ -112,6 +112,9 @@ pub(crate) enum F3dLossCode {
     WorkPlaneConstructionUnread,
     /// An offset work plane states its offset but not the plane it offsets.
     WorkPlaneOffsetParentUnread,
+    /// A work plane states the roles of its inputs from its placement rule
+    /// without resolving the inputs.
+    WorkPlaneInputRolesUnchecked,
     /// A cylinder primitive has no unique checked solved placement.
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
@@ -281,6 +284,7 @@ pub(crate) enum F3dLossCode {
     AssemblyJointSourceBindingAssumed,
     AssemblyConnectorOperandsAssumed,
     AssemblyMotionBindingAssumed,
+    AssemblyGeometricLinearAssumed,
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyExtendedTailAssumed,
     AssemblyExtendedTypedTailAssumed,
@@ -382,6 +386,8 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionOneRecordAssumed,
     /// The auxiliary selection links of a 215- or 216-byte direction remain native.
     FeatureRectangularPatternDirectionLinksNative,
+    /// Auxiliary circular-pattern axis links remain native.
+    FeatureCircularPatternAxisLinksNative,
     /// A malformed rectangular-pattern construction remains native.
     FeatureRectangularPatternConstructionNative,
     /// An operand of a body, pattern or datum operation cannot be stated in the
@@ -568,6 +574,9 @@ pub(crate) enum F3dLossCode {
     HistoricalFilletEdgeInferred,
     /// An edge-treatment edge is read from the faces its recipe names; it bounds no candidate face.
     HistoricalEdgeSelectionInferred,
+    /// A one-side edge recipe is read with its two values as zero-based
+    /// prefix-reference ordinals after the one-based readings select no edge.
+    HistoricalEdgeOneSideBaseAssumed,
     /// A two-face treatment group takes the edges its transition deletes; the
     /// treated set is assumed to equal the deleted set.
     HistoricalEdgeSelectionDeletedSetAssumed,
@@ -704,6 +713,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
     FeatureProfileCoincidentBoundaryAssumed,
+    FeatureProfileUnnamedSplitIgnored,
     FeatureProfileCrossingRunsAssumed,
     FeatureProfilePartialEntryAssumed,
     FeatureProfileArcBridgeAssumed,
@@ -731,6 +741,9 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections read counted member pieces over the
     /// partition by the curves of each member list.
     FeatureProfilePiecePartitionAssumed,
+    /// Extrude profile selections read a piece of a circle with a coincident
+    /// twin over a partition with an assumed node at angle pi.
+    FeatureProfileCoincidentCirclePieceAssumed,
     /// Extrude profile selections took the polyline side of a projected point
     /// within the tolerance of a NURBS tube of a face boundary.
     FeatureProfilePolylineSideAssumed,
@@ -909,6 +922,8 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolExtensionAssumed,
     FeatureSplitToolExtensionUnresolved,
     FeatureSplitBodyFaceToolGroupAssumed,
+    /// A Split tool stays native when its face or WorkPlane selection is unresolved.
+    FeatureSplitToolFaceUnresolved,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -1294,6 +1309,7 @@ impl F3dLossCode {
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
+            Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
             Self::SpherePrefixFramingAssumed => "feature.sphere-prefix-framing-assumed",
@@ -1386,6 +1402,7 @@ impl F3dLossCode {
             Self::AssemblyMemberJointPlacementBound => "assembly.member-joint-placement-bound",
             Self::AssemblyJointSourceBindingAssumed => "assembly.joint-source-binding-assumed",
             Self::AssemblyConnectorOperandsAssumed => "assembly.connector-operands-assumed",
+            Self::AssemblyGeometricLinearAssumed => "assembly.geometric-linear-assumed",
             Self::AssemblyMotionBindingAssumed => "assembly.motion-binding-assumed",
             Self::AssemblyAdditionalOwnerMotionAssumed => {
                 "assembly.additional-owner-motion-assumed"
@@ -1470,6 +1487,9 @@ impl F3dLossCode {
             }
             Self::FeatureRectangularPatternDirectionOneRecordAssumed => {
                 "feature.rectangular-pattern-direction-one-record-assumed"
+            }
+            Self::FeatureCircularPatternAxisLinksNative => {
+                "feature.circular-pattern-axis-links-native"
             }
             Self::FeatureRectangularPatternDirectionLinksNative => {
                 "feature.rectangular-pattern-direction-links-native"
@@ -1593,6 +1613,9 @@ impl F3dLossCode {
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
+            Self::HistoricalEdgeOneSideBaseAssumed => {
+                "feature.edge-recipe-one-side-zero-based-assumed"
+            }
             Self::HistoricalEdgeSelectionDeletedSetAssumed => {
                 "history.edge-selection-deleted-set-assumed"
             }
@@ -1695,6 +1718,7 @@ impl F3dLossCode {
             Self::FeatureProfileCoincidentBoundaryAssumed => {
                 "feature.profile-coincident-boundary-assumed"
             }
+            Self::FeatureProfileUnnamedSplitIgnored => "feature.profile-unnamed-split-ignored",
             Self::FeatureProfileCrossingRunsAssumed => "feature.profile-crossing-runs-assumed",
             Self::FeatureProfileArcBridgeAssumed => "feature.profile-arc-bridge-assumed",
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
@@ -1705,6 +1729,9 @@ impl F3dLossCode {
             Self::FeatureProfileCutRegionsAssumed => "feature.profile-cut-regions-assumed",
             Self::FeatureProfileIslandAbsenceAssumed => "feature.profile-island-absence-assumed",
             Self::FeatureProfilePiecePartitionAssumed => "feature.profile-piece-partition-assumed",
+            Self::FeatureProfileCoincidentCirclePieceAssumed => {
+                "feature.profile-coincident-circle-piece-assumed"
+            }
             Self::FeatureProfilePolylineSideAssumed => "feature.profile-polyline-side-assumed",
             Self::FeatureProfileCapOutlineAssumed => "feature.profile-cap-outline-assumed",
             Self::FeatureProfileCapCarrierAssumed => "feature.profile-cap-carrier-assumed",
@@ -1884,6 +1911,7 @@ impl F3dLossCode {
             Self::FeatureSplitBodyFaceToolGroupAssumed => {
                 "feature.split-body-face-tool-group-assumed"
             }
+            Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
             Self::FeatureSurfaceExtendMethodUnresolved => {
@@ -2182,6 +2210,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::SpherePrefixFramingAssumed
@@ -2257,6 +2286,7 @@ impl F3dLossCode {
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
             | Self::AssemblyConnectorOperandsAssumed
+            | Self::AssemblyGeometricLinearAssumed
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyExtendedTailAssumed
@@ -2301,6 +2331,7 @@ impl F3dLossCode {
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
+            | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
@@ -2388,6 +2419,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
+            | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
@@ -2452,6 +2484,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
+            | Self::FeatureProfileUnnamedSplitIgnored
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileArcBridgeAssumed
@@ -2463,6 +2496,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCutRegionsAssumed
             | Self::FeatureProfileIslandAbsenceAssumed
             | Self::FeatureProfilePiecePartitionAssumed
+            | Self::FeatureProfileCoincidentCirclePieceAssumed
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
@@ -2571,6 +2605,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
+            | Self::FeatureSplitToolFaceUnresolved
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -2853,6 +2888,7 @@ impl F3dLossCode {
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
+            | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
@@ -2875,6 +2911,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::SpherePrefixFramingAssumed
@@ -2948,6 +2985,7 @@ impl F3dLossCode {
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
+            | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
@@ -3007,6 +3045,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
+            | Self::FeatureProfileUnnamedSplitIgnored
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileArcBridgeAssumed
@@ -3018,6 +3057,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCutRegionsAssumed
             | Self::FeatureProfileIslandAbsenceAssumed
             | Self::FeatureProfilePiecePartitionAssumed
+            | Self::FeatureProfileCoincidentCirclePieceAssumed
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
@@ -3126,6 +3166,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
+            | Self::FeatureSplitToolFaceUnresolved
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3157,6 +3198,7 @@ impl F3dLossCode {
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
             | Self::AssemblyConnectorOperandsAssumed
+            | Self::AssemblyGeometricLinearAssumed
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyExtendedTailAssumed
@@ -3407,6 +3449,7 @@ mod tests {
                 "work-plane.inferred-axis-assumed",
                 "work-plane.construction-unread",
                 "work-plane.offset-parent-unread",
+                "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
                 "feature.sphere-prefix-framing-assumed",
@@ -3486,6 +3529,7 @@ mod tests {
                 "assembly.joint-source-binding-assumed",
                 "assembly.connector-operands-assumed",
                 "assembly.motion-binding-assumed",
+                "assembly.geometric-linear-assumed",
                 "assembly.additional-owner-motion-assumed",
                 "assembly.extended-tail-assumed",
                 "assembly.extended-typed-tail-assumed",
@@ -3543,6 +3587,7 @@ mod tests {
                 "feature.rectangular-pattern-distance-form-assumed",
                 "feature.rectangular-pattern-direction-one-record-assumed",
                 "feature.rectangular-pattern-direction-links-native",
+                "feature.circular-pattern-axis-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
@@ -3631,6 +3676,7 @@ mod tests {
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
+                "feature.edge-recipe-one-side-zero-based-assumed",
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
@@ -3698,6 +3744,7 @@ mod tests {
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",
+                "feature.profile-unnamed-split-ignored",
                 "feature.profile-crossing-runs-assumed",
                 "feature.profile-partial-entry-assumed",
                 "feature.profile-arc-bridge-assumed",
@@ -3709,6 +3756,7 @@ mod tests {
                 "feature.profile-text-glyphs-native",
                 "feature.profile-island-absence-assumed",
                 "feature.profile-piece-partition-assumed",
+                "feature.profile-coincident-circle-piece-assumed",
                 "feature.profile-polyline-side-assumed",
                 "feature.profile-cap-outline-assumed",
                 "feature.profile-cap-carrier-assumed",
@@ -3817,6 +3865,7 @@ mod tests {
                 "feature.split-tool-extension-assumed",
                 "feature.split-tool-extension-unresolved",
                 "feature.split-body-face-tool-group-assumed",
+                "feature.split-tool-face-unresolved",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
