@@ -425,7 +425,7 @@ mod tests {
         let (ir, notes) = transfer_bytes(&bytes);
         assert_eq!(ir.process.setups.len(), 1);
         assert!(ir.process.setups[0].stock.is_none());
-        let codes: Vec<_> = notes.iter().map(|note| note.code).collect();
+        let codes: Vec<_> = notes.iter().map(|note| note.code.clone()).collect();
         assert_eq!(
             codes,
             [super::SldprtLossCode::CamStockRecordUnread.note("").code]
