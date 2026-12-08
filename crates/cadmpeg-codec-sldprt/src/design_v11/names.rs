@@ -412,11 +412,14 @@ mod tests {
                 generators: HashMap::new(),
             }
         }
-        let current = names(&feature, vec![
-            ("a", a.as_slice()),
-            ("b", b.as_slice()),
-            ("c", c.as_slice()),
-        ]);
+        let current = names(
+            &feature,
+            vec![
+                ("a", a.as_slice()),
+                ("b", b.as_slice()),
+                ("c", c.as_slice()),
+            ],
+        );
         let first = current.face(&a, |_| true).unwrap();
         assert_eq!(first, current.face(&b, |_| true).unwrap());
         assert_eq!(first, current.face(&c, |_| true).unwrap());
