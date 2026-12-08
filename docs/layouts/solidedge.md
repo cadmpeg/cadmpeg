@@ -976,15 +976,20 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 50 | 8 | `diagonal_x` | `f64` | little | spec | 50, 82 and 114. |
+| 82 | 8 | `diagonal_y` | `f64` | little | spec | 50, 82 and 114. |
+| 114 | 8 | `diagonal_z` | `f64` | little | spec | 50, 82 and 114. |
 | 122 | 8 | `x` | `f64` | little | spec | in metres at body offsets 122 and 130. |
 | 130 | 8 | `y` | `f64` | little | spec | in metres at body offsets 122 and 130. |
 | 146 | 8 | `scale` | `f64` | little | spec | The scale factor at body offset 146 |
-| 267 | 8 | `second_x` | `f64` | little | spec | offsets 267 and 275; the second scale factor is at body offset 283. |
-| 275 | 8 | `second_y` | `f64` | little | spec | offsets 267 and 275; the second scale factor is at body offset 283. |
-| 283 | 8 | `second_scale` | `f64` | little | spec | offsets 267 and 275; the second scale factor is at body offset 283. |
+| 267 | 8 | `later_numeric_1` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+| 275 | 8 | `later_numeric_2` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
+| 283 | 8 | `later_numeric_3` | `f64` | little | spec | offsets 267, 275 and 283 have unresolved meanings |
 
 Unstated regions:
 
-- `0..122` (122 B): Unresolved view prefix.
+- `0..50` (50 B): Unresolved view prefix.
+- `58..82` (24 B): Unresolved matrix entries.
+- `90..114` (24 B): Unresolved matrix entries.
 - `138..146` (8 B): Unresolved coordinate.
 - `154..267` (113 B): Unresolved view properties.

@@ -160,9 +160,9 @@ the opaque prefix and name-extension fields.
 x direction, projection angle, derivation, sheet ownership and model reference?
 
 **Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
-593 bytes. The 623-byte form stores two sheet-position pairs and two scale
-factors. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
-0.05 metres in both pairs. Nine consecutive doubles starting at body offset
+593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
+can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
+0.05 metres. Nine consecutive doubles starting at body offset
 50 form an identity matrix, including in projected and isometric views.
 The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
 the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
@@ -175,7 +175,11 @@ has body lengths 442, 690 and 960. The projection-angle pair has four
 relation records and four table records; the relation bodies stay equal
 while table bytes change. These changes do not select a projection-angle
 flag or a model-axis frame. Cross-cluster candidates do not establish a
-unique view-to-model relation. The short-form prefix selector remains open.
+unique view-to-model relation. The prefix selector before the matrix remains open. Bodies of lengths
+655, 659, 673, 691, 695 and 709 use the unshifted numeric offsets. Bodies
+of lengths 639 and 675 carry matrix diagonals shifted by 14 or 16 bytes,
+with scale at offset 160 or 162. The words before offset 50 must distinguish
+these shifts independently of body length.
 
 **Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
 only the projection angle. Read numeric fields in all object classes,

@@ -17,6 +17,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
     DrawingViewFormUnread,
+    DrawingViewPrefixAssumed,
     DrawingViewDirectionUnread,
     DrawingViewXDirectionUnread,
     DrawingViewDerivationUnread,
@@ -105,6 +106,10 @@ impl SolidEdgeLossCode {
             }
             Self::DrawingSheetDimensionsUnread => (
                 "drawing.sheet-dimensions-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewPrefixAssumed => (
+                "drawing.view-prefix-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::DrawingViewFormUnread => {

@@ -2314,13 +2314,44 @@ name = "drawing_view_623_prefix"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
 section = "14.4"
-anchor = "The 623-byte view body stores"
+anchor = "The unshifted view body stores"
 size = 291
 
 [[record.gap]]
 offset = 0
-size = 122
+size = 50
 note = "Unresolved view prefix."
+
+[[record.field]]
+name = "diagonal_x"
+offset = 50
+type = "f64"
+source = "spec"
+anchor = "50, 82 and 114."
+
+[[record.gap]]
+offset = 58
+size = 24
+note = "Unresolved matrix entries."
+
+[[record.field]]
+name = "diagonal_y"
+offset = 82
+type = "f64"
+source = "spec"
+anchor = "50, 82 and 114."
+
+[[record.gap]]
+offset = 90
+size = 24
+note = "Unresolved matrix entries."
+
+[[record.field]]
+name = "diagonal_z"
+offset = 114
+type = "f64"
+source = "spec"
+anchor = "50, 82 and 114."
 
 [[record.field]]
 name = "x"
@@ -2354,22 +2385,22 @@ size = 113
 note = "Unresolved view properties."
 
 [[record.field]]
-name = "second_x"
+name = "later_numeric_1"
 offset = 267
 type = "f64"
 source = "spec"
-anchor = "offsets 267 and 275; the second scale factor is at body offset 283."
+anchor = "offsets 267, 275 and 283 have unresolved meanings"
 
 [[record.field]]
-name = "second_y"
+name = "later_numeric_2"
 offset = 275
 type = "f64"
 source = "spec"
-anchor = "offsets 267 and 275; the second scale factor is at body offset 283."
+anchor = "offsets 267, 275 and 283 have unresolved meanings"
 
 [[record.field]]
-name = "second_scale"
+name = "later_numeric_3"
 offset = 283
 type = "f64"
 source = "spec"
-anchor = "offsets 267 and 275; the second scale factor is at body offset 283."
+anchor = "offsets 267, 275 and 283 have unresolved meanings"

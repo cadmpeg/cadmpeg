@@ -131,9 +131,18 @@ fn reordered_group_sets_tab_numbers() {
 
 fn transfer_view(length: usize, sheets: &[u32], scale: f64) -> (CadIr, Vec<LossNote>) {
     let mut body = vec![0; length];
-    if length == 623 {
+    if ![593, 595, 619, 639, 675].contains(&length) {
+        for at in [50, 82, 114] {
+            body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+        }
         for (at, value) in [(122, 0.2_f64), (130, 0.15), (146, scale)] {
             body[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    if [639, 675].contains(&length) {
+        let shift = if length == 639 { 14 } else { 16 };
+        for (at, value) in [(50, 1.0_f64), (82, 1.0), (114, 1.0), (146, scale)] {
+            body[at + shift..at + shift + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
     let mut objects: Vec<_> = sheets
@@ -180,8 +189,13 @@ fn loss_count(losses: &[LossNote], code: &str) -> usize {
 
 #[test]
 fn fixed_view_preserves_scale_and_sheet_position() {
-    for scale in [1.0, 0.5, 0.2] {
-        let (ir, losses) = transfer_view(623, &[1], scale);
+    for (length, scale) in [623, 655, 659, 673, 691, 695, 709, 711]
+        .into_iter()
+        .flat_map(|length| [1.0, 0.5, 0.2].map(|scale| (length, scale)))
+    {
+        let (ir, losses) = transfer_view(length, &[1], scale);
+        assert_eq!(loss_count(&losses, "drawing.view-prefix-assumed"), 1);
+        assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 0);
         let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
             panic!("sheet");
         };
@@ -213,7 +227,7 @@ fn fixed_view_preserves_scale_and_sheet_position() {
 
 #[test]
 fn short_view_keeps_identity_without_shifted_fields() {
-    for length in [593, 595, 619] {
+    for length in [593, 595, 619, 639, 675] {
         let (ir, losses) = transfer_view(length, &[1], 1.0);
         let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
             panic!("view");

@@ -152,9 +152,6 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
 
 use crate::layout::drawing_view_623_prefix as fixed_view;
 
-/// Body length of the view form whose prefix is settled.
-const FIXED_VIEW_BODY: usize = 623;
-
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -178,7 +175,18 @@ fn views(
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
         let mut position = None;
-        if body.len() == FIXED_VIEW_BODY {
+        if [
+            fixed_view::DIAGONAL_X,
+            fixed_view::DIAGONAL_Y,
+            fixed_view::DIAGONAL_Z,
+        ]
+        .into_iter()
+        .all(|at| View::f64_le_at(body, at) == Some(1.0))
+        {
+            losses.push(
+                Loss::DrawingViewPrefixAssumed
+                    .note("identity diagonal selects the unshifted view prefix"),
+            );
             view.scale = View::f64_le_at(body, fixed_view::SCALE).and_then(PositiveReal::new);
             position = View::f64_le_at(body, fixed_view::X)
                 .zip(View::f64_le_at(body, fixed_view::Y))

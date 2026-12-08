@@ -1166,9 +1166,13 @@ The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collecti
 
 The drawing view class is `CLSID_JDrawingView3d`.
 
-The 623-byte view body stores little-endian `f64` sheet x and y positions
+The unshifted view prefix stores identity diagonal values at body offsets
+50, 82 and 114. These values select the most likely unshifted reading;
+the prefix selector before the matrix is unresolved.
+The unshifted view body stores little-endian `f64` sheet x and y positions
 in metres at body offsets 122 and 130. The scale factor at body offset 146
-is drawing size divided by model size. The second position pair is at body
-offsets 267 and 275; the second scale factor is at body offset 283.
+is drawing size divided by model size. The later numeric fields at body
+offsets 267, 275 and 283 have unresolved meanings and can differ from the
+position and scale fields.
 These offsets exclude the eight-byte PSM frame. Sheet positions use the
 sheet coordinate frame. The scale factor is dimensionless.

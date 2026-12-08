@@ -753,6 +753,12 @@ pub(crate) mod sheet_long_name_prefix {
 ///
 /// Spec §14.4. Record length 291 B.
 pub(crate) mod drawing_view_623_prefix {
+    /// Offset of `diagonal_x` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_X: usize = 50;
+    /// Offset of `diagonal_y` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_Y: usize = 82;
+    /// Offset of `diagonal_z` (`f64`, little-endian). Spec §14.4.
+    pub(crate) const DIAGONAL_Z: usize = 114;
     /// Offset of `x` (`f64`, little-endian). Spec §14.4.
     pub(crate) const X: usize = 122;
     /// Offset of `y` (`f64`, little-endian). Spec §14.4.
