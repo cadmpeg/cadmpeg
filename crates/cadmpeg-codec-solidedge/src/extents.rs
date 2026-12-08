@@ -13,6 +13,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
@@ -21,12 +22,10 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchId;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
@@ -249,7 +248,7 @@ fn extrude(
         if both {
             // The stored depth is the total extent of both sides.
             Span::Symmetric {
-                amount,
+                amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
             }
         } else {
@@ -404,9 +403,9 @@ fn revolve(
     let span = if is(side, SIDE_BOTH) {
         // The stored angle is the total sweep of both sides.
         Span::Symmetric {
-            amount: Dimension::Literal(
+            amount: Some(Dimension::Literal(
                 Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
-            ),
+            )),
             measure: Some(SymmetricMeasure::Total),
         }
     } else {
@@ -453,7 +452,7 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
 }
 
 /// The sketch `owner` owns, with sample points of its curves.
-fn profile_of(ir: &CadIr, owner: &cadmpeg_ir::features::FeatureId) -> Option<Profile> {
+fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
     let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
