@@ -626,13 +626,8 @@ fn build_plan(
             refusal.push_b5_faces_withheld(&withheld_faces);
             return None;
         }
-        let gate_residuals = admitted!(endpoint_gate_residuals(
-            ctx,
-            graph,
-            &edge_support_plan,
-            &surface_plan,
-            &pcurve_plan
-        ));
+        let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
+        let gate_residuals = admitted!(endpoint_gate_residuals(&lifts, graph, &edge_support_plan));
         for (&edge, supports) in &mut edge_support_plan {
             let vertices = graph.vertices.edges()[&edge];
             let [start, end] = graph.vertices.edge_points(edge)?;
@@ -643,14 +638,9 @@ fn build_plan(
                         .copied(),
                 )
             });
-            if let Err(error) = orient_b5_supports_to_edge(
-                ctx,
-                supports,
-                [start, end],
-                tolerances,
-                &surface_plan,
-                &pcurve_plan,
-            ) {
+            if let Err(error) =
+                orient_b5_supports_to_edge(&lifts, supports, [start, end], tolerances)
+            {
                 return Some(Err(error));
             }
         }
@@ -669,14 +659,8 @@ fn build_plan(
                         .copied(),
                 )
             });
-            let follows = match b5_supports_follow_edge(
-                ctx,
-                supports,
-                [start, end],
-                tolerances,
-                &surface_plan,
-                &pcurve_plan,
-            ) {
+            let follows = match b5_supports_follow_edge(&lifts, supports, [start, end], tolerances)
+            {
                 Ok(follows) => follows,
                 Err(error) => return Some(Err(error)),
             };
@@ -687,8 +671,8 @@ fn build_plan(
         let mut exact_support_curves = HashSet::new();
         for (&edge, supports) in &edge_support_plan {
             let follows = match edge_curve_plan.get(&edge).map_or_else(
-                || b5_supports_agree(ctx, supports, &surface_plan, &pcurve_plan),
-                |plan| b5_supports_follow_curve(ctx, supports, plan, &surface_plan, &pcurve_plan),
+                || b5_supports_agree(&lifts, supports),
+                |plan| b5_supports_follow_curve(&lifts, supports, plan),
             ) {
                 Ok(follows) => follows,
                 Err(error) => return Some(Err(error)),

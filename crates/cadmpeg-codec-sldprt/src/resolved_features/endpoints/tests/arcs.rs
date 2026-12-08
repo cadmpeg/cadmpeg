@@ -34,6 +34,8 @@ use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
 use crate::resolved_features::endpoints::wide_direct_line_endpoint_markers;
 use crate::resolved_features::endpoints::wide_indexed_curve_endpoint_indices;
 
+const EPS_RADIUS: f64 = 1.0e-12;
+
 #[test]
 fn legacy_long_profile_line_uses_point_object_ids() {
     let mut payload = vec![0; 124];
@@ -1629,7 +1631,7 @@ fn extended_geometry_116_arc_uses_relation_tail_and_center_index() {
         equal_index_coordinate_roster_full_circle(&payload, &curve, &markers)
             .expect("116-byte equal-index circle");
     assert_eq!(circle_center, [9.0, 9.0]);
-    assert!((radius - 145.0_f64.sqrt()).abs() < 1.0e-12);
+    assert!((radius - 145.0_f64.sqrt()).abs() < EPS_RADIUS);
 }
 
 #[test]

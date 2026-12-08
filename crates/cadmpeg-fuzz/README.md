@@ -72,8 +72,8 @@ Container and end-to-end codec paths call format detection, inspection, and
 decoding:
 
 - `f3d_container`
-- `fcstd_container`, `fcstd_decode`, `fcstd_write`
-- `sldprt_container`
+- `fcstd_container`, `fcstd_decode`, `fcstd_write`, `fcstd_support`
+- `sldprt_container`, `sldprt_pmi`
 - `catia_container`
 - `creo_container`
 - `nx_container`
@@ -81,7 +81,8 @@ decoding:
 - `iges_container`
 - `sat_container`
 - `pvz_container`
-- `usd_container`
+- `usd_container`, `usd_crate`, `usd_package`
+- `solidedge_codec`, `ironcad_codec`
 
 Native writing and replay:
 

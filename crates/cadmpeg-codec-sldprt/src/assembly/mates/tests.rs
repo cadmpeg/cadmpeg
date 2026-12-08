@@ -5,6 +5,9 @@ use cadmpeg_ir::ids::OccurrenceId;
 
 use super::{read_list, InstanceNames, MateAlignment, MateRecord, Mates};
 
+const EPS_VALUE: f64 = 1.0e-12;
+const EPS_ANGLE: f64 = 1.0e-12;
+
 /// The class-map index of the first class of a synthetic list.
 const BASE: u16 = 0x00c8;
 
@@ -342,10 +345,10 @@ fn a_distance_is_millimetres_and_an_angle_is_radians() {
     let mates = read(&list(2, &[distance, angle]));
     assert_eq!(mates.unread, Vec::<String>::new());
     let distance = mates.records[0].distance.expect("a distance").get();
-    assert!((distance - 12.0).abs() < 1e-12);
+    assert!((distance - 12.0).abs() < EPS_VALUE);
     assert_eq!(mates.records[0].angle, None);
     let angle = mates.records[1].angle.expect("an angle").get();
-    assert!((angle - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
+    assert!((angle - std::f64::consts::FRAC_PI_4).abs() < EPS_ANGLE);
     assert_eq!(mates.records[1].distance, None);
 }
 

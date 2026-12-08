@@ -77,6 +77,7 @@ mod output_chain;
 mod recipe_index;
 mod reference_edge;
 mod reference_face;
+pub(crate) mod revolve_profile;
 pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;

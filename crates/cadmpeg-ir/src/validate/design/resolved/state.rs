@@ -24,6 +24,8 @@ use crate::index::ModelIndex;
 use crate::report::check::Finding;
 use crate::transform::Transform;
 
+mod compared;
+
 /// What a reference check reads besides the state: the ids of every
 /// `Topology` of the document and the document's identities.
 pub(super) struct Closure<'s, 'a, 'd, 'm> {
@@ -488,19 +490,6 @@ impl<'a> State<'a> {
             };
         }
         (topology(base.into_values()), self.topology())
-    }
-
-    /// The state's records of the region of the changed records, as a
-    /// `Topology` with its records in id order.
-    pub(super) fn region_topology(
-        &self,
-        ctx: &DecodeContext<'_>,
-        applied: &Applied<'a>,
-    ) -> Result<Topology, CodecError> {
-        let region = self.region(ctx, applied)?;
-        Ok(topology(
-            region.iter().filter_map(|id| self.records.get(id).copied()),
-        ))
     }
 
     /// The state as a `Topology` with its records in id order.

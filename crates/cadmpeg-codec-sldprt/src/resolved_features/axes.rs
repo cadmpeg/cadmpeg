@@ -164,7 +164,14 @@ fn line_reference_tail_axes(
                     == Some(CLASS_MARKER)
                     || View::u16_le_at(payload, tail + record_tail::LEN)
                         .is_some_and(is_class_token));
-            if !zero_gap || !terminated {
+            let addressed_gap = gap == 32
+                && handle_count == 3
+                && payload.get(handles_end..handles_end + 4) == Some(&[0; 4])
+                && View::u32_le_at(payload, handles_end + 4).is_some_and(|address| address != 0)
+                && payload.get(handles_end + 8..handles_end + 20) == Some(&[0; 12])
+                && payload.get(handles_end + 20..handles_end + 24) == Some(&[0xff; 4])
+                && payload.get(handles_end + 24..tail) == Some(&[0; 8]);
+            if !(zero_gap || addressed_gap) || !terminated {
                 continue;
             }
             if let Some(axis) = line_reference_tail_axis(payload, tail) {
@@ -569,6 +576,8 @@ fn revolution_line_reference_inputs(
 
     let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
     let search_end = search_end.get();
+    let lookahead = payload;
+    let payload = &payload[..search_end];
     let scalar = |offset: usize| {
         let value = View::f64_le_at(payload, offset)?;
         (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
@@ -596,15 +605,23 @@ fn revolution_line_reference_inputs(
     };
     let next_boundary_after_zeros = |record_end: usize, maximum_padding: usize| {
         (record_end..=record_end + maximum_padding).find(|offset| {
-            payload.get(record_end..*offset).is_some_and(|padding| {
+            lookahead.get(record_end..*offset).is_some_and(|padding| {
                 padding.iter().all(|byte| *byte == 0)
-                    && (payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                        || View::u16_le_at(payload, *offset).is_some_and(is_class_token))
+                    && (lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
+                        || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token))
             })
         })
     };
+    let leading_values_are_zero = |frame: usize, scalar_count: usize| {
+        (7..scalar_count)
+            .enumerate()
+            .all(|(index, _)| scalar(frame + index * 8) == Some(0.0))
+    };
     let longest_terminated = |frame: usize, scalar_counts: &[usize]| {
         scalar_counts.iter().rev().find_map(|&scalar_count| {
+            if !leading_values_are_zero(frame, scalar_count) {
+                return None;
+            }
             next_boundary_after_zeros(frame + scalar_count * 8, 24)?;
             Some((scalar_count, axis_record(frame, scalar_count)?))
         })
@@ -698,7 +715,7 @@ fn revolution_line_reference_inputs(
             && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
             && View::u32_le_at(payload, handle_start + 12).is_some_and(|address| address != 0)
             && payload.get(handle_start + 16..handle_start + 24) == Some(&[0; 8])
-            && payload
+            && lookahead
                 .get(handle_start + 80..handle_start + 80 + nested_end::LEN)
                 .is_some_and(|record_end| {
                     record_end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
@@ -794,18 +811,21 @@ fn revolution_line_reference_inputs(
                     continue;
                 }
                 let frame = handles_end + 8 + frame_gap;
-                for scalar_count in [7usize, 8, 9] {
+                for scalar_count in [7usize, 8, 9, 10] {
                     let record_end = frame + scalar_count * 8;
                     let Some(next_record) = (record_end..=record_end + 24).find(|offset| {
-                        payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                            || View::u16_le_at(payload, *offset).is_some_and(is_class_token)
+                        lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
+                            || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token)
                     }) else {
                         continue;
                     };
-                    if payload
+                    if lookahead
                         .get(record_end..next_record)
                         .is_some_and(|bytes| bytes.iter().any(|byte| *byte != 0))
                     {
+                        continue;
+                    }
+                    if !leading_values_are_zero(frame, scalar_count) {
                         continue;
                     }
                     let Some((origin, direction)) = axis_record(frame, scalar_count) else {
@@ -1936,3 +1956,6 @@ fn bounded_profile_axis_coordinates(
 
 #[cfg(test)]
 mod axes_tests;
+
+#[cfg(test)]
+mod addressed_reference_tests;

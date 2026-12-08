@@ -388,6 +388,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/UG_PART/DisplayJT`                 | indexed embedded JT display-model documents                                    |
 | `/Root/UG_PART/LastSavedToggleInfoStream` | saved toggle-information stream                                                |
 | `/Root/images/preview`                    | JPEG preview image                                                             |
+| `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
 | `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; child-part names, filesystem paths, occurrence handles         |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
@@ -549,6 +550,10 @@ width, and a non-zero component count. Its payload length is exactly
 `6 + 3 * component_count`. The bounded entry length and SHA-256 identify the
 preview asset; malformed marker lengths or a scan/EOI marker before SOF do not
 produce preview metadata.
+
+A `/Root/images/model_views/<view>` stream, where `<view>` is one non-empty
+path component without `/`, is a JPEG marker stream of the same form; it holds
+the image of the saved model view named `<view>`.
 
 Each `/Root/materialsTif/<name>` file entry contains one TIFF stream. The first
 eight bytes are byte-order magic `II`, version `42:u16 LE`, and a little-endian
@@ -2315,7 +2320,7 @@ The `Container` label identifies an object-model grouping record, not a modeling
 The `MASTER SNAPSHOT BODY` label identifies a captured-result base feature.
 
 The `BREP` label identifies direct stored boundary-representation geometry. It
-projects to `StoredGeometry` when its result-body list is nonempty and contains
+projects to `Stored` when its result-body list is nonempty and contains
 each body identity once. A body-writing `BREP` record without a resolved
 result-body relation identifies a body-affecting direct BREP whose result-body
 relation remains unresolved. It retains the `BrepUnresolved` family and its
@@ -2870,7 +2875,7 @@ reference selects the owning body XMT. Duplicate matches across streams remain
 unresolved. This declared-integer representation is distinct from the mesh
 ignored-field exact-identity representation. Only the exact decoded body in
 the selected stream supplies an output. A BREP feature with resolved outputs
-projects `StoredGeometry`; a referenced body without decoded topology supplies
+projects `Stored`; a referenced body without decoded topology supplies
 no output. Conflicting body-image, identity, GROUP/partition or attribute
 witnesses reject their shared result selection.
 
