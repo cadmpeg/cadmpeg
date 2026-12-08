@@ -3,13 +3,24 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
 use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
 use crate::layout::net_blend_reference_prefix as prefix;
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+
+/// Bytes by which the accepted block-tail lengths differ.
+const TAIL_STEP: usize = 4;
+/// Block-tail lengths the reader accepts, after the version-preferred one.
+const TAIL_LENGTHS: [usize; 3] = [tail::LEN - TAIL_STEP, tail::LEN, tail::LEN + TAIL_STEP];
+/// First `swVersion` whose block tail is longer than the shortest one.
+const FULL_TAIL_VERSION: u32 = 10000;
+/// First `swVersion` whose block tail carries the optional last word.
+const EXTENDED_TAIL_VERSION: u32 = 11000;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Inputs {
@@ -54,7 +65,20 @@ fn inputs(bytes: &[u8]) -> Option<Inputs> {
     })
 }
 
-fn object_inputs(bytes: &[u8], padding: Option<usize>) -> Option<Inputs> {
+/// The inputs behind a tail starting at `end`: the preferred length first,
+/// then each accepted length whose follower reads as the reference prefix.
+fn inputs_after_tail(bytes: &[u8], end: usize, preferred: usize) -> Option<(Inputs, usize)> {
+    std::iter::once(preferred)
+        .chain(TAIL_LENGTHS)
+        .find_map(|width| {
+            let follower = bytes.get(end.checked_add(width)?..)?;
+            inputs(follower).map(|value| (value, width))
+        })
+}
+
+/// Find the inputs after one framed block tail, with the tail length that
+/// carried them.
+fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     let mut found = None;
     for at in memchr::memmem::find_iter(bytes, &[0xff, 0xfe, 0xff]) {
         let Some(&length) = bytes.get(at + 3) else {
@@ -67,22 +91,13 @@ fn object_inputs(bytes: &[u8], padding: Option<usize>) -> Option<Inputs> {
         {
             continue;
         }
-        for extra in [0usize, 4] {
-            if padding.is_some_and(|padding| padding != extra) {
-                continue;
-            }
-            let Some(value) = end
-                .checked_add(tail::LEN + extra)
-                .and_then(|end| bytes.get(end..))
-                .and_then(inputs)
-            else {
-                continue;
-            };
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
+        let Some(value) = inputs_after_tail(bytes, end, preferred) else {
+            continue;
+        };
+        if found.is_some() {
+            return None;
         }
+        found = Some(value);
     }
     found
 }
@@ -91,10 +106,19 @@ pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
     version: Option<&str>,
-) {
-    let padding = version
+) -> Vec<LossNote> {
+    let preferred = version
         .and_then(|value| value.parse::<u32>().ok())
-        .map(|version| if version >= 11000 { 4 } else { 0 });
+        .map_or(tail::LEN, |version| {
+            if version >= EXTENDED_TAIL_VERSION {
+                tail::LEN + TAIL_STEP
+            } else if version >= FULL_TAIL_VERSION {
+                tail::LEN
+            } else {
+                tail::LEN - TAIL_STEP
+            }
+        });
+    let mut losses = Vec::new();
     let mut records = BTreeMap::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
@@ -109,7 +133,7 @@ pub(crate) fn enrich(
             let value = (|| {
                 let start = usize::try_from(name.offset).ok()?;
                 let end = starts.end(name.offset, lane.native_payload.len());
-                object_inputs(lane.native_payload.get(start..end)?, padding)
+                object_inputs(lane.native_payload.get(start..end)?, preferred)
             })();
             records
                 .entry(feature.id.clone())
@@ -125,9 +149,15 @@ pub(crate) fn enrich(
         .iter_mut()
         .flat_map(|history| &mut history.features)
     {
-        let Some(Some(value)) = records.get(&feature.id) else {
+        let Some(Some((value, width))) = records.get(&feature.id) else {
             continue;
         };
+        if *width != preferred {
+            losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
+                "moNetBlend_c {}: assume feature block tail length {width}",
+                feature.id
+            )));
+        }
         for (name, group) in ["NetBlendReferenceCell1", "NetBlendReferenceCell2"]
             .into_iter()
             .zip(&value.reference_cells)
@@ -147,6 +177,7 @@ pub(crate) fn enrich(
             }
         }
     }
+    losses
 }
 
 #[cfg(test)]
@@ -187,9 +218,10 @@ mod tests {
         bytes[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(inputs(&bytes).is_none());
     }
-    fn frame() -> Vec<u8> {
+
+    fn frame_with(width: usize) -> Vec<u8> {
         let mut bytes = vec![0xff, 0xfe, 0xff, 0];
-        let mut trailer = vec![0; tail::LEN];
+        let mut trailer = vec![0; width];
         trailer[..5].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
         trailer[tail::TWO..tail::TWO + 2].copy_from_slice(&2u16.to_le_bytes());
         bytes.extend(trailer);
@@ -197,34 +229,76 @@ mod tests {
         bytes
     }
 
+    fn frame() -> Vec<u8> {
+        frame_with(tail::LEN)
+    }
+
+    fn found() -> Inputs {
+        inputs(&prefix()).unwrap()
+    }
+
     #[test]
     fn block_tail_frames_the_native_prefix() {
-        assert_eq!(object_inputs(&frame(), Some(0)), inputs(&prefix()));
+        assert_eq!(
+            object_inputs(&frame(), tail::LEN),
+            Some((found(), tail::LEN))
+        );
         let mut bytes = frame();
         bytes[4] = 1;
-        assert!(object_inputs(&bytes, Some(0)).is_none());
+        assert!(object_inputs(&bytes, tail::LEN).is_none());
     }
 
     #[test]
     fn two_framed_prefixes_are_ambiguous() {
         let mut bytes = frame();
         bytes.extend(frame());
-        assert!(object_inputs(&bytes, Some(0)).is_none());
+        assert!(object_inputs(&bytes, tail::LEN).is_none());
     }
+
     #[test]
-    fn declared_tail_width_selects_the_native_prefix() {
-        let mut bytes = frame();
-        let body = 4 + tail::LEN;
-        drop(bytes.splice(body..body, [0; 4]));
-        assert_eq!(object_inputs(&bytes, Some(4)), inputs(&prefix()));
-        assert_eq!(object_inputs(&bytes, None), inputs(&prefix()));
-        assert!(object_inputs(&bytes, Some(0)).is_none());
+    fn a_sixty_four_byte_tail_is_found_whatever_length_is_preferred() {
+        for preferred in TAIL_LENGTHS {
+            assert_eq!(
+                object_inputs(&frame(), preferred),
+                Some((found(), tail::LEN))
+            );
+        }
+    }
+
+    #[test]
+    fn a_sixty_byte_tail_finds_both_reference_cells_and_all_six_controls() {
+        let width = tail::LEN - TAIL_STEP;
+        let (value, length) = object_inputs(&frame_with(width), tail::LEN).unwrap();
+        assert_eq!(length, width);
+        assert_eq!(value.reference_cells, [(1, 17), (1, 29)]);
+        assert_eq!(value.controls, [0, 1, 42, 3, 1, 1]);
+    }
+
+    #[test]
+    fn a_sixty_eight_byte_tail_is_found_after_the_preferred_length_fails() {
+        let width = tail::LEN + TAIL_STEP;
+        assert_eq!(
+            object_inputs(&frame_with(width), tail::LEN),
+            Some((found(), width))
+        );
+        assert_eq!(
+            object_inputs(&frame_with(width), width),
+            Some((found(), width))
+        );
+    }
+
+    #[test]
+    fn a_tail_of_another_length_is_not_framed() {
+        for width in [tail::LEN - 2 * TAIL_STEP, tail::LEN + 2 * TAIL_STEP] {
+            assert!(object_inputs(&frame_with(width), tail::LEN).is_none());
+        }
     }
 
     #[test]
     fn a_truncated_later_string_keeps_the_prefix() {
         let mut bytes = frame();
         bytes.extend([0xff, 0xfe, 0xff]);
-        assert_eq!(object_inputs(&bytes, Some(0)), inputs(&prefix()));
+        let value = object_inputs(&bytes, tail::LEN);
+        assert_eq!(value, Some((found(), tail::LEN)));
     }
 }

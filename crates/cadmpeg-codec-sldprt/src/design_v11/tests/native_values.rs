@@ -83,6 +83,7 @@ fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
     )
     .unwrap();
     assert!(note.message.contains(feature.id.as_str()));
+    assert!(note.message.contains("are dropped"), "{}", note.message);
 }
 
 #[test]

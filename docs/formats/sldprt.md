@@ -2257,8 +2257,8 @@ A `moFavoriteHandle_c` object writes 206 bytes, four Unicode `CString` values, 9
 
 #### Native net-blend inputs
 
-A `moNetBlend_c` object uses the named feature-object header and block,
-including the version-dependent u32 extension of the block tail.
+A `moNetBlend_c` object uses the named feature-object header and block.
+The reader accepts a block tail of 60, 64 or 68 bytes (open item DR-1245) and takes the length after which the reference prefix follows.
 The compact reference prefix is 18 bytes. A zero u16 precedes two reference cells.
 Each cell starts with the four-byte marker `01 00 00 00`.
 A little-endian u16 `1` and a positive little-endian u16 archive back-reference follow.

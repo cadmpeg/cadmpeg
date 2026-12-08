@@ -19,6 +19,9 @@ use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
+/// Property that marks a net blend whose reference cells were read.
+const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
+
 /// Sketch block instances by native record id: those the design states, and
 /// those whose insertion, angle and scale are all stated.
 pub(super) struct BlockInstances<'a> {
@@ -76,8 +79,17 @@ pub(super) fn project(
             continue;
         };
         if record.input_class.as_deref() == Some("moNetBlend_c") {
+            let kept = record
+                .properties
+                .keys()
+                .any(|name| name.as_str() == NET_BLEND_FIRST_CELL);
+            let cells = if kept {
+                "net blend reference cells and controls remain native"
+            } else {
+                "net blend reference cells and controls were not found and are dropped"
+            };
             losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
-                "feature {}: net blend reference cells and controls remain native; contact, direction and synchronization inputs are unresolved.", feature.id
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
             )));
         } else if record.input_class.is_none()
             && record.xml_tag.eq_ignore_ascii_case("Feature")

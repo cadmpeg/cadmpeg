@@ -2404,11 +2404,11 @@ fn build_ir(
         &mut histories,
         &lanes,
     ));
-    crate::resolved_features::net_blend::enrich(
+    pmi_losses.extend(crate::resolved_features::net_blend::enrich(
         &mut histories,
         &lanes,
         crate::container::declared_sw_version(scan),
-    );
+    ));
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
