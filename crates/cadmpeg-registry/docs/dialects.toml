@@ -635,11 +635,12 @@ witness = "code:crates/cadmpeg-codec-rhino/src/chunks.rs"
 # `schema_version`, `file_version`, and `program_version`, recorded verbatim.
 #
 # `FileVersion` is read (container.rs:216-217, defaulting to "0"), but no
-# decode path branches on it, so it is not a read discriminant. The patch-only
-# writer preserves the retained document's `SchemaVersion` and `FileVersion`;
-# it has no option type or synthesis path that selects either value. An
-# explicit target may name the schema-4 catalog row, while inheritance may
-# preserve any retained dialect that the document graph can deliver.
+# decode path branches on it, so it is not a read discriminant. The patch
+# preserves the retained document's `SchemaVersion` and `FileVersion`; a
+# document with no retained graph is constructed as the schema-4 row, and no
+# option type selects either value. An explicit target may name the schema-4
+# catalog row, while inheritance may preserve any retained dialect that the
+# document graph can deliver.
 # `FileVersion` travels in `declared` as evidence.
 [format.fcstd]
 complete = false
