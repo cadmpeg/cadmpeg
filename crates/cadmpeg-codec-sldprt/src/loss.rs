@@ -210,6 +210,9 @@ pub(crate) enum SldprtLossCode {
     SketchArcRecordOffChord,
     /// A compact sketch profile failed neutral profile admission.
     SketchProfileRejected,
+    /// A closed compact line profile whose stored coordinates cross is kept as
+    /// the record states it (DI-112).
+    SketchProfileCrossingKept,
     /// A list line with profile role 1 is marked construction from selector bit 3 (DI-77).
     SketchListedLineConstructionAssumed,
     /// Sketch geometry uses the feature interval across a picture object (EV-165).
@@ -244,7 +247,10 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedSurfaceNativeRetained,
     FeatureWrapScalarRetained,
     FeatureWrapInputsUnread,
-
+    /// Net blend references and controls retain their native roles.
+    FeatureNetBlendInputsUnresolved,
+    /// A classless native feature has no resolved tree role.
+    FeatureClasslessRoleUnresolved,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -819,8 +825,9 @@ impl SldprtLossCode {
             Self::HistoryXmlNormalised => "history.xml-normalised",
             Self::HistorySummaryIgnored => "history.summary-ignored",
             Self::SketchProfileRejected => "sketch.profile-rejected",
-            Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
+            Self::SketchProfileCrossingKept => "sketch.profile-crossing-kept",
             Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
+            Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -849,7 +856,8 @@ impl SldprtLossCode {
             Self::FeatureImportedSurfaceNativeRetained => {
                 "feature.imported-surface-native-retained"
             }
-
+            Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
@@ -1185,8 +1193,9 @@ impl SldprtLossCode {
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
-            | Self::SketchBitmapOwnershipAssumed
+            | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
@@ -1200,6 +1209,8 @@ impl SldprtLossCode {
             | Self::FeatureWeldmentNativeRetained
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1600,8 +1611,9 @@ impl SldprtLossCode {
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
-            | Self::SketchBitmapOwnershipAssumed
+            | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
@@ -1616,6 +1628,8 @@ impl SldprtLossCode {
             | Self::FeatureWeldmentNativeRetained
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1901,6 +1915,7 @@ mod tests {
                 "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
+                "sketch.profile-crossing-kept",
                 "sketch.listed-line-construction-assumed",
                 "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
@@ -1917,6 +1932,8 @@ mod tests {
                 "feature.imported-surface-native-retained",
                 "feature.wrap-scalar-retained",
                 "feature.wrap-inputs-unread",
+                "feature.net-blend-inputs-unresolved",
+                "feature.classless-role-unresolved",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",

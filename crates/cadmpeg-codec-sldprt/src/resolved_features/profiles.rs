@@ -790,8 +790,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             ) else {
                 continue;
             };
-            let entity_start = sketch_entities.len();
             if dimensioned_rectangle.is_some() {
+                let entity_start = sketch_entities.len();
                 let points = markers
                     .iter()
                     .filter_map(|marker| {
@@ -900,32 +900,38 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     };
                     lines.push((entity_id, curve, vertex, start, end));
                 }
+                let mut crossing = false;
                 let profile = if let Some(profile) =
                     complete_ordered_compact_line_profile(ctx, &lines, markers.len())?
                 {
-                    let mut projected = Vec::new();
-                    let mut complete = true;
+                    let segments = lines
+                        .iter()
+                        .map(|line| (line.3, line.4))
+                        .collect::<Vec<_>>();
+                    let shape = compact_loop(&segments);
+                    let projected_start = sketch_entities.len();
                     for (entity_id, marker, vertex, start, end) in lines {
                         let Ok(geometry) =
                             SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end })
                         else {
-                            complete = false;
-                            break;
+                            continue;
                         };
-                        let entity = profile_entity(
+                        sketch_entities.push(profile_entity(
                             entity_id,
                             &sketch_id,
                             geometry,
                             Some(marker.id()),
                             Some([marker.id(), vertex.id()]),
-                        );
-                        projected.push(entity);
+                        ));
                     }
-                    if !complete {
-                        continue;
+                    if shape != CompactLoop::Rejected
+                        && sketch_entities.len() - projected_start == segments.len()
+                    {
+                        crossing = shape == CompactLoop::Crossing;
+                        profile
+                    } else {
+                        Vec::new()
                     }
-                    sketch_entities.extend(projected);
-                    profile
                 } else {
                     let Some(points) = markers
                         .iter()
@@ -949,6 +955,13 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     else {
                         continue;
                     };
+                    let entity_start = sketch_entities.len();
+                    let segments = corners
+                        .iter()
+                        .enumerate()
+                        .map(|(index, start)| (*start, corners[(index + 1) % corners.len()]))
+                        .collect::<Vec<_>>();
+                    let shape = compact_loop(&segments);
                     let mut profile = Vec::new();
                     for (index, start) in corners.iter().enumerate() {
                         let end = corners[(index + 1) % corners.len()];
@@ -981,21 +994,35 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                         );
                         sketch_entities.push(entity);
                     }
+                    if profile.is_empty() {
+                        sketch_entities.truncate(entity_start);
+                        losses.push(crate::loss::SldprtLossCode::SketchProfileRejected.note(
+                            format!("Sketch {sketch_id} profile is not a simple closed line loop"),
+                        ));
+                        continue;
+                    }
+                    if profile.len() != corners.len() || shape == CompactLoop::Rejected {
+                        profile.clear();
+                    } else {
+                        crossing = shape == CompactLoop::Crossing;
+                    }
                     profile
                 };
                 let mut sketch = sketch;
                 if profile.is_empty() {
-                    let error = "sketch profile chain must be nonempty";
-                    sketch_entities.truncate(entity_start);
                     losses.push(
                         crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                            "Sketch {sketch_id} profile was not transferred: {error}"
+                            "Sketch {sketch_id} profile is not a simple closed line loop"
                         )),
                     );
-                    continue;
+                } else {
+                    if crossing {
+                        losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
+                            format!("Sketch {sketch_id} profile crosses itself and is kept"),
+                        ));
+                    }
+                    sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
-                let profiles = vec![profile];
-                sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
                 sketches.push(sketch);
                 record_component_marker_coordinates(&mut nodes[feature_index], component);
                 plane_bindings.record(&sketch_id, binding);
@@ -1029,6 +1056,12 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             {
                 continue;
             }
+            let segments = points
+                .iter()
+                .enumerate()
+                .map(|(index, (_, start))| (*start, points[(index + 1) % points.len()].1))
+                .collect::<Vec<_>>();
+            let shape = compact_loop(&segments);
             let mut profile = Vec::new();
             for (index, (marker, start)) in points.iter().enumerate() {
                 let end = points[(index + 1) % points.len()].1;
@@ -1052,18 +1085,20 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 sketch_entities.push(entity);
             }
             let mut sketch = sketch;
-            if profile.is_empty() {
-                let error = "sketch profile chain must be nonempty";
-                sketch_entities.truncate(entity_start);
+            if profile.len() != points.len() || shape == CompactLoop::Rejected {
                 losses.push(
                     crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                        "Sketch {sketch_id} profile was not transferred: {error}"
+                        "Sketch {sketch_id} profile is not a simple closed line loop"
                     )),
                 );
-                continue;
+            } else {
+                if shape == CompactLoop::Crossing {
+                    losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
+                        format!("Sketch {sketch_id} profile crosses itself and is kept"),
+                    ));
+                }
+                sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
-            let profiles = vec![profile];
-            sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
             sketches.push(sketch);
             record_component_marker_coordinates(&mut nodes[feature_index], component);
             plane_bindings.record(&sketch_id, binding);
@@ -1071,6 +1106,49 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         }
     }
     Ok(plane_bindings)
+}
+
+/// How a closed compact line loop reads from its stored segments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactLoop {
+    /// Fewer than three segments, or a segment without finite length.
+    Rejected,
+    Simple,
+    /// A closed loop whose stored coordinates cross; the record states the
+    /// segments and their order, so the profile is kept.
+    Crossing,
+}
+
+fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
+    const CROSSING_DISTANCE_TOLERANCE: f64 = 1.0e-8;
+    let side = |a: Point2, b: Point2, p: Point2| {
+        let du = b.u - a.u;
+        let dv = b.v - a.v;
+        let length = du.hypot(dv);
+        ((du * (p.v - a.v) - dv * (p.u - a.u)) / length, length)
+    };
+    let opposite = |a: f64, b: f64| {
+        (a > CROSSING_DISTANCE_TOLERANCE && b < -CROSSING_DISTANCE_TOLERANCE)
+            || (b > CROSSING_DISTANCE_TOLERANCE && a < -CROSSING_DISTANCE_TOLERANCE)
+    };
+    if segments.len() < 3
+        || !segments.iter().all(|&(a, b)| {
+            let (_, length) = side(a, b, a);
+            length.is_finite() && length > CROSSING_DISTANCE_TOLERANCE
+        })
+    {
+        return CompactLoop::Rejected;
+    }
+    let crossing = segments.iter().enumerate().any(|(index, &(a, b))| {
+        segments[index + 1..].iter().any(|&(c, d)| {
+            opposite(side(a, b, c).0, side(a, b, d).0) && opposite(side(c, d, a).0, side(c, d, b).0)
+        })
+    });
+    if crossing {
+        CompactLoop::Crossing
+    } else {
+        CompactLoop::Simple
+    }
 }
 
 fn profile_entity(
