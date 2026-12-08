@@ -5445,6 +5445,23 @@ Parsed by:
 | 4 | `identifiers` | `array` | little | spec | identifier_count u32 identifiers. |
 | 5 | `words` | `u32[4]` | little | spec | A component-body continuation closes the box |
 
+## `split_body_single_input_head`
+
+Spec §2.3 · layout: byte offsets · size: 66 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/split_body.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | The `moSplitBody_c` single-input head · value `[0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0]` |
+| 12 | 2 | `input_object` | `u16` | little | spec | The `moSplitBody_c` single-input head |
+| 14 | 10 | `middle` | `bytes[10]` | little | spec | The `moSplitBody_c` single-input head · value `[0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` |
+| 24 | 4 | `m_value` | `u32` | little | spec | The `moSplitBody_c` single-input head |
+| 28 | 16 | `suffix` | `bytes[16]` | little | spec | The `moSplitBody_c` single-input head · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]` |
+| 44 | 18 | `state` | `bytes[18]` | little | spec | The `moSplitBody_c` single-input head |
+| 62 | 4 | `end_word` | `u32` | little | spec | The `moSplitBody_c` single-input head · value `1` |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
