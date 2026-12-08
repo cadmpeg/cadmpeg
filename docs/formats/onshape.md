@@ -265,6 +265,8 @@ the target prevents the target; the position of that intersection inside the
 face boundary does not matter. A plane parallel to the travel direction that
 crosses the profile prevents the target.
 
+A `UP_TO_NEXT` extrude with a nonempty `booleanScope` list has no settled target (ONSHAPE-003).
+
 A present `booleanScope` or `scope` parameter has a `queries` array. A nonempty
 scope list identifies target bodies at the consuming rollback. An empty
 list retains the implicit scope. `endStyle` selects the bore termination.

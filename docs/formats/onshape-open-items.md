@@ -14,11 +14,15 @@ Note: Unresolved quantities retain their feature as Native with `history.not-sup
 
 ## ONSHAPE-003 — Exact next-face coverage
 
-Question: Which stored data establish the `UP_TO_NEXT` target for a `booleanScope` selection, and for non-planar or nearly parallel faces?
+Question: Which stored data establish the `UP_TO_NEXT` target when a `booleanScope` selection is nonempty, and for non-planar or nearly parallel faces?
 
-Known: Planar faces of live bodies with closed line boundaries establish exact first intersection and complete coverage for a closed convex line profile. Each body stores `type` and `consumedByComposite`.
+Known: Planar faces of live bodies with closed line boundaries establish exact first intersection and complete coverage for a closed convex line profile. Each body stores `type` and `consumedByComposite`. A `booleanScope` list names target bodies by deterministic ID. The `UP_TO_NEXT` end condition stores no face, no distance and no scope-to-face relation. A non-planar live face, a live loop that is not one closed chain of line edges, and a live plane whose normal has a dot product with the travel direction that is nonzero and below 128 times the double-precision epsilon each prevent the target.
 
-Need: A stored statement of how a `booleanScope` selection limits the next face. Stored exact intersection data for a non-planar face, a loop that is not one closed chain of line edges, and a plane that is nearly parallel to the travel direction.
+Need: A stored statement of whether a nonempty `booleanScope` list limits the faces that can end the travel to the faces of the listed bodies or leaves every live body a candidate. Stored exact intersection data for a non-planar face, for a loop that is not one closed chain of line edges, and for a plane nearly parallel to the travel direction, with the dot-product threshold at which the stored result changes from an intersection to none.
+
+Conflict: A listed scope lets the faces of unlisted bodies either block or not block the travel.
+
+Note: A feature with a nonempty `booleanScope` list, or with a blocking face of an unsupported form, retains its feature as Native with `history.not-supported`.
 
 ## ONSHAPE-004 — Thin sides of mixed curve groups
 
