@@ -439,11 +439,17 @@ pub(super) fn project(
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
-            if matches!(operation, FeatureOperation::Extrude(_))
-                && source.unstated.contains(&"the wall thickness")
-            {
-                selected.native.remove("f3d:Side1WallThickness");
-                selected.native.remove("f3d:Side2WallThickness");
+            if let FeatureOperation::Extrude(extrude) = operation {
+                if source.unstated.contains(&"the wall thickness") {
+                    selected.native.remove("f3d:Side1WallThickness");
+                    selected.native.remove("f3d:Side2WallThickness");
+                    if matches!(
+                        &extrude.output.body,
+                        Some(BodyForm::Thin(wall)) if matches!(wall.thickness, Thickness::Native(_))
+                    ) {
+                        selected.native.remove("output");
+                    }
+                }
             }
             if selected.omitted {
                 source.unread.push("the entities that a group selects");
@@ -937,6 +943,12 @@ fn split_tool(
         }
         return plane;
     }
+    if let Some(reason) = unresolved_split_tool(&picks) {
+        source.assume(
+            F3dLossCode::FeatureSplitToolFaceUnresolved,
+            format_args!("tool group {}: {reason}", group.record_index),
+        );
+    }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
         extend: extend.map(|extend| {
@@ -970,6 +982,31 @@ pub(super) fn plane_tool(
         )],
         None,
     ))))
+}
+
+/// Why the splitting tool that `picks` select does not state its surface: a
+/// member selects a Sketch curve (DR-1075), or names no face, Work Plane or
+/// Sketch curve.
+fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+    let count =
+        |test: fn(&PickTarget) -> bool| picks.iter().filter(|pick| test(&pick.target)).count();
+    let curves = count(|target| {
+        matches!(
+            target,
+            PickTarget::SketchEntity(_)
+                | PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(_)),
+                }
+        )
+    });
+    if curves > 0 {
+        return Some(format!(
+            "{curves} member(s) select a Sketch curve, which names no face and no Work Plane, and the surface that the split cuts with is not read (DR-1075)"
+        ));
+    }
+    let unnamed = count(|target| matches!(target, PickTarget::Native { within: None }));
+    (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
 /// A split of bodies stores its tool group before its target group.

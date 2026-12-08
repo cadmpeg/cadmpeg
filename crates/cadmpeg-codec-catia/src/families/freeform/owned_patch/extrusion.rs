@@ -3,14 +3,14 @@
 
 use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
-use crate::wire::bytes::{allocation_reference, AllocationReference};
+use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};
 
 use super::super::rolling_ball_patch::fit_edge_with_error;
 use super::near;
@@ -72,25 +72,65 @@ impl Extrusion {
                 .into_iter()
                 .zip(self.bounds[0])
                 .all(|(a, b)| near(a, b))
-            || result[0] < from[0] - BOUND_AGREEMENT
-            || result[1] > from[1] + BOUND_AGREEMENT
+            || result[1] - result[0] > from[1] - from[0] + 2.0 * BOUND_AGREEMENT
         {
             return None;
         }
-        Some((source, DirectrixOffset { from, distance }))
+        Some((
+            source,
+            DirectrixOffset {
+                from,
+                result,
+                distance,
+            },
+        ))
+    }
+
+    pub(super) fn expanded_to_include(&self, bounds: [[f64; 2]; 2]) -> Self {
+        Self {
+            directrix: self.directrix,
+            direction: self.direction,
+            bounds: std::array::from_fn(|axis| {
+                [
+                    self.bounds[axis][0].min(bounds[axis][0]),
+                    self.bounds[axis][1].max(bounds[axis][1]),
+                ]
+            }),
+        }
+    }
+
+    pub(super) fn extends_source(&self, offset: &DirectrixOffset) -> bool {
+        let [lo, hi] = self.bounds[0].map(|t| offset.source_parameter(t));
+        lo < offset.from[0] - BOUND_AGREEMENT || hi > offset.from[1] + BOUND_AGREEMENT
     }
 
     pub(super) fn surface(
         &self,
         offset: &DirectrixOffset,
+        knot_domain: [f64; 2],
         point: impl Fn(f64) -> Option<Point3>,
     ) -> Option<NurbsSurface> {
+        let domain = if self.extends_source(offset) {
+            knot_domain
+        } else {
+            offset.from
+        };
+        let source_bounds = self.bounds[0].map(|t| offset.source_parameter(t));
+        if !source_bounds.iter().all(|t| t.is_finite())
+            || source_bounds[0] < knot_domain[0] - BOUND_AGREEMENT
+            || source_bounds[1] > knot_domain[1] + BOUND_AGREEMENT
+            || source_bounds[0] < domain[0] - BOUND_AGREEMENT
+            || source_bounds[1] > domain[1] + BOUND_AGREEMENT
+        {
+            return None;
+        }
         let axis = *self.direction.as_raw();
         let curve = fit_edge_with_error(
             self.bounds[0],
             |t| {
-                let a = point((t - TANGENT_STEP).max(offset.from[0]))?;
-                let b = point((t + TANGENT_STEP).min(offset.from[1]))?;
+                let t = offset.source_parameter(t).clamp(domain[0], domain[1]);
+                let a = point((t - TANGENT_STEP).max(domain[0]))?;
+                let b = point((t + TANGENT_STEP).min(domain[1]))?;
                 let unit =
                     UnitVector3::normalized_by_largest_component(b.vector_from(a).cross(axis))?;
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);
@@ -119,7 +159,23 @@ impl Extrusion {
 
 pub(super) struct DirectrixOffset {
     pub(super) from: [f64; 2],
+    pub(super) result: [f64; 2],
     distance: f64,
+}
+
+impl DirectrixOffset {
+    pub(super) fn maps_result(&self) -> bool {
+        self.result[0] < self.from[0] - BOUND_AGREEMENT
+            || self.result[1] > self.from[1] + BOUND_AGREEMENT
+    }
+
+    fn source_parameter(&self, result_parameter: f64) -> f64 {
+        if !self.maps_result() {
+            return result_parameter;
+        }
+        let fraction = (result_parameter - self.result[0]) / (self.result[1] - self.result[0]);
+        (self.from[1] - self.from[0]).mul_add(fraction, self.from[0])
+    }
 }
 
 pub(super) fn identity_source(bytes: &[u8], from: [f64; 2]) -> Option<[AllocationReference; 2]> {
@@ -174,8 +230,16 @@ impl DirectExtrusion {
         }
         let u_lo = view.f64_le()?;
         let u_hi = view.f64_le()?;
-        let first_arc = view.u32_le()?;
-        let last_arc = view.u32_le()?;
+        let (first_arc, last_arc) = if view.remaining() == 8 {
+            (view.u32_le()?, view.u32_le()?)
+        } else {
+            let tail = view.unread();
+            let mut tail_at = 0;
+            let first = compact_int(tail, &mut tail_at)?;
+            let last = compact_int(tail, &mut tail_at)?;
+            view.skip(tail_at)?;
+            (first, last)
+        };
         if !u_lo.is_finite()
             || !u_hi.is_finite()
             || u_lo < 0.0
@@ -191,6 +255,10 @@ impl DirectExtrusion {
             direction,
             v_range,
         })
+    }
+
+    pub(super) fn nurbs_curve_surface(&self, curve: &NurbsCurve) -> Option<NurbsSurface> {
+        super::super::standard_carriers::extrude_nurbs_curve(curve, self.direction, self.v_range)
     }
 
     pub(super) fn wrapper_curve(bytes: &[u8]) -> Option<(AllocationReference, [f64; 2])> {
@@ -232,49 +300,139 @@ impl DirectExtrusion {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_ir::math::Point2;
-
-    #[test]
-    fn direct_extrusion_reads_record_wrapper_and_builds_planar_nurbs() {
-        let mut bytes = vec![0x05];
-        for value in [0.0_f64, 0.0, 1.0, -10.0, 20.0, 1.0, 0.0, 0.0, 1.0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend(1_u32.to_le_bytes());
-        let extrusion = DirectExtrusion::read(&bytes).expect("direct extrusion");
-
-        let mut wrapper = vec![0x81, 0x09, 0x0f];
-        wrapper.extend(0.0_f64.to_le_bytes());
-        wrapper.extend(5.0_f64.to_le_bytes());
-        let (pcurve_ref, range) = DirectExtrusion::wrapper_curve(&wrapper).expect("wrapper");
-        assert_eq!(pcurve_ref.value, 2);
-        assert_eq!(range, [0.0, 5.0]);
-
-        let pcurve = PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 5.0, 5.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(5.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("linear pcurve");
-        let surface = extrusion
-            .planar_nurbs_surface(&pcurve, |[u, v]| Some(Point3::new(u, v, 0.0)))
-            .expect("extruded surface");
-        let mid = cadmpeg_ir::eval::decode::surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface),
-            ),
-            2.5,
-            5.0,
-        )
-        .expect("evaluated extruded point")
-        .get();
-        assert!(mid.distance(Point3::new(2.5, 0.0, 5.0)) < 1e-12);
+/// Decode a compact `A_16` / `B_16` 3D NURBS directrix curve, supporting both
+/// uniform (`0x0c`) and explicit (`0x04`) knot multiplicities and polynomial
+/// (`0x01`) or rational (`0x05`) poles.
+pub(super) fn compact_3d_curve(bytes: &[u8]) -> Option<NurbsCurve> {
+    const DOMAIN_REL_TOL: f64 = 1.0e-6;
+    let mut at = 0usize;
+    let degree = compact_int(bytes, &mut at)?;
+    let knot_count = usize::try_from(compact_int(bytes, &mut at)?).ok()?;
+    if !(1..=64).contains(&degree) || knot_count < 2 {
+        return None;
     }
+    let marker = *bytes.get(at)?;
+    if !matches!(marker, 0x0c | 0x04) {
+        return None;
+    }
+    at += 1;
+    let deg_usize = usize::try_from(degree).ok()?;
+    if at.checked_add(knot_count.checked_mul(8)?)? > bytes.len() {
+        return None;
+    }
+    let mut distinct = Vec::with_capacity(knot_count);
+    for _ in 0..knot_count {
+        distinct.push(crate::wire::bytes::f64_le(bytes, at)?.get());
+        at += 8;
+    }
+    if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
+        return None;
+    }
+    let multiplicities: Vec<usize> = if marker == 0x04 {
+        let mut mults = Vec::with_capacity(knot_count);
+        for _ in 0..knot_count {
+            mults.push(usize::try_from(compact_int(bytes, &mut at)?).ok()?);
+        }
+        if *mults.first()? != deg_usize + 1
+            || *mults.last()? != deg_usize + 1
+            || mults[1..knot_count - 1]
+                .iter()
+                .any(|&m| m == 0 || m > deg_usize)
+        {
+            return None;
+        }
+        mults
+    } else {
+        let interior = match degree {
+            _ if knot_count == 2 => 1usize,
+            1 | 3 => 1usize,
+            5 => 3usize,
+            _ => return None,
+        };
+        (0..knot_count)
+            .map(|i| {
+                if i == 0 || i + 1 == knot_count {
+                    deg_usize + 1
+                } else {
+                    interior
+                }
+            })
+            .collect()
+    };
+    let total_knots: usize = multiplicities
+        .iter()
+        .try_fold(0usize, |acc, &m| acc.checked_add(m))?;
+    let control_count = total_knots.checked_sub(deg_usize.checked_add(1)?)?;
+    let mode = *bytes.get(at)?;
+    let rational = match mode {
+        0x01 => false,
+        0x05 => true,
+        _ => return None,
+    };
+    at += 1;
+    let pole_bytes = control_count.checked_mul(24)?;
+    let weight_bytes = if rational {
+        control_count.checked_mul(8)?
+    } else {
+        0
+    };
+    if at.checked_add(pole_bytes)?.checked_add(weight_bytes)? > bytes.len() {
+        return None;
+    }
+    let mut control_points = Vec::with_capacity(control_count);
+    for _ in 0..control_count {
+        control_points.push(crate::wire::bytes::f64_point(bytes, at)?.get());
+        at += 24;
+    }
+    let weights = if rational {
+        let mut raw = Vec::with_capacity(control_count);
+        for _ in 0..control_count {
+            let w = crate::wire::bytes::f64_le(bytes, at)?.get();
+            if w <= 0.0 {
+                return None;
+            }
+            raw.push(w);
+            at += 8;
+        }
+        Some(raw)
+    } else {
+        None
+    };
+    let start_span = compact_int(bytes, &mut at)?;
+    let end_span = compact_int(bytes, &mut at)?;
+    let span_count = u32::try_from(knot_count.checked_sub(1)?).ok()?;
+    if start_span != 1 || end_span != span_count {
+        return None;
+    }
+    let dom0 = crate::wire::bytes::f64_le(bytes, at)?.get();
+    let dom1 = crate::wire::bytes::f64_le(bytes, at.checked_add(8)?)?.get();
+    let scale = crate::wire::bytes::f64_le(bytes, at.checked_add(16)?)?.get();
+    let offset = crate::wire::bytes::f64_le(bytes, at.checked_add(24)?)?.get();
+    at = at.checked_add(32)?;
+    if scale.to_bits() != 1.0_f64.to_bits()
+        || offset.to_bits() != 0.0_f64.to_bits()
+        || bytes.get(at..) != Some(&[0x00, 0x07])
+    {
+        return None;
+    }
+    let k_first = distinct[0];
+    let k_last = distinct[knot_count - 1];
+    let k_prev = distinct[knot_count - 2];
+    let k_scale = 1.0_f64.max(k_first.abs()).max(k_last.abs());
+    let domain_ok = (dom0.to_bits() == k_first.to_bits() && dom1.to_bits() == k_last.to_bits())
+        || (dom0.to_bits() == 0.0_f64.to_bits()
+            && ((dom1 - k_last).abs() <= DOMAIN_REL_TOL * k_scale
+                || (dom1 - (k_last - k_first)).abs() <= DOMAIN_REL_TOL * k_scale
+                || (dom1 - (k_last - k_prev)).abs() <= DOMAIN_REL_TOL * k_scale));
+    if !domain_ok {
+        return None;
+    }
+    let mut knots = Vec::with_capacity(total_knots);
+    for (&knot, &mult) in distinct.iter().zip(&multiplicities) {
+        knots.extend(std::iter::repeat_n(knot, mult));
+    }
+    NurbsCurve::from_lanes(degree, knots, control_points, weights, false).ok()
 }
+
+#[cfg(test)]
+mod tests;

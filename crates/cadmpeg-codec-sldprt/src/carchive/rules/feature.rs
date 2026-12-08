@@ -507,6 +507,7 @@ fn ownb(c: &str) -> Option<&'static [u8]> {
     match c {
         "moHistoryFolder_c" => Some(&[0, 0]),
         "moSelectionSetFolder_c" => Some(&[0, 0, 1, 0, 0, 0]),
+        "moLiveSectionFolder_c" => Some(&[1, 0, 0, 0]),
         _ => None,
     }
 }
@@ -1621,6 +1622,13 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
 pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moSelectionSetFolder_c")?;
     r.expect_bytes(&[0, 0], "")?;
+    r.expect_bytes(&[1, 0, 0, 0], "")?;
+    Ok(n)
+}
+
+/// `moLiveSectionFolder_c`: the folder and little-endian u32 `1`.
+pub(crate) fn livesectionfolder(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moLiveSectionFolder_c")?;
     r.expect_bytes(&[1, 0, 0, 0], "")?;
     Ok(n)
 }
@@ -4419,7 +4427,7 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     };
     r.p = j;
     let table = r.cstring()?;
-    r.skip(5);
+    let allowance = [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?];
     let mut d2 = Vec::new();
     displays(r, &mut d2)?;
     sheet_metal_flags(r)?;
@@ -4434,7 +4442,14 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
         }
         upto(r, 120)?;
     }
-    Ok(V::map([("n", n), ("table", V::from(table))]))
+    if let Some(name) = n.get("name").as_str() {
+        r.sheet_allowances.push((name.to_owned(), allowance));
+    }
+    Ok(V::map([
+        ("n", n),
+        ("table", V::from(table)),
+        ("allowance", V::Bytes(allowance.to_vec())),
+    ]))
 }
 
 /// `moEdgeFlange_c`: the feature; its block's trailing block is framed by the next named object.
