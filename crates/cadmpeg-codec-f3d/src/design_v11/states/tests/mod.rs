@@ -48,6 +48,7 @@ use super::{
 };
 
 mod gaps_and_stops;
+mod helix_axes;
 mod native_carry;
 
 fn point(name: &str, x: f64) -> Point {
@@ -240,10 +241,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
     let scope_histories = std::collections::HashMap::new();
     let history_owners = std::collections::HashMap::new();
-    let sources = super::super::Sources {
-        records: &super::super::records::Records::default(),
-        sketches: &crate::design::sketches::Sketches::default(),
-        parameters: &[],
+    let walk = super::super::Walk {
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -253,7 +251,8 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let carried = project(
         &ctx,
         &mut design.ir,
-        &sources,
+        &super::super::records::Records::default(),
+        &walk,
         &design.scope,
         tails,
         &mut losses,
@@ -535,6 +534,7 @@ fn walks(
                         records: records.records.clone(),
                         unknowns: records.unknowns.clone(),
                         notes: records.notes.clone(),
+                        helix_axes_assumed: records.helix_axes_assumed,
                         sequence: 0,
                         dirty: None,
                     });
@@ -564,6 +564,7 @@ fn records(records: Topology) -> StateRecords {
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
+        helix_axes_assumed: 0,
         sequence: 0,
         dirty: None,
     }
@@ -1522,6 +1523,7 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 },
                 unknowns: vec![unknown.clone(), unreferenced],
                 notes: Vec::new(),
+                helix_axes_assumed: 0,
                 sequence: 0,
                 dirty: None,
             }),
@@ -1985,25 +1987,4 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
 }
 
-#[test]
-fn a_current_body_in_no_history_is_inherited_by_every_state_with_a_loss() {
-    let definition =
-        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
-    let bodies = [
-        body("kept", None).id,
-        BodyId::mint("f3d:mesh:entity#imported").expect("identity grammar"),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let (held, inherited) = held(&bodies, &["f3d:brep:"]);
-    assert_eq!(held, vec![BTreeSet::from([body("kept", None).id])]);
-    let loss = inherited_bodies(&definition, &inherited).expect("a loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyInherited.kind());
-    assert!(
-        loss.message.contains("f3d:mesh:entity#imported")
-            && !loss.message.contains("f3d:brep:entity#kept"),
-        "{}",
-        loss.message
-    );
-    assert!(inherited_bodies(&definition, &BTreeSet::new()).is_none());
-}
+mod current_body;
