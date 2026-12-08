@@ -3511,7 +3511,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `alignment` | `u16` | little | spec | the u16 alignment |
-| 2 | 3 | `marker` | `bytes[3]` | n/a | spec | the bytes `01 00 00` · value `[1, 0, 0]` |
+| 2 | 1 | `flag` | `u8` | little | spec | the u8 flag, `1` or `0` |
+| 3 | 2 | `zero_pair` | `bytes[2]` | n/a | spec | two zero bytes · value `[0, 0]` |
 | 5 | 4 | `count` | `u32` | little | spec | the u32 operand count |
 | 9 | 4 | `zero` | `u32` | little | spec | a u32 zero. The first operand follows the head · value `0` |
 
@@ -3531,6 +3532,21 @@ Parsed by:
 Unstated regions:
 
 - `0..22` (22 B): The name tail head, as in mate_name_tail, and bytes with no stated field.
+
+## `mate_side_mark`
+
+Spec §11.3 · layout: byte offsets · size: 20 B
+
+Offsets are from the marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates/sides.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `marker` | `bytes[2]` | n/a | spec | a 2-byte marker |
+| 2 | 2 | `two` | `u16` | little | spec | the bytes `02 00` · value `2` |
+| 4 | 16 | `zero` | `bytes[16]` | n/a | spec | 16 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `mate_concentric_tail`
 
@@ -4931,59 +4947,34 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
-## `cam_box_geometry`
+## `draft_addressed_face_reference`
 
-Spec §13 · layout: byte offsets · size: 48 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+Spec §2 · layout: byte offsets · size: 128 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `x_min` | `f64` | little | spec | six little-endian f64 bounds |
-| 8 | 8 | `x_max` | `f64` | little | spec | six little-endian f64 bounds |
-| 16 | 8 | `y_min` | `f64` | little | spec | six little-endian f64 bounds |
-| 24 | 8 | `y_max` | `f64` | little | spec | six little-endian f64 bounds |
-| 32 | 8 | `z_min` | `f64` | little | spec | six little-endian f64 bounds |
-| 40 | 8 | `z_max` | `f64` | little | spec | six little-endian f64 bounds |
+| 0 | 63 | `common_prefix` | `bytes[63]` | little | spec | Bytes +0 through +62 match the plane-reference prefix |
+| 63 | 20 | `zero` | `bytes[20]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 83 | 4 | `address` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 87 | 1 | `zero_tail` | `u8` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 88 | 2 | `instance_token` | `u16` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 90 | 20 | `selection_header` | `bytes[20]` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
+| 110 | 16 | `component_marker` | `bytes[16]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 126 | 2 | `marker_tail` | `u16` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
 
-## `cam_workpiece_offset`
+## `draft_addressed_normal_frame`
 
-Spec §13 · layout: byte offsets · size: 50 B
-
-The fixed prefix of the offset object.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+Spec §2 · layout: byte offsets · size: 128 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `reference` | `u16` | little | spec | archive reference word |
-| 2 | 48 | `offsets` | `f64[6]` | little | spec | six little-endian f64 face offsets |
-
-## `cam_class_declaration`
-
-Spec §13 · layout: byte offsets · size: 6 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `tag` | `u16` | little | spec | 6-byte declaration prefix |
-| 2 | 2 | `schema` | `u16` | little | spec | 6-byte declaration prefix |
-| 4 | 2 | `name_length` | `u16` | little | spec | 6-byte declaration prefix |
-
-## `cam_tool_crib_prefix`
-
-Spec §13 · layout: byte offsets · size: 4 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `identity` | `u32` | little | spec | counted name follows that prefix |
+| 0 | 24 | `common_prefix` | `bytes[24]` | little | spec | Its fields through +23 match the 120-byte declared neutral frame |
+| 24 | 4 | `zero` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 28 | 4 | `sentinel` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 32 | 32 | `bounds` | `f64[4]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 64 | 24 | `origin` | `f64[3]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 88 | 24 | `normal` | `f64[3]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 112 | 16 | `zero_tail` | `bytes[16]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
 
 ## `from_end_spec_stamped_start`
 

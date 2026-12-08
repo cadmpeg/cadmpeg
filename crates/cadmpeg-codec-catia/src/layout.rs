@@ -1047,3 +1047,27 @@ pub(crate) mod b2_axis_mask_cylinder_header {
     /// Offset of `zero_mask` (`u8`). Spec §5.11.
     pub(crate) const ZERO_MASK: usize = 24;
 }
+
+/// Byte offsets for the `compact_nurbs_curve_domain_tail` record.
+///
+/// Spec §6.4. Record length 34 B.
+///
+/// ```text
+/// Fixed 34-byte domain and affine-map tail of a compact `A_16`/`B_16` polynomial NURBS curve.
+/// ```
+pub(crate) mod compact_nurbs_curve_domain_tail {
+    /// Record length in bytes. Spec §6.4.
+    pub(crate) const LEN: usize = 34;
+    /// Offset of `dom0` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const DOM0: usize = 0;
+    /// Offset of `dom1` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const DOM1: usize = 8;
+    /// Offset of `scale` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const SCALE: usize = 16;
+    /// Offset of `offset` (`f64`, little-endian). Spec §6.4.
+    pub(crate) const OFFSET: usize = 24;
+    /// Offset of `terminal` (`bytes[2]`). Spec §6.4.
+    pub(crate) const TERMINAL: usize = 32;
+    /// Stated value of `terminal` (`bytes[2]`). Spec §6.4.
+    pub(crate) const TERMINAL_VALUE: [u8; 2] = [0x00, 0x07];
+}
