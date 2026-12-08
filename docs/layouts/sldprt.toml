@@ -11168,6 +11168,42 @@ anchor = "the eight bytes after it are zero"
 value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
+name = "detail_folder_item_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A `moDetailFolder_c` that holds an object directly writes"
+size = 2
+endianness = "little"
+note = "The bytes a detail folder writes after its 64-byte block tail when an object follows directly, before that object."
+
+[[record.field]]
+name = "one"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a little-endian u16 `1` and then that object"
+value = 1
+
+[[record]]
+name = "stream_end_trailer"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+kind = "byte"
+section = "2.2"
+anchor = "can end with the eight bytes i32 `-1` and u32 `0`"
+size = 8
+endianness = "little"
+note = "The last eight bytes of a `ResolvedFeatures` stream whose last object is a favourite handle."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "the eight bytes i32 `-1` and u32 `0`"
+value = [0xff, 0xff, 0xff, 0xff, 0x0, 0x0, 0x0, 0x0]
+
+[[record]]
 name = "detail_cabinet_link_tail"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
