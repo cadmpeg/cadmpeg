@@ -13697,6 +13697,7 @@ Spec §3.1 · layout: byte offsets · size: 34 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -13707,6 +13708,20 @@ Parsed by:
 | 25 | 1 | `selection_flag` | `u8` | little | spec | the selection flag byte at offset 25 |
 | 26 | 4 | `zero_word` | `u32` | little | spec | a zero u32 at offset 26 · value `0` |
 | 30 | 4 | `identity_count` | `u32` | little | spec | stores `N` at offset 30 |
+
+## `unstitch_group_tail`
+
+Spec §3.1 · layout: byte offsets · size: 94 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one_word` | `u32` | little | spec | u32 `1` with the face-group reference · value `1` |
+| 4 | 11 | `face_group` | `bytes[11]` | little | spec | the face-group reference |
+| 15 | 76 | `link_guid` | `bytes[76]` | little | spec | The 36-code-unit LP-UTF16 GUID `00000000-0000-0000-0000-000000000000` |
+| 91 | 3 | `zero_tail` | `bytes[3]` | little | spec | three zero bytes follow |
 
 ## `surface_delete_face_wide_prologue`
 

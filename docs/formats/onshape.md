@@ -148,6 +148,15 @@ resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+A feature with a nonblank `namespace` is a custom feature. Its stored
+parameters do not state the operation it performs. The decoder states it as
+`Native` of kind `onshape:<featureType>`, or as `Unresolved` of the family that
+a reused built-in `featureType` names, with every stored parameter, and charges
+`history.not-supported`. A custom feature that is not suppressed, and whose
+rollback response after it (`bodydetails/<n + 1>.json`) holds solid bodies,
+also keeps that response as the text option `onshape:bodydetails` of the same
+operation.
+
 ### 3.1 Referenced Part Studios
 
 An `importDerived` feature inserts the bodies of another Part Studio. Its
@@ -589,6 +598,14 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+An `assignVariable` feature with `mode` `ASSIGNED` stores its identifier in
+`name`. `variableType` selects `lengthValue` for `LENGTH`, `angleValue` for
+`ANGLE`, `numberValue` for `NUMBER`, and `anyValue` for `ANY`. Each selected
+quantity stores an `expression`; a numeric cache uses `value` and `units`.
+`ANY` can state a scalar, a length, an angle, or a value of another type.
+A `#name` term reads the preceding assignment of that name. Arithmetic
+operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
 
 ### Face edit controls
 

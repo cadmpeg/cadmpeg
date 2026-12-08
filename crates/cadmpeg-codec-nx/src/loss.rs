@@ -131,6 +131,11 @@ cadmpeg_ir::loss_codes! {
     /// `mesh_offset_data`, or `child`, or a nonzero `lowest_node_id`, which
     /// has no projected role: the value is not transferred.
     TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
+    /// A BODY that a read SHELL names lists child BODY nodes, each the owner
+    /// of one REGION of the BODY with that region's SHELL: the decoder reads
+    /// each child as the part of the BODY in that REGION and projects no child
+    /// body.
+    TopologyBodyChildPartsAssumed => ("topology.body-child-parts-assumed", Warning, TopologyNotTransferred),
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
@@ -262,6 +267,7 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
                 "topology.body-fields-unprojected",
+                "topology.body-child-parts-assumed",
                 "topology.record-unresolved",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
