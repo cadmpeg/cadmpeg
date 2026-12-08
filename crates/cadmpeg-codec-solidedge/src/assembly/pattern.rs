@@ -209,8 +209,8 @@ fn read_pattern(
     let mut native_options = NativeOptions::new();
     let layout = if let PatternLayout::Circular(circle) = layout {
         let Spacing::Pitch {
-            count: Dimension::Literal(count),
-            pitch: Dimension::Literal(step),
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(step)),
         } = circle.angular.spacing
         else {
             return Err("the circular layout states no literal count and step".to_owned());
@@ -288,6 +288,7 @@ fn read_pattern(
         placement: None,
         component: None,
         driven_by: None,
+        unstated: None,
         native_ref: None,
     })
 }
@@ -388,6 +389,7 @@ pub(super) fn project(
     let id = container_id();
     ir.design.containers.push(Container::Ordered {
         id: id.clone(),
+        name: None,
         kind: OrderedKind::Timeline,
         members: features
             .iter()
@@ -413,6 +415,7 @@ pub(super) fn project(
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     ir.design.features.extend(features);

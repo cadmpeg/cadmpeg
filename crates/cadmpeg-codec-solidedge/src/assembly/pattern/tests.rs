@@ -124,8 +124,8 @@ fn rectangular_pattern_states_seed_layout_and_instances() {
     };
     for (run, want) in [(first, [3, 40]), (second, [1, 10])] {
         let Spacing::Pitch {
-            count: Dimension::Literal(count),
-            pitch: Dimension::Literal(pitch),
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(pitch)),
         } = &run.run.spacing
         else {
             panic!("a literal pitch")

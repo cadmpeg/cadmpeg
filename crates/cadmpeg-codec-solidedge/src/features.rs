@@ -421,6 +421,7 @@ fn assembly_copies(
     ));
     ir.design.containers.push(Container::Unordered {
         id: id.clone(),
+        name: None,
         kind: UnorderedKind::Group,
         members: features
             .iter()
@@ -443,6 +444,7 @@ fn assembly_copies(
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     ir.design.features.extend(features);
