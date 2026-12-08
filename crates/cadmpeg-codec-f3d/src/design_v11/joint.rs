@@ -585,7 +585,11 @@ impl<'a> Site<'_, 'a> {
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
-            JointForm::Fixed { .. } | JointForm::Revolute { .. } | JointForm::Slider { .. } => {
+            JointForm::Fixed { .. }
+            | JointForm::Revolute { .. }
+            | JointForm::Slider { .. }
+            | JointForm::Cylindrical { .. }
+            | JointForm::Ball => {
                 let freedom = freedom(form, source.motion);
                 let unturn = match (form, source.motion.map(freedom_codes).as_deref()) {
                     (JointForm::Revolute { .. }, Some([1])) => Unturn::YToZ,
@@ -777,12 +781,18 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = self
-                .inputs
-                .places
-                .reach(&connector.operand)
-                .filter(|(_, below)| below.is_empty())
-                .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner));
+            let member = if matches!(connector.operand.container, OperandContainer::Root)
+                && connector.operand.object == "00000000-0000-0000-0000-000000000000"
+                && connector.operand.subelements.is_empty()
+            {
+                Some(OccurrencePath(Vec::new()))
+            } else {
+                self.inputs
+                    .places
+                    .reach(&connector.operand)
+                    .filter(|(_, below)| below.is_empty())
+                    .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner))
+            };
             let named = match &member {
                 Some(path) => steps(path),
                 None => {
@@ -804,8 +814,13 @@ impl<'a> Site<'_, 'a> {
                 members.insert(member);
             }
         }
-        if members.len() < 2 {
-            return Err("fewer than two of its members resolve to occurrences");
+        if members.len() == 1 {
+            return Err(
+                "only one distinct rigid-group member resolves; remaining locators stay native",
+            );
+        }
+        if members.is_empty() {
+            return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
             let ordinal = index + 2;
@@ -867,18 +882,32 @@ enum Freedom {
     Rigid,
     Rotation(FrameAxis),
     Translation(FrameAxis),
+    Cylindrical(FrameAxis),
+    Ball,
     Native(NonBlankString),
 }
 
 impl Freedom {
-    /// The freedom of a motion record's codes; a motion record stores one
-    /// code or more.
-    fn of(codes: &[u32]) -> Self {
-        match codes {
+    /// The freedom of a motion's codes; a motion record stores one code or
+    /// more. Codes `2, 8` and `3, 4, 5` read only from joint-record lanes
+    /// none of which is limited (§3.1 Assembly operands).
+    fn of(motion: &DesignJointMotion) -> Self {
+        let lanes = crate::design::assembly::unlimited_lanes(motion);
+        match freedom_codes(motion).as_slice() {
+            codes if motion.lanes_malformed => Self::Native(nonblank_literal!(
+                "f3d:freedom:malformed:{}",
+                codes
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
             [1] => Self::Rotation(FrameAxis::Y),
             [2] => Self::Rotation(FrameAxis::Z),
             [6] => Self::Translation(FrameAxis::X),
             [8] => Self::Translation(FrameAxis::Z),
+            [2, 8] if lanes => Self::Cylindrical(FrameAxis::Z),
+            [3, 4, 5] if lanes => Self::Ball,
             codes => Self::Native(nonblank_literal!(
                 "f3d:freedom:{}",
                 codes
@@ -895,6 +924,8 @@ impl Freedom {
             Self::Rigid => JointMotion::Rigid,
             Self::Rotation(axis) => JointMotion::Revolute { axis: *axis },
             Self::Translation(axis) => JointMotion::Slider { axis: *axis },
+            Self::Cylindrical(axis) => JointMotion::Cylindrical { axis: *axis },
+            Self::Ball => JointMotion::Ball,
             Self::Native(name) => JointMotion::Native(name.clone()),
         }
     }
@@ -905,7 +936,7 @@ impl Freedom {
 /// rigid.
 fn freedom(form: &JointForm, motion: Option<&DesignJointMotion>) -> Freedom {
     match (motion, form) {
-        (Some(motion), _) => Freedom::of(&freedom_codes(motion)),
+        (Some(motion), _) => Freedom::of(motion),
         (None, JointForm::Revolute { .. }) => Freedom::Rotation(FrameAxis::Z),
         (None, JointForm::Slider { .. }) => Freedom::Translation(FrameAxis::Z),
         (None, _) => Freedom::Rigid,
@@ -930,6 +961,8 @@ fn offset(form: &JointForm) -> JointOffset {
         JointForm::Fixed { angle, offset, .. } => (*offset, *angle),
         JointForm::Revolute { angle } => ([zero; 3], *angle),
         JointForm::Slider { offset } => (*offset, zero),
+        JointForm::Cylindrical { angle, offset } => (*offset, *angle),
+        JointForm::Ball => ([zero; 3], zero),
         JointForm::Gears { .. } => {
             return JointOffset {
                 x: None,
@@ -1050,7 +1083,7 @@ fn limits(
                 rest,
             })
         }
-        Freedom::Rigid | Freedom::Native(_) => None,
+        Freedom::Rigid | Freedom::Cylindrical(_) | Freedom::Ball | Freedom::Native(_) => None,
     };
     entry.into_iter().collect()
 }

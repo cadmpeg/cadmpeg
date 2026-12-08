@@ -581,9 +581,16 @@ fn operation(
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
-        DesignScopePayload::Extrude(Some(stored)) => {
-            super::extrude::extrude(stored, source, losses)
-        }
+        DesignScopePayload::Extrude(stored) => match stored
+            .as_ref()
+            .filter(|stored| stored.extrude_prologue.is_some())
+        {
+            Some(stored) => super::extrude::extrude(stored, source, losses),
+            None => {
+                source.unstated("the Extrude prologue controls");
+                None
+            }
+        },
         DesignScopePayload::Revolve(Some(stored)) => Some(super::revolve::revolve(stored, source)),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
         DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
@@ -639,7 +646,7 @@ fn operation(
             source,
         )),
         DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
-        DesignScopePayload::UnStitch => Some(surfaces::unstitch(source)),
+        DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))
@@ -986,7 +993,7 @@ pub(super) fn plane_tool(
 
 /// Why the splitting tool that `picks` select does not state its surface: a
 /// member selects a Sketch curve (DR-1075), or names no face, Work Plane or
-/// Sketch curve.
+/// Sketch curve and caches no geometry.
 fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
     let count =
@@ -1005,7 +1012,14 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
             "{curves} member(s) select a Sketch curve, which names no face and no Work Plane, and the surface that the split cuts with is not read (DR-1075)"
         ));
     }
-    let unnamed = count(|target| matches!(target, PickTarget::Native { within: None }));
+    let unnamed = picks
+        .iter()
+        .filter(|pick| {
+            pick.target == PickTarget::Native { within: None }
+                && pick.witness.is_none()
+                && pick.resolved.is_none()
+        })
+        .count();
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 

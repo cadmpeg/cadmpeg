@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::OrderedSelection;
 
+use crate::design::operand::ReadSelection;
 use crate::design::pattern::{
     ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
     ReadStage,
@@ -413,17 +414,21 @@ impl Layout<'_> {
     fn reference(&self, reference: &ReadReference) -> Vec<ConstructionInput> {
         match reference {
             ReadReference::Vector => Vec::new(),
-            ReadReference::Link(property) => vec![self.input(property.as_deref())],
+            ReadReference::Link(selection) => vec![self.input(selection.as_ref())],
         }
     }
 
-    fn input(&self, property: Option<&str>) -> ConstructionInput {
+    fn input(&self, selection: Option<&ReadSelection>) -> ConstructionInput {
+        let mut selection = match selection {
+            Some(read) => self.stating.ordered_selection(read),
+            None => unread(None, &self.stating.anchor),
+        };
+        if !self.bind {
+            selection.native = None;
+        }
         ConstructionInput {
             role: None,
-            reference: Some(InputReference::Picks(unread(
-                property.filter(|_| self.bind),
-                &self.stating.anchor,
-            ))),
+            reference: Some(InputReference::Picks(selection)),
             value: None,
             reversed: None,
         }
