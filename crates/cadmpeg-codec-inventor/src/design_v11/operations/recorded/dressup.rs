@@ -166,7 +166,12 @@ pub(super) fn thicken(faces: &FaceRead, thickness: PositiveLength) -> Projected<
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
         faces: selections::faces(faces)?,
         thickness: Some(wall(thickness)),
-        boolean: None,
+        boolean: Some(cadmpeg_ir::design::options::Boolean::Apply {
+            op: cadmpeg_ir::design::options::BooleanOp::Join,
+            targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                cadmpeg_ir::design::selection::Anchor::Input,
+            )),
+        }),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))

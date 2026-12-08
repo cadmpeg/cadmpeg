@@ -31,7 +31,6 @@ fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
     cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
-
 fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     cadmpeg_ir::units::UnitVector3::normalized_nonzero(
         cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
@@ -39,19 +38,15 @@ fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     )
     .expect("unit")
 }
-
 fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteVector3 {
     cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
 }
-
 fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
 }
-
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(name).expect("id")
 }
-
 fn blind(value: f64) -> operation::Side {
     operation::Side {
         termination: operation::Termination::Blind(
@@ -60,7 +55,6 @@ fn blind(value: f64) -> operation::Side {
         draft: None,
     }
 }
-
 fn native_profile(name: &str) -> maps::ProfileRead {
     maps::ProfileRead::Native(name.to_owned())
 }
@@ -546,7 +540,7 @@ fn hole_keeps_drilling_positions_head_bottom_and_extent() {
 }
 
 #[test]
-fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
+fn thicken_keeps_its_thickness_and_join_with_unread_side_and_targets() {
     let (FeatureOperation::Thicken(value), None) = marked(&operation::Operation::Thicken {
         faces: faces(),
         thickness: positive(2.0),
@@ -560,7 +554,13 @@ fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
             side: None
         })
     );
-    assert_eq!(value.boolean, None);
+    assert!(matches!(
+        value.boolean,
+        Some(Boolean::Apply {
+            op: cadmpeg_ir::design::options::BooleanOp::Join,
+            targets: Some(_),
+        })
+    ));
 }
 
 #[test]
