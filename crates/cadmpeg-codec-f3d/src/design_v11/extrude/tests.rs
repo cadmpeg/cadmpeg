@@ -1320,7 +1320,7 @@ fn the_absent_bodies_of_a_boolean_are_charged() {
 #[test]
 fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     use crate::design_v11::{sketch, timeline};
-    use cadmpeg_ir::design::container::{Container, OrderedKind};
+    use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     use cadmpeg_ir::design::ids::ContainerId;
     use cadmpeg_ir::design::ids::FeatureId;
@@ -1440,10 +1440,15 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     let Container::Ordered { members, .. } = &mut detached.design.containers[0] else {
         unreachable!()
     };
-    members.remove(0);
-    detached.design.scopes[0]
-        .roots
-        .push(detached.design.containers[1].id().clone());
+    let owner = members.remove(0);
+    let group = ContainerId::mint("f3d:member.f3d@design:container#sketches").unwrap();
+    detached.design.containers.push(Container::Unordered {
+        name: None,
+        id: group.clone(),
+        kind: UnorderedKind::Group,
+        members: BTreeSet::from([owner]),
+    });
+    detached.design.scopes[0].roots.push(group);
     let report = cadmpeg_ir::validate::validate_neutral(&detached).unwrap();
     assert!(
         report.findings.iter().any(|finding| finding

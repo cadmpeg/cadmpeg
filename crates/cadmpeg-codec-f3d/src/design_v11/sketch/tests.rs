@@ -374,7 +374,7 @@ fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
 }
 
 #[test]
-fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
+fn unlisted_owners_join_the_first_timeline_or_stay_in_a_root_group() {
     const GROUP: &str = "f3d:design:container#sketches";
     let hold = |into: &mut super::timeline::Projected| {
         crate::test_support::with_decode_context(|ctx| {
@@ -421,15 +421,12 @@ fn unlisted_owners_precede_timeline_items_or_stay_in_a_root_group() {
         placement: None,
     });
     hold(&mut beside);
-    assert_eq!(
-        group(&beside),
-        Some((UnorderedKind::Group, BTreeSet::from([owner])))
-    );
-    assert_eq!(beside.containers.len(), 2);
+    assert_eq!(group(&beside), None);
+    assert_eq!(beside.containers.len(), 1);
     let Container::Ordered { id, members, .. } = &beside.containers[0] else {
         panic!("timeline")
     };
-    assert_eq!(members, &[Member::Container(super::group_id(""))]);
+    assert_eq!(members, &[owner]);
     assert_eq!(beside.roots(), vec![id.clone()]);
 }
 
@@ -515,6 +512,34 @@ fn an_unlisted_owner_takes_its_place_from_the_state_its_scope_tail_stores() {
     let (order, losses) = held(Some(tail(25, Some(HISTORY))));
     assert_eq!(order, [FIRST, SECOND, OWNER]);
     assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn a_synthesized_owner_beside_timeline_items_is_a_member_of_the_timeline_not_a_nested_group() {
+    let (mut projected, tails) = two_items(None);
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[],
+            &tails,
+            &mut projected,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let [Container::Ordered { id, members, .. }] = projected.containers.as_slice() else {
+        panic!("one ordered container: {:#?}", projected.containers);
+    };
+    assert_eq!(
+        members,
+        &[OWNER, FIRST, SECOND].map(|id| Member::Feature(FeatureId::mint(id).unwrap()))
+    );
+    assert_eq!(projected.roots(), vec![id.clone()]);
+    assert!(projected.features.iter().any(|f| f.id.as_str() == OWNER));
+    assert_eq!(losses.len(), 1, "{losses:#?}");
 }
 
 #[test]
@@ -1803,64 +1828,4 @@ fn a_group_of_curves_states_its_members() {
         SketchRelation::Native { kind, operands, .. } if kind.as_str() == "f3d:spline_group"
             && *operands == [Operand::Entity(eid("line")), Operand::Entity(eid("circle"))]
     ));
-}
-
-#[test]
-fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members() {
-    const GROUP: &str = "f3d:design:container#sketches";
-    let hold = |into: &mut super::timeline::Projected| {
-        crate::test_support::with_decode_context(|ctx| {
-            super::hold(
-                ctx,
-                "",
-                vec![unresolved_sketch(OWNER)],
-                &[],
-                &Tails::new(),
-                into,
-                &mut Vec::new(),
-            )
-        })
-        .unwrap();
-    };
-    let group = |into: &super::timeline::Projected| {
-        into.containers
-            .iter()
-            .find_map(|container| match container {
-                Container::Unordered {
-                    id, kind, members, ..
-                } if id.as_str() == GROUP => Some((*kind, members.clone())),
-                _ => None,
-            })
-    };
-    let owner = Member::Feature(FeatureId::mint(OWNER).unwrap());
-
-    let mut alone = super::timeline::Projected::default();
-    hold(&mut alone);
-    assert_eq!(
-        group(&alone),
-        Some((UnorderedKind::Group, BTreeSet::from([owner.clone()])))
-    );
-    assert_eq!(alone.features.len(), 1);
-
-    let mut beside = super::timeline::Projected::default();
-    beside.containers.push(Container::Ordered {
-        name: None,
-        id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
-        kind: OrderedKind::Timeline,
-        members: Vec::new(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    hold(&mut beside);
-    assert_eq!(
-        group(&beside),
-        Some((UnorderedKind::Group, BTreeSet::from([owner])))
-    );
-    assert_eq!(beside.containers.len(), 2);
-    let Container::Ordered { id, members, .. } = &beside.containers[0] else {
-        panic!("timeline")
-    };
-    assert_eq!(members, &[Member::Container(super::group_id(""))]);
-    assert_eq!(beside.roots(), vec![id.clone()]);
 }

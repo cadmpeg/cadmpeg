@@ -17,8 +17,8 @@
 //! it (§6.1). A sketch whose owner has no item of a listing timeline
 //! takes a place in the history order of the first timeline from the state
 //! that its scope tail stores, else the first place with a loss, or is a
-//! member of one root unordered `Group` where the document has no timeline; synthesized
-//! owners form a group at the first place of the first timeline, or a scope root; a document whose streams list no item
+//! member of one root unordered `Group` where the document has no timeline; an
+//! owner with no stored scope takes the first place; a document whose streams list no item
 //! and hold such a sketch, or a construction plane, axis, or point, has a scope whose
 //! roots are that group, with its sketches and construction features as
 //! members, and whose bodies are unproduced (§5.2, §5.5). A document with

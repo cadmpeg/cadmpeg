@@ -211,8 +211,8 @@ pub(super) fn construction(stored: &Stored<'_>) -> bool {
 /// An owner whose scope tail stores a state in the history of a listed item
 /// takes the place before the first such item whose state follows it, or after
 /// the last such item where none follows. An owner whose tail names no state
-/// of a listed item takes the first place, and a loss names it. Synthesized
-/// owners form one group at the first place, or a root without a timeline.
+/// of a listed item, such as a synthesized owner, takes the first place, and a
+/// loss names it.
 pub(super) fn hold(
     ctx: &DecodeContext<'_>,
     prefix: &str,
@@ -222,13 +222,6 @@ pub(super) fn hold(
     into: &mut timeline::Projected,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (synthesized, owners): (Vec<_>, Vec<_>) = owners.into_iter().partition(|owner| {
-        !into
-            .containers
-            .iter()
-            .any(|container| matches!(container, Container::Ordered { .. }))
-            || !stored.iter().any(|record| record.id == owner.id)
-    });
     let items = &into.items;
     if let Some(Container::Ordered { members, .. }) = into
         .containers
@@ -257,31 +250,19 @@ pub(super) fn hold(
         ordered.extend(before.into_values().flatten());
         *members = ordered;
         into.features.extend(owners);
-    } else {
-        into.features.extend(owners);
-    }
-    if synthesized.is_empty() {
         return Ok(());
     }
-    let owners = synthesized;
     let group = group_id(prefix);
     ctx.charge_entities(1, "project F3D v11 sketch group")?;
     into.containers.push(Container::Unordered {
         name: None,
-        id: group.clone(),
+        id: group,
         kind: UnorderedKind::Group,
         members: owners
             .iter()
             .map(|owner| Member::Feature(owner.id.clone()))
             .collect(),
     });
-    if let Some(Container::Ordered { members, .. }) = into
-        .containers
-        .iter_mut()
-        .find(|container| matches!(container, Container::Ordered { .. }))
-    {
-        members.insert(0, Member::Container(group));
-    }
     into.features.extend(owners);
     Ok(())
 }
