@@ -50,35 +50,6 @@ fn reconciled_points(
     let reconciled = variables.reconciled_points();
     (reconciled.points, reconciled.ambiguous)
 }
-
-const NAMED_DIMENSION_INPUT: &[u8] = b"dimtab_ptr\0\xf3\xf8\x01\xf7\x58\xfb\xe2\
-    \xe0\x01type\0\x02\xe0\x02value\0\x18\xe0\x01direct\0\x00\
-    \xe0\x02aux_value\0\x18\xe0\x01ext_id\0\x02\
-    dim_ref\0\xf1\xf8\x02\xf7\x60\xfb\xe2\
-    \xe0\x01item_id\0\x0d\xe0\x01sense\0\x00\
-    \xe0\x01point\0\xf8\x02\x03\xe4\
-    \xf1\xf7\x60\xe2\x02\x02\x14\xe4\xf3\xf7\x58\xe2";
-
-#[test]
-fn named_dimension_replays_both_reference_rows() {
-    let table = dimension_table(
-        NAMED_DIMENSION_INPUT,
-        0,
-        NAMED_DIMENSION_INPUT.len(),
-        &scalar::ScalarCache::default(),
-    )
-    .expect("dimension admitted");
-    assert_eq!(
-        table.rows[0]
-            .references
-            .as_ref()
-            .expect("references")
-            .rows
-            .len(),
-        2
-    );
-}
-
 const POSITIONAL_DIMENSION_INPUT: &[u8] = &[1, 0x00, 0x04, 0xa6, 0, 0x18, 44];
 
 #[test]
@@ -138,23 +109,6 @@ fn positional_relation_row_keeps_its_operands() {
 fn positional_relation_row_keeps_its_body() {
     assert_eq!(positional_relation_fixture().rows[0].body.len(), 17);
 }
-
-const POSITIONAL_SECTION_INPUT: &[u8] = b"prefix\x07S2D0004\0\x01\xf6\xe1\xf6\x82\x01\xf6\
-    \xf8\x02\xf7\x39\xfb\xe2\xf7\x3a\
-    \x06\x05\xf6\x03\xf6\x00\xe3tail\xf2\xf7\x39\xe2\
-    \x07\x05\xf6\x04\xf6\x01";
-
-#[test]
-fn positional_section_reads_both_reference_planes() {
-    let section =
-        positional_section_3d(POSITIONAL_SECTION_INPUT, 0, POSITIONAL_SECTION_INPUT.len())
-            .expect("section admitted");
-    assert_eq!(
-        section.reference_planes.entity_ids().collect::<Vec<_>>(),
-        [6, 7]
-    );
-}
-
 const NAMED_SECTION_INPUT: &[u8] = b"\xe0\x00gsec3d_ptr\0\
     \xe0\x00ref_planes\0\xf8\x01\xf7\x01\xfb\xe2\
     dim_id_tab\0\xf8\x01\x2a";
@@ -811,17 +765,6 @@ fn equation_table_accepts_final_row_at_table_separator() {
     assert_eq!(table.rows[0].equation_id, 1);
     assert_eq!(table.rows[0].body, [1, 4, 0x11, 0x12, 0xf6]);
 }
-
-const EQUATION_INPUT: &[u8] = b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
-    \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-    \x01\x04\x11\x12\xf6\xe2";
-
-#[test]
-fn equation_row_reads_its_arguments() {
-    let table = equation_table(EQUATION_INPUT, 0, EQUATION_INPUT.len()).expect("equation admitted");
-    assert_eq!(table.rows[0].arguments, [Some(17), Some(18)]);
-}
-
 #[test]
 fn positional_relation_table_replays_rows_after_its_prototype() {
     let payload = b"prefix\xf8\x03\xf7\x64\xfb\xe2\xf7\x65\

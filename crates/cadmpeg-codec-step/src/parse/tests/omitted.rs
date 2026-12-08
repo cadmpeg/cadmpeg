@@ -15,7 +15,7 @@ fn parser_recovers_omitted_repositioned_tessellated_item_name() {
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
         vec![
-            crate::parse::Value::String(Vec::new()),
+            crate::parse::Value::String(Vec::new().into()),
             crate::parse::Value::Reference(2),
         ]
     );
@@ -51,9 +51,9 @@ fn parser_retains_user_defined_typed_parameter_from_witness() {
         exchange.records()[&2].partials[0].parameters[2],
         crate::parse::Value::Typed(
             "!VENDOR_TYPE".into(),
-            Box::new(crate::parse::Value::List(vec![
-                crate::parse::Value::Reference(1),
-            ])),
+            Box::new(crate::parse::Value::List(
+                vec![crate::parse::Value::Reference(1),].into()
+            )),
         )
     );
 }
@@ -93,18 +93,21 @@ fn parser_recovers_omitted_geometry_name_without_shifting_context_fields() {
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
         vec![
-            crate::parse::Value::String(Vec::new()),
-            crate::parse::Value::List(vec![
-                crate::parse::Value::Real(
-                    cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite fixture")
-                ),
-                crate::parse::Value::Real(
-                    cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite fixture")
-                ),
-                crate::parse::Value::Real(
-                    cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite fixture")
-                ),
-            ]),
+            crate::parse::Value::String(Vec::new().into()),
+            crate::parse::Value::List(
+                vec![
+                    crate::parse::Value::Real(
+                        cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite fixture")
+                    ),
+                    crate::parse::Value::Real(
+                        cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite fixture")
+                    ),
+                    crate::parse::Value::Real(
+                        cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite fixture")
+                    ),
+                ]
+                .into()
+            ),
         ]
     );
     assert_eq!(
@@ -113,21 +116,21 @@ fn parser_recovers_omitted_geometry_name_without_shifting_context_fields() {
     );
     assert_eq!(
         exchange.records()[&3].partials[0].parameters[0],
-        crate::parse::Value::String(Vec::new())
+        crate::parse::Value::String(Vec::new().into())
     );
     assert_eq!(
         exchange.records()[&4].partials[0].parameters[0],
-        crate::parse::Value::String(Vec::new())
+        crate::parse::Value::String(Vec::new().into())
     );
     assert_eq!(
         exchange.records()[&5].partials[0].parameters[0],
-        crate::parse::Value::String(Vec::new())
+        crate::parse::Value::String(Vec::new().into())
     );
     assert_eq!(
         exchange.records()[&6].partials[0].parameters.as_slice(),
         vec![
             crate::parse::Value::Omitted,
-            crate::parse::Value::List(vec![crate::parse::Value::Reference(1)]),
+            crate::parse::Value::List(vec![crate::parse::Value::Reference(1)].into()),
         ]
     );
 }
@@ -147,8 +150,8 @@ fn parser_recovers_omitted_shape_representation_with_parameters_name() {
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
         vec![
-            crate::parse::Value::String(Vec::new()),
-            crate::parse::Value::List(vec![crate::parse::Value::Reference(2)]),
+            crate::parse::Value::String(Vec::new().into()),
+            crate::parse::Value::List(vec![crate::parse::Value::Reference(2)].into()),
             crate::parse::Value::Reference(3),
         ]
     );
