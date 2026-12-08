@@ -936,10 +936,36 @@ pub(crate) fn component_insert_reference<'a>(
                 || reference
                     .transform
                     .map(crate::records::xref::XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into()))
+                    == Some((*construction.transform()).into())
+                || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
     matches.next().is_none().then_some(reference)
+}
+
+/// A Component Insert that was dragged and then moved by a joint can keep the
+/// insertion matrix in its carrier while the legacy attributed external
+/// carrier of the same record and role stores the moved pose. The decoder keeps
+/// that stored placement because it differs from the scope transform, so the
+/// reference binds the insert when it holds exactly its own frame's placement.
+fn legacy_carrier_kept_moved_pose(
+    reference: &XrefReference,
+    construction: &DesignComponentInsertConstruction,
+) -> bool {
+    let Some(source) = &reference.placement_source else {
+        return false;
+    };
+    let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
+        return false;
+    };
+    let kept = details.transform.unwrap_or(IDENTITY_ROWS);
+    details.carrier_record_index == u64::from(construction.carrier_record_index)
+        && details.role.eq_str(construction.neutron_role.as_str())
+        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
+        && reference.transform.map_or(
+            IDENTITY_ROWS,
+            crate::records::xref::XrefPlacementTransform::rows,
+        ) == kept
 }
 
 /// Return the unique projected instance of one native external placement.
@@ -1304,7 +1330,10 @@ where
     constructions
         .into_iter()
         .filter(|(construction_stream, construction)| {
-            *construction_stream == stream && construction.neutron_role == role
+            // a carrier that moved after the insertion keeps its own current matrix
+            *construction_stream == stream
+                && construction.neutron_role == role
+                && !construction.carrier_moved()
         })
         .map(|(_, construction)| {
             (

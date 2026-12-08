@@ -213,15 +213,6 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
-    let dimensioned = ["RefDim1", "RefDim2"]
-        .iter()
-        .any(|role| !source.held(role).is_empty());
-    if dimensioned {
-        source.assume(
-            F3dLossCode::HoleReferenceDimensionsNative,
-            "its carrier point is read as the point that its reference distances give (DR-254)",
-        );
-    }
     let references = references(source);
     match placed.as_mut_slice() {
         [point] => point.inputs = references,
@@ -231,8 +222,8 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     HolePositions::Placed(placed)
 }
 
-/// The edges that a hole lies at a stored distance from. Which of two
-/// distances belongs to which of two edges is not read.
+/// The edges that a hole lies at a stored distance from. `RefDimN` is the
+/// distance from the edge of the `N`-th edge group.
 fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
     let edges = source
         .read
@@ -241,16 +232,27 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .copied()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
         .collect::<Vec<_>>();
-    let distance = parameter("RefDim1", Quantity::LENGTH, source)
-        .filter(|_| edges.len() == 1 && parameter("RefDim2", Quantity::LENGTH, source).is_none());
-    if distance.is_none() && !edges.is_empty() {
+    let distances = match (
+        edges.len(),
+        parameter("RefDim1", Quantity::LENGTH, source),
+        parameter("RefDim2", Quantity::LENGTH, source),
+    ) {
+        (1, Some(first), None) => vec![first],
+        (2, Some(first), Some(second)) => vec![first, second],
+        _ => Vec::new(),
+    };
+    let held = ["RefDim1", "RefDim2"]
+        .iter()
+        .any(|role| !source.held(role).is_empty());
+    if distances.is_empty() && (held || !edges.is_empty()) {
         source.unstated("the distances of a position");
     }
     edges
         .into_iter()
-        .map(|edge| {
+        .enumerate()
+        .map(|(index, edge)| {
             let selection = source.members(Some(edge), "an edge of a position");
-            match &distance {
+            match distances.get(index) {
                 Some(distance) => ConstructionInput {
                     value: Some(ScalarDimension::Length(Dimension::Parameter(
                         distance.clone(),

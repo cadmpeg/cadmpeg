@@ -246,20 +246,88 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
         input.value,
         Some(ScalarDimension::Length(Dimension::Parameter(_)))
     ));
-    let two = document(extent())
+    let two_document = document(extent())
         .groups([edge(50), edge(60)])
         .parameter("RefDim1", LENGTH, number(6.0))
-        .parameter("RefDim2", LENGTH, number(7.0))
-        .stated();
-    assert!(two.marked && two.lost("the distances of a position"));
+        .parameter("RefDim2", LENGTH, number(7.0));
+    let two = two_document.stated();
+    assert!(two.complete());
     let HolePositions::Placed(points) = &hole(&two).positions else {
         panic!("expected a placed point")
     };
-    assert_eq!(points[0].inputs.len(), 2);
-    assert!(points[0]
+    let distances = points[0]
         .inputs
         .iter()
-        .all(|input| input.role.is_none() && input.value.is_none()));
+        .map(|input| {
+            assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    let [(first_edge, first), (second_edge, second)] = distances.as_slice() else {
+        panic!("expected two distances")
+    };
+    assert_eq!(
+        (first_edge.as_slice(), second_edge.as_slice()),
+        ([51].as_slice(), [61].as_slice())
+    );
+    let [.., ref_dim_1, ref_dim_2] = two_document.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    assert_eq!((first, second), (&ref_dim_1.id, &ref_dim_2.id));
+    // The reference-table order of the groups, not their record order, pairs
+    // the distances.
+    let reversed = document(extent())
+        .groups([
+            group(1, 50, &[51], DesignOperandRole::ROLE_0X21),
+            group(0, 60, &[61], DesignOperandRole::ROLE_0X21),
+        ])
+        .parameter("RefDim2", LENGTH, number(7.0))
+        .parameter("RefDim1", LENGTH, number(6.0));
+    let reversed_stated = reversed.stated();
+    let HolePositions::Placed(points) = &hole(&reversed_stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [.., ref_dim_2, ref_dim_1] = reversed.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    let paired = points[0]
+        .inputs
+        .iter()
+        .map(|input| {
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paired,
+        [
+            (vec![61], ref_dim_1.id.clone()),
+            (vec![51], ref_dim_2.id.clone())
+        ]
+    );
+    // A second distance with one edge, two edges with one distance, or a
+    // distance with no edge stays unread.
+    for unpaired in [
+        document(extent())
+            .groups([edge(50)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .parameter("RefDim2", LENGTH, number(7.0))
+            .stated(),
+        document(extent())
+            .groups([edge(50), edge(60)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+        document(extent())
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+    ] {
+        assert!(unpaired.marked && unpaired.lost("the distances of a position"));
+    }
 }
 
 #[test]
@@ -399,11 +467,6 @@ fn a_hole_notes_what_its_sizes_are_read_from() {
     assert!(other.stated().noted(independent));
     let repeated = document(extent()).parameter("HoleDepth", LENGTH, number(2.0));
     assert!(repeated.stated().noted(independent));
-
-    let distance = document(extent()).parameter("RefDim1", LENGTH, number(6.0));
-    assert!(distance
-        .stated()
-        .noted(F3dLossCode::HoleReferenceDimensionsNative));
 }
 
 #[test]
