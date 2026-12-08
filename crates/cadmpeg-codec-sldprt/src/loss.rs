@@ -233,6 +233,10 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    FeatureImportedHeadLayoutAssumed,
+    FeatureImportedTailUnread,
+    /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
+    FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
     FeatureAttributeNativeRetained,
     /// The sketch-picture feature has no complete design operation.
@@ -848,6 +852,9 @@ impl SldprtLossCode {
             Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
             Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
+            Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
             Self::FeatureAnnotationsNativeRetained => "feature.annotations-native-retained",
@@ -1203,6 +1210,9 @@ impl SldprtLossCode {
             | Self::FeatureWrapScalarRetained
             | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureImportedHeadLayoutAssumed
+            | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
             | Self::FeatureAnnotationsNativeRetained
@@ -1622,6 +1632,9 @@ impl SldprtLossCode {
             | Self::FeatureWrapScalarRetained
             | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureImportedHeadLayoutAssumed
+            | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
             | Self::FeatureAnnotationsNativeRetained
@@ -1924,6 +1937,9 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.imported-head-layout-assumed",
+                "feature.imported-tail-unread",
+                "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
                 "feature.annotations-native-retained",
