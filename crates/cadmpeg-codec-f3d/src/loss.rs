@@ -774,6 +774,9 @@ pub(crate) enum F3dLossCode {
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
+    /// A Rib or Web whose draft angle and root fillet radius stay in its
+    /// native options (DR-1250).
+    FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
     ReplaceFaceTangentChainAssumed,
     ReplaceFaceIdentityAssumed,
@@ -1728,6 +1731,7 @@ impl F3dLossCode {
             Self::FeatureSilhouetteSplitPrefixUnparsed => {
                 "feature.silhouette-split-prefix-unparsed"
             }
+            Self::FeatureRibWallFinishNative => "feature.rib-wall-finish-native",
             Self::ReplaceFaceFrameAssumed => "feature.replace-face-frame-assumed",
             Self::ReplaceFaceTangentChainAssumed => "feature.replace-face-tangent-chain-assumed",
             Self::ReplaceFaceIdentityAssumed => "feature.replace-face-identity-assumed",
@@ -2415,6 +2419,7 @@ impl F3dLossCode {
             | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
+            | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
             | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
@@ -2948,6 +2953,7 @@ impl F3dLossCode {
             | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
+            | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
             | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
@@ -3615,6 +3621,7 @@ mod tests {
                 "feature.reverse-normal-link-order-assumed",
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
+                "feature.rib-wall-finish-native",
                 "feature.replace-face-frame-assumed",
                 "feature.replace-face-tangent-chain-assumed",
                 "feature.replace-face-identity-assumed",

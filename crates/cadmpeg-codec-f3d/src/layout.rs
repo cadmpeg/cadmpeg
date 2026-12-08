@@ -11342,6 +11342,98 @@ pub(crate) mod shifted_reverse_normal_prefix {
     pub(crate) const ZERO_TAIL: usize = 116;
 }
 
+/// Byte offsets for the `rib_scope_head` record.
+///
+/// Spec §3.1. Record length 42 B.
+pub(crate) mod rib_scope_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 42;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 20;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO_WORD: usize = 21;
+    /// Stated value of `zero_word` (`u32`). Spec §3.1.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE_WORD: usize = 25;
+    /// Stated value of `one_word` (`u32`). Spec §3.1.
+    pub(crate) const ONE_WORD_VALUE: u32 = 0x0000_0001;
+    /// Offset of `first_curve` (`u64`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_CURVE: usize = 29;
+    /// Offset of `group_marker` (`u8`). Spec §3.1.
+    pub(crate) const GROUP_MARKER: usize = 37;
+    /// Stated value of `group_marker` (`u8`). Spec §3.1.
+    pub(crate) const GROUP_MARKER_VALUE: u8 = 1;
+    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GROUP_COUNT: usize = 38;
+}
+
+/// Byte offsets for the `web_scope_head` record.
+///
+/// Spec §3.1. Record length 43 B.
+pub(crate) mod web_scope_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 43;
+    /// Offset of `extended` (`u8`). Spec §3.1.
+    pub(crate) const EXTENDED: usize = 25;
+    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE_WORD: usize = 26;
+    /// Offset of `first_curve` (`u64`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_CURVE: usize = 30;
+    /// Offset of `group_marker` (`u8`). Spec §3.1.
+    pub(crate) const GROUP_MARKER: usize = 38;
+    /// Offset of `group_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const GROUP_COUNT: usize = 39;
+}
+
+/// Byte offsets for the `rib_wall_controls` record.
+///
+/// Spec §3.1. Record length 5 B.
+pub(crate) mod rib_wall_controls {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 5;
+    /// Offset of `zero_first` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FIRST: usize = 0;
+    /// Stated value of `zero_first` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_FIRST_VALUE: u8 = 0;
+    /// Offset of `flipped` (`u8`). Spec §3.1.
+    pub(crate) const FLIPPED: usize = 1;
+    /// Offset of `zero_second` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_SECOND: usize = 2;
+    /// Stated value of `zero_second` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_SECOND_VALUE: u8 = 0;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 3;
+    /// Offset of `zero_third` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_THIRD: usize = 4;
+    /// Stated value of `zero_third` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_THIRD_VALUE: u8 = 0;
+}
+
+/// Byte offsets for the `rib_scope_tail` record.
+///
+/// Spec §3.1. Record length 98 B.
+pub(crate) mod rib_scope_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 98;
+    /// Offset of `extent` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENT: usize = 0;
+    /// Offset of `one_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ONE_WORD: usize = 4;
+    /// Stated value of `one_word` (`u32`). Spec §3.1.
+    pub(crate) const ONE_WORD_VALUE: u32 = 0x0000_0001;
+    /// Offset of `body_group` (`bytes[11]`). Spec §3.1.
+    pub(crate) const BODY_GROUP: usize = 8;
+    /// Offset of `link_guid` (`bytes[76]`). Spec §3.1.
+    pub(crate) const LINK_GUID: usize = 19;
+    /// Offset of `zero_tail` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_TAIL: usize = 95;
+}
+
 /// Byte offsets for the `path_pattern_settings` record.
 ///
 /// Spec §Assembly operands. Record length 267 B.
