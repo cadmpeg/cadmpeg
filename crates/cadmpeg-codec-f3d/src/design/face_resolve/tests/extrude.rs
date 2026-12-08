@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{face, start_geometry_fixture};
 use crate::design::face_resolve::{
-    extrude_start_plane_geometry_candidates, extrude_target_plane_candidate,
-    retain_face_operand_resolution, ExtrudeFaceResolution,
+    extrude_start_plane_candidate, extrude_start_plane_geometry_candidates,
+    extrude_target_plane_candidate, retain_face_operand_resolution, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
 use crate::records::feature::scope::DesignParameterScope;
@@ -119,6 +119,64 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
             EPS_EXTRUDE_START_ANGULAR,
         ));
     }
+}
+
+#[test]
+fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
+    let sketch = Sketch {
+        id: SketchId::mint("synthetic:test:id#start-sketch").unwrap(),
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 2.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let plane = |id: &SurfaceId, z: f64| Surface {
+        id: id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    };
+    let (operand, group, mut faces) = start_geometry_fixture();
+    let mut surfaces = vec![plane(&faces[0].surface, 2.0)];
+    let run = |faces: &[Face], surfaces: &[Surface]| {
+        let mut operands = vec![operand.clone()];
+        let resolution = ExtrudeFaceResolution {
+            faces,
+            surfaces,
+            groups: std::slice::from_ref(&group),
+            operands: &mut operands,
+            linear_tolerance: EPS_EXTRUDE_START_LINEAR,
+            angular_tolerance: EPS_EXTRUDE_START_ANGULAR,
+        };
+        extrude_start_plane_candidate(&group, &resolution, &sketch)
+    };
+    assert_eq!(run(&faces, &surfaces), Some(face(10)));
+
+    let mut far = faces[0].clone();
+    far.id = face(11);
+    far.surface = SurfaceId::mint("test:model:surface#far").unwrap();
+    surfaces.push(plane(&far.surface, 12.0));
+    faces.push(far);
+    assert_eq!(run(&faces, &surfaces), Some(face(10)));
+
+    let mut twin = faces[0].clone();
+    twin.id = face(12);
+    twin.surface = SurfaceId::mint("test:model:surface#twin").unwrap();
+    surfaces.push(plane(&twin.surface, 2.0));
+    faces.push(twin);
+    assert_eq!(run(&faces, &surfaces), None);
 }
 
 fn target_plane_operand(candidates: &[i64]) -> DesignFaceOperand {

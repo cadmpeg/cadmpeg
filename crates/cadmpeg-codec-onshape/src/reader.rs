@@ -19,6 +19,7 @@ mod refusal;
 mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
+mod snapshot;
 mod sweep;
 mod thin;
 pub(super) mod topology;

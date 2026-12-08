@@ -15,6 +15,7 @@ mod face_frames;
 mod face_sketch;
 mod loft;
 mod member_isolation;
+mod modify_fillet;
 mod native_constraints;
 mod permissive;
 mod pipeline;
@@ -27,6 +28,7 @@ mod rollback;
 mod second_review;
 mod sheet_metal;
 mod shell;
+mod snapshot;
 mod source_operands;
 mod split;
 mod surface;
@@ -34,6 +36,8 @@ mod sweep;
 mod thin_scope;
 mod thin_wall;
 mod up_to_next;
+
+mod face_edit;
 
 mod sketch_region_safety;
 mod solid_ops;

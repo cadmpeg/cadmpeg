@@ -40,6 +40,7 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod face_edit;
 mod patterns;
 pub(in crate::reader::design) mod picks;
 mod planes;
@@ -177,11 +178,7 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         outside: None,
         sheet_cut: None,
         output: SolidOutput {
-            body: Some(BodyForm::Thin(ThinWall {
-                thickness: thin.thickness.clone(),
-                ends: None,
-                corner_round: None,
-            })),
+            body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
             boolean: Some(boolean),
         },
         native_options: NativeOptions::new(),
@@ -226,6 +223,23 @@ pub(super) fn project<'a>(
                         }
                     });
             }
+            Some("moveFace") => {
+                return face_edit::move_face(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| Fallback {
+                        operation: native(source, source.stored()),
+                        refusal: Some(Box::new((refusal, OnshapeLossCode::MoveFaceNative))),
+                    });
+            }
+            Some("modifyFillet") => {
+                return Err(Fallback {
+                    operation: native(source, source.stored()),
+                    refusal: Some(Box::new((
+                        Refusal::form("modifying an existing fillet radius or removing a fillet has no exact CADIR fillet operation"),
+                        OnshapeLossCode::ModifyFilletNative,
+                    ))),
+                });
+            }
             Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
                 Some(planes::project(source, context))
             }
@@ -251,7 +265,7 @@ pub(super) fn project<'a>(
             Some("booleanBodies") => Some(combine(source, context)),
             Some("deleteBodies") => Some(solid::delete(source)),
             Some("transform") => Some(solid::transform(source, context)),
-            Some("mirror") => Some(solid::mirror(source)),
+            Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),
