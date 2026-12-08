@@ -97,7 +97,7 @@ fn decoded_at(start: usize, bytes: &[u8], table: Vec<u32>) -> Option<DesignUnsti
             );
             draft.kind_offset = table_end;
             draft.feature_ordinal_offset = end + 300;
-            draft.frame_length = end + 400;
+            draft.frame_length = end - start + 400;
             draft.paired_byte_offset = end + 400;
         })
         .unwrap();
