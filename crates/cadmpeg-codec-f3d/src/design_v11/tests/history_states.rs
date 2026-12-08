@@ -250,6 +250,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             crate::design_v11::Reads {
                 document: None,
                 walk: Some(&walk),
+                retain_member_scopes: false,
             },
             &mut losses,
         )

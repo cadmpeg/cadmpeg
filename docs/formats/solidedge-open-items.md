@@ -32,14 +32,6 @@
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
-### DR-1015. Feature suppression, rollback and folders
-
-**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
-
-**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
-
-**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
-
 ### DR-1017. Group feature kind and feature operands
 
 **Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, and where does a feature store its profile, extent and direction?

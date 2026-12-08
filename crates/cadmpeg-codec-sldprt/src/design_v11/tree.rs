@@ -18,7 +18,6 @@ use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
@@ -50,15 +49,6 @@ pub(super) struct Timeline {
     pub(super) grouped: HashSet<FeatureId>,
 }
 
-impl Timeline {
-    pub(super) fn members(&self) -> Vec<Member> {
-        self.features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect()
-    }
-}
-
 /// One step of the depth-first walk over a history's tree.
 enum Step<'a> {
     /// Visit a node and the nodes under it.
@@ -88,6 +78,10 @@ impl<'a> NativeTree<'a> {
                 Some(parent) => tree.children.entry(parent).or_default().push(feature),
                 None => tree.roots.push(feature),
             }
+        }
+        tree.roots.sort_by_key(|feature| feature.ordinal);
+        for children in tree.children.values_mut() {
+            children.sort_by_key(|feature| feature.ordinal);
         }
         tree
     }
