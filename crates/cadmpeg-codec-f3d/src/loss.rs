@@ -738,6 +738,7 @@ pub(crate) enum F3dLossCode {
     FeatureScaleFrameLengthFormAssumed,
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
+    FeatureWorkAxisInputRolesUnchecked,
     FeatureWorkAxisRuleUnassigned,
     FeatureWorkAxisNormalAtPointRolesAssumed,
     FeatureWorkAxisEndpointToleranceAssumed,
@@ -1669,6 +1670,7 @@ impl F3dLossCode {
             Self::FeatureScaleFrameLengthFormAssumed => "feature.scale-frame-length-form-assumed",
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
+            Self::FeatureWorkAxisInputRolesUnchecked => "feature.work-axis-input-roles-unchecked",
             Self::FeatureWorkAxisRuleUnassigned => "feature.work-axis-rule-unassigned",
             Self::FeatureWorkAxisNormalAtPointRolesAssumed => {
                 "feature.work-axis-normal-at-point-roles-assumed"
@@ -2376,6 +2378,7 @@ impl F3dLossCode {
             | Self::FeatureScaleFrameLengthFormAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
+            | Self::FeatureWorkAxisInputRolesUnchecked
             | Self::FeatureWorkAxisRuleUnassigned
             | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
@@ -2904,6 +2907,7 @@ impl F3dLossCode {
             | Self::FeatureScaleFrameLengthFormAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
+            | Self::FeatureWorkAxisInputRolesUnchecked
             | Self::FeatureWorkAxisRuleUnassigned
             | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
@@ -3568,6 +3572,7 @@ mod tests {
                 "feature.scale-frame-length-form-assumed",
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
+                "feature.work-axis-input-roles-unchecked",
                 "feature.work-axis-rule-unassigned",
                 "feature.work-axis-normal-at-point-roles-assumed",
                 "feature.work-axis-endpoint-tolerance-assumed",
