@@ -418,6 +418,14 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** For Adjust, the termination reference of each instance extent and a neutral per-instance extent. For Optimized, the record that marks a dropped instance or the failed state, and a neutral form for an omitted instance that the suppression list does not name.
 
+### DE-37. Feature-label class `0009faf4d1110b2e60008eb801f31bb0` family and operands
+
+**Question.** Which construction does feature-label class `0009faf4d1110b2e60008eb801f31bb0` record, and which of its 21 property slots hold its faces, pull direction, fixed geometry, and draft angle?
+
+**Known.** `inventor.md` §13 defines the class's 21-slot record form. Every feature of the class that this evidence holds carries the default label stem `FaceDraft`. The decoder states a part feature of the class whose record has that form as an unresolved draft operation and reports `feature.class-family-assumed`; a record in another form stays native with `feature.native-class-unrecognized`.
+
+**Need.** A read construction grammar that names the family and assigns the face, direction, fixed-geometry, and angle slots.
+
 ### DE-25. Extrusion draft sense and neutral plane
 
 **Question.** Which angle sign narrows the outer boundary, and which plane keeps the profile cross-section for each drafted extent form?
