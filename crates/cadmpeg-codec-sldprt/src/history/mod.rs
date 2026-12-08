@@ -4,27 +4,25 @@
 pub(crate) mod bind;
 pub(crate) mod classify;
 pub(crate) mod configuration;
-mod encode;
 pub(crate) mod extrude_direction;
-pub(crate) mod hash;
 pub(crate) mod literals;
 pub(crate) mod parameters;
 pub(crate) mod project;
-pub(crate) mod selections;
 pub(crate) mod write;
 
 use self::classify::classless_builtin_node;
 
-use crate::container::ContainerScan;
+use crate::container::{ContainerScan, Section};
 use crate::records::FeatureSource;
 use crate::records::{
     Configuration, Feature, FeatureContent, FeatureHistory, HistoryContent, HistoryElement,
     HistoryElementContent,
 };
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap};
 
@@ -68,49 +66,45 @@ fn report_unkeyed_property(losses: &mut Vec<LossNote>, record: &str, duplicate: 
     losses.push(crate::loss::SldprtLossCode::SourcePropertyKeyBlank.note(message));
 }
 
-/// Whether `stream` is the history summary the writer generates
-/// (`Contents/Keywords` or `Contents/Keywords-<n>`), a stream no
-/// `SolidWorks` part holds.
-fn is_history_summary(stream: &str) -> bool {
-    stream
-        .strip_prefix("Contents/Keywords")
-        .is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix('-').is_some_and(|index| {
-                    !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
-                })
-        })
-}
-
-/// Whether `stream` is the native Keywords index of a block-envelope or
-/// compound-file part.
-fn is_native_keywords(stream: &str) -> bool {
-    matches!(
-        stream,
-        "swXmlContents/KeyWords" | "swXmlContents/KeyWords__ZLB"
-    )
-}
-
-/// Whether a member name is a name of a Keywords history member:
-/// `KeyWords`, a compound-file `KeyWords__ZLB` stream, or a written
-/// `Keywords-<n>` member.
+/// Whether a member name is a name of a Keywords history member: `KeyWords`
+/// or a compound-file `KeyWords__ZLB` stream.
 fn names_history(name: Option<&str>) -> bool {
     let Some(leaf) = name.and_then(|name| name.rsplit('/').next()) else {
         return false;
     };
     let leaf = leaf.to_ascii_lowercase();
-    leaf == "keywords"
-        || leaf == "keywords__zlb"
-        || leaf.strip_prefix("keywords-").is_some_and(|index| {
-            !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    leaf == "keywords" || leaf == "keywords__zlb"
 }
 
-/// Charges a Keywords history member that no record is read from.
-fn report_unread(losses: &mut Vec<LossNote>, member: &str, cause: &str) {
-    losses.push(crate::loss::SldprtLossCode::HistoryUnread.note(format!(
-        "Keywords member {member}: {cause}; no configuration or feature of the history is read"
-    )));
+/// The part a Keywords history member is when no record is read from it.
+const HISTORY_MEMBER_PART: &str = "history-member";
+
+/// Gives up, for `cause`, the section of a Keywords history member that no
+/// record is read from. The source record holds the section's bytes, so the
+/// part keeps only their digest.
+fn report_unread(
+    ctx: &DecodeContext<'_>,
+    section: Section<'_>,
+    given_up: &mut Vec<GivenUpPart>,
+    (cause, why): (Cause, &str),
+) -> Result<(), CodecError> {
+    let stream = section.source_stream();
+    let part = Part::at(
+        "sldprt",
+        HISTORY_MEMBER_PART,
+        0,
+        section.stored_payload(),
+        [ArenaClass::Design],
+    )
+    .named(stream.as_str())
+    .in_stream(stream.clone())
+    .digest_only();
+    let error = CodecError::malformed(format_args!(
+        "Keywords member {}: {why}; no configuration or feature of the history is read",
+        stream.as_str()
+    ));
+    given_up.push(ctx.give_up_part(part, cause, error)?);
+    Ok(())
 }
 
 /// Element levels of one `Application` element the native history keeps, the
@@ -121,6 +115,7 @@ fn report_unread(losses: &mut Vec<LossNote>, member: &str, cause: &str) {
 /// 128 containers a `serde_json` text parse admits from the document root. A
 /// stored element of 40 levels is the deepest that reads back, so 16 levels
 /// keep the record under half of that; corpus elements nest 2 levels.
+// resource-cap: MAX_APPLICATION_LEVELS = 2
 const MAX_APPLICATION_LEVELS: usize = 16;
 
 /// The elements of one `Application` subtree below [`MAX_APPLICATION_LEVELS`].
@@ -335,48 +330,74 @@ pub(crate) fn histories(
     scan: &ContainerScan,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Vec<FeatureHistory>, CodecError> {
-    // A generated part holds its history in the writer's summary; its native
-    // Keywords index lists the skeleton tree the summary already accounts for.
-    let summary = scan
+    let (summaries, sections): (Vec<_>, Vec<_>) = scan
         .sections()
-        .any(|section| is_history_summary(section.source_stream().as_str()));
-    scan.sections()
+        .partition(|section| section.holds_generated_summary());
+    if !summaries.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::HistorySummaryIgnored.note(format!(
+                "the feature history of {} is not read: cadmpeg wrote that member, and no \
+                 SolidWorks part holds it",
+                summaries
+                    .iter()
+                    .map(|section| section.source_stream().as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        );
+    }
+    sections
+        .into_iter()
         .try_fold(Vec::new(), |mut histories, section| {
             let source = section.ordinal();
-            if summary && is_native_keywords(section.source_stream().as_str()) {
-                return Ok(histories);
-            }
             let stream = section.source_stream();
             let named = names_history(section.name());
             let Some(payload) = section.xml_payload() else {
-                if named {
-                    report_unread(losses, stream.as_str(), "no XML payload is decoded from it");
+                // A wrapped member that does not inflate is given up by the
+                // container, and that give-up states the lost history.
+                let member_given_up = scan.given_up.iter().any(|part| {
+                    part.kind() == crate::container::WRAPPED_MEMBER_PART
+                        && part.stream() == Some(stream)
+                });
+                if named && !member_given_up {
+                    report_unread(
+                        ctx,
+                        section,
+                        given_up,
+                        (Cause::Unreadable, "no XML payload is decoded from it"),
+                    )?;
                 }
                 return Ok(histories);
             };
             let Some(text) = crate::container::xml_text(payload) else {
                 if named {
                     report_unread(
-                        losses,
-                        stream.as_str(),
-                        "its bytes are not UTF-8 or UTF-16LE text",
-                    );
+                        ctx,
+                        section,
+                        given_up,
+                        (
+                            Cause::Unreadable,
+                            "its bytes are not UTF-8 or UTF-16LE text",
+                        ),
+                    )?;
                 }
                 return Ok(histories);
             };
-            let doc = match ctx.parse_xml(text.as_str(), "decode XML tree") {
+            let doc = match ctx.run_part(|| ctx.parse_xml(text.as_str(), "decode XML tree"))? {
                 Ok(tree) => tree,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     if named {
-                        let cause = match error {
-                            CodecError::Malformed(message) => {
-                                format!("its XML does not parse: {message}")
-                            }
-                            refused => format!("its XML is refused: {refused}"),
+                        // A refusal is a parser bound, not a defect of the text.
+                        let (cause, why) = match error {
+                            CodecError::Malformed(message) => (
+                                Cause::Unreadable,
+                                format!("its XML does not parse: {message}"),
+                            ),
+                            refused => (Cause::Undecoded, format!("its XML is refused: {refused}")),
                         };
-                        report_unread(losses, stream.as_str(), &cause);
+                        report_unread(ctx, section, given_up, (cause, &why))?;
                     }
                     return Ok(histories);
                 }
@@ -384,18 +405,15 @@ pub(crate) fn histories(
             let root = doc.root_element();
             if !root.tag_name().name().contains("Keywords") {
                 if named {
-                    report_unread(
-                        losses,
-                        stream.as_str(),
-                        &format!(
-                            "its root element {:?} is not a Keywords root",
-                            root.tag_name().name()
-                        ),
+                    let why = format!(
+                        "its root element {:?} is not a Keywords root",
+                        root.tag_name().name()
                     );
+                    report_unread(ctx, section, given_up, (Cause::Undecoded, &why))?;
                 }
                 return Ok(histories);
             }
-            report_normalised(losses, stream.as_str(), &doc);
+            report_normalised(losses, stream.as_str(), doc.tree());
             let parent = format!("sldprt:history:feature-history#{source}");
             let applications = root
                 .children()
@@ -416,9 +434,9 @@ pub(crate) fn histories(
                     let id = format!("sldprt:history:configuration#{source}:{ordinal}");
                     crate::annotations::note(
                         annotations,
-                        id.as_str(),
+                        crate::annotations::native_key(&id)?,
                         stream,
-                        cadmpeg_core::decode::u64_from_index(node.range().start),
+                        cadmpeg_core::decode::u64_from_index(doc.source_range(node.range()).start),
                         "Configuration",
                         Exactness::ByteExact,
                     )?;
@@ -483,9 +501,9 @@ pub(crate) fn histories(
                     let id = source_id.clone();
                     crate::annotations::note(
                         annotations,
-                        id.as_str(),
+                        crate::annotations::native_key(&id)?,
                         stream,
-                        cadmpeg_core::decode::u64_from_index(node.range().start),
+                        cadmpeg_core::decode::u64_from_index(doc.source_range(node.range()).start),
                         node.tag_name().name(),
                         Exactness::ByteExact,
                     )?;
@@ -635,7 +653,7 @@ pub(crate) fn histories(
             let id = parent;
             crate::annotations::note(
                 annotations,
-                id.as_str(),
+                crate::annotations::native_key(&id)?,
                 stream,
                 0,
                 "Keywords",
@@ -656,7 +674,7 @@ pub(crate) fn histories(
                 if crate::records::FeatureSource::try_from(raw).is_err() {
                     continue;
                 }
-                let range = node.range();
+                let range = doc.source_range(node.range());
                 let Some(len) = range.end.checked_sub(range.start) else {
                     return Err(CodecError::malformed(
                         "SLDPRT history feature range ends before it starts",

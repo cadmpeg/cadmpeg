@@ -92,7 +92,7 @@ fn design_stream(id: &str) -> &str {
 }
 
 /// Report whether a native `stream` scope contains the design `entry`, either
-/// directly or through an `f3d:xref/` qualifier.
+/// directly or below the definition key of an archive member.
 fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {
     ids::native_scope_matches(stream, entry)
 }
@@ -338,12 +338,6 @@ impl<'a, 'd> Ctx<'a, 'd> {
     /// case the stored scopes and owners carry no design-intent bindings.
     fn holds_design_intent(&self) -> bool {
         self.ir.scope().design && self.native.design_intent_failures.is_empty()
-    }
-
-    /// Whether the neutral features that design-intent records project to
-    /// are held: a document read from CADIR JSON does not hold them.
-    fn holds_neutral_design(&self) -> bool {
-        self.holds_design_intent() && self.ir.model.omitted_arenas_held()
     }
 }
 

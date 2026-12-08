@@ -67,6 +67,7 @@ pub mod surface_payloads;
 /// result past this depth and stores the depth it holds, so no value of the
 /// three carriers nests deeper however it was built or deserialized, and every
 /// consumer that reads through a basis is bounded without a check of its own.
+// resource-cap: MAX_GEOMETRY_NESTING = 1
 pub const MAX_GEOMETRY_NESTING: usize = 256;
 
 /// Admitted conditional flag shapes in the pre-revision offset-surface layout.
@@ -105,13 +106,24 @@ pub enum LegacyExtensionFlags {
 /// Mutually exclusive pre-revision and revision-gated offset layouts.
 // A source states raw scalars; an `OffsetSurfaceConstruction` holds the
 // admitted extension, whose scalars are `FiniteReal` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-pub enum OffsetExtension<R = f64> {
-    /// Pre-revision conditional flag sequence.
+pub enum OffsetAsm<R = f64> {
+    /// Pre-revision record.
     Legacy {
+        /// ASM code of the U sense slot.
+        u_sense: i64,
+        /// ASM code of the V sense slot.
+        v_sense: i64,
         /// Conditional flag sequence in its positional wire form.
         flags: LegacyExtensionFlags,
         /// Solved-cache fit contract this layout states itself.
@@ -122,7 +134,8 @@ pub enum OffsetExtension<R = f64> {
         )]
         cache: Option<LegacyCache>,
     },
-    /// Revision-gated fields with the required four-boolean carrier run.
+    /// Revision-gated record with the required four-boolean carrier run, whose
+    /// first two booleans take the place of the sense codes.
     Revision {
         /// Revision-gated form whose carrier run is exactly four booleans.
         form: Box<RevisionSurfaceForm<[bool; 4], R>>,
@@ -334,6 +347,33 @@ impl SurfaceGeometry {
         }
     }
 
+    /// States this carrier in the form that holds only what was read
+    /// (§3.3). `construction` states whether its procedural construction is
+    /// dropped, and `held` whether the geometry it holds besides that
+    /// construction needs a dropped record. A procedural carrier whose
+    /// construction stays loses its cache where the cache needs a dropped
+    /// record. One whose construction is dropped is its cache where the cache
+    /// needs none, and `Unknown` otherwise. A solved carrier that needs a
+    /// dropped record is `Unknown`.
+    pub(crate) fn release(&mut self, construction: bool, held: bool) {
+        let unknown = || Self::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        match self {
+            Self::Procedural { cache, .. } if !construction => {
+                if held {
+                    *cache = None;
+                }
+            }
+            Self::Procedural { cache, .. } => {
+                *self = cache
+                    .take()
+                    .filter(|_| !held)
+                    .map_or_else(unknown, Self::Solved);
+            }
+            Self::Solved(_) if held => *self = unknown(),
+            Self::Solved(_) => {}
+        }
+    }
+
     /// Solved carrier retained from the source cache, when this carrier is
     /// procedural.
     #[must_use]
@@ -370,13 +410,6 @@ pub struct Surface {
         deserialize_with = "deserialize_source_object"
     )]
     pub source_object: Option<SourceObjectAssociation>,
-    /// The source record this surface projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The analytic or free-form shape of a 3D curve carrier established without a
@@ -670,6 +703,33 @@ impl CurveGeometry {
         }
     }
 
+    /// States this carrier in the form that holds only what was read
+    /// (§3.3). `construction` states whether its procedural construction is
+    /// dropped, and `held` whether the geometry it holds besides that
+    /// construction needs a dropped record. A procedural carrier whose
+    /// construction stays loses its cache where the cache needs a dropped
+    /// record. One whose construction is dropped is its cache where the cache
+    /// needs none, and `Unknown` otherwise. A solved carrier that needs a
+    /// dropped record is `Unknown`.
+    pub(crate) fn release(&mut self, construction: bool, held: bool) {
+        let unknown = || Self::Solved(SolvedCurveGeometry::Unknown { record: None });
+        match self {
+            Self::Procedural { cache, .. } if !construction => {
+                if held {
+                    *cache = None;
+                }
+            }
+            Self::Procedural { cache, .. } => {
+                *self = cache
+                    .take()
+                    .filter(|_| !held)
+                    .map_or_else(unknown, Self::Solved);
+            }
+            Self::Solved(_) if held => *self = unknown(),
+            Self::Solved(_) => {}
+        }
+    }
+
     /// Solved carrier retained from the source cache, when this carrier is
     /// procedural.
     #[must_use]
@@ -747,7 +807,7 @@ pub struct CompositeCurveSegment {
     pub curve: CurveId,
     /// Whether the child parameter direction is retained.
     pub same_sense: bool,
-    /// Required continuity from the preceding segment to this segment.
+    /// Continuity from this segment to the next, or to the first for the last segment.
     pub transition: CompositeCurveTransition,
 }
 
@@ -777,8 +837,8 @@ pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
     let norm = axis.norm();
     let axis = if norm.is_finite() && norm != 0.0 {
         Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm)
-    } else if let Some(unit) = crate::features::geometry::FiniteVector3::new(axis)
-        .and_then(crate::features::geometry::FiniteVector3::unit_nonzero)
+    } else if let Some(unit) =
+        crate::units::FiniteVector3::new(axis).and_then(crate::units::FiniteVector3::unit_nonzero)
     {
         unit
     } else {
@@ -815,7 +875,10 @@ pub struct Curve {
     /// Curve shape.
     pub geometry: CurveGeometry,
     /// Finite source interval of the carrier, independent of topology trims.
-    /// The underlying mathematical curve can still be used outside this interval.
+    /// A non-composite carrier can still be used outside this interval.
+    /// For a composite, pieces occupy consecutive intervals of their own domain
+    /// lengths from this interval's start, reversed where `same_sense` is false.
+    /// A composite without this interval has no stated parameterization.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -829,13 +892,6 @@ pub struct Curve {
         deserialize_with = "deserialize_source_object"
     )]
     pub source_object: Option<SourceObjectAssociation>,
-    /// The source record this curve projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Four optional finite parameter bounds retained from one native surface
@@ -933,13 +989,6 @@ pub struct ProceduralSurface {
         deserialize_with = "deserialize_procedural_surface_record_bounds"
     )]
     record_bounds: Option<RecordBounds>,
-    /// The source record this construction projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 impl ProceduralSurface {
@@ -953,7 +1002,6 @@ impl ProceduralSurface {
             id,
             definition,
             record_bounds,
-            native_ref: None,
         }
     }
 
@@ -1017,23 +1065,12 @@ pub struct ProceduralCurve {
     pub id: ProceduralCurveId,
     /// Neutral construction definition, which states its own cache contract.
     definition: ProceduralCurveDefinition,
-    /// The source record this construction projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 impl ProceduralCurve {
     /// Build a procedural curve from its construction definition.
     pub fn new(id: ProceduralCurveId, definition: ProceduralCurveDefinition) -> Self {
-        Self {
-            id,
-            definition,
-            native_ref: None,
-        }
+        Self { id, definition }
     }
 
     /// Borrow the neutral construction definition.
@@ -1120,13 +1157,6 @@ pub(crate) struct ProceduralSurfaceRow {
         deserialize_with = "deserialize_record_bounds"
     )]
     record_bounds: Option<RecordBounds>,
-    /// The source record this construction projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    native_ref: Option<String>,
 }
 
 /// One procedural-curve row: the construction and the carrier it produces.
@@ -1140,16 +1170,14 @@ pub(crate) struct ProceduralCurveRow {
     curve: CurveId,
     /// Neutral construction definition.
     definition: ProceduralCurveDefinition,
-    /// The source record this construction projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    native_ref: Option<String>,
 }
 
 impl ProceduralSurfaceRow {
+    /// The construction's identity.
+    pub(crate) fn id_str(&self) -> &str {
+        self.id.as_str()
+    }
+
     /// The row a construction and its carrier state.
     pub(crate) fn new(surface: SurfaceId, procedural: &ProceduralSurface) -> Self {
         Self {
@@ -1157,7 +1185,6 @@ impl ProceduralSurfaceRow {
             surface,
             definition: procedural.definition.clone(),
             record_bounds: procedural.record_bounds,
-            native_ref: procedural.native_ref.clone(),
         }
     }
 
@@ -1165,22 +1192,23 @@ impl ProceduralSurfaceRow {
     pub(crate) fn into_parts(self) -> (SurfaceId, ProceduralSurface) {
         (
             self.surface,
-            ProceduralSurface {
-                native_ref: self.native_ref,
-                ..ProceduralSurface::new(self.id, self.definition, self.record_bounds)
-            },
+            ProceduralSurface::new(self.id, self.definition, self.record_bounds),
         )
     }
 }
 
 impl ProceduralCurveRow {
+    /// The construction's identity.
+    pub(crate) fn id_str(&self) -> &str {
+        self.id.as_str()
+    }
+
     /// The row a construction and its carrier state.
     pub(crate) fn new(curve: CurveId, procedural: &ProceduralCurve) -> Self {
         Self {
             id: procedural.id.clone(),
             curve,
             definition: procedural.definition.clone(),
-            native_ref: procedural.native_ref.clone(),
         }
     }
 
@@ -1191,7 +1219,6 @@ impl ProceduralCurveRow {
             ProceduralCurve {
                 id: self.id,
                 definition: self.definition,
-                native_ref: self.native_ref,
             },
         )
     }
@@ -1207,7 +1234,6 @@ cadmpeg_core::named_optional_field!(
     "parameter_range"
 );
 cadmpeg_core::named_optional_field!(deserialize_tertiary, bool, "tertiary");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
 cadmpeg_core::named_optional_field!(deserialize_record, UnknownId, "record");
 cadmpeg_core::named_optional_field!(

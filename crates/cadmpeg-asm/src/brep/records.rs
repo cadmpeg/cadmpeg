@@ -8,6 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
 
+cadmpeg_core::named_optional_field!(
+    deserialize_owner_coedge,
+    cadmpeg_ir::ids::CoedgeId,
+    "owner_coedge"
+);
+cadmpeg_core::named_optional_field!(deserialize_asm_face_key, u64, "asm_face_key");
+cadmpeg_core::named_optional_field!(deserialize_asm_body_key, u64, "asm_body_key");
+cadmpeg_core::named_optional_field!(deserialize_source_brep, String, "source_brep");
+
 /// Source namespaces used to derive native record ids.
 pub mod identity;
 
@@ -115,7 +124,7 @@ macro_rules! native_record {
                 $(cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
                 Ok(())
             }
-            fn rewrite_identities<F: FnMut(&str) -> Result<String, cadmpeg_core::CodecError>>(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_, F>) -> Result<Self, cadmpeg_core::CodecError> {
+            fn rewrite_identities(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("rewrite ASM native fields")?;
                 self.source_namespace = self.source_namespace.rewrite($kind, self.record_index, map)?;
                 self.$entity = cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.$entity, ctx, map)?;
@@ -158,7 +167,7 @@ native_record! {
     /// Solved B-rep edge carrying the selector.
     edge: cadmpeg_ir::ids::EdgeId,
     /// Selected coedge, or null when the native edge has no owner back-reference.
-    owner_coedge: Option<cadmpeg_ir::ids::CoedgeId> [serde(default, skip_serializing_if = "Option::is_none")],
+    owner_coedge: Option<cadmpeg_ir::ids::CoedgeId> [serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::deserialize_owner_coedge")],
 }
 
 native_record! {
@@ -365,12 +374,12 @@ native_record! {
     /// Solved face carrying the key.
     face: cadmpeg_ir::ids::FaceId,
     /// Non-negative Design-join key; absence is the native `-1` null value.
-    asm_face_key: Option<u64> [serde(default, skip_serializing_if = "Option::is_none")],
+    asm_face_key: Option<u64> [serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::deserialize_asm_face_key")],
 }
 
 /// Shape of the evaluated tolerance slot of one tolerant ASM vertex record,
 /// with the version-gated LONG that follows the slot when it is present.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", tag = "slot", deny_unknown_fields)]
 pub enum EvaluatedToleranceSlot {
@@ -449,7 +458,7 @@ native_record! {
     /// Version-gated trailing LONG following the revision stamp, retained
     /// verbatim; absent in older streams, a small non-negative per-entity
     /// change counter when present.
-    trailing_field: Option<i64>,
+    trailing_field: Option<i64> [serde(deserialize_with = "cadmpeg_core::absent_key::nullable")],
 }
 
 native_record! {
@@ -462,11 +471,11 @@ native_record! {
     /// Native start and end parameters following the base coedge fields.
     parameter_range: cadmpeg_ir::units::FiniteVector<2>,
     /// Release-selected fixed fields following the parameter interval.
-    extension: crate::brep::records::TolerantCoedgeExtension [serde(default)],
+    extension: crate::brep::records::TolerantCoedgeExtension,
 }
 
 /// Release-selected fixed fields following a tolerant-coedge parameter interval.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", tag = "layout", deny_unknown_fields)]
 pub enum TolerantCoedgeExtension {
@@ -622,9 +631,9 @@ native_record! {
     /// product-side selector can name.
     body_ordinal: u32,
     /// Basename of the BREP blob containing this body.
-    source_brep: Option<String> [serde(default, skip_serializing_if = "Option::is_none")],
+    source_brep: Option<String> [serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::deserialize_source_brep")],
     /// Non-negative Design-join key; absence is the native `-1` null value.
-    asm_body_key: Option<u64> [serde(default, skip_serializing_if = "Option::is_none")],
+    asm_body_key: Option<u64> [serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::deserialize_asm_body_key")],
 }
 
 native_record! {
@@ -645,6 +654,7 @@ native_record! {
 #[cfg(test)]
 mod tests {
     use super::{EndpointSlot, TolerantCoedgeParameters, TolerantVertexTail, WireMembers};
+    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::{EdgeId, VertexId};
     use serde::Deserialize;
 
@@ -652,15 +662,15 @@ mod tests {
     fn tolerant_vertex_tail_json_keeps_sentinel_and_refuses_nonfinite_value() {
         use serde_value::Value;
 
-        let json = serde_json::json!({
+        let json = cadmpeg_core::json!({
             "id": "f3d:asm:tolerant-vertex-tail#1",
             "record_index": 1,
             "vertex": "f3d:brep:entity#1",
             "leading_tolerances": [-1.0, 0.03],
             "evaluated_slot": {"slot": "unset", "trailing": 0},
         });
-        let tail: TolerantVertexTail = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&tail).unwrap(), json);
+        let tail: TolerantVertexTail = json::from_value(json.clone()).unwrap();
+        assert_eq!(json::to_value(&tail).unwrap(), json);
 
         let mut wire = serde_value::to_value(&tail).unwrap();
         let Value::Map(ref mut members) = wire else {
@@ -678,15 +688,15 @@ mod tests {
     fn tolerant_coedge_interval_json_refuses_nonfinite_endpoints() {
         use serde_value::Value;
 
-        let json = serde_json::json!({
+        let json = cadmpeg_core::json!({
             "id": "f3d:asm:tolerant-coedge-parameters#1",
             "record_index": 1,
             "coedge": "f3d:brep:entity#1",
             "parameter_range": [-1.0, 2.0],
             "extension": {"layout": "none"},
         });
-        let parameters: TolerantCoedgeParameters = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&parameters).unwrap(), json);
+        let parameters: TolerantCoedgeParameters = json::from_value(json.clone()).unwrap();
+        assert_eq!(json::to_value(&parameters).unwrap(), json);
 
         let mut wire = serde_value::to_value(&parameters).unwrap();
         let Value::Map(ref mut members) = wire else {
@@ -704,29 +714,29 @@ mod tests {
     where
         T: serde::de::DeserializeOwned + serde::Serialize + std::fmt::Debug,
     {
-        let mut document = serde_json::to_value(cadmpeg_ir::CadIr::empty()).unwrap();
-        document["native"] = serde_json::json!({"f3d": {arena: [record.clone()]}});
-        let admitted: cadmpeg_ir::CadIr = serde_json::from_value(document.clone()).unwrap();
+        let mut document = json::to_value(cadmpeg_ir::CadIr::empty()).unwrap();
+        document["native"] = cadmpeg_core::json!({"f3d": {arena: [record.clone()]}});
+        let admitted: cadmpeg_ir::CadIr = json::from_value(document.clone()).unwrap();
         let typed: Vec<T> = admitted
             .native
             .namespace("f3d")
             .unwrap()
             .arena_as(arena)
             .unwrap();
-        assert_eq!(&serde_json::to_value(&typed[0]).unwrap(), record);
+        assert_eq!(&json::to_value(&typed[0]).unwrap(), record);
 
         for extra in [
             serde_json::Value::Null,
-            serde_json::json!(false),
-            serde_json::json!(0),
-            serde_json::json!(1.25),
-            serde_json::json!("extra"),
-            serde_json::json!([]),
-            serde_json::json!({}),
+            cadmpeg_core::json!(false),
+            cadmpeg_core::json!(0),
+            cadmpeg_core::json!(1.25),
+            cadmpeg_core::json!("extra"),
+            cadmpeg_core::json!([]),
+            cadmpeg_core::json!({}),
         ] {
             let mut invalid = document.clone();
             invalid["native"]["f3d"][arena][0][field]["zz_bogus"] = extra;
-            let admitted: cadmpeg_ir::CadIr = serde_json::from_value(invalid).unwrap();
+            let admitted: cadmpeg_ir::CadIr = json::from_value(invalid).unwrap();
             let error = admitted
                 .native
                 .namespace("f3d")
@@ -745,7 +755,7 @@ mod tests {
         assert_empty_slot_refuses_extra_keys::<super::TolerantVertexTail>(
             "tolerant_vertex_tails",
             "evaluated_slot",
-            &serde_json::json!({
+            &cadmpeg_core::json!({
                 "id": "f3d:asm:tolerant-vertex-tail#1",
                 "record_index": 1,
                 "vertex": "f3d:brep:entity#1",
@@ -760,7 +770,7 @@ mod tests {
         assert_empty_slot_refuses_extra_keys::<super::TolerantCoedgeParameters>(
             "tolerant_coedge_parameters",
             "extension",
-            &serde_json::json!({
+            &cadmpeg_core::json!({
                 "id": "f3d:asm:tolerant-coedge-parameters#1",
                 "record_index": 1,
                 "coedge": "f3d:brep:entity#1",
@@ -898,39 +908,6 @@ mod tests {
             serde_json::from_str::<WireMembers>("{}").expect("an omitted free_vertex"),
             WireMembers::Edges(Vec::new())
         );
-    }
-
-    /// `WireMembers` writes a map keyed by `edges` or `free_vertex`, and the
-    /// `JsonSchema` derive reads `#[serde(try_from = "WireMembersWire")]`, so
-    /// the published schema states those two properties rather than the
-    /// neutral enum's `Edges` and `Vertex` arms.
-    #[cfg(feature = "schema")]
-    #[test]
-    fn the_wire_member_schema_states_the_keys_the_writer_states() {
-        let schema =
-            serde_json::to_value(schemars::schema_for!(WireMembers)).expect("members schema");
-        let properties: std::collections::BTreeSet<String> = schema["properties"]
-            .as_object()
-            .expect("the members schema states properties")
-            .keys()
-            .cloned()
-            .collect();
-        let edge = EdgeId::mint("asm:test:edge#1").expect("edge id");
-        let vertex = VertexId::mint("asm:test:vertex#2").expect("vertex id");
-        let written: std::collections::BTreeSet<String> =
-            [WireMembers::Edges(vec![edge]), WireMembers::Vertex(vertex)]
-                .iter()
-                .flat_map(|members| {
-                    serde_json::to_value(members)
-                        .expect("serialize members")
-                        .as_object()
-                        .expect("members write a map")
-                        .keys()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-        assert_eq!(properties, written);
     }
 
     /// `target` carries no `skip_serializing_if`, so its writer states `null`

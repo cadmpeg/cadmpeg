@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Read and write `SolidWorks` `.sldprt` part documents, and read the
-//! component structure of `.sldasm` assembly documents.
+//! Read and write `SolidWorks` `.sldprt` part documents, and read the component
+//! structure of `.sldasm` assembly documents.
 //!
 //! [`SldprtCodec`] decodes B-rep topology, analytic and NURBS geometry,
 //! tessellation, appearances, selected document attributes, feature history,
-//! and feature-input records into [`cadmpeg_ir::CadIr`]. It preserves source
-//! blocks and records provenance so supported edits can retain native data.
+//! and feature-input records into [`cadmpeg_ir::CadIr`]. Source blocks and
+//! provenance are retained so supported edits can patch native records in
+//! place.
 //!
 //! <!-- generated: capability sldprt -->
-//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-sldprt)).
+//! Support: L4 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-sldprt)).
 //! <!-- /generated: capability sldprt -->
 //!
 //! # Decode
@@ -33,27 +33,22 @@
 //! # }
 //! ```
 //!
-//! Decode reports can accompany a usable model. Untyped support carriers become
-//! opaque geometry linked to retained bytes, while their resolvable topology
-//! remains in the IR. No usable geometry yields metadata with diagnostics.
-//! Set [`DecodeOptions::depth`] to [`DecodeDepth::Container`] to read the
-//! container only: the document then states no model record.
-//! Semantic Parasolid graph errors propagate as decode errors.
-//!
-//! [`Codec::inspect`] inventories the outer blocks, section directory, cache
-//! cells, payload families, and Parasolid schemas. It does not build model
-//! geometry.
+//! Inspect `decoded.report().losses` before consuming geometry. Unsupported
+//! carriers retain topology as opaque geometry linked to preserved bytes. Set
+//! [`DecodeOptions::depth`] to [`DecodeDepth::Container`] to skip model
+//! geometry. [`Codec::inspect`] inventories outer blocks, section directory
+//! entries, cache cells, payload families, and Parasolid schemas without
+//! decoding geometry.
 //!
 //! # Format and units
 //!
-//! The outer container uses an 8-byte header, CRC-validated raw-DEFLATE blocks,
-//! a fixed-cell section index, and a tail directory. Embedded Parasolid
-//! `partition` and `deltas` streams supply the B-rep record graph. The decoder
-//! groups related body streams by site and selects the resolved active site.
-//! Without a resolved active site, the first site is a deterministic merge
-//! accumulator. Alternate sites become configuration-specific bodies. Parasolid
-//! lengths are metres; decoded `CadIr` coordinates are millimetres. Directions,
-//! normals, and ratios remain dimensionless.
+//! `.sldprt` files use either the native block container (8-byte header,
+//! CRC-32 raw-DEFLATE blocks, cache-cell grid, tail directory) or a legacy
+//! OLE2 compound container. Embedded Parasolid `partition` and `deltas`
+//! streams are grouped by site; the active configuration selects the active
+//! site and alternate sites become configuration-specific bodies. Parasolid
+//! metres convert to millimetres in `CadIr`; directions, normals, and ratios
+//! stay dimensionless.
 //!
 //! # Encode
 //!
@@ -61,7 +56,6 @@
 //! use std::fs::File;
 //!
 //! use cadmpeg_codec_sldprt::SldprtCodec;
-//! use cadmpeg_ir::codec::write::target::TargetRequest;
 //! use cadmpeg_ir::codec::write::Encoder;
 //! use cadmpeg_ir::{Codec, DecodeOptions};
 //!
@@ -71,30 +65,20 @@
 //! let (ir, _report, fidelity) = decoded.into_parts();
 //! let mut output = File::create("part-edited.sldprt")?;
 //! SldprtCodec
-//!     .plan(
-//!         cadmpeg_ir::codec::write::EncodeInput::new(&ir, Some(&fidelity)),
-//!         TargetRequest::Inherit,
-//!     )?
+//!     .plan(cadmpeg_ir::codec::write::EncodeInput::new(&ir, Some(&fidelity)))?
 //!     .write_to(&mut output)?;
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! [`SldprtCodec`] implements [`cadmpeg_ir::codec::write::Encoder`] through
-//! `plan` → `write_to`. Encoding
-//! with the retained `source_fidelity` sidecar replays or patches the source
-//! image. Omitting `fidelity` regenerates the supported source-less profile.
-//! Supported geometry edits can patch the native partition when the entity
-//! graph and provenance remain stable. Retained writing synchronizes supported
-//! feature, sketch, parameter, configuration, and PMI edits. Semantic writing
-//! returns [`CodecError::NotImplemented`] when the requested IR shape cannot be
-//! represented.
-//!
-//! The semantic writer supports solid bodies with at most five regions and at
-//! most six shells per solid region, sheet bodies with one shell per region,
-//! analytic and non-periodic NURBS carriers, selected metadata and feature
-//! records, base colors, and sequential triangle-strip tessellation. It bakes
-//! right-handed rigid body transforms into geometry.
+//! [`SldprtCodec`] implements [`cadmpeg_ir::codec::write::Encoder`] via `plan`
+//! and `write_to`. Passing `Some(&fidelity)` replays unchanged files byte for
+//! byte or patches supported `design` and geometry edits in place. Passing
+//! `None` synthesizes a native envelope for solid bodies (up to 5 regions, 6
+//! shells per region), sheet bodies (1 shell per region), analytic and
+//! non-periodic NURBS geometry, base colors, selected attributes, triangle
+//! strips, and right-handed rigid body transforms. Unsupported IR shapes return
+//! [`CodecError::NotImplemented`].
 //!
 //! [`Codec::inspect`]: cadmpeg_ir::Codec::inspect
 //! [`CodecError::NotImplemented`]: cadmpeg_core::CodecError::NotImplemented
@@ -111,10 +95,9 @@ mod classification;
 mod codec_digests;
 mod container;
 mod decode;
+mod design_read;
 mod design_v11;
 mod dialect;
-pub mod exact_ledger;
-mod feature_schema;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
@@ -133,6 +116,9 @@ mod rollback;
 mod scan;
 mod swift;
 mod tessellation;
+// Public only for cadmpeg-codec-ironcad, which reads Parasolid transmit bodies.
+#[doc(hidden)]
+pub mod transmit;
 mod writer;
 mod writer_patch;
 mod writer_transform;
@@ -146,7 +132,7 @@ use std::io::Write;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     ArenaCoverage, ArenaDispositions, Consumption, EncodeInput, EncoderBackend, ExportBody,
-    PatchConsumption, WritePath,
+    NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
@@ -169,6 +155,14 @@ fn source_image_id() -> UnknownId {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SldprtCodec;
 
+/// The retained source a semantic write patches: its records and the source
+/// image as input of the encode.
+#[derive(Clone, Copy)]
+struct RetainedRecords<'r, 'f, 'i> {
+    records: &'r [SourceRecord<'f>],
+    input: Option<&'r writer::SourceInput<'i>>,
+}
+
 /// A joined native-record reference whose retained payload stays owned by the
 /// source-fidelity sidecar throughout export.
 struct SourceRecord<'a> {
@@ -181,201 +175,146 @@ impl SldprtCodec {
     /// decode returned (`fidelity`'s content digest, §3.1, Rule B), and write
     /// it semantically otherwise.
     ///
-    /// The semantic writer writes a compound-file part into a native
-    /// envelope. Where it refuses one, or its envelope lands on another
-    /// dialect than `target`, the source's, the output is the stored
-    /// compound-file part, and a `writer.compound-file-edit-unwritten` loss
-    /// states that no edit is written. A part read from CADIR JSON whose
-    /// history arenas the retained source did not restore is written as the
-    /// stored part, and `export:edit.dropped` names the file.
-    ///
     /// The returned [`WritePath`] is the branch this function took, not a
     /// judgement made about its output afterwards. The semantic writer can
     /// reproduce the input byte for byte when nothing it rewrites has moved, so
-    /// the output cannot say which branch ran and only this value can.
+    /// the output cannot say which branch ran and only this value can. Where
+    /// the semantic write refuses, or lands on another dialect than the
+    /// source's, [`writer::target`] takes the next path of §3.4.
     fn write_preserved_with_annotations(
         ir: &CadIr,
         fidelity: &SourceFidelity,
         records: &[SourceRecord<'_>],
-        target: &DialectId,
+        input: Option<&writer::SourceInput<'_>>,
+        ctx: &DecodeContext<'_>,
         writer: &mut dyn Write,
     ) -> Result<Written, CodecError> {
         let image = records
             .iter()
             .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
             .and_then(|record| record.data);
-        let (annotations, digests) = (&fidelity.annotations, &fidelity.codec_digests);
-        if fidelity.edited(ir)? {
-            let reason = ReplaySkipped::DigestMismatch;
-            if let Some(image) = image.filter(|image| container::is_compound_file(image)) {
-                let mut bytes = Vec::new();
-                let why = match Self::write_semantic(
-                    ir,
-                    annotations,
-                    digests,
-                    records,
-                    SemanticFidelity::ReplaySkipped(reason),
-                    &mut bytes,
-                ) {
-                    Ok(Written::Semantic { dialect, .. }) if dialect != *target => {
-                        format!("lands on dialect {dialect}, not the source's {target}")
-                    }
-                    Ok(written) => {
-                        writer.write_all(&bytes)?;
-                        return Ok(written);
-                    }
-                    Err(error) => format!("refuses it ({error})"),
-                };
-                writer.write_all(image)?;
-                return Ok(Written::Stored {
-                    loss: loss::SldprtLossCode::WriterCompoundFileEditUnwritten.note(format!(
-                        "The document is edited since decode; the native-envelope write of the compound-file part {why}, SLDPRT has no compound-file writer, and the output is the stored compound-file part, which carries no edit of the document."
-                    )),
-                });
-            }
-            if let Some((image, loss)) = image
-                .filter(|_| !ir.model.omitted_arenas_held())
-                .zip(Self::unrestored_loss())
-            {
-                writer.write_all(image)?;
-                return Ok(Written::Stored { loss });
-            }
-            return Self::write_semantic(
-                ir,
-                annotations,
-                digests,
-                records,
-                SemanticFidelity::ReplaySkipped(reason),
-                writer,
-            );
-        }
-        let Some(data) = image else {
-            return Self::write_semantic(
-                ir,
-                annotations,
-                digests,
-                records,
-                SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing),
-                writer,
-            );
+        let skipped = if fidelity.edited(ctx, ir)? {
+            ReplaySkipped::DigestMismatch
+        } else if let Some(data) = image {
+            writer.write_all(data)?;
+            return Ok(Written::Replayed);
+        } else {
+            ReplaySkipped::ImageMissing
         };
-        writer.write_all(data)?;
-        Ok(Written::Replayed)
-    }
-
-    /// The loss of a part read from CADIR JSON written as its stored part,
-    /// because the retained source did not restore the history arenas its
-    /// edits are written into.
-    fn unrestored_loss() -> Option<cadmpeg_ir::report::loss::LossNote> {
-        cadmpeg_ir::codec::write::edit_dropped(
-            cadmpeg_ir::schema::EntityKind::Feature,
-            "SLDPRT",
-            "keeps the stored part, without any edit of the document read from CADIR, because \
-             the retained source part does not restore the feature history the edits are \
-             written into, so no digest isolates an edited record",
-            [SOURCE_IMAGE_ID],
-        )
-    }
-
-    /// Runs the semantic writer and names the path it stands for: `Patched` when
-    /// retained source records fed the write, `Synthesized` when the document was
-    /// built from the neutral IR alone. `digests` are the codec digests the
-    /// decode recorded.
-    fn write_semantic(
-        ir: &CadIr,
-        annotations: &Annotations,
-        digests: &CodecDigests,
-        records: &[SourceRecord<'_>],
-        fidelity: SemanticFidelity,
-        writer: &mut dyn Write,
-    ) -> Result<Written, CodecError> {
-        if !ir.model.omitted_arenas_held()
-            && (!records.is_empty() || ir.native.namespace("sldprt").is_some())
-        {
-            return Err(CodecError::NotImplemented(
-                "the document was read from CADIR, which does not carry the feature, sketch, \
-                 parameter, and configuration arenas the SLDPRT writer applies native history \
-                 edits from, and no retained source part restored them; write it from the \
-                 decoded source file"
-                    .into(),
-            ));
-        }
-        // An edit the full decoder does not read back from the written part,
-        // or that changes what no edit touches, is written again with its
-        // feature's stored record.
-        let image = records
-            .iter()
-            .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
-            .and_then(|record| record.data);
-        let round_trip = |source: &cadmpeg_ir::codec::Decoded| {
-            let mut bytes = Vec::new();
-            writer::write_semantic_with_records(
-                &source.ir,
-                &source.source_fidelity.annotations,
-                &source.source_fidelity.codec_digests,
-                records,
-                &[],
-                &mut bytes,
-            )
-            .ok()?;
-            (image != Some(bytes.as_slice())).then_some(bytes)
-        };
-        let ((bytes, output), read_back) = history::write::read_back::write_until_read_back(
+        let (written, bytes) = Self::write_semantic(
             ir,
-            digests,
-            &mut |withheld| {
-                let mut bytes = Vec::new();
-                let output = writer::write_semantic_with_records(
-                    ir,
-                    annotations,
-                    digests,
-                    records,
-                    withheld,
-                    &mut bytes,
-                )?;
-                Ok((bytes, output))
-            },
-            &round_trip,
+            fidelity,
+            RetainedRecords { records, input },
+            SemanticFidelity::ReplaySkipped(skipped),
+            ctx,
         )?;
         writer.write_all(&bytes)?;
-        let writer::SemanticOutput {
-            dialect,
-            coverage,
-            unwritten,
-            unwritten_edits,
-            written,
-            claims: _,
-            source: _,
-            losses,
-        } = output;
-        let unwritten_edits = unwritten_edits.render(&read_back);
-        let native = ir
-            .native
-            .namespace("sldprt")
-            .map(|namespace| native::SldprtNative::load(namespace).map_err(CodecError::from))
-            .transpose()?;
-        let stale_solid = history::write::brep_agreement::stale_solid_losses(
-            ir,
-            digests,
-            native.as_ref(),
+        Ok(written)
+    }
+
+    /// Runs the semantic writer onto the retained source records, or
+    /// synthesizes the document where there are none. A part that does not
+    /// read back as the edits state it is refused. Where no stored record
+    /// carries the document's only edits, the part is the stored one. Returns
+    /// the path with the written bytes.
+    fn write_semantic(
+        ir: &CadIr,
+        source: &SourceFidelity,
+        retained: RetainedRecords<'_, '_, '_>,
+        fidelity: SemanticFidelity,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Written, Vec<u8>), CodecError> {
+        let RetainedRecords { records, input } = retained;
+        if records.is_empty() {
+            return Self::synthesize(ir, fidelity, ctx);
+        }
+        let image = input.map(|input| input.image(ctx)).transpose()?;
+        let patch = match image {
+            Some(image) => writer::patch::patch(ctx, ir, image)?,
+            None => writer::patch::unpatched(ctx, ir, false)?,
+        };
+        if let Some(input) = input.filter(|_| patch.keeps_stored()) {
+            let mut stored = ir.clone();
+            stored.design = input.baseline(ctx)?.comparison(ctx)?.ir().design.clone();
+            if !source.edited(ctx, &stored)? {
+                let losses = patch.losses;
+                return Ok((Written::Stored { losses }, input.bytes().to_vec()));
+            }
+        }
+        let mut bytes = Vec::new();
+        let output = writer::write_semantic_with_records(
+            patch,
+            &source.annotations,
+            &source.codec_digests,
+            records,
+            ctx,
             image,
-            &written,
-            &read_back.misread,
+            &mut bytes,
         )?;
-        Ok(Written::Semantic {
-            path: if records.is_empty() {
-                SemanticPath::Synthesized
-            } else {
-                SemanticPath::Patched
-            },
-            dialect,
+        if let Some(expected) = &output.expected {
+            // The written part is no input of the caller, whose ceiling the
+            // retained source already counts against.
+            let mut limits = ctx.policy().limits;
+            limits.max_input_bytes = limits
+                .max_input_bytes
+                .max(cadmpeg_core::decode::u64_from_index(bytes.len()));
+            let read = match decode::decode_for_read_back(&bytes, limits) {
+                Ok(read) => read,
+                Err(cadmpeg_ir::codec::DecodeFailure::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                )) => return Err(error),
+                Err(error) => {
+                    return Err(CodecError::malformed(format_args!(
+                        "the written part does not read back: {error}"
+                    )))
+                }
+            };
+            let unmet = expected.unmet(&read.ir().design)?;
+            if !unmet.is_empty() {
+                return Err(CodecError::NotImplemented(format!(
+                    "the written part reads back other values of {}",
+                    unmet.join(", ")
+                )));
+            }
+        }
+        let written = Written::Semantic {
+            path: SemanticPath::Patched,
+            dialect: output.dialect,
             fidelity,
-            coverage,
-            stale_solid,
-            unwritten_edits,
-            unwritten,
-            losses,
-        })
+            coverage: Box::new(output.coverage),
+            history_dropped: None,
+            unwritten: output.unwritten,
+            losses: output.losses,
+        };
+        Ok((written, bytes))
+    }
+
+    /// Write the part `ir` states, with no record of a source part.
+    fn synthesize(
+        ir: &CadIr,
+        fidelity: SemanticFidelity,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Written, Vec<u8>), CodecError> {
+        let mut bytes = Vec::new();
+        let output = writer::write_semantic_with_records(
+            writer::patch::unpatched(ctx, ir, true)?,
+            &Annotations::default(),
+            &CodecDigests::new(),
+            &[],
+            ctx,
+            None,
+            &mut bytes,
+        )?;
+        let written = Written::Semantic {
+            path: SemanticPath::Synthesized,
+            dialect: output.dialect,
+            fidelity,
+            coverage: Box::new(output.coverage),
+            history_dropped: None,
+            unwritten: output.unwritten,
+            losses: output.losses,
+        };
+        Ok((written, bytes))
     }
 }
 
@@ -438,15 +377,35 @@ impl SemanticPath {
     }
 }
 
+/// A synthesis after the patch path declined the edited document. The
+/// report's synthesis cause states why the patch declined.
+struct HistoryDropped {
+    /// Whether the write was given the sidecar whose image the patch did not
+    /// write, so its path is degraded.
+    sidecar: bool,
+}
+
+impl HistoryDropped {
+    fn consumption() -> Consumption {
+        Consumption::Degraded {
+            reason: "the SLDPRT patch path cannot write the edited document, which is \
+                     synthesized without its SolidWorks history"
+                .into(),
+        }
+    }
+}
+
 /// One completed write.
 enum Written {
     /// The retained source image, byte for byte. The dialect is the source's
     /// own, which this write neither chooses nor needs to name.
     Replayed,
-    /// The retained source image, byte for byte, written for a document that
-    /// may be edited: `loss` states that no edit is written.
+    /// The retained source image, byte for byte, written for an edited
+    /// document that neither the patch nor the synthesis path writes in the
+    /// source's dialect (§3.4, Paths item 4): `losses` name each edit it keeps as
+    /// stored, or the file where no record is isolated.
     Stored {
-        loss: cadmpeg_ir::report::loss::LossNote,
+        losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     },
     /// A semantic write, in the dialect the emitted `swSolidWorks` envelope
     /// declares.
@@ -454,13 +413,9 @@ enum Written {
         path: SemanticPath,
         dialect: DialectId,
         fidelity: SemanticFidelity,
-        coverage: ArenaDispositions,
-        /// One loss per construction edit that shapes the solid: the output
-        /// keeps the stored solid, which shows the state before the edit.
-        stale_solid: Vec<cadmpeg_ir::report::loss::LossNote>,
-        /// One loss per edit the native records cannot carry: the output keeps
-        /// the stored record or value.
-        unwritten_edits: Vec<cadmpeg_ir::report::loss::LossNote>,
+        coverage: Box<ArenaDispositions>,
+        /// The declined patch that the write synthesizes the document after.
+        history_dropped: Option<Box<HistoryDropped>>,
         /// The metadata attributes the write did not write.
         unwritten: writer::UnwrittenAttributes,
         /// The write's other losses.
@@ -474,6 +429,11 @@ impl Written {
     fn path(&self) -> WritePath {
         match self {
             Self::Replayed | Self::Stored { .. } => WritePath::VerbatimReplay,
+            Self::Semantic {
+                path,
+                history_dropped: Some(dropped),
+                ..
+            } if dropped.sidecar => path.write_path(HistoryDropped::consumption()),
             Self::Semantic { path, fidelity, .. } => path.write_path(fidelity.consumption()),
         }
     }
@@ -486,8 +446,42 @@ impl Written {
             // The stored part may represent a record of any arena; the loss
             // names the edits it does not carry.
             Self::Stored { .. } => ArenaCoverage::Declared(writer::stored_part_coverage()),
-            Self::Semantic { coverage, .. } => ArenaCoverage::Declared(*coverage),
+            Self::Semantic { coverage, .. } => ArenaCoverage::Declared(**coverage),
         }
+    }
+
+    /// What the output does with each native arena (§3.4, Rule W3). A replay
+    /// holds every record of the source; a semantic write states the records
+    /// of the arenas it loads from neutral and native content, and a
+    /// synthesis states none. No write holds a record of another format.
+    fn native(&self) -> NativeDispositions {
+        let mut native = NativeDispositions::dropped("which the SLDPRT writer does not write");
+        match self {
+            Self::Replayed | Self::Stored { .. } => {
+                native.namespace("sldprt", NativeDisposition::Written);
+            }
+            Self::Semantic {
+                path: SemanticPath::Synthesized,
+                ..
+            } => {
+                for arena in crate::native::SLDPRT_ARENA_NAMES {
+                    native.drop_arena(
+                        "sldprt",
+                        arena,
+                        "because a synthesized SolidWorks part holds no record of its source",
+                    );
+                }
+            }
+            Self::Semantic {
+                path: SemanticPath::Patched,
+                ..
+            } => {
+                for arena in crate::native::SLDPRT_ARENA_NAMES {
+                    native.arena("sldprt", arena, NativeDisposition::Regenerated);
+                }
+            }
+        }
+        native
     }
 
     /// The semantic path that ran instead of an eligible replay, with why.
@@ -504,7 +498,7 @@ impl Written {
 }
 
 impl CodecBackend for SldprtCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
@@ -556,28 +550,23 @@ impl CodecBackend for SldprtCodec {
 
 impl EncoderBackend for SldprtCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
+    const NAME: &'static str = "SLDPRT";
     /// Patches the retained source, so it plans from the design records it
     /// rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const REUSES_SOURCE: bool = true;
+    const REPORT_STALE_CURRENT: bool = false;
+    const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,
+        ctx: &DecodeContext<'_>,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(input, &target)
-    }
-
-    fn restore(
-        &self,
-        input: EncodeInput<'_>,
-        target: &ResolvedWrite<'_>,
-        notes: &mut Vec<String>,
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) -> Result<Option<CadIr>, CodecError> {
-        writer::saved::restore(input, target, notes, losses)
+        writer::target::plan(ctx, input, &target)
     }
 }
 

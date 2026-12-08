@@ -19,19 +19,28 @@ use super::dimension::Dimension;
 use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
 use super::refs::{ConfigurationRef, EntityRef, Position};
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::document::Topology;
-use crate::features::geometry::FinitePoint3;
-use crate::features::selections::NativeSelections;
-use crate::features::FeatureId;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::members::BodySelectionError;
 use crate::scalar::{Angle, FiniteReal, Length};
-use crate::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::structural_order::StructuralOrd;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
+mod sealed {
+    pub trait Order {}
+    pub trait Key {}
+}
+
+impl sealed::Order for Ordered {}
+impl sealed::Order for Unordered {}
+impl sealed::Key for Picked {}
+
 /// The order marker of a [`Members`] list.
-pub trait MemberOrder {
+pub trait MemberOrder: sealed::Order {
     /// Whether the list is sorted by its members' identity keys.
     const SORTED: bool;
 }
@@ -56,7 +65,7 @@ impl MemberOrder for Unordered {
 
 /// A member of a [`Members`] list, distinct from the list's other members by
 /// its identity key.
-pub trait Keyed {
+pub trait Keyed: sealed::Key {
     /// The identity key, in the order of §2.5.
     type Key<'a>: Ord
     where
@@ -71,11 +80,17 @@ pub trait Keyed {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(
     try_from = "Vec<T>",
-    bound(deserialize = "T: Deserialize<'de> + Keyed, O: MemberOrder")
+    bound(deserialize = "T: ::serde::de::DeserializeOwned + Keyed, O: MemberOrder")
 )]
 pub struct Members<T, O> {
     items: Vec<T>,
     order: PhantomData<O>,
+}
+
+impl<T: crate::one_zero::OneZero, O> crate::one_zero::OneZero for Members<T, O> {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.items);
+    }
 }
 
 impl<T, O> Default for Members<T, O> {
@@ -141,7 +156,13 @@ impl<T: Keyed, O: MemberOrder> TryFrom<Vec<T>> for Members<T, O> {
     /// Reads a list of members that are distinct by identity. An `Unordered`
     /// list states its members in identity-key order, its one spelling.
     fn try_from(items: Vec<T>) -> Result<Self, Self::Error> {
-        if O::SORTED && items.windows(2).any(|pair| pair[0].key() > pair[1].key()) {
+        if O::SORTED
+            && items.windows(2).any(|pair| pair[0].key() > pair[1].key())
+            && !cadmpeg_core::read_session::repair(
+                cadmpeg_core::read_session::Repair::Spelling,
+                &|| "an unordered member list states its members out of identity-key order".into(),
+            )
+        {
             return Err("an unordered member list states its members out of identity-key order");
         }
         Self::new(items)
@@ -167,6 +188,7 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
 /// An operand that picks geometry or design entities.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}Selection"))]
 #[serde(deny_unknown_fields, bound = "")]
 pub struct Selection<O: MemberOrder> {
     /// The state the picks resolve in.
@@ -216,6 +238,7 @@ pub enum Anchor {
 /// The members of a selection.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}Picks"))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -330,9 +353,7 @@ impl Ord for WitnessKey<'_> {
     }
 }
 
-/// The reading form of [`Picked`]. Each pick nested in its domain has
-/// passed the pick ceiling; the conversion admits this one level above the
-/// deepest of them.
+/// The reading form of [`Picked`].
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -395,7 +416,7 @@ pub enum PickTarget {
     Entity(TopoName),
     /// A pick known only by its native name or its witness.
     Native {
-        /// The sketch or feature the pick lies in.
+        /// The sketch, feature, or container the pick lies in.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -452,6 +473,8 @@ pub enum PickTarget {
     Feature(FeatureId),
     /// The whole geometric result of a feature.
     FeatureResult(FeatureId),
+    /// The whole result of an ordered container, in the pick's anchored state.
+    ContainerResult(ContainerId),
     /// An input of a template instance, from inside the features the
     /// instance generates.
     TemplateInput {
@@ -467,7 +490,7 @@ pub enum PickTarget {
     Publication(PublicationId),
 }
 
-/// The sketch or feature a native pick lies in.
+/// The sketch, feature, or container a native pick lies in.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
 )]
@@ -485,6 +508,8 @@ pub enum NativeOwner {
     SpatialSketch(SpatialSketchId),
     /// A feature.
     Feature(FeatureId),
+    /// An ordered container.
+    Container(ContainerId),
 }
 
 /// Where a pick resolves.
@@ -626,7 +651,9 @@ pub enum DatumPart {
 
 /// A pick's evaluated geometry as the source cached it: a cache of the pick
 /// in its anchored state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Witness {
@@ -686,7 +713,7 @@ pub struct Witness {
     deny_unknown_fields
 )]
 pub enum PickDomain {
-    /// An interval of an edge.
+    /// An interval in the parameter of the edge's carrier.
     EdgeInterval {
         /// The start of the interval.
         start: FiniteReal,
@@ -790,6 +817,7 @@ impl Ord for PickDomainKey<'_> {
 /// propagation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{O}RuleTerm"))]
 #[serde(deny_unknown_fields, bound = "")]
 pub struct RuleTerm<O: MemberOrder> {
     /// The rule.
@@ -1007,3 +1035,57 @@ cadmpeg_core::named_optional_field!(deserialize_surface, InlineSurface, "surface
 cadmpeg_core::named_optional_field!(deserialize_target, OccurrencePath, "target");
 cadmpeg_core::named_optional_field!(deserialize_within, NativeOwner, "within");
 cadmpeg_core::named_optional_field!(deserialize_witness, Witness, "witness");
+
+/// Nonempty distinct nonblank native selection names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(transparent)]
+pub struct NativeSelections(pub(crate) Vec<String>);
+
+one_zero_wrapper!(NativeSelections);
+
+impl TryFrom<Vec<String>> for NativeSelections {
+    type Error = BodySelectionError;
+    /// Admit nonempty, nonblank, pairwise distinct native names, in source order.
+    fn try_from(value: Vec<String>) -> Result<Self, Self::Error> {
+        if value.is_empty() {
+            return Err(BodySelectionError::Empty);
+        }
+        if value.iter().any(|name| name.trim().is_empty()) {
+            return Err(BodySelectionError::BlankNativeMember);
+        }
+        if !crate::members::distinct(&value, |_| true) {
+            return Err(BodySelectionError::RepeatedNativeMember);
+        }
+        Ok(Self(value))
+    }
+}
+
+impl NativeSelections {
+    /// The native names in source order.
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl IntoIterator for NativeSelections {
+    type Item = String;
+    type IntoIter = std::vec::IntoIter<String>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl std::ops::Deref for NativeSelections {
+    type Target = [String];
+    fn deref(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for NativeSelections {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let values = Vec::<String>::deserialize(deserializer)?;
+        Self::try_from(values).map_err(serde::de::Error::custom)
+    }
+}

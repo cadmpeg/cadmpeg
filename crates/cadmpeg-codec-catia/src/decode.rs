@@ -18,6 +18,7 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
 use std::collections::BTreeSet;
@@ -89,6 +90,7 @@ fn decode_over_routes(
             ir,
             report,
             (annotations, unknowns, untyped),
+            Vec::new(),
         );
     }
 
@@ -110,6 +112,7 @@ fn decode_over_routes(
                     report: out.report,
                     annotations: out.annotations,
                     unknowns: out.unknowns,
+                    given_up: out.given_up,
                     untyped: BTreeSet::new(),
                     admitted_model_entities: out.admitted_model_entities,
                     standard_face_population: route.standard_face_population,
@@ -123,15 +126,17 @@ fn decode_over_routes(
             let next = applicable
                 .get(index + 1)
                 .map_or("the metadata fallback", |next| next.name);
-            let note = format!(
+            fell_through.push(CatiaLossCode::SourceRouteFellThrough.note(format!(
                 "{} refused {refused} CATIA record(s) and then transferred no model; \
              the decode continued to {next}",
                 route.name
-            );
-            fell_through.push(note);
+            )));
         }
     }
 
+    // The fallback keeps the payload whole as a retained record, so a route
+    // that fell through gives up only the records it refused, each charged
+    // where the route refused it.
     let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
     let report = build_container_report(&scan);
     finish_decode(
@@ -143,6 +148,7 @@ fn decode_over_routes(
             report,
             annotations,
             unknowns,
+            given_up: Vec::new(),
             untyped,
             admitted_model_entities: 0,
             standard_face_population: false,
@@ -208,12 +214,14 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     report: DecodeBody,
     annotations: Annotations,
     unknowns: Vec<UnknownRecord>,
+    /// Parts the route gave up.
+    given_up: Vec<GivenUpPart>,
     /// Classes every retained unknown holds undecoded; empty when a route
     /// decoded their bytes.
     untyped: BTreeSet<ArenaClass>,
     admitted_model_entities: u64,
     standard_face_population: bool,
-    fell_through: &'input2 [String],
+    fell_through: &'input2 [cadmpeg_ir::report::loss::LossNote],
     refusal: &'input3 mut crate::nurbs::LaneRefusals,
 }
 
@@ -228,6 +236,7 @@ fn finish_decode(
         mut report,
         mut annotations,
         unknowns,
+        mut given_up,
         untyped,
         mut admitted_model_entities,
         standard_face_population,
@@ -241,15 +250,15 @@ fn finish_decode(
     // `CodecError`: a refusal note is subordinate to a hard failure by design.
     // The fall-through statements say which route refused and where the decode
     // went next.
-    for statement in fell_through {
-        let message = (statement).to_owned();
-        report
-            .losses
-            .push(CatiaLossCode::SourceRouteFellThrough.note(message));
-    }
+    report.losses.extend(fell_through.iter().cloned());
     for note in refusal.take_notes() {
         report.losses.push(note);
     }
+    let image = unknowns
+        .iter()
+        .find(|record| record.data() == Some(scan.data.as_ref()))
+        .map(|record| cadmpeg_ir::ids::Identity::from(record.id().clone()));
+    given_up.extend(refusal.take_given_up(ctx, image.as_ref())?);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         &mut admitted_model_entities,
@@ -266,6 +275,7 @@ fn finish_decode(
     for note in refusal.take_notes() {
         report.losses.push(note);
     }
+    given_up.extend(refusal.take_given_up(ctx, image.as_ref())?);
     let modeling_graph_scope =
         modeling_graph_scope(scan.has_outer_container_declarations, &native.object_graphs);
     crate::native::project_range::bind(ctx, &mut native, &ir.geometry, &modeling_graph_scope)?;
@@ -276,19 +286,13 @@ fn finish_decode(
         .flat_map(|graph| graph.records.iter().map(|record| record.id.as_str())))
     .map(str::to_owned)
     .collect::<std::collections::HashSet<String>>();
-    let design_feature_transfer =
-        design_feature::transfer_design_features(ctx, &mut ir, &native, &modeling_graph_scope)?;
-    sketch::frame::transfer(
-        &mut ir,
-        &native,
-        &design_feature_transfer,
-        &modeling_graph_scope,
-    );
+    let mut design_feature_transfer =
+        design_feature::transfer_design_features(ctx, &native, &modeling_graph_scope)?;
+    sketch::frame::transfer(&native, &mut design_feature_transfer, &modeling_graph_scope);
     let transferred_constraint_range_records = sketch::transfer_constraint_ranges(
         ctx,
-        &mut ir,
         &native,
-        &design_feature_transfer,
+        &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
     let transferred_pmi_dimension_count = pmi::transfer_dimensions(
@@ -354,6 +358,14 @@ fn finish_decode(
             )),
         );
     }
+    if tolerance_transfer.unresolved_magnitudes != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
+                "Retained {} unread magnitudes of transferred geometric tolerances",
+                tolerance_transfer.unresolved_magnitudes
+            )),
+        );
+    }
     if tolerance_transfer.unresolved_target_bindings != 0 {
         report.losses.push(
             CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
@@ -402,13 +414,7 @@ fn finish_decode(
             )),
         );
     }
-    let formula_transfer = formula::transfer_parameters(
-        ctx,
-        &mut ir,
-        &native,
-        &mut annotations,
-        &modeling_graph_scope,
-    )?;
+    let formula_transfer = formula::transfer_parameters(ctx, &native, &modeling_graph_scope)?;
     let appearance_transfer = crate::appearance::transfer(
         ctx,
         &mut ir,
@@ -427,7 +433,10 @@ fn finish_decode(
         &modeling_graph_scope,
     )?;
     if sheet_count != 0 {
-        report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::full(true);
+        report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        );
         report
             .losses
             .push(CatiaLossCode::TopologySheetComponentsInferred.note(format!(
@@ -855,7 +864,15 @@ fn finish_decode(
     let mut layout_entity_value_packet_count = 0;
     let mut e9_scalar_entity_value_packet_count = 0;
     for record in &native.entity_records {
-        let fields = record.value_fields();
+        let owned_fields;
+        let owned_packets;
+        let (fields, packets) = if let Some((fields, packets)) = record.cached_value_views() {
+            (fields, packets)
+        } else {
+            owned_fields = record.value_fields();
+            owned_packets = record.value_packets(&owned_fields);
+            (owned_fields.as_slice(), owned_packets.as_slice())
+        };
         entity_value_field_count = entity_value_field_count
             .checked_add(fields.len())
             .ok_or_else(|| {
@@ -864,7 +881,7 @@ fn finish_decode(
                     "catia_entity_value_field_count"
                 ))
             })?;
-        for packet in record.value_packets(&fields) {
+        for packet in packets {
             match packet {
                 entity_table::EntityValuePacket::Compact { .. } => {
                     compact_entity_value_packet_count += 1;
@@ -3399,16 +3416,13 @@ fn finish_decode(
             crate::coverage::DECODED_VALUE_SCHEMA_SELECTION_COUNT,
             value_selection_count,
         ),
-        (crate::coverage::TRANSFERRED_FEATURE_COUNT, ir.model.features.len()),
         (
-            crate::coverage::TRANSFERRED_FEATURE_PARENT_COUNT,
-            design_feature_transfer.feature_ids.values().filter(|feature_id| {
-                ir.model.feature_regeneration_parent(feature_id).is_some()
-            }).count(),
+            crate::coverage::TRANSFERRED_FEATURE_COUNT,
+            design_feature_transfer.operations.len(),
         ),
         (
             crate::coverage::TRANSFERRED_PARAMETER_COUNT,
-            ir.model.parameters.len(),
+            formula_transfer.parameters.len(),
         ),
         (
             crate::coverage::TRANSFERRED_RELATION_PROGRAM_INPUT_PARAMETER_COUNT,
@@ -3442,18 +3456,13 @@ fn finish_decode(
             crate::coverage::UNRESOLVED_DESIGN_RECORD_COUNT,
             unresolved_object_record_count,
         ),
-        (crate::coverage::TRANSFERRED_SKETCH_COUNT, ir.model.sketches.len()),
         (
-            crate::coverage::TRANSFERRED_SKETCH_ENTITY_COUNT,
-            ir.model.sketch_entities.len(),
+            crate::coverage::TRANSFERRED_SKETCH_COUNT,
+            design_feature_transfer.sketches().count(),
         ),
         (
             crate::coverage::TRANSFERRED_SKETCH_CONSTRAINT_COUNT,
-            ir.model.sketch_constraints.len(),
-        ),
-        (
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT,
-            ir.model.configurations.len(),
+            design_feature_transfer.constraints.len(),
         ),
     ] {
         report.coverage.record(key, count);
@@ -3464,11 +3473,26 @@ fn finish_decode(
             transferred_pmi_dimension_count,
         );
     }
-    let untransferred_line_profile_count = native
-        .consolidated_line_profiles
-        .len()
-        .checked_sub(transferred_line_profile_count)
-        .map_or(0, |count| count);
+    let owned_bodies_complete = !ir.geometry.bodies.is_empty()
+        && ir.geometry.bodies.iter().all(|body| {
+            body.id.as_str().starts_with("catia:owned-patch:")
+                || body.id.as_str().starts_with("catia:owned-wire:")
+        })
+        && !report.losses.iter().any(|loss| {
+            matches!(
+                loss.code.local_code(),
+                "topology.b5-graph-unclosed" | "topology.owned-patch-subset"
+            )
+        });
+    let untransferred_line_profile_count = if owned_bodies_complete {
+        0
+    } else {
+        native
+            .consolidated_line_profiles
+            .len()
+            .checked_sub(transferred_line_profile_count)
+            .map_or(0, |count| count)
+    };
     if untransferred_line_profile_count > 0 {
         report.losses.push(
             (CatiaLossCode::GeometryLineProfileNotTransferred).note(format!(
@@ -3667,7 +3691,7 @@ fn finish_decode(
             formula_transfer.relation_program_parameter_count,
             transferred_formula_design_records.len(),
             transferred_principal_plane_records.len(),
-            ir.model.sketches.len(),
+            design_feature_transfer.sketches().count(),
         )));
     }
     if !native.legacy_entity_runs.is_empty() {
@@ -3697,13 +3721,37 @@ fn finish_decode(
             )));
     }
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
-        cadmpeg_ir::design::projection::project_layer(
-            ctx,
-            "catia",
-            &mut ir,
-            &mut report.losses,
-            |ir, losses| crate::design_v11::project(ctx, ir, losses),
-        )?;
+        let design = ir.design.clone();
+        let definitions = ir.model.product_definitions.clone();
+        let reported = report.losses.len();
+        if let Err(error) = ctx.run_part(|| {
+            crate::design_v11::project(
+                ctx,
+                &mut ir,
+                &native,
+                &modeling_graph_scope,
+                &crate::design_v11::Records {
+                    parameters: &formula_transfer.parameters,
+                    constraints: &design_feature_transfer.constraints,
+                    operations: &design_feature_transfer.operations,
+                },
+                &mut report.losses,
+            )
+        })? {
+            ir.design = design;
+            ir.model.product_definitions = definitions;
+            report.losses.truncate(reported);
+            report.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Undecoded
+                    .note(format!("catia v11 design layer is not stated: {error}")),
+            );
+        } else {
+            let mut stated =
+                cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
+            crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
+            annotations = stated.build();
+        }
     }
     native.store_owned(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("catia")))?;
     decode_result(
@@ -3713,6 +3761,7 @@ fn finish_decode(
         ir,
         report,
         (annotations, unknowns, untyped),
+        given_up,
     )
 }
 
@@ -3783,8 +3832,39 @@ fn decode_result(
     mut ir: CadIr,
     mut body: DecodeBody,
     retained: (Annotations, Vec<UnknownRecord>, BTreeSet<ArenaClass>),
+    given_up: Vec<GivenUpPart>,
 ) -> Result<Decoded, CodecError> {
-    let (annotations, unknowns, untyped) = retained;
+    let (mut annotations, unknowns, untyped) = retained;
+    // The BREP buffer is `MainDataStream` followed by `SurfacicReps`; a note
+    // that holds a record's position in it moves to the stream that holds the
+    // record, so the retained buffer starts at offset 0 of `MainDataStream`.
+    // Every other name is a decoder lane, not a stream of the file, so those
+    // notes are dropped; a record retained from the whole file has none.
+    let provenance = std::mem::take(&mut annotations.provenance);
+    let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
+    if let (Some(main), Some(brep)) = (scan.main_data_stream(), scan.brep.as_ref()) {
+        let main_len = u64_from_index(main.len());
+        let brep_len = u64_from_index(brep.len());
+        for (key, note) in provenance {
+            if note.stream() != "catia:MainDataStream+SurfacicReps" {
+                continue;
+            }
+            let Some(offset) = note.offset.filter(|offset| *offset < brep_len) else {
+                continue;
+            };
+            let (name, offset) = if offset < main_len {
+                (cadmpeg_ir::stream_name!("catia:MainDataStream"), offset)
+            } else {
+                (
+                    cadmpeg_ir::stream_name!("catia:SurfacicReps"),
+                    offset - main_len,
+                )
+            };
+            let stream = cadmpeg_ir::annotations::StreamHandle::new(name);
+            builder.note(key, &stream, offset, note.tag.as_deref());
+        }
+    }
+    let annotations = builder.build();
     ir.state_root_definition(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::compose(
@@ -3812,6 +3892,10 @@ fn decode_result(
         for id in &ids {
             source_fidelity.mark_untyped(id.as_str(), untyped.iter().copied())?;
         }
+    }
+    for part in given_up {
+        body.losses
+            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
     }
     Ok(Decoded {
         ir,

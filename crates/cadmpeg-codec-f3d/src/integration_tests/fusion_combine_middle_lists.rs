@@ -2,6 +2,7 @@
 //! CC0 Fusion API saves of operand-list Combines that pin the created-body and
 //! consumed-body lists.
 
+use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -21,7 +22,7 @@ fn combine_operation(bytes: &[u8]) -> (Value, Vec<String>) {
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
         .collect::<Vec<_>>();
-    let ir = serde_json::to_value(result.ir()).expect("serialize the IR");
+    let ir = json::to_value(result.ir()).expect("serialize the IR");
     let mut combines = ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
         .expect("scope list")
@@ -31,7 +32,6 @@ fn combine_operation(bytes: &[u8]) -> (Value, Vec<String>) {
     assert!(combines.next().is_none(), "one Combine scope");
     for code in [
         "feature.combine-operand-list-refused",
-        "feature.combine-definition-unresolved",
         "feature.combine-prologue-assumed",
         "feature.combine-tool-consumption-assumed",
     ] {

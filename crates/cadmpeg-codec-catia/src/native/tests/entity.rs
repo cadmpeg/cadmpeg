@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
 
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::Annotations;
 
 use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
@@ -112,7 +111,7 @@ fn native_namespace_retains_and_validates_repeated_reference_suffixes() {
     assert_eq!(suffix.terminal_reference, 49);
 
     let error = load_tampered_object_record(&native, |record| {
-        record["repeated_reference_suffix"]["terminal_reference"] = serde_json::json!(50);
+        record["repeated_reference_suffix"]["terminal_reference"] = cadmpeg_core::json!(50);
     });
     assert!(error.contains("repeated_reference_suffix"), "{error}");
 }
@@ -129,9 +128,9 @@ fn load_tampered_object_record(
         .arenas_mut()
         .get_mut("object_graph_records")
         .expect("object-record arena");
-    let mut record = serde_json::to_value(&arena[0]).unwrap();
+    let mut record = json::to_value(&arena[0]).unwrap();
     tamper(&mut record);
-    arena[0] = serde_json::from_value(record).unwrap();
+    arena[0] = json::from_value(record).unwrap();
     match crate::native::CatiaNative::load(&namespace) {
         Ok(_) => panic!("tampered object record loaded"),
         Err(error) => error.to_string(),
@@ -152,7 +151,7 @@ fn native_namespace_rejects_an_object_record_subtype_disagreeing_with_its_payloa
     );
 
     let error = load_tampered_object_record(&native, |record| {
-        record["subtype"] = serde_json::json!("Empty");
+        record["subtype"] = cadmpeg_core::json!("Empty");
     });
     assert!(error.contains("subtype"), "{error}");
 }
@@ -217,13 +216,10 @@ fn native_namespace_retains_and_validates_complete_entity_numeric_pairs() {
         ]
     );
 
-    let mut wire = serde_json::to_value(&native.entity_records[0]).unwrap();
+    let mut wire = json::to_value(&native.entity_records[0]).unwrap();
     wire["numeric_pair"]["slots"][0] =
-        serde_json::to_value(crate::entity_table::NumericPairSlot::ZeroLiteral { offset: 8 })
-            .unwrap();
-    assert!(
-        serde_json::from_value::<crate::native::entity_record::CatiaEntityRecord>(wire).is_err()
-    );
+        json::to_value(crate::entity_table::NumericPairSlot::ZeroLiteral { offset: 8 }).unwrap();
+    assert!(json::from_value::<crate::native::entity_record::CatiaEntityRecord>(wire).is_err());
 }
 
 #[test]
@@ -453,7 +449,7 @@ fn native_namespace_retains_and_validates_complete_entity_reference_signatures()
         .expect("store reference-signature cohort");
     let mut cohorts: Vec<serde_json::Value> =
         namespace.arena_as("reference_signature_cohorts").unwrap();
-    cohorts[0]["second_reference"] = serde_json::json!(6);
+    cohorts[0]["second_reference"] = cadmpeg_core::json!(6);
     namespace
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -884,7 +880,7 @@ fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
             &DecodeOptions::default(),
         )
         .expect("decode standalone definition-chain value");
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -923,20 +919,17 @@ fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
             },
         ),
     );
-    let mut relation_ir = CadIr::empty();
     let relation_transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut relation_ir,
             &native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
     assert_eq!(relation_transfer.definition_chain_parameter_count, 1);
     assert_eq!(relation_transfer.relation_program_parameter_count, 1);
-    let [parameter] = relation_ir.model.parameters.as_slice() else {
+    let [parameter] = relation_transfer.parameters.as_slice() else {
         panic!("expected the consumed definition-chain input");
     };
     assert_eq!(parameter.name, "Parameter#1");

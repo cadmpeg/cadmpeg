@@ -7,16 +7,16 @@ use std::io::Cursor;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::parameters::DesignParameter;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
@@ -36,7 +36,6 @@ fn placed_point_product() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
@@ -56,35 +55,34 @@ fn placed_point_product() -> CadIr {
         id: vertex,
         point: point.clone(),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-            .expect("finite position"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite position"),
         None,
     ));
     let part: cadmpeg_ir::ids::ProductDefinitionId =
         "cadir:model:product#pin".try_into().expect("identity");
     ir.model.product_definitions.push(ProductDefinition {
-        sketches: Vec::default(),
-
         id: part.clone(),
         kind: Some(ProductDefinitionKind::Part),
         source_name: Some("Pin".into()),
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
         bodies: vec![body],
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
         general_tolerance: None,
+        unstated: None,
         active: None,
     });
     let mut root = ProductDefinition::root(
@@ -121,14 +119,14 @@ fn placed_point_product() -> CadIr {
 #[test]
 fn unrepresented_product_structure_is_an_export_loss() {
     let ir = placed_point_product();
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 
     let plan = RhinoCodec
         .plan(
-            EncodeInput::new(&ir, None),
-            TargetRequest::Explicit(RhinoArchiveVersion::V8.descriptor().id.as_str()),
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
         )
         .expect("the point body is writable");
     let omitted = plan
@@ -149,30 +147,25 @@ fn unrepresented_product_structure_is_an_export_loss() {
     );
 }
 
-/// Adds one feature, one parameter and one attribute on the first body: the
-/// design content a part from a history-based system holds beside its shape.
+/// Adds one parameter and one attribute on the first body: the design
+/// content a part from a history-based system holds beside its shape.
 fn with_design_content(ir: &mut CadIr) {
-    ir.model.features.push(
-        serde_json::from_value(serde_json::json!({
-            "id": "cadir:model:feature#boss", "ordinal": 0, "name": "Boss", "suppressed": false,
-            "definition": {"kind": "operation", "value": {"kind": "stored_geometry", "value": {}}},
-            "outputs": [], "dependencies": [], "source_properties": {},
-            "source_content": []
-        }))
-        .expect("feature"),
-    );
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint("cadir:model:parameter#height").expect("identity"),
+    ir.design.parameters.push(DesignParameter {
+        id: ParameterId::mint("cadir:design:parameter#height").expect("identity"),
+        scope: ProductDefinitionId::mint("cadir:model:product#root").expect("identity"),
         owner: None,
-        ordinal: 0,
-        name: "Height".into(),
-        expression: "12mm".into(),
-        display: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: ParameterDefinition::Driven,
         value: None,
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
         native_ref: None,
     });
     ir.model.attributes.push(SourceAttribute {
@@ -180,7 +173,6 @@ fn with_design_content(ir: &mut CadIr) {
         target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
         name: "Finish".into(),
         values: vec![Some(AttributeValue::String("anodized".into()))],
-        native_ref: None,
     });
 }
 
@@ -188,8 +180,9 @@ fn with_design_content(ir: &mut CadIr) {
 fn write_v8(ir: &CadIr) -> (Vec<u8>, Vec<String>) {
     let plan = RhinoCodec
         .plan(
-            EncodeInput::new(ir, None),
-            TargetRequest::Explicit(RhinoArchiveVersion::V8.descriptor().id.as_str()),
+            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
         )
         .expect("the document is writable");
     let mut bytes = Vec::new();
@@ -212,12 +205,10 @@ fn a_body_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(
         omitted,
         [
-            "the rhino write does not represent model arena `features`: 1 record(s) omitted: \
-             cadir:model:feature#boss",
-            "the rhino write does not represent model arena `parameters`: 1 record(s) omitted: \
-             cadir:model:parameter#height",
             "the rhino write does not represent model arena `attributes`: 1 record(s) omitted: \
              cadir:model:attribute#finish",
+            "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
+             omitted: cadir:design:parameter#height",
         ]
     );
     let decoded = RhinoCodec
@@ -240,10 +231,8 @@ fn design_content_alone_writes_an_empty_archive_and_says_so() {
         [
             "the written 3DM archive holds no object: the document states no geometry or mesh \
              this writer encodes",
-            "the rhino write does not represent model arena `features`: 1 record(s) omitted: \
-             cadir:model:feature#boss",
-            "the rhino write does not represent model arena `parameters`: 1 record(s) omitted: \
-             cadir:model:parameter#height",
+            "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
+             omitted: cadir:design:parameter#height",
         ]
     );
 }
@@ -273,8 +262,9 @@ fn the_display_mesh_of_a_brep_body_is_withheld_and_named() {
 
     let plan = RhinoCodec
         .plan(
-            EncodeInput::new(&ir, None),
-            TargetRequest::Explicit(RhinoArchiveVersion::V8.descriptor().id.as_str()),
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
         )
         .expect("the body is written without its display mesh");
     let withheld = crate::loss::RhinoLossCode::WriterBodyMeshWithheld.kind();
@@ -305,8 +295,9 @@ fn a_carrier_from_another_format_is_written_without_its_source_identity() {
 
     let plan = RhinoCodec
         .plan(
-            EncodeInput::new(&ir, None),
-            TargetRequest::Explicit(RhinoArchiveVersion::V8.descriptor().id.as_str()),
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
         )
         .expect("the surface is written without its source identity");
     let omitted = crate::loss::RhinoLossCode::WriterSourceAssociationOmitted.kind();

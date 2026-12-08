@@ -12,7 +12,14 @@ use serde::{Deserialize, Serialize};
 /// Structurally selected deformable-surface payload.
 // A source states raw values; a `DeformableSurfacePayload` holds the admitted
 // payload, whose scalars, vectors and points are checked.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeformableSurfaceData<R = f64, V = Vector3, P = Point3> {
@@ -167,7 +174,9 @@ pub struct DeformableSurfaceFrame<R = f64, V = Vector3, P = Point3> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>, V: Deserialize<'de>, P: Deserialize<'de>"))]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -181,8 +190,13 @@ pub struct DeformableSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     pub data: DeformableSurfaceData<R, V, P>,
     /// Cache contract: the revision-gated fields surrounding the support and
     /// shared surface tail, or the legacy solved-cache tolerance this
-    /// construction states instead.
-    pub cache: CacheContract<RevisionSurfaceForm<Vec<bool>, R>>,
+    /// construction states instead. Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    pub cache: Option<CacheContract<RevisionSurfaceForm<Vec<bool>, R>>>,
     /// Six ordered solved-surface discontinuity arrays.
     pub discontinuities: [Vec<R>; 6],
     /// Native discontinuity tail flag.
@@ -190,3 +204,4 @@ pub struct DeformableSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_version_value, i64, "version_value");
+cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

@@ -2,11 +2,11 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{
-    append_record_links, brep_free_vertex_indices, c2_curve_to_nurbs_join, coedge_sense,
-    edge_param_range, edge_vertices, face_components, face_sense, hatch_plane_transform,
-    region_shell_groups, region_shell_groups_without_records, scaled_tolerance, seal_for_test,
-    set_exactness, stage_brep, stage_extrusion_caps, transform_decoded_curve, transform_surface,
-    with_expand, with_expand_bytes, BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError,
+    append_record_links, brep_free_vertex_indices, c2_curve_to_nurbs_join, edge_param_range,
+    edge_vertices, face_components, face_sense, hatch_plane_transform, region_shell_groups,
+    region_shell_groups_without_records, scaled_tolerance, seal_for_test, set_exactness,
+    stage_brep, stage_extrusion_caps, transform_decoded_curve, transform_surface, with_expand,
+    with_expand_bytes, BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError,
     CommittedExtrusionBoundary, DecodeContext, ObjectDisplay, ReferenceFailure, ReportBuckets,
 };
 use crate::chunks::ArchiveVersion;
@@ -27,11 +27,13 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Body, BodyKind, Point, Sense};
+use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod candidate_annotations;
 mod carrier_copy;
+mod given_up;
 mod local_limits;
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
@@ -160,10 +162,11 @@ fn point_cloud_commits_one_vertex() {
     let cloud = || {
         crate::curves::DecodedGeometry::PointCloud(crate::curves::PointCloud {
             points: vec![
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                     .expect("finite point"),
             ],
             scaled: false,
+            has_channels: false,
             warnings: Diagnostics::new(),
         })
     };
@@ -185,7 +188,7 @@ fn candidate_validation_propagates_entity_limit() {
             .validate_candidate(|candidate, _| {
                 candidate.geometry.points.push(Point::new(
                     "rhino:test:point#limited".try_into().expect("valid id"),
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .expect("finite point"),
                     Some(SourceObjectAssociation {
                         geometry_role: None,
@@ -220,7 +223,7 @@ fn a_brep_staging_refusal_names_no_byte() {
     assert!(matches!(
         error,
         crate::curves::GeometryError::Malformed(
-            crate::chunks::FramingError::Unpositioned { ref message }
+            crate::chunks::FramingError::Unbound { ref message }
         ) if message == "scaled tolerance is invalid"
     ));
     assert_eq!(
@@ -300,9 +303,9 @@ fn hatch_plane_places_and_scales_plane_space_loops_once() {
 
 #[test]
 fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
 
     let line = || {
@@ -368,10 +371,10 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
 
 #[test]
 fn instance_plane_transform_keeps_component_division() {
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
     let frame = OrthonormalFrame3::from_units(
@@ -388,7 +391,6 @@ fn instance_plane_transform_keeps_component_division() {
             frame,
         ))),
         source_object: None,
-        native_ref: None,
     };
     let transform = Transform::affine([
         [2.0, 0.0, 0.0, 4.0],
@@ -734,22 +736,6 @@ fn edge_proxy_reversal_normalizes_endpoints_and_keeps_an_ascending_range() {
 }
 
 #[test]
-fn coedge_and_edge_proxy_reversals_are_independent() {
-    for trim_reversed in [false, true] {
-        for edge_proxy_reversed in [false, true] {
-            assert_eq!(
-                coedge_sense(trim_reversed, edge_proxy_reversed),
-                if trim_reversed ^ edge_proxy_reversed {
-                    Sense::Reversed
-                } else {
-                    Sense::Forward
-                }
-            );
-        }
-    }
-}
-
-#[test]
 fn face_reversal_selects_face_sense() {
     assert_eq!(face_sense(false), Sense::Forward);
     assert_eq!(face_sense(true), Sense::Reversed);
@@ -865,6 +851,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
             ),
         ],
         end_parameter: finite_parameter(40.0),
+        scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
     let merged = with_expand_bytes(&[], |expand| {
@@ -895,11 +882,13 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
             ),
         ],
         end_parameter: finite_parameter(2.0),
+        scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
     let outer = crate::curves::DecodedCurve::Compound {
         children: vec![(finite_parameter(5.0), nested)],
         end_parameter: finite_parameter(9.0),
+        scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
     let merged = with_expand_bytes(&[], |expand| c2_curve_to_nurbs_join(expand.ctx(), outer, 0))
@@ -931,6 +920,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
             (finite_parameter(1.0), decoded_nurbs(quadratic)),
         ],
         end_parameter: finite_parameter(2.0),
+        scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
     let merged = with_expand_bytes(&[], |expand| {
@@ -1099,7 +1089,7 @@ fn candidate_rejections_distinguish_admission_from_validation() {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("point identity"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             );
@@ -1147,14 +1137,19 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
                         .unwrap()],
                     );
                 {
-                    set_exactness(annotations, "rhino:test:asset#rejected", Exactness::Derived);
+                    set_exactness(
+                        annotations,
+                        cadmpeg_ir::ids::Identity::new("rhino:test:asset#rejected")
+                            .expect("identity grammar"),
+                        Exactness::Derived,
+                    );
                 }
                 if admission_failure {
                     return Err::<(), String>("source admission refusal".into());
                 }
                 let point = Point::new(
                     "rhino:test:point#duplicate".try_into().unwrap(),
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .expect("a finite position is a point"),
                     None,
                 );
@@ -1202,7 +1197,7 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
         let point = |key| {
             Point::new(
                 format!("rhino:test:point#{key}").try_into().unwrap(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 Some(SourceObjectAssociation {
                     geometry_role: None,
@@ -1262,7 +1257,6 @@ fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
                         boundary.start_nurbs.clone(),
                     )),
                     source_object: Some(association.clone()),
-                    native_ref: None,
                 });
                 CommittedExtrusionBoundary {
                     boundary,
@@ -1291,7 +1285,7 @@ fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
         }
         cadmpeg_ir::examples::add_document_root(&mut ir);
         assert_eq!(
-            cadmpeg_ir::validate_neutral(&ir, Vec::new())
+            cadmpeg_ir::validate_neutral(&ir)
                 .expect("validate the neutral model")
                 .error_count(),
             0
@@ -1312,15 +1306,13 @@ fn phase5_freeze_shared_admissibility_fixtures() {
         &accepted,
         &annotations,
         cadmpeg_ir::RHINO_DRAFT,
-        Vec::new(),
     )
     .expect("admit the model")
     .is_ok());
     assert!(cadmpeg_ir::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &accepted,
-        cadmpeg_ir::RHINO_INSTANCE,
-        Vec::new()
+        cadmpeg_ir::RHINO_INSTANCE
     )
     .expect("admit the model")
     .is_ok());
@@ -1330,15 +1322,13 @@ fn phase5_freeze_shared_admissibility_fixtures() {
         &rejected,
         &annotations,
         cadmpeg_ir::RHINO_DRAFT,
-        Vec::new(),
     )
     .expect("admit the model")
     .is_ok());
     assert!(!cadmpeg_ir::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &rejected,
-        cadmpeg_ir::RHINO_INSTANCE,
-        Vec::new()
+        cadmpeg_ir::RHINO_INSTANCE
     )
     .expect("admit the model")
     .is_ok());
@@ -1355,15 +1345,13 @@ fn admission_ignores_findings_outside_its_checks() {
         &ir,
         &cadmpeg_ir::Annotations::default(),
         cadmpeg_ir::RHINO_DRAFT,
-        Vec::new(),
     )
     .expect("admit the model")
     .is_ok());
     assert!(cadmpeg_ir::admit(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        cadmpeg_ir::RHINO_INSTANCE,
-        Vec::new()
+        cadmpeg_ir::RHINO_INSTANCE
     )
     .expect("admit the model")
     .is_ok());
@@ -1432,7 +1420,7 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
         );
         assert!(context.mark_decoded(0));
         assert!(!context.mark_decoded(0));
-        assert!(!context.mark_failed(0));
+        assert!(!context.mark_failed(0, Cause::Unreadable, format_args!("test failure")));
         assert_eq!(context.ir_mut().geometry.bodies.len(), 0);
         context
             .unknown_links_mut(0)
@@ -1453,8 +1441,8 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
                 .len(),
             1
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert_eq!(validation.error_count(), 0);
     });
 }
@@ -1511,14 +1499,14 @@ fn expansion_undo_restores_touched_links_and_statuses_exactly() {
             .append_link(1, "rhino:curve#0")
             .expect("admitted link");
         assert!(context.mark_decoded(1));
-        assert!(!context.mark_failed(2));
+        assert!(!context.mark_failed(2, Cause::Unreadable, format_args!("test failure")));
         assert_ne!(links(&context), before);
         let undo = context.expansion_undo.take().expect("active undo log");
         assert_eq!(undo.links.len(), 3);
         context.undo_expansion(undo).expect("undo expansion");
 
         assert_eq!(links(&context), before);
-        assert!(context.mark_failed(1));
+        assert!(context.mark_failed(1, Cause::Unreadable, format_args!("test failure")));
         assert!(!context.mark_decoded(2));
     });
 }
@@ -1640,7 +1628,7 @@ fn unknown_surface_placeholder_does_not_report_geometry_transfer() {
 }
 
 #[test]
-fn scaled_coordinate_overflow_retains_object_transactionally_and_repeats_deterministically() {
+fn scaled_coordinate_overflow_gives_up_the_object_undecoded_and_repeats_deterministically() {
     let archive = ArchiveVersion::V5;
     let object =
         object_record_with_payload(archive, 1, POINT_CLASS, &point_payload([2.0, 0.0, 0.0]));
@@ -1651,11 +1639,51 @@ fn scaled_coordinate_overflow_retains_object_transactionally_and_repeats_determi
     assert!(first.ir().geometry.points.is_empty());
     assert_eq!(first.ir(), second.ir());
     assert_eq!(first.report(), second.report());
-    assert!(first
-        .report()
-        .losses
+    // A finite coordinate whose millimetre product passes the f64 range
+    // breaks no format rule: the give-up is undecoded, and no loss is an
+    // error.
+    let losses = &first.report().losses;
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()),
+        "{losses:#?}"
+    );
+    assert!(
+        !losses.iter().any(|loss| loss.severity == Severity::Error),
+        "{losses:#?}"
+    );
+}
+
+/// A reference whose payload does not parse is given up once: the object
+/// family count and the expansion warnings do not restate it.
+#[test]
+fn an_unparsed_reference_is_one_give_up() {
+    let scan = scan_with_objects(&[object_record_with_payload(
+        ArchiveVersion::V5,
+        0x1000,
+        crate::test_support::test_dump::INSTANCE_REFERENCE_CLASS,
+        &[],
+    )]);
+    let result = crate::decode::decode_for_test(&scan);
+    let losses = &result.report().losses;
+    let charges = losses
         .iter()
-        .any(|loss| loss.severity == Severity::Error));
+        .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+        .count();
+    assert_eq!(charges, 1, "{losses:#?}");
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == RhinoLossCode::ObjectFamilyNotTransferred.kind()),
+        "{losses:#?}"
+    );
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.message.contains("instance retained")),
+        "{losses:#?}"
+    );
 }
 
 /// The body-kind and B-rep domain charges reach the report as typed codes.
@@ -1742,19 +1770,31 @@ fn class_report_counts_terminal_outcomes_once() {
         assert!(context.mark_native_retained(1, RhinoLossCode::HatchFillNotTransferred));
         assert!(!context.mark_native_retained(3, RhinoLossCode::HatchFillNotTransferred));
         assert!(context.mark_decoded(0));
-        assert!(context.mark_failed(2));
+        assert!(context.mark_failed(2, Cause::Unreadable, format_args!("test failure")));
         assert!(!context.mark_decoded(2));
         let result = seal_for_test(context.commit().expect("test decode commit"), false);
         for (code, message) in [
             (RhinoLossCode::ObjectRecordCensus, "decoded 1/5 Rhino object records".to_string()),
             (RhinoLossCode::HatchFillNotTransferred, format!("framed and read 2 object record(s) for class {class}; construction state is retained as native passthrough")),
             (RhinoLossCode::ObjectFamilyNotTransferred, format!("retained 1 object record(s) for class {class}; geometry is not decoded")),
-            (RhinoLossCode::ObjectFramingUndecodable, format!("1 framed object record(s) for class {class} could not be decoded")),
         ] {
             let losses = result.report().losses.iter().filter(|loss| loss.code == code.kind()).collect::<Vec<_>>();
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].message, message);
         }
+        let unreadable = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(unreadable.len(), 1);
+        assert!(unreadable[0].starts_with("part object-record stream=\"\" offset="));
+        assert!(unreadable[0].contains(&format!("of class {class}: test failure")));
+        assert!(unreadable[0]
+            .split_whitespace()
+            .any(|token| token == "rhino:object:record#000002"));
     });
 }
 
@@ -1789,16 +1829,32 @@ fn class_report_preserves_nil_class_source_selection() {
         with_expand(&scan, |expand| {
             let context = DecodeContext::new(&scan, expand).expect("test transaction");
             let result = seal_for_test(context.commit().expect("test decode commit"), false);
-            let loss = result
+            let class_note = result
                 .report()
                 .losses
                 .iter()
-                .find(|loss| loss.code == RhinoLossCode::ObjectFramingUndecodable.kind())
-                .expect("framing loss");
-            assert_eq!(
-                loss.provenance.as_ref().expect("source location").offset,
-                cadmpeg_core::decode::u64_from_index(scan.objects[expected_source].range().start)
-            );
+                .find(|loss| loss.code == RhinoLossCode::ObjectFamilyNotTransferred.kind());
+            let given_up = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+                .count();
+            if expected_source == 1 {
+                assert_eq!(
+                    class_note
+                        .expect("class note")
+                        .provenance
+                        .as_ref()
+                        .expect("source location")
+                        .offset,
+                    cadmpeg_core::decode::u64_from_index(scan.objects[1].range().start)
+                );
+                assert_eq!(given_up, 2);
+            } else {
+                assert!(class_note.is_none());
+                assert_eq!(given_up, 3);
+            }
         });
     }
 }
@@ -1814,3 +1870,116 @@ fn finite_parameter(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
 }
 
 mod brep;
+
+#[test]
+fn polycurve_states_continuity_where_adjacent_pieces_meet() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::geometry::CompositeCurveTransition;
+
+    let children = [
+        (
+            support::LINE_CLASS,
+            support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
+        ),
+        (
+            support::LINE_CLASS,
+            support::line_payload([1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0]),
+        ),
+        (
+            support::LINE_CLASS,
+            support::line_payload([1.0, 1.5, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0]),
+        ),
+    ];
+    let bytes = support::archive(&[support::object_record(
+        4,
+        support::POLYCURVE_CLASS,
+        &support::polycurve_payload(&[0.0, 1.0, 2.0, 3.0], &children),
+    )]);
+    assert_eq!(
+        composite_transitions(bytes),
+        [
+            CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
+            CompositeCurveTransition::Continuous,
+        ]
+    );
+}
+
+#[test]
+fn polycurve_tests_continuity_on_file_unit_coordinates() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::geometry::CompositeCurveTransition;
+
+    // In inches the pieces meet 2^-33 apart, within the 2^-32 absolute
+    // coincidence tolerance; in millimetres they are 25.4 times as far.
+    let join = 1.0 + 2.0_f64.powi(-33);
+    let children = [
+        (
+            support::LINE_CLASS,
+            support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
+        ),
+        (
+            support::LINE_CLASS,
+            support::line_payload([join, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0]),
+        ),
+    ];
+    let inches = 8;
+    let bytes = support::archive_unit(
+        inches,
+        &[support::object_record(
+            4,
+            support::POLYCURVE_CLASS,
+            &support::polycurve_payload(&[0.0, 1.0, 2.0], &children),
+        )],
+    );
+    assert_eq!(
+        composite_transitions(bytes),
+        [
+            CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
+        ]
+    );
+}
+
+/// The segment transitions of the composite curve that `bytes` decodes to.
+fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeCurveTransition> {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let decoded = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the polycurve archive decodes");
+    decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => Some(
+                segments
+                    .iter()
+                    .map(|segment| segment.transition)
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .expect("the polycurve decodes to a composite curve")
+}
+
+#[test]
+fn document_units_state_the_standard_length() {
+    use crate::settings::{StandardUnit, UnitSystem};
+    let mut scan = scan_with_objects(&[]);
+    set_test_units(&mut scan, 1.0);
+    scan.metadata.settings.units.as_mut().unwrap().unit =
+        UnitSystem::Standard(StandardUnit::Inches);
+    let decoded = super::decode_for_test(&scan);
+    let units = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|d| d.units.as_ref())
+        .expect("root units");
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert_eq!(units.angle, None);
+}

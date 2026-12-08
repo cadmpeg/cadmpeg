@@ -27,6 +27,7 @@ pub enum Stage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct NumberBand {
     /// Original value.
     pub value: FiniteReal,
@@ -54,6 +55,7 @@ impl NumberBand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Signature {
     /// Normalization contract version.
     pub signature_version: u32,
@@ -108,7 +110,7 @@ impl Signature {
             .as_deref()
             .map_or_else(|| "document".into(), entity_kind);
         let signature_version = 1;
-        let fields = serde_json::json!([
+        let fields = cadmpeg_core::json!([
             signature_version,
             stage,
             codec,

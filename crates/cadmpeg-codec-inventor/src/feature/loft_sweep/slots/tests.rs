@@ -2,6 +2,7 @@
 
 use super::{Family, PmDcFeature};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use cadmpeg_core::serde_erase::json;
 
 fn feature(references: &[u32], version: u8) -> PmDcFeature {
     let references = references
@@ -11,7 +12,7 @@ fn feature(references: &[u32], version: u8) -> PmDcFeature {
         .collect::<Vec<_>>();
     let metadata = (!references.is_empty())
         .then(|| PmDcListMetadata::U32([u32::try_from(references.len()).expect("slot count"), 0]));
-    serde_json::from_value(serde_json::json!({
+    json::from_value(cadmpeg_core::json!({
         "id": "inventor:pmdc:feature#synthetic-0",
         "segment_token": "synthetic", "record_ordinal": 0,
         "type_id": "914d8790d011f8d10008cabc0663dc09",
@@ -98,9 +99,9 @@ fn slot_validation_preserves_null_and_untyped_slots() {
 
 #[test]
 fn slot_validation_requires_a_type_two_property_list() {
-    let mut wire = serde_json::to_value(feature(&[], 19)).expect("feature wire");
-    wire["properties"]["marker"] = serde_json::json!(8);
-    let source = serde_json::from_value(wire).expect("type eight list");
+    let mut wire = json::to_value(feature(&[], 19)).expect("feature wire");
+    wire["properties"]["marker"] = cadmpeg_core::json!(8);
+    let source = json::from_value(wire).expect("type eight list");
     for family in [Family::SolidLoft, Family::SurfaceLoft, Family::Sweep] {
         assert!(!family.valid_slots(&source, |_| None));
     }
@@ -124,10 +125,7 @@ fn class_identity_selects_the_slot_family() {
         let class = crate::feature::ClassId::try_from(class.to_owned()).expect("class");
         assert_eq!(Family::from_class_id(class), Some(family));
         assert_eq!(family.native_name(), name);
-        assert_eq!(
-            crate::feature::native_kind(Some(class)),
-            cadmpeg_ir::features::NativeFeatureKind::Other(name.into())
-        );
+        assert_eq!(crate::feature::native_kind(Some(class)), name);
     }
     let class = crate::feature::ClassId::try_from("00000000000000000000000000000000".to_owned())
         .expect("class");

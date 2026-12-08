@@ -8,19 +8,26 @@ mod attribute_colors;
 mod body_reference_tails;
 mod cc0_controller;
 mod configuration_parameters;
+pub(crate) mod configuration_wire;
 mod design_containment;
 mod design_parameters;
 mod design_v11;
 mod document_identity;
 mod emboss_operands;
+mod encode_sets;
 mod external_placement;
 mod f30_placements;
-mod fillet_projection;
+mod feature_input_geometry;
 mod fusion_circular_patterns;
 mod fusion_combine_middle_lists;
 mod fusion_combine_patterns;
+mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
+mod fusion_cylinder_489;
+mod fusion_extrude_start_offset;
+mod fusion_join_participants;
+mod fusion_joint_tail;
 mod fusion_mirror_remove;
 mod fusion_patterns;
 mod fusion_profile_regions;
@@ -29,11 +36,13 @@ mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;
 mod fusion_timeline_state;
+mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
 mod measured_geometry;
 mod optional_payloads;
+mod patch_session;
 mod pcurve_uv_offset;
 mod placement_history;
 mod position;
@@ -44,13 +53,13 @@ mod reference_rows;
 mod saved_cadir;
 mod scan;
 mod scene;
+mod sidecarless_routes;
 mod sketch_regions;
-mod split_face_binding;
 mod split_face_secondary_proof;
 mod tracking_path_headers;
 mod treatment_losses;
-mod work_planes;
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_core::container::ContainerRole;
@@ -63,19 +72,19 @@ use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 
-use crate::test_support::assembly_test::{f3d_without_brep, f3z_archive, XREF_ROLE};
-use crate::test_support::native_test::{f3d_native, f3d_native_mut};
-use crate::test_support::smbh_curves_test::synthetic_geometry_with_helix_curve_smbh;
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::native_fixture::{add_empty_f3d_native, f3d_native};
+use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_helix_curve_smbh;
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
 };
-use crate::test_support::smbh_pcurves_test::{
+use crate::test_support::smbh_pcurves_fixture::{
     synthetic_geometry_with_rational_pcurve_smbh, with_plane_pcurve_offset_vertices,
 };
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::smbh_surfaces_fixture::{
     synthetic_compound_loft_smbh, synthetic_cyl_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
 };
-use crate::test_support::zip_test::{
+use crate::test_support::zip_fixture::{
     f3d_with_configuration, f3d_with_smbh, f3d_with_smbh_and_manifest_version,
     f3d_with_smbh_and_protein,
 };
@@ -92,9 +101,26 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 
+#[test]
+fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
+    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+    let child =
+        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_sketch_dimension(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+        );
+    let root = f3d_without_brep("root", "root.f3d", &[("child.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
+    for (case, source) in [child, archive].into_iter().enumerate() {
+        let decoded = decode(source);
+        assert!(
+            !decoded.ir().design.features.is_empty(),
+            "case {case} has no design features"
+        );
+    }
+}
+
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -220,7 +246,7 @@ fn design_pipeline_correlates_protein_properties_history_sketches_and_configurat
     assert_valid(&protein);
 
     let name = "FusionAssetName[Active]/DesignConfigurationTable.integration.dsgcfg";
-    let payload = serde_json::to_vec(&table_document(
+    let payload = json::to_vec(&table_document(
         "1",
         &[("P", property_target("Part Number"))],
         &[("wide", "Wide", vec![("P", string_cell("W-1"))])],
@@ -231,13 +257,48 @@ fn design_pipeline_correlates_protein_properties_history_sketches_and_configurat
         f3d_with_configuration(&synthetic_geometry_smbh(), name, &payload),
         root_record(*b"256", ROOT_RECORD, "1", "wide"),
     ));
-    assert_eq!(configured.ir().model.configurations.len(), 1);
-    assert!(configured.ir().model.configurations[0].active);
+    let native = f3d_native(configured.ir());
+    assert!(native
+        .design_configurations
+        .iter()
+        .any(|table| table.active_row().is_some_and(|row| row.row_id == "wide")));
     assert_eq!(
-        configured.ir().model.configurations[0].properties["property:Part Number"],
-        "W-1"
+        configuration_wire::property_cell(configured.ir(), name, "wide", "Part Number").as_deref(),
+        Some("W-1")
     );
     assert_valid(&configured);
+}
+
+/// A `delta_state` header whose integer is mistagged leaves every state of
+/// the history unread, so the history partition is given up over its bytes.
+#[test]
+fn a_mistagged_delta_state_header_gives_up_the_history_partition() {
+    let mut smbh = synthetic_geometry_with_history_smbh();
+    let marker = b"\x0d\x0bdelta_state";
+    let second = smbh
+        .windows(marker.len())
+        .enumerate()
+        .filter(|(_, window)| *window == marker)
+        .nth(1)
+        .map(|(at, _)| at)
+        .expect("the history holds a second state");
+    let tag = second + marker.len();
+    assert_eq!(smbh[tag], 0x04, "the state id is an integer");
+    smbh[tag] = 0x0c;
+    let bytes = f3d_with_smbh(&smbh);
+
+    let decoded = decode(bytes.clone());
+    let head =
+        "part asm-history stream=\"FusionAssetName[Active]/Breps.BlobParts/Body1.smbh\" offset=";
+    crate::test_support::charged_part(
+        decoded.ir(),
+        &decoded.report().losses,
+        (cadmpeg_ir::unknown::part::Cause::Unreadable, head),
+        "",
+    );
+    assert!(f3d_native(decoded.ir()).asm_histories.is_empty());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    crate::test_support::assert_pinned_refusal(bytes, head);
 }
 
 #[test]
@@ -247,10 +308,8 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            2.5, moved.y, moved.z,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+            .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     let mut bytes = Vec::new();
@@ -269,10 +328,10 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
 fn source_less_writer_pipeline_emits_a_fresh_valid_archive() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     ir.source = None;
-    drop(f3d_native_mut(&mut ir));
+    add_empty_f3d_native(&mut ir);
     let mut bytes = Vec::new();
     F3dCodec
-        .plan(EncodeInput::new(&ir, None), TargetRequest::Inherit)
+        .plan(EncodeInput::new(&ir, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("source-less F3D encode");
     assert_eq!(
@@ -304,13 +363,11 @@ fn f3z_pipeline_merges_three_levels_of_occurrences() {
             ("component.f3d", component.as_slice()),
         ],
     ));
-    let scope = format!("xref/role-{XREF_ROLE}/reference-0/occurrence-0/");
-    let expected = format!("f3d:{scope}{scope}{scope}");
     assert_eq!(merged.ir().geometry.bodies.len(), 1);
     assert!(merged.ir().geometry.bodies[0]
         .id
         .as_str()
-        .starts_with(&expected));
+        .starts_with("f3d:component.f3d@"));
     assert_valid(&merged);
 }
 
@@ -332,9 +389,10 @@ fn f3z_pipeline_recursively_merges_occurrences_and_reports_reference_cycles() {
             ("component.f3d", component.as_slice()),
         ],
     ));
-    assert!(merged.ir().geometry.bodies[0].id.as_str().contains(&format!(
-        "xref/role-{XREF_ROLE}/reference-0/occurrence-0/xref/role-{CHILD_ROLE}/reference-0/occurrence-0/"
-    )));
+    assert!(merged.ir().geometry.bodies[0]
+        .id
+        .as_str()
+        .starts_with("f3d:component.f3d@"));
     assert_valid(&merged);
 
     let cyclic_middle =
@@ -498,8 +556,8 @@ fn plan(
     request: TargetRequest<'_>,
 ) -> Result<cadmpeg_ir::codec::write::ExportPlan, cadmpeg_ir::codec::write::EncodeError> {
     F3dCodec.plan(
-        EncodeInput::new(result.ir(), fidelity.then(|| result.source_fidelity())),
-        request,
+        EncodeInput::new(result.ir(), fidelity.then(|| result.source_fidelity()))
+            .with_target(request),
     )
 }
 
@@ -516,15 +574,15 @@ fn named_target(plan: &cadmpeg_ir::codec::write::ExportPlan) -> String {
 /// The flagship case: `convert in.f3d -o out.f3d` on an archive that is not the
 /// catalog row keeps the archive it was handed, and says so.
 ///
-/// The command line builds `Inherit` for a same-format conversion, and the
-/// resolved dialect is then the source's by construction, so the replay law
-/// admits preservation. Before resolution the report named no dialect at all,
+/// The command line names no target for a same-format conversion, so the
+/// request inherits, the resolved dialect is the source's by construction,
+/// and the replay law admits preservation. Before resolution the report named no dialect at all,
 /// so the bytes went out with the claim unstated.
 #[test]
 fn inherit_replays_an_off_catalog_dialect_and_names_it() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
     let result = decode(source.clone());
-    let plan = plan(&result, true, TargetRequest::Inherit).expect("preservation is available");
+    let plan = plan(&result, true, TargetRequest::Unnamed).expect("preservation is available");
 
     assert!(matches!(
         plan.report().write_path(),
@@ -537,9 +595,9 @@ fn inherit_replays_an_off_catalog_dialect_and_names_it() {
 }
 
 /// A dialect this codec reads but cannot generate is written as the catalog
-/// default under `Inherit` once its retained image is gone. The report names
-/// the default as the target and charges the displacement of the source's
-/// dialect.
+/// default under a request that names no target once its retained image is
+/// gone. The report names the default as the target and charges the
+/// displacement of the source's dialect.
 #[test]
 fn inherit_writes_an_off_catalog_source_dialect_with_no_retained_image_as_the_default() {
     let result = decode(f3d_with_smbh_and_manifest_version(
@@ -549,9 +607,11 @@ fn inherit_writes_an_off_catalog_source_dialect_with_no_retained_image_as_the_de
     let report = crate::test_support::assert_written_with_loss(
         result.ir(),
         None,
-        &crate::loss::F3dLossCode::SourceDialectDisplaced
-            .kind()
-            .to_string(),
+        &cadmpeg_ir::codec::write::target::target_loss_kind(
+            cadmpeg_ir::loss_namespace!("f3d"),
+            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED,
+        )
+        .to_string(),
         "f3d:unknown",
     );
     assert!(
@@ -638,7 +698,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -647,10 +707,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     );
 
     let plan = F3dCodec
-        .plan(
-            EncodeInput::new(&edited, Some(result.source_fidelity())),
-            TargetRequest::Inherit,
-        )
+        .plan(EncodeInput::new(&edited, Some(result.source_fidelity())))
         .expect("an edited archive still preserves its dialect");
     assert!(matches!(
         plan.report().write_path(),
@@ -709,7 +766,7 @@ fn every_write_path_re_decodes_as_the_dialect_the_report_named() {
         ("replay", &replayed, true, replay_matches),
         ("synthesize", &synthesized, false, synthesize_matches),
     ] {
-        let plan = plan(result, fidelity, TargetRequest::Inherit)
+        let plan = plan(result, fidelity, TargetRequest::Unnamed)
             .unwrap_or_else(|error| panic!("{label} must plan, got {error}"));
         let path = plan.report().write_path();
         assert!(path_matches(path), "{label}: took the {path} path");

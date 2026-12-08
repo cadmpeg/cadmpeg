@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -15,7 +14,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::parameter::{Token, TokenValue};
 use crate::test_support::test_curves_and_surfaces::{
-    function_offset_line_file, linear_offset_line_file,
+    function_offset_line_file, linear_offset_line_file, offset_file_with_source,
     offset_quarter_circle_with_absolute_native_parameters, placed_uniform_offset_circle_file,
     placed_uniform_offset_line_file, uniform_offset_circle_file,
     uniform_offset_circle_file_with_parameters, wide_control_linear_offset_line_file,
@@ -46,6 +45,7 @@ fn vector_distance(left: Vector3, right: Vector3) -> f64 {
 fn source_entry(entity_type: i64, form: i64) -> DirectoryEntry {
     DirectoryEntry {
         source_offset: 0,
+        source_length: Some(160),
         sequence: 1,
         entity_type,
         parameter_start: 1,
@@ -190,30 +190,29 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#wrong-start-point").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-start-point").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-end-point").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -223,26 +222,22 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
             id: VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#wrong-start-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#matching-start-point")
                 .expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#matching-end-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.extend([
@@ -258,7 +253,6 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -272,7 +266,6 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -329,8 +322,7 @@ fn decode_defaults_unused_uniform_offset_scalars_to_zero() {
     );
     assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -383,8 +375,7 @@ fn decode_places_uniform_offset_circle_with_a_proper_transform() {
     assert_eq!(source.as_str(), "iges:model:curve#D3-placed-source");
     assert!(vector_distance(normal.get(), Vector3::new(0.0, 0.0, 1.0)) < EPS_PLACED_OFFSET);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -426,8 +417,7 @@ fn decode_places_uniform_offset_line_with_a_proper_transform() {
         .expect("placed line offset end point");
     assert!(end.position().get().distance(Point3::new(4.5, 2.0, 0.0)) < EPS_PLACED_OFFSET);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -473,8 +463,7 @@ fn decode_corrects_offset_normal_handedness_for_a_reflection() {
         .expect("reflected offset start point");
     assert!(start.position().get().distance(Point3::new(3.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -518,8 +507,7 @@ fn decode_maps_absolute_arc_parameters_to_the_neutral_domain() {
         cadmpeg_ir::math::Point3::new(0.0, 1.5, 0.0)
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -641,8 +629,8 @@ fn decode_solves_a_parameter_linear_line_offset() {
         );
         assert_eq!(control_range.endpoints(), [0.0, 10.0]);
         assert!(result.report().losses.is_empty());
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -758,7 +746,86 @@ fn decode_solves_a_polynomial_coordinate_function_offset() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+/// The ids in the `dropped=[..]` list of a `record.unreadable` message.
+fn dropped_ids(message: &str) -> Vec<&str> {
+    message
+        .split("dropped=[")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .map_or_else(Vec::new, |list| {
+            list.split(", ").filter(|id| !id.is_empty()).collect()
+        })
+}
+
+#[test]
+fn an_offset_of_a_given_up_source_is_dropped_with_the_source() {
+    let bytes = offset_file_with_source(
+        "100",
+        b"100,0,0,0,2,0,0,3;",
+        b"130,1,1,0,,,0.5,,,,0,0,1,0,1.5707963267948966;",
+    );
+
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+
+    let given_up = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+        .collect::<Vec<_>>();
+    assert_eq!(given_up.len(), 1, "{given_up:#?}");
+    crate::test_support::assert_given_up(given_up[0], ("entity", 1));
+    assert!(
+        dropped_ids(&given_up[0].message) == ["iges:model:curve#D3"],
+        "{}",
+        given_up[0].message
+    );
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
+    assert!(result.ir().geometry.curves.is_empty());
+}
+
+#[test]
+fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
+    let bytes = offset_file_with_source(
+        "134",
+        b"134,0,0,0,0;",
+        b"130,1,1,0,,,0.5,,,,0,0,1,0,1.5707963267948966;",
+    );
+
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+    let given_up = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+        .unwrap();
+    // A Type 134 source is a valid entity that no pass projects.
+    assert_eq!(
+        given_up.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
+    assert!(
+        given_up.message.contains("offset source curve is missing"),
+        "{}",
+        given_up.message
+    );
+    assert!(
+        dropped_ids(&given_up.message).is_empty(),
+        "{}",
+        given_up.message
+    );
 }

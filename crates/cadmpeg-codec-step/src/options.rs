@@ -8,7 +8,7 @@
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::target::TargetDescriptor;
 
-use crate::dialect::{
+use crate::dialect::registry_ids::{
     STEP_AP203_E1, STEP_AP203_E2, STEP_AP214, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3,
 };
 
@@ -105,6 +105,11 @@ impl StepSchema {
         Ap242Edition2,
         Ap242Edition3,
     );
+
+    /// The catalog row of the cross-format default schema.
+    pub(crate) const DEFAULT_INDEX: usize = 2;
+    /// The cross-format default schema.
+    pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
 
     /// Exact schema identifier written in `FILE_SCHEMA`.
     pub const fn file_schema(self) -> &'static str {

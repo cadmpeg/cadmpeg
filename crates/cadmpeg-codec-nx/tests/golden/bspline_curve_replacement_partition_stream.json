@@ -144,7 +144,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -154,7 +153,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -162,10 +160,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -196,7 +192,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -228,8 +224,8 @@
         }
       },
       "tolerances": {
-        "angular": 1e-10,
-        "linear": 1e-6
+        "angular": 1e-11,
+        "linear": 0.00001
       },
       "units": {
         "angle": "radian",
@@ -285,8 +281,7 @@
             "value": {
               "code": "topology.graph-not-reconstructed",
               "kind": "topology_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "The B-rep topology graph (body→shell→face→loop→fin→edge→vertex) was not reconstructed because the surviving typed records did not form a complete connected ownership graph. Graph construction used the primary input bytes. Required unresolved records prevent their dependent incidence from being emitted; decoded geometry then remains unattached.",
@@ -298,8 +293,7 @@
             "value": {
               "code": "source.kernel-dialect-unverified",
               "kind": "source_dialect_unverified",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "The Parasolid stream at stream@76 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
@@ -312,7 +306,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -463,8 +457,7 @@
           "value": {
             "code": "source.kernel-dialect-unverified",
             "kind": "source_dialect_unverified",
-            "namespace": "nx",
-            "strict_floor": "warning"
+            "namespace": "nx"
           }
         },
         "message": "The Parasolid stream at stream@76 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",

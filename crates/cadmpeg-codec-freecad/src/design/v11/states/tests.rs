@@ -1,58 +1,81 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body states as evaluations, with full-snapshot ids (§5.4).
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::serde_erase::{json, ErasedSerialize};
 use std::io::Cursor;
 
 use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use super::{snapshot, Base, Resolved};
+use super::{Resolved, Rows, Snapshot};
 use crate::FcstdCodec;
+
+const ARENAS: [&str; 15] = [
+    "bodies",
+    "regions",
+    "shells",
+    "faces",
+    "loops",
+    "coedges",
+    "edges",
+    "vertices",
+    "points",
+    "surfaces",
+    "curves",
+    "subds",
+    "pcurves",
+    "procedural_surfaces",
+    "procedural_curves",
+];
 
 fn topology(value: &serde_json::Value) -> Topology {
     let mut wire = serde_json::Map::new();
-    for (arena, _) in super::ARENAS {
+    for arena in ARENAS {
         wire.insert(arena.to_owned(), serde_json::Value::Array(Vec::new()));
     }
     for (arena, records) in value.as_object().unwrap() {
         wire.insert(arena.clone(), records.clone());
     }
-    serde_json::from_value(serde_json::Value::Object(wire)).unwrap()
+    json::from_value(serde_json::Value::Object(wire)).unwrap()
+}
+
+fn snapshot(topology: Topology, base: Resolved) -> Snapshot {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    super::snapshot(&ctx, topology, base).unwrap()
 }
 
 /// A body of one region and one shell, and the points `points`, all keyed by
 /// `key`.
 fn state(key: &str, points: &[(&str, f64)]) -> Topology {
     let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
-    topology(&serde_json::json!({
+    topology(&cadmpeg_core::json!({
         "bodies": [{"id": id("body", "1"), "kind": "solid"}],
         "regions": [{"id": id("region", "1"), "body": id("body", "1"), "shells": [id("shell", "1")]}],
         "shells": [{"id": id("shell", "1"), "region": id("region", "1"), "members": []}],
         "points": points
             .iter()
-            .map(|(child, x)| serde_json::json!({"id": id("point", child), "position": {"x": x, "y": 0.0, "z": 0.0}}))
+            .map(|(child, x)| cadmpeg_core::json!({"id": id("point", child), "position": {"x": x, "y": 0.0, "z": 0.0}}))
             .collect::<Vec<_>>(),
     }))
 }
 
 #[test]
 fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
-    let first = snapshot(&state("Pad:Shape:A.brp", &[("1", 0.0), ("2", 1.0)]), None).unwrap();
+    let first = snapshot(
+        state("Pad:Shape:A.brp", &[("1", 0.0), ("2", 1.0)]),
+        Resolved::default(),
+    );
     assert_eq!(first.records.bodies.len(), 1);
     assert_eq!(first.records.points.len(), 2);
     assert!(first.removed.is_empty());
-    let base = Base {
-        reference: StateBase::Empty,
-        resolved: first.resolved,
-    };
-    let second = snapshot(
-        &state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]),
-        Some(&base),
-    )
-    .unwrap();
+    let base = first.resolved;
+    let second = snapshot(state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]), base);
     // The body, its region, and its shell keep the base's ids and equal its
     // records, so they are shared; the point at x = 1 equals the base's
     // second point and is shared under its id.
@@ -63,14 +86,27 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
         panic!("{:?}", second.records.points)
     };
     assert_eq!(new.id.as_str(), "fcstd:model:point#Pocket:Shape:B.brp:2");
-    assert!(second.renamed.contains(&(
-        "fcstd:model:point#Pocket:Shape:B.brp:1".to_owned(),
-        "fcstd:model:point#Pad:Shape:A.brp:2".to_owned()
-    )));
-    assert!(second.renamed.contains(&(
-        "fcstd:model:body#Pocket:Shape:B.brp:1".to_owned(),
-        "fcstd:model:body#Pad:Shape:A.brp:1".to_owned()
-    )));
+    let points = second
+        .resolved
+        .records
+        .points
+        .iter()
+        .map(|point| point.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        points,
+        [
+            "fcstd:model:point#Pad:Shape:A.brp:2",
+            "fcstd:model:point#Pocket:Shape:B.brp:2"
+        ]
+    );
+    assert_eq!(
+        second.renamed,
+        [(
+            "fcstd:model:body#Pocket:Shape:B.brp:1".to_owned(),
+            "fcstd:model:body#Pad:Shape:A.brp:1".to_owned()
+        )]
+    );
     let [RecordRef::Point(removed)] = second.removed.as_slice() else {
         panic!("{:?}", second.removed)
     };
@@ -83,30 +119,30 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
 fn a_record_that_differs_only_in_its_source_object_is_shared() {
     let with_source = |key: &str, object: &str| {
         let mut topology = state(key, &[("1", 3.0)]);
-        let mut wire = serde_json::to_value(&topology).unwrap();
-        wire["points"][0]["source_object"] = serde_json::json!({
+        let mut wire = json::to_value(&topology).unwrap();
+        wire["points"][0]["source_object"] = cadmpeg_core::json!({
             "format": "fcstd",
             "object_id": format!("fcstd:native:object#{object}"),
             "instance_path": [],
         });
-        topology = serde_json::from_value(wire).unwrap();
+        topology = json::from_value(wire).unwrap();
         topology
     };
-    let first = snapshot(&with_source("Pad:Shape:A.brp", "Pad"), None).unwrap();
-    let base = Base {
-        reference: StateBase::Empty,
-        resolved: first.resolved,
-    };
-    let second = snapshot(&with_source("Pocket:Shape:B.brp", "Pocket"), Some(&base)).unwrap();
+    let first = snapshot(with_source("Pad:Shape:A.brp", "Pad"), Resolved::default());
+    let base = first.resolved;
+    let second = snapshot(with_source("Pocket:Shape:B.brp", "Pocket"), base);
     assert!(
         second.records.points.is_empty(),
         "{:?}",
         second.records.points
     );
     assert!(second.removed.is_empty());
-    let kept = &second.resolved.arenas["points"]["fcstd:model:point#Pad:Shape:A.brp:1"];
+    let [kept] = second.resolved.records.points.as_slice() else {
+        panic!("{:?}", second.resolved.records.points)
+    };
+    assert_eq!(kept.id.as_str(), "fcstd:model:point#Pad:Shape:A.brp:1");
     assert_eq!(
-        kept["source_object"]["object_id"],
+        json::to_value(&kept.source_object).unwrap()["object_id"],
         "fcstd:native:object#Pad"
     );
 }
@@ -115,19 +151,19 @@ fn a_record_that_differs_only_in_its_source_object_is_shared() {
 /// construction `key:1:construction` that bounds the basis to it.
 fn cylinder(key: &str, subset: bool) -> Topology {
     let surface = |child: &str| format!("fcstd:model:surface#{key}:{child}");
-    let geometry = serde_json::json!({"kind": "solved", "value": {"kind": "cylinder",
+    let geometry = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "cylinder",
         "origin": {"x": 0.0, "y": 0.0, "z": 0.0}, "axis": {"x": 0.0, "y": 0.0, "z": 1.0},
         "ref_direction": {"x": 1.0, "y": 0.0, "z": 0.0}, "radius": 2.0}});
     let constructions = if subset {
         vec![
-            serde_json::json!({"id": surface("1:construction"), "surface": surface("1"),
+            cadmpeg_core::json!({"id": surface("1:construction"), "surface": surface("1"),
             "definition": {"kind": "subset", "support": surface("1:basis"),
                 "parameter_ranges": [[0.0, 3.0], [0.0, 5.0]]}}),
         ]
     } else {
         Vec::new()
     };
-    topology(&serde_json::json!({
+    topology(&cadmpeg_core::json!({
         "surfaces": [{"id": surface("1"), "geometry": geometry},
                      {"id": surface("1:basis"), "geometry": geometry}],
         "procedural_surfaces": constructions,
@@ -138,38 +174,133 @@ fn cylinder(key: &str, subset: bool) -> Topology {
 /// produce it, so a shared carrier keeps its construction in the state.
 #[test]
 fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
-    let first = snapshot(&cylinder("Pad:Shape:A.brp", true), None).unwrap();
-    let base = Base {
-        reference: StateBase::Empty,
-        resolved: first.resolved,
-    };
-    let bounded = snapshot(&cylinder("Mirrored:Shape:B.brp", true), Some(&base)).unwrap();
+    let base = || snapshot(cylinder("Pad:Shape:A.brp", true), Resolved::default()).resolved;
+    let bounded = snapshot(cylinder("Mirrored:Shape:B.brp", true), base());
     assert!(bounded.records.surfaces.is_empty());
     assert!(bounded.records.procedural_surfaces.is_empty());
     assert!(bounded.removed.is_empty());
-    let plain = snapshot(&cylinder("Mirrored:Shape:B.brp", false), Some(&base)).unwrap();
+    let plain = snapshot(cylinder("Mirrored:Shape:B.brp", false), base());
     let construction = "fcstd:model:surface#Pad:Shape:A.brp:1:construction";
     assert!(plain.removed.iter().any(|removed| matches!(
         removed,
         RecordRef::ProceduralSurface(id) if id.as_str() == construction
     )));
-    assert!(
-        !plain.resolved.arenas["surfaces"].contains_key("fcstd:model:surface#Pad:Shape:A.brp:1")
-    );
-    assert!(plain.resolved.arenas["surfaces"]
-        .contains_key("fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
+    let surfaces = plain
+        .resolved
+        .records
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect::<Vec<_>>();
+    assert!(!surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1"));
+    assert!(surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
 }
 
 #[test]
 fn an_empty_base_shares_nothing() {
-    let empty = Base {
-        reference: StateBase::Empty,
-        resolved: Resolved::default(),
-    };
-    let state = snapshot(&state("Pad:Shape:A.brp", &[("1", 0.0)]), Some(&empty)).unwrap();
+    let empty = Resolved::default();
+    let state = snapshot(state("Pad:Shape:A.brp", &[("1", 0.0)]), empty);
     assert_eq!(state.records.bodies.len(), 1);
     assert_eq!(state.records.points.len(), 1);
     assert!(state.renamed.iter().all(|(old, new)| old == new));
+}
+
+/// Two faces, each with one loop of one coedge on one shared edge, keyed
+/// `prefix`; the coedges' radial ring is `radial`, by coedge index.
+fn faces(
+    prefix: &str,
+    surfaces: [&str; 2],
+    radial: [usize; 2],
+) -> Vec<(&'static str, Vec<(String, serde_json::Value)>)> {
+    let id = |kind: &str, index: usize| format!("{prefix}:{kind}{index}");
+    let row = |kind: &str, index: usize, value: serde_json::Value| (id(kind, index), value);
+    vec![
+        (
+            "faces",
+            (0..2)
+                .map(|index| row("face", index, cadmpeg_core::json!({"surface": surfaces[index], "loops": [id("loop", index)]})))
+                .collect(),
+        ),
+        (
+            "loops",
+            (0..2)
+                .map(|index| row("loop", index, cadmpeg_core::json!({"face": id("face", index), "coedges": [id("coedge", index)]})))
+                .collect(),
+        ),
+        (
+            "coedges",
+            (0..2)
+                .map(|index| row("coedge", index, cadmpeg_core::json!({"owner_loop": id("loop", index), "edge": "edge", "radial_next": id("coedge", radial[index])})))
+                .collect(),
+        ),
+    ]
+}
+
+fn rows<'a>(arenas: &'a [(&'static str, Vec<(String, serde_json::Value)>)]) -> Vec<Rows<'a>> {
+    arenas
+        .iter()
+        .map(|(arena, rows)| {
+            let rows = rows
+                .iter()
+                .map(|(id, value)| {
+                    let value: &dyn ErasedSerialize = value;
+                    (id.as_str(), value)
+                })
+                .collect();
+            (*arena, rows)
+        })
+        .collect()
+}
+
+fn couple(
+    new: &[(&'static str, Vec<(String, serde_json::Value)>)],
+    base: &[(&'static str, Vec<(String, serde_json::Value)>)],
+) -> Vec<(String, String)> {
+    let map = [("S0", "s0"), ("S1", "s1")]
+        .into_iter()
+        .map(|(new, old)| (new.to_owned(), old.to_owned()))
+        .collect();
+    super::couple(
+        &rows(new),
+        &rows(base),
+        &map,
+        &std::collections::HashSet::new(),
+    )
+    .unwrap()
+    .into_iter()
+    .map(|(new, old)| (new.to_owned(), old.to_owned()))
+    .collect()
+}
+
+/// Loops and coedges of equal shape pair by the records they name: each
+/// new record pairs with the base record whose references pair with its own.
+#[test]
+fn coupled_records_pair_through_the_records_they_name() {
+    let pairs = couple(
+        &faces("new", ["S1", "S0"], [1, 0]),
+        &faces("base", ["s0", "s1"], [1, 0]),
+    );
+    let expected = [
+        ("coedge0", "coedge1"),
+        ("coedge1", "coedge0"),
+        ("face0", "face1"),
+        ("face1", "face0"),
+        ("loop0", "loop1"),
+        ("loop1", "loop0"),
+    ]
+    .map(|(new, old)| (format!("new:{new}"), format!("base:{old}")));
+    assert_eq!(pairs, expected);
+}
+
+/// A coedge whose radial ring differs pairs with nothing, and neither do the
+/// records connected with it through references.
+#[test]
+fn a_changed_reference_leaves_every_connected_record_unpaired() {
+    let pairs = couple(
+        &faces("new", ["S0", "S1"], [1, 1]),
+        &faces("base", ["s0", "s1"], [1, 0]),
+    );
+    assert_eq!(pairs, Vec::new());
 }
 
 fn decode(name: &str) -> CadIr {
@@ -267,7 +398,7 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
     for binding in &ir.model.appearance_bindings {
-        let value = serde_json::to_value(&binding.target.entity).unwrap();
+        let value = json::to_value(&binding.target.entity).unwrap();
         if let Some(id) = value["value"].as_str() {
             if id.starts_with("fcstd:model:") && !id.contains(":product_definition#") {
                 assert!(records.contains(id), "{id}");

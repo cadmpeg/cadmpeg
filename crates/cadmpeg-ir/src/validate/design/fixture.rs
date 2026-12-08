@@ -14,19 +14,19 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::ids::FeatureId;
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
-use crate::features::FeatureId;
 use crate::ids::BodyId;
 use crate::index::ModelIndex;
 use crate::products::{ProductDefinition, ProductDefinitionKind, Storage};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 
-pub(in crate::validate) fn id<T>(kind: &str, key: &str) -> T
+pub(crate) fn id<T>(kind: &str, key: &str) -> T
 where
     T: TryFrom<String>,
     T::Error: Debug,
@@ -42,13 +42,14 @@ pub(in crate::validate) fn after(key: &str) -> Position {
     Position::After(Member::Feature(feature(key)))
 }
 
-pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
+pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -64,13 +65,15 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
     DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "part"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
+        position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
         overrides: Overrides::default(),
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -114,24 +117,26 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", "part"),
-        name: NonBlankString::new(key).unwrap(),
-        kind,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(kind),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
-pub(in crate::validate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
+pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
     DesignParameter {
         id: id("parameter", key),
         scope: id("definition", "part"),
         owner: None,
+        position: None,
         name: Some(NonBlankString::new(key).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
@@ -149,10 +154,10 @@ pub(in crate::validate) fn parameter(key: &str, kind: ValueKind) -> DesignParame
 /// fillet, rolled to its end; two configurations; the current state after the
 /// fillet holding the cube; and an evaluation of the base configuration after
 /// the extrude, stored against the current state.
-pub(in crate::validate) fn document() -> CadIr {
+pub(crate) fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.model.product_definitions.clear();
-    ir.set_scope(ContentScope::full()).unwrap();
+    ir.set_scope(ContentScope::full());
     let body = body(&ir);
     ir.model.product_definitions.push(ProductDefinition {
         kind: Some(ProductDefinitionKind::Part),
@@ -174,8 +179,10 @@ pub(in crate::validate) fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "timeline"),
         kind: OrderedKind::Timeline,
         members: vec![
@@ -237,7 +244,12 @@ pub(in crate::validate) fn family_findings(
 }
 
 pub(in crate::validate) fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    family_findings(ir, Check::Design, super::check_design)
+    family_findings(ir, Check::Design, |ctx, ir, ids, findings| {
+        let records = std::rc::Rc::new(super::records::DesignRecords::new(ir));
+        let states = super::states::States::new(ir);
+        let matchers = super::matching::Matchers::new(&states);
+        super::check_design(ctx, records, ids, &matchers, findings).map(|_| ())
+    })
 }
 
 #[track_caller]

@@ -2,6 +2,7 @@
 //! Admission and canonical ordering of borrowed metadata digest views.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
@@ -19,7 +20,6 @@ fn metadata_document() -> CadIr {
             target: AttributeTarget::Document.into(),
             name: name.to_owned(),
             values: Vec::new(),
-            native_ref: None,
         });
     }
     ir
@@ -38,7 +38,7 @@ fn metadata_digest_preserves_source_order_and_excludes_unit_code() {
             ir.model.attributes[0].name.as_str(),
         ),
     ];
-    let expected = cadmpeg_ir::hash::sha256_hex(&serde_json::to_vec_pretty(&expected).unwrap());
+    let expected = cadmpeg_ir::hash::sha256_hex(&json::to_vec_pretty(&expected).unwrap());
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
         crate::writer::swobjects_metadata_identity_local_sha256(&ctx, &ir).unwrap(),
@@ -95,7 +95,6 @@ fn enclosure_metadata_is_not_generated_without_a_retained_opaque_prologue() {
             Some(AttributeValue::vector([-100., -100., -100.]).unwrap()),
             Some(AttributeValue::float(200.).unwrap()),
         ],
-        native_ref: None,
     });
     let mut unwritten = crate::writer::UnwrittenAttributes::default();
     let (objects, units) =

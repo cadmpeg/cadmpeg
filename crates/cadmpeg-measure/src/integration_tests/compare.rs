@@ -2,10 +2,10 @@
 //! ID-free comparison of measured documents: copies, renamed and moved
 //! copies, coincident bodies, signature bodies and occurrence placement.
 
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::compare::{compare, CompareOptions, Comparison, Operand, Rule, Verdict};
@@ -97,7 +97,7 @@ fn coincident_bodies_pair_by_multiplicity() {
     let cube = cube();
     let twice = merged(&cube, &renamed(&cube, "synthetic:cube:", "synthetic:twin:"));
     assert_eq!(twice.geometry.bodies.len(), 2);
-    let copy = renamed(&twice, "synthetic:", "synthetic-b:");
+    let copy = renamed(&twice, "synthetic:", "syntheticb:");
     let result = comparison(&twice, &copy);
     assert_eq!(result.verdict(), Verdict::Agree);
     assert_eq!(result.pairs().len(), 2);

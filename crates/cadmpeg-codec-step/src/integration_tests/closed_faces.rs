@@ -6,7 +6,6 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -15,6 +14,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Face, FaceLoops, Loop, LoopBoundary, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -45,7 +45,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
@@ -56,7 +55,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry
             .shells
@@ -73,7 +71,6 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 }
@@ -184,7 +181,6 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: lp.clone(),
@@ -193,7 +189,6 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
                 vertex,
                 pcurves: Vec::new(),
             },
-            native_ref: None,
         });
         let mut loops: Vec<_> = ir.geometry.faces[0].loops.stated().cloned().collect();
         loops.push(lp);
@@ -339,6 +334,39 @@ fn hollow_sphere_and_inner_ball_round_trip() {
     round_trip(
         &ir,
         &[4.0 * PI * (125.0 - 64.0) / 3.0, 4.0 * PI * 8.0 / 3.0],
+    );
+}
+
+#[test]
+fn a_hollow_sphere_names_its_solid_with_voids_after_its_body() {
+    let mut ir = CadIr::empty();
+    solid(
+        &mut ir,
+        vec![
+            (sphere(5.0), Sense::Forward),
+            (sphere(4.0), Sense::Reversed),
+        ],
+    );
+    ir.geometry.bodies[0].name = Some("Shell".to_owned());
+    let mut bytes = Vec::new();
+    write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write the hollow sphere");
+    let text = String::from_utf8(bytes).expect("Part 21 text");
+    assert!(text.contains(" = BREP_WITH_VOIDS('Shell',"), "{text}");
+    let decoded = StepCodec::default()
+        .decode(
+            &mut Cursor::new(text.into_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the hollow sphere");
+    assert_eq!(
+        decoded.ir().geometry.bodies[0].name.as_deref(),
+        Some("Shell")
     );
 }
 

@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::draft::ModelDraft;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -26,6 +25,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::frame::{rotate_about, turn, unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
@@ -63,7 +63,7 @@ pub(super) struct SolidBuilder {
 pub(super) struct BuiltSolid {
     pub(super) draft: ModelDraft,
     pub(super) body: BodyId,
-    pub(super) identities: Vec<String>,
+    pub(super) identities: Vec<cadmpeg_ir::annotations::AnnotationKey>,
     pub(super) faces: usize,
 }
 
@@ -115,7 +115,6 @@ impl SolidBuilder {
             id: vertex,
             point,
             tolerance: None,
-            native_ref: None,
         });
         self.positions.push(position);
         Ok(self.positions.len() - 1)
@@ -133,7 +132,6 @@ impl SolidBuilder {
             id: curve.clone(),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         curve
     }
@@ -148,7 +146,6 @@ impl SolidBuilder {
                 self.vertices[end].id.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         self.edges.len() - 1
     }
@@ -239,7 +236,6 @@ impl SolidBuilder {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         let mut loop_ids = Vec::new();
         for (ring, poles) in rings {
@@ -257,7 +253,6 @@ impl SolidBuilder {
                     sense: coedge_sense,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 coedges.push(coedge);
             }
@@ -274,7 +269,6 @@ impl SolidBuilder {
                 id: loop_id.clone(),
                 face: face.clone(),
                 boundary: LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             loop_ids.push(loop_id);
         }
@@ -293,7 +287,6 @@ impl SolidBuilder {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         Ok(())
     }
@@ -322,43 +315,43 @@ impl SolidBuilder {
         let region = RegionId::from(ids::csg(kind!("region"), self.item));
         let shell = self.shell_id();
         let mut identities = vec![
-            body.as_str().to_owned(),
-            region.as_str().to_owned(),
-            shell.as_str().to_owned(),
+            cadmpeg_ir::annotations::AnnotationKey::from(&body),
+            cadmpeg_ir::annotations::AnnotationKey::from(&region),
+            cadmpeg_ir::annotations::AnnotationKey::from(&shell),
         ];
         let faces = self.faces.len();
         let mut draft = ModelDraft::new();
         let failed = |error: cadmpeg_ir::draft::DraftError| error.to_string();
         for point in self.points {
-            identities.push(point.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
             draft.insert(point).map_err(failed)?;
         }
         for vertex in self.vertices {
-            identities.push(vertex.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&vertex.id));
             draft.insert(vertex).map_err(failed)?;
         }
         for curve in self.curves {
-            identities.push(curve.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&curve.id));
             draft.insert(curve).map_err(failed)?;
         }
         for edge in self.edges {
-            identities.push(edge.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&edge.id));
             draft.insert(edge).map_err(failed)?;
         }
         for coedge in self.coedges {
-            identities.push(coedge.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&coedge.id));
             draft.insert(coedge).map_err(failed)?;
         }
         for face_loop in self.loops {
-            identities.push(face_loop.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&face_loop.id));
             draft.insert(face_loop).map_err(failed)?;
         }
         for surface in self.surfaces {
-            identities.push(surface.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&surface.id));
             draft.insert(surface).map_err(failed)?;
         }
         for face in self.faces {
-            identities.push(face.id.as_str().to_owned());
+            identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&face.id));
             draft.insert(face).map_err(failed)?;
         }
         draft
@@ -375,7 +368,6 @@ impl SolidBuilder {
                 name,
                 color: None,
                 visible: None,
-                native_ref: Some(format!("#{}", self.item)),
                 unstated: None,
             })
             .map_err(failed)?;

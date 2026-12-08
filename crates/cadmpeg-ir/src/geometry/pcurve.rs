@@ -44,7 +44,14 @@ pub struct WeightedPole2<P = Point2> {
 /// The poles of a parameter-space NURBS curve.
 // A source states raw positions; a `PcurveNurbs` holds the admitted poles,
 // whose positions are `FinitePoint2` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -1471,7 +1478,14 @@ pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
 
 /// The poles of a polar parameter-space NURBS curve.
 // A source states raw values; a `PolarPcurveNurbs` holds the admitted poles.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -1783,34 +1797,6 @@ impl PcurveNurbs {
             PcurveNurbsPoles::Rational { points } => {
                 for pole in points {
                     pole.point = map(pole.point)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Scale every pole position in place.
-    ///
-    /// A non-finite result refuses with the poles scaled so far left in place,
-    /// so the caller discards the curve on refusal.
-    pub(crate) fn scale_points(&mut self, scale: PositiveReal) -> Result<(), NurbsError> {
-        fn scale_point(point: &mut FinitePoint2, scale: PositiveReal) -> Result<(), NurbsError> {
-            let raw = point.get();
-            *point = FinitePoint2::new(Point2::new(raw.u * scale.get(), raw.v * scale.get()))
-                .ok_or_else(|| {
-                    NurbsError::Structure("control_points contains a non-finite point".to_owned())
-                })?;
-            Ok(())
-        }
-        match &mut self.poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                for point in points {
-                    scale_point(point, scale)?;
-                }
-            }
-            PcurveNurbsPoles::Rational { points } => {
-                for pole in points {
-                    scale_point(&mut pole.point, scale)?;
                 }
             }
         }
@@ -2314,13 +2300,6 @@ pub struct Pcurve {
     pub geometry: PcurveGeometry,
     /// Source parameterization metadata.
     pub metadata: PcurveMetadata,
-    /// The source record this pcurve projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 impl Pcurve {
@@ -2701,7 +2680,6 @@ impl PcurveGeneralForm {
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_support_surface, SurfaceId, "support_surface");
 cadmpeg_core::named_optional_field!(deserialize_uv_offset, [f64; 2], "uv_offset");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_wrapper_reversed, bool, "wrapper_reversed");
 cadmpeg_core::named_optional_field!(deserialize_parameter_range, [f64; 2], "parameter_range");
 cadmpeg_core::named_optional_field!(

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The §2.5 wire forms of the process types.
 
-use serde_json::json;
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 
 use super::fixtures::{self, constant, parameter, text, uuid};
 use super::{read_desktop, refuses, to_value};
@@ -48,7 +49,7 @@ fn enums_take_the_tag_form_their_variants_need() {
         }),
         json!({"kind": "machining", "class": {"kind": "probing"}})
     );
-    assert_eq!(to_value(&RotaryAxes::Absent {}), json!({"kind": "absent"}));
+    assert_eq!(to_value(&RotaryAxes::Absent), json!({"kind": "absent"}));
     assert_eq!(
         to_value(&RotaryAxes::Present { count: None }),
         json!({"kind": "present"})
@@ -104,7 +105,7 @@ fn sets_are_sorted_arrays_and_refuse_a_repeated_member() {
     assert!(message.contains("out of order"), "{message}");
     let sorted = r#"{"id":"test:process:machine#1","linear_axes":["x","z"],"pockets":[]}"#;
     let machine: Machine = serde_json::from_str(sorted).expect("sorted axes read");
-    assert_eq!(serde_json::to_string(&machine).expect("writes"), sorted);
+    assert_eq!(json::to_string(&machine).expect("writes"), sorted);
 }
 
 #[test]
@@ -121,7 +122,7 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
     assert_eq!(empty["heights"], json!({}));
     assert_eq!(empty["configuration_states"], json!({}));
 
-    let text = serde_json::to_string(&operation).unwrap();
+    let text = json::to_string(&operation).unwrap();
     assert!(text.contains(r#""bottom":{}"#), "{text}");
     let text = text.replacen(r#""heights":{"#, r#""heights":{"bottom":{},"#, 1);
     let message = refuses::<Operation>(&text);
@@ -143,7 +144,7 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
     let value = to_value(&cycle);
     assert!(value["parameters"].is_object(), "{value}");
     assert!(value["feeds"].is_array(), "{value}");
-    let mut text = serde_json::to_string(&cycle).unwrap();
+    let mut text = json::to_string(&cycle).unwrap();
     let parameter = r#""accumulatedDepth":{"kind":"real","value":6.0}"#;
     assert!(text.contains(parameter), "{text}");
     text = text.replacen(parameter, &format!("{parameter},{parameter}"), 1);
@@ -181,4 +182,22 @@ fn a_constant_choice_states_no_parameters() {
         to_value(&constant(JobKind::Turning)),
         json!({"value": {"kind": "turning"}, "parameters": []})
     );
+}
+
+#[test]
+fn holder_dimensions_native_toolpaths_and_temperatures_reject_invalid_values() {
+    use crate::process::tool::HolderSection;
+    use crate::process::toolpath::{Heater, Motion, ToolpathContent};
+
+    for value in [0.0, -1.0] {
+        let holder = json!({"upper_diameter": value, "lower_diameter": 1.0, "length": 1.0});
+        assert!(read_desktop::<HolderSection>(&holder.to_string()).is_err());
+    }
+    assert!(read_desktop::<ToolpathContent>(r#"{"kind":"native","value":"  "}"#).is_err());
+    assert!(read_desktop::<Motion>(
+        r#"{"kind":"temperature","heater":{"kind":"bed"},"kelvin":-1,"wait":false}"#
+    )
+    .is_err());
+    assert_eq!(to_value(&Heater::Bed), json!({"kind": "bed"}));
+    assert!(read_desktop::<Heater>(r#"{"kind":"bed","value":{}}"#).is_err());
 }

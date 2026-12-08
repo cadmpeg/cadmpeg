@@ -126,7 +126,6 @@ pub(super) fn historical_topology(
         Some(collected)
     }
 
-    super::chamfer_supports::note(brep);
     let mut surface_radii = brep
         .surfaces
         .iter()
@@ -437,6 +436,16 @@ pub(super) fn historical_topology(
                 })
             })
             .collect::<Option<Vec<_>>>()),
+        face_senses: topology_some!(brep
+            .faces
+            .iter()
+            .map(|face| {
+                Some(crate::history_records::AsmHistoricalFaceSense {
+                    face: stable_ref(face.id.as_str())?,
+                    forward: face.sense == cadmpeg_ir::topology::Sense::Forward,
+                })
+            })
+            .collect::<Option<Vec<_>>>()),
         edge_curves: topology_some!(brep
             .edges
             .iter()
@@ -484,6 +493,7 @@ pub(super) fn historical_topology(
             })
             .collect::<Option<Vec<_>>>()),
         edge_samples: super::edge_samples::historical_edge_samples(brep)?,
+        face_samples: super::face_samples::historical_face_samples(brep),
         body_design_links: last_body_design_links(&body_design_links(brep)?),
     };
     // Transitions diff each family in key order. The decoder appends the

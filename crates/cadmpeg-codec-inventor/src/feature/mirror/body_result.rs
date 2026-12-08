@@ -200,12 +200,6 @@ pub(super) fn resolve<'a>(
     let [mode, source_index, owner_index, output] = node.properties.references() else {
         return None;
     };
-    if index.record_lengths.as_ref().is_some_and(|lengths| {
-        lengths.get(&(token, node.identity.record_ordinal))
-            != Some(&Some(cadmpeg_core::decode::u64_from_index(layout::LEN)))
-    }) {
-        return None;
-    }
     for (reference, expected) in [mode, source_index, owner_index].into_iter().zip([
         GENERATED_MODE,
         source_body.header.source_index,

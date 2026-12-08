@@ -116,9 +116,6 @@
         "procedural_surfaces": [
           {
             "definition": {
-              "cache": {
-                "kind": "legacy"
-              },
               "cross_section": "circular",
               "kind": "blend",
               "radius": {
@@ -221,7 +218,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -233,7 +229,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -241,10 +236,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -297,7 +290,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -329,8 +322,8 @@
         }
       },
       "tolerances": {
-        "angular": 1e-10,
-        "linear": 1e-6
+        "angular": 1e-11,
+        "linear": 0.00001
       },
       "units": {
         "angle": "radian",
@@ -386,11 +379,22 @@
             "value": {
               "code": "source.kernel-dialect-unverified",
               "kind": "source_dialect_unverified",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "The Parasolid stream at stream@76 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "body.resolution-unread",
+              "kind": "decode_diagnostic",
+              "namespace": "nx"
+            }
+          },
+          "message": "body nx:s0:body#2 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
           "severity": "warning"
         }
       ],
@@ -400,7 +404,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -490,6 +494,11 @@
           "nx:s0:blend-surf#0": {
             "offset": 473,
             "stream": "nx:parasolid#0:partition",
+            "tag": "BLEND_SURF"
+          },
+          "nx:s0:blend-surface-record#12": {
+            "offset": 473,
+            "stream": "nx:s0",
             "tag": "BLEND_SURF"
           },
           "nx:s0:body#2": {
@@ -648,8 +657,7 @@
           "value": {
             "code": "source.kernel-dialect-unverified",
             "kind": "source_dialect_unverified",
-            "namespace": "nx",
-            "strict_floor": "warning"
+            "namespace": "nx"
           }
         },
         "message": "The Parasolid stream at stream@76 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",

@@ -12,18 +12,18 @@ use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, InputReference, InputRole, PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
-use super::extrude::profile::ProfileLoop;
+use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
 use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
@@ -52,6 +52,8 @@ pub(super) struct RevolvePlan<'a> {
     pub(super) preceding: usize,
     /// The loops of the profile region in stored order.
     pub(super) profile: Vec<ProfileLoop>,
+    /// Whether a curve that bounds nothing runs inside the profile region.
+    pub(super) open_curve: bool,
     /// The axis line, by its position in [`PlannedSketch::curves`].
     pub(super) axis: usize,
     /// The profile curves that lie on the axis line: their loop entries take
@@ -59,6 +61,13 @@ pub(super) struct RevolvePlan<'a> {
     on_axis: BTreeSet<usize>,
     /// The `AlongAngle` parameter.
     pub(super) angle: OwnedParameter,
+    /// The body and faces of its state; `None` for a rolled-back revolve.
+    pub(super) result: Option<RevolveResult<'a>>,
+}
+
+/// The result body of a `Revolve` item and its faces.
+#[derive(Debug)]
+pub(super) struct RevolveResult<'a> {
     pub(super) body: &'a BodyId,
     /// The face of each loop entry off the axis, in [`RevolvePlan::entries`]
     /// order.
@@ -98,7 +107,7 @@ pub(super) fn plan<'a>(
         planned,
         after,
         preceding,
-        loops,
+        region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&revolve.profile)?;
     if revolve.loops.is_some() || revolve.fit.is_some() {
@@ -113,34 +122,40 @@ pub(super) fn plan<'a>(
     let angular = target.tolerances.angular.get();
     let angle = angle(revolve, parameters, ordinal, angular)?;
     new_solid(&revolve.output)?;
-    // The scope frame stores the solid flag, and a full turn of a sheet has
-    // the faces of the solid: the face row cannot tell them apart.
-    let kind = target
-        .geometry
-        .bodies
-        .iter()
-        .find(|candidate| &candidate.id == body)
-        .map(|candidate| candidate.kind);
-    if kind != Some(BodyKind::Solid) {
-        return Err("its body is not a solid");
-    }
-    let entries = off_axis(&loops, &on_axis)
-        .map(|(profile_loop, at)| profile_loop.entries[at].curve)
-        .collect::<Vec<_>>();
-    let sides = Faces::new(target, body, linear, angular)
-        .matched(planned, &frame, &entries, &line.model(&frame))
-        .ok_or("its faces do not match its profile")?;
+    let result = body
+        .map(|body| {
+            // The scope frame stores the solid flag, and a full turn of a
+            // sheet has the faces of the solid: the face row cannot tell
+            // them apart.
+            let kind = target
+                .geometry
+                .bodies
+                .iter()
+                .find(|candidate| &candidate.id == body)
+                .map(|candidate| candidate.kind);
+            if kind != Some(BodyKind::Solid) {
+                return Err("its body is not a solid");
+            }
+            let entries = off_axis(&loops, &on_axis)
+                .map(|(profile_loop, at)| profile_loop.entries[at].curve)
+                .collect::<Vec<_>>();
+            let sides = Faces::new(target, body, linear, angular)
+                .matched(planned, &frame, &entries, &line.model(&frame))
+                .ok_or("its faces do not match its profile")?;
+            Ok(RevolveResult { body, sides })
+        })
+        .transpose()?;
     Ok(RevolvePlan {
         feature: rows.feature,
         sketch,
         after,
         preceding,
         profile: loops,
+        open_curve,
         axis,
         on_axis,
         angle,
-        body,
-        sides,
+        result,
     })
 }
 
@@ -696,11 +711,14 @@ pub(super) fn stamp(
     plan: &RevolvePlan<'_>,
     native: &mut crate::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let result = plan.result.as_ref().ok_or_else(|| {
+        cadmpeg_core::CodecError::Malformed("a rolled-back Revolve has no result".into())
+    })?;
     extrude::name_result(
         "revolve",
         plan.preceding,
-        plan.body,
-        (FIRST_SIDE_TOKEN..).zip(plan.sides.iter().copied()),
+        result.body,
+        (FIRST_SIDE_TOKEN..).zip(result.sides.iter().copied()),
         native,
     )
 }

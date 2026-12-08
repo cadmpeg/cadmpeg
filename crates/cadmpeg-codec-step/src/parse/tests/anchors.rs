@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 21 anchor, local-reference, and value-instance tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 #[test]
@@ -44,7 +43,7 @@ fn standalone_relative_reference_has_no_implicit_transport_base() {
         exchange.records()[&4].partials[0].parameters.as_slice(),
         vec![
             crate::parse::Value::Reference(3),
-            crate::parse::Value::String(b"parts/document.p21#target".to_vec()),
+            crate::parse::Value::String(b"parts/document.p21#target".to_vec().into()),
         ]
     );
 }
@@ -205,13 +204,15 @@ fn parser_enforces_anchor_name_and_item_grammar() {
 #[test]
 fn parser_omits_unresolved_values_and_rejects_identity_collisions() {
     let unresolved = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(@100);ENDSEC;END-ISO-10303-21;";
-    let (parsed, diagnostics) =
+    let (parsed, _) =
         crate::test_support::with_service_context(unresolved, crate::parse::parse_inner)
             .expect("unresolved value reference omits the bounded record");
     assert!(parsed.records().is_empty());
-    assert!(diagnostics
-        .iter()
-        .any(|item| item.message.contains("unresolved instance reference @100")));
+    assert!(parsed.given_up().iter().any(|statement| matches!(
+        &statement.cause,
+        crate::parse::GiveUpCause::Content(cadmpeg_ir::unknown::part::Cause::Unreadable, message)
+            if message.contains("unresolved instance reference @100")
+    )));
 
     let collision = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@100=<part.step#value>;ENDSEC;DATA;#100=ITEM();ENDSEC;END-ISO-10303-21;";
     let error = crate::test_support::with_service_context(collision, crate::parse::parse_inner)
@@ -244,7 +245,7 @@ fn parser_resolves_anchor_before_repairing_omitted_entity_names() {
     assert_eq!(
         exchange.records()[&4].partials[0].parameters.as_slice(),
         vec![
-            crate::parse::Value::String(b"anchored line".to_vec()),
+            crate::parse::Value::String(b"anchored line".to_vec().into()),
             crate::parse::Value::Reference(1),
             crate::parse::Value::Reference(3),
         ]
@@ -267,15 +268,15 @@ fn parser_resolves_anchor_and_reference_chain_before_name_recovery() {
     ));
     assert_eq!(
         exchange.records()[&1].partials[0].parameters[0],
-        crate::parse::Value::String(b"literal".to_vec())
+        crate::parse::Value::String(b"literal".to_vec().into())
     );
     assert_eq!(
         exchange.records()[&2].partials[0].parameters[0],
-        crate::parse::Value::String(b"anchored line".to_vec())
+        crate::parse::Value::String(b"anchored line".to_vec().into())
     );
     assert_eq!(
         exchange.records()[&3].partials[0].parameters[0],
-        crate::parse::Value::String(b"anchored line".to_vec())
+        crate::parse::Value::String(b"anchored line".to_vec().into())
     );
     assert_eq!(
         exchange.records()[&4].partials[0].parameters[0],
@@ -295,7 +296,7 @@ fn local_fragment_resources_resolve_while_relative_resources_keep_their_identity
     assert!(diagnostics.is_empty());
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
-        [crate::parse::Value::String(b"local".to_vec())]
+        [crate::parse::Value::String(b"local".to_vec().into())]
     );
     assert_eq!(
         exchange.anchors()[2].value,

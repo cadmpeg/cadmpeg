@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::declarations::{module_scope, Declaration, Declarations};
 use crate::{
     collect_rust_sources, derive_list_names_deserialize, derive_list_names_serialize,
-    is_test_module, is_test_path, read_source, skip_meta_value, write_spelling, WriteSpelling,
+    is_test_module, is_test_path, parse_source, skip_meta_value, write_spelling, WriteSpelling,
 };
 
 /// The writing declaration of a read type the routing attributes do not name.
@@ -20,20 +20,12 @@ use crate::{
 /// and optional writing variant. The writing type resolves from the reading
 /// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
-    // `Feature` writes through `serialization::FeatureWriteWire` on both
-    // routes: the standalone `Serialize` impl builds one, and the model route
-    // builds a `Vec<FeatureWriteWire>` beside the `Vec<FeatureRowWire>` it
-    // reads.
+    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
+    // hand-written `Serialize`.
     (
-        "crates/cadmpeg-ir/src/features.rs",
-        "FeatureReadWire",
-        "serialization::FeatureWriteWire",
-        None,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "FeatureRowWire",
-        "serialization::FeatureWriteWire",
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolylineCurveWire",
+        "PolylineCurveWriteWire",
         None,
     ),
     // `CadIr` writes through `CadIrWriteWire` in its hand-written `Serialize`.
@@ -54,15 +46,9 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
     // Each of these is read by a hand-written `Deserialize` impl for the type
     // named beside it, which derives `Serialize` and writes the keys.
     (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShapeWire",
-        "HoleShape",
-        None,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/replace_face.rs",
-        "ReplaceFaceOperandsWire",
-        "ReplaceFaceOperands",
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurfaceWire",
+        "PolygonalSurface",
         None,
     ),
     (
@@ -72,15 +58,9 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepCircularRegionWire",
-        "SweepCircularRegion",
-        None,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/tree.rs",
-        "TreeChildrenWire",
-        "TreeChildren",
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyleWire",
+        "TextStyle",
         None,
     ),
     // `TSplineSubtransform` writes its `Inline` form by delegating to
@@ -126,24 +106,12 @@ impl From<Declaration> for WritingDeclaration {
 ///
 /// `WireMembers` serializes a map by hand: it writes `free_vertex` only for
 /// the `Vertex` variant, so the key is left out for every other state.
-///
-/// `SweepSection` serializes through a hand-written `SectionWire`: it writes
-/// `value` beside `kind: "unresolved"` only for a named section, so the
-/// `Unresolved` payload's key is left out for an unnamed one.
-pub(crate) const HAND_WRITTEN_KEYS: &[(&str, &str, &str, WriteSpelling)] = &[
-    (
-        "crates/cadmpeg-asm/src/brep/records.rs",
-        "WireMembersWire",
-        "free_vertex",
-        WriteSpelling::Omitted,
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepSection",
-        "<tuple field>",
-        WriteSpelling::Omitted,
-    ),
-];
+pub(crate) const HAND_WRITTEN_KEYS: &[(&str, &str, &str, WriteSpelling)] = &[(
+    "crates/cadmpeg-asm/src/brep/records.rs",
+    "WireMembersWire",
+    "free_vertex",
+    WriteSpelling::Omitted,
+)];
 
 /// Every declaration of the three wire crates, indexed for writer resolution
 /// by its module path: two modules' same-named types are two declarations.
@@ -311,10 +279,8 @@ pub(crate) fn wire_index(root: &Path) -> WireIndex {
             if is_test_path(&relative) {
                 continue;
             }
-            let text = read_source(&file);
-            let parsed = syn::parse_file(&text)
-                .map_err(|error| format!("{relative} does not parse: {error}"))
-                .expect("every source file in the wire crates parses");
+            let parsed_file = parse_source(&file, &relative);
+            let parsed = &parsed_file.1;
             index_declarations(
                 &parsed.items,
                 &relative,

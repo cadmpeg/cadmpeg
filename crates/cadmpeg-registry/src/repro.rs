@@ -109,8 +109,8 @@ pub fn check(bundle: &Bundle) -> Vec<Finding> {
             &InputCatalog::with_builtins(),
             &bundle.document,
             None,
-            Vec::new(),
             WorkProfile::Desktop,
+            crate::GeometryFindings::All,
         )?;
         ctx.finish_session()?;
         let mut findings = report.findings;
@@ -219,7 +219,7 @@ pub fn shrink(
                 .collect();
             let mut candidate_value = value.clone();
             retain(&mut candidate_value, &all, &keep);
-            let Ok(document) = serde_json::from_value(candidate_value) else {
+            let Ok(document) = cadmpeg_ir::CadIr::from_projection(candidate_value) else {
                 continue;
             };
             let mut candidate = best.clone();

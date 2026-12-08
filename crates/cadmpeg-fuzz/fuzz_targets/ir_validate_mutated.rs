@@ -33,7 +33,7 @@ fuzz_target!(|data: &[u8]| {
     match strategy % 13 {
         0 => {
             // Drive vertex positions to the finite extremes; a point refuses anything else.
-            let Some(extreme) = cadmpeg_ir::features::geometry::FinitePoint3::new(
+            let Some(extreme) = cadmpeg_ir::units::FinitePoint3::new(
                 cadmpeg_ir::math::Point3::new(f64::MAX, f64::MIN, f64::MIN_POSITIVE),
             ) else {
                 return;
@@ -45,8 +45,9 @@ fuzz_target!(|data: &[u8]| {
         1 => {
             // Create invalid cross-references
             if !ir.geometry.vertices.is_empty() {
-                ir.geometry.vertices[0].point = cadmpeg_ir::ids::PointId::mint("fuzz:missing:point#0")
-                    .expect("identity grammar");
+                ir.geometry.vertices[0].point =
+                    cadmpeg_ir::ids::PointId::mint("fuzz:missing:point#0")
+                        .expect("identity grammar");
             }
         }
         2 => {
@@ -67,7 +68,12 @@ fuzz_target!(|data: &[u8]| {
         }
         3 => {
             // Create inconsistent edge references
-            if let Some(ends) = ir.geometry.edges.first_mut().and_then(|edge| edge.ends.as_mut()) {
+            if let Some(ends) = ir
+                .geometry
+                .edges
+                .first_mut()
+                .and_then(|edge| edge.ends.as_mut())
+            {
                 ends.start = cadmpeg_ir::ids::VertexId::mint("fuzz:missing:vertex#0")
                     .expect("identity grammar");
             }
@@ -81,7 +87,8 @@ fuzz_target!(|data: &[u8]| {
         5 => {
             // Create face with no loops
             if !ir.geometry.faces.is_empty() {
-                ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new());
+                ir.geometry.faces[0].loops =
+                    cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new());
             }
         }
         6 => {
@@ -109,7 +116,8 @@ fuzz_target!(|data: &[u8]| {
         }
         10 => {
             // Put a coedge-owned edge into a shell's wire set.
-            if let (Some(shell), Some(edge)) = (ir.geometry.shells.first_mut(), ir.geometry.edges.first())
+            if let (Some(shell), Some(edge)) =
+                (ir.geometry.shells.first_mut(), ir.geometry.edges.first())
             {
                 shell.add_wire_edge(edge.id.clone());
             }
@@ -118,7 +126,9 @@ fuzz_target!(|data: &[u8]| {
             // Add an annotation for an entity that does not exist.
             let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
             let stream = StreamHandle::new(cadmpeg_ir::stream_name!("fuzz:nonexistent"));
-            annotations.note("nonexistent", &stream, u64::MAX, None);
+            let absent =
+                cadmpeg_ir::ids::EdgeId::mint("fuzz:nonexistent:edge#0").expect("identity grammar");
+            annotations.note(absent, &stream, u64::MAX, None);
             source_fidelity
                 .annotations
                 .append(annotations.build())
@@ -132,9 +142,5 @@ fuzz_target!(|data: &[u8]| {
         _ => {}
     }
 
-    let _ = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(
-        &ir,
-        &source_fidelity,
-        Vec::new(),
-    );
+    let _ = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &source_fidelity);
 });

@@ -7,10 +7,10 @@ use super::nurbs::NurbsCurve;
 use super::pcurve::PcurveGeometry;
 use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use super::variable_blends::VariableBlendSupportKind;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::{FiniteReal, PositiveI64};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -275,10 +275,17 @@ pub struct G2BlendSide<V = Vector3> {
 }
 
 /// Singularity-specific payload of the first G2 blend side.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>"))]
+#[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub enum G2BlendFirstShape<R = f64> {
     /// Full singularity with an optional BS3 support surface.
@@ -335,6 +342,7 @@ pub struct G2BlendFullSupport {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
+#[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
 pub struct G2BlendConstruction<R = f64, V = Vector3> {
     /// First side common fields.
     pub first: G2BlendSide<V>,
@@ -385,7 +393,7 @@ pub struct RollingBallSupportCurve<C = CurveId, R = f64> {
 /// The optional rolling-ball extension clause.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(bound(deserialize = "P: Deserialize<'de>"))]
+#[serde(bound(deserialize = "P: ::serde::de::DeserializeOwned"))]
 #[serde(deny_unknown_fields)]
 pub struct RollingBallSideExtension<P = PcurveGeometry> {
     /// Native integer introducing the clause.
@@ -407,7 +415,7 @@ pub struct RollingBallSideExtension<P = PcurveGeometry> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(bound(
     serialize = "S: Serialize, C: Serialize, P: Serialize, R: Serialize, L: Serialize",
-    deserialize = "S: Deserialize<'de>, C: Deserialize<'de>, P: Deserialize<'de>, R: Deserialize<'de>, L: Deserialize<'de>"
+    deserialize = "S: ::serde::de::DeserializeOwned, C: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned, R: ::serde::de::DeserializeOwned, L: ::serde::de::DeserializeOwned"
 ))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(
@@ -499,8 +507,14 @@ pub struct RollingBallThirdSide<V = Vector3> {
 }
 
 /// Native optional-radius selector in a rolling-ball construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RollingBallRadiusSelector<T = f64> {
     /// The construction states no radius.
@@ -512,13 +526,47 @@ pub enum RollingBallRadiusSelector<T = f64> {
     },
 }
 
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// Native optional-radius selector in a rolling-ball construction.
+#[derive(JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+
+pub enum RollingBallRadiusSelectorSchema<T = f64> {
+    /// The construction states no radius.
+    None {},
+    /// Explicit native selector scalar.
+    Value {
+        /// Stored scalar value.
+        value: T,
+    },
+}
+
+#[cfg(feature = "schema")]
+impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let scalar = T::schema_name();
+        let scalar = match scalar.as_ref() {
+            "double" => "Real",
+            "PositiveI64" => "PositiveInteger",
+            other => other,
+        };
+        format!("RollingBallRadiusSelector_{scalar}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        RollingBallRadiusSelectorSchema::<T>::json_schema(generator)
+    }
+}
+
 /// Complete byte-backed rolling-ball or three-surface blend context.
 // A source states raw values; a `BlendSurfacePayload` holds the admitted
 // construction, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>, V: Deserialize<'de>, P: Deserialize<'de>"))]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -575,6 +623,9 @@ pub struct RollingBallConstruction<R = f64, V = Vector3, P = Point3> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 pub struct VertexBlendBoundary<R = f64, V = Vector3, P = Point3> {
     /// Native cross flag. The wire form is a logical, so the value is the
     /// tag itself and no payload follows.
@@ -593,7 +644,14 @@ pub struct VertexBlendBoundary<R = f64, V = Vector3, P = Point3> {
 }
 
 /// Twist payload selected by a vertex-blend circle form.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -635,11 +693,20 @@ impl<P> VertexBlendTwists<P> {
 }
 
 /// Type-specific geometry of a vertex-blend boundary.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>, V: Deserialize<'de>, P: Deserialize<'de>"))]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 #[cfg_attr(
     feature = "schema",
     schemars(
@@ -712,6 +779,9 @@ pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[serde(bound(
+    deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
+))]
 pub struct VertexBlendConstruction<R = f64, V = Vector3, P = Point3> {
     /// Positive serializer-revision integer selecting the revision-gated
     /// layout; absent from the pre-revision layout.

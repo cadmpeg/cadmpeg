@@ -172,7 +172,7 @@ The range block comes before the face tag. A block with another head, a non-zero
 
 ### 3.7 Shell instances
 
-An `&` record has the opcode, a `u64` source id, a `u64` own id, one byte (1), and a matrix. The source is a shell. The instance uses the strips of the source and applies the matrix to its points. The matrix is local to the body. The matrices can have a negative determinant, and then a change of the winding makes the body inconsistent. The decoder never changes the winding of an instance. The decoder resolves one level. An instance of an instance is invalid. An own id above 32 bits is an error.
+An `&` record has the opcode, a `u64` source id, a `u64` own id, one byte (1), and a matrix. The source is a shell. The instance uses the strips of the source and applies the matrix to its points. The matrix is local to the body. The matrices can have a negative determinant, and then a change of the winding makes the body inconsistent. The decoder never changes the winding of an instance. The decoder resolves one level. An instance of an instance is invalid. The decoder holds object ids in 32 bits. A larger own id stops the walk with the loss `record.undecoded` (§4.1).
 
 ### 3.8 Matrices
 
@@ -273,11 +273,39 @@ The stream holds display meshes and no exact surfaces. The decoder builds a face
 1. All shells of the body are joined. Their points are in millimetres in the frame of the body, and the strips give counter-clockwise triangles.
 2. The B-rep builder welds points that are closer than 1 micrometre (or 8 single-precision steps of the largest coordinate when that is larger), drops degenerate triangles, splits every unpaired edge at the unpaired-edge vertices that lie on it (within 10 micrometres) so that T-junctions close, merges unpaired-edge end points that are closer than 25 micrometres so that cracks close, pairs the triangles around an edge that more than two triangles share when they alternate in direction, joins the triangles into components through paired edges, drops closed components of zero volume, reverses a closed component whose signed volume has the wrong sign for its nesting, merges coplanar triangles into planar faces with straight edges (a planar patch that covers part of its plane twice becomes one face per triangle), and groups the faces of each component into one shell. A closed component that lies inside no other closed component is an outer shell with a positive signed volume and its own region. A closed component that lies inside one other closed component is a void shell with a negative signed volume; it is a further shell of the region of the component that holds it. Containment counts the closed components that enclose a point of the component, so a solid inside a void is an outer shell of a further region. A body whose edges are all shared by two triangles of opposite direction is a solid. Any other body is a sheet. Features smaller than 50 micrometres need the finer weld, because a coarser weld collapses them into degenerate triangles. A body that is a sheet after this build is built a second time with a weld distance of 1 nanometre (raised to 8 single-precision steps of the largest coordinate when that is larger), and the second build replaces the first only when it is a solid. A plate as thin as 1 micrometre welds flat at the first build, and the second build keeps it. The decoder does not join sheet bodies and does not add the missing faces (open item EDR-19).
 3. A file with one instance and no sub-assembly is a plain part. It has one part definition that holds the body, and no occurrence. The matrix of the instance moves the points of the body. A matrix with a negative determinant reverses the triangles.
-4. Any other file is an assembly. Each distinct list of bodies (body set) of an instance has one part definition that holds one CADIR body for each body of the list, and all instances with that list use the definition. The assembly has one group definition, and each sub-assembly has one group definition. A sub-assembly occurrence has the transform of its matrix when it holds one (§3.8), and the identity transform otherwise. An instance occurrence has its absolute matrix with the translation in millimetres. The CADIR transform has the column-vector form, so row i of its linear part holds the i-th element of each row of R.
+4. Any other file is an assembly. Each distinct list of bodies (body set) of an instance has one part definition that holds one CADIR body for each body of the list, and all instances with that list use the definition. A body that more than one body set lists has one CADIR body for each such set, built from the same shells, with the same name and colour, so that each CADIR body has one owning definition. The assembly has one group definition, and each sub-assembly has one group definition. A sub-assembly occurrence has the transform of its matrix when it holds one (§3.8), and the identity transform otherwise. An instance occurrence has its absolute matrix with the translation in millimetres. The CADIR transform has the column-vector form, so row i of its linear part holds the i-th element of each row of R.
 5. The names of the occurrences are the display names. An occurrence that the current display state hides has `visible` set to false. In `edrawings:hsf-18-00` and `edrawings:hsf-19-00` the `visible` value of an unlisted part follows the reading of EDR-14.
 6. In `edrawings:hsf-18-00` the colour of a body is its body material. The colours of sub-segments that differ from it, the colour and transparency overrides of parts, and those of display states are reported and not transferred.
 
-Body ids come from the scope `body<k>`, with k the order of first use.
+Body ids come from the scope `body<k>`, with k the order of first use. An occurrence id comes from the index of its tree node in stream order, so an instance that has no occurrence keeps the id that it would have.
+
+### 4.1 Parts
+
+The decoder gives up these units of the package as parts. The part kind names the unit in a `record.unreadable` or `record.undecoded` loss. The offset of a part in the model stream is an offset in the inflated stream, which the loss names `eModel`.
+
+| Part kind | Unit | Framing |
+| --- | --- | --- |
+| `archive-entry` | The `eModel` member, when its zlib stream does not open or the walk of its model stream stops | The ZIP entry (§1.2) |
+| `model-object` | One shell, shell instance, or text object record that the decoder does not transfer | The record (§3.6, §3.7, §3.9) |
+| `tree-node` | One instance node whose includes name no library body | The node segment, from its open record to its close record (§3.5) |
+
+The decoder gives up a `model-object` part for a shell or shell instance that does not decode, for the object of a shell slot outside every library body, and for each later object whose id an earlier object has. The object of a shell slot outside every library body is not given up when a shell instance names it as its source.
+
+A record that the decoder drops only because it needs a given-up record is not given up by itself. The loss of the given-up record lists it as dropped. A body whose shells all fail to decode is dropped with the first of those shells. A body that does not build for another reason is given up as a record. An instance whose bodies were all not built is dropped with the first body of its body set.
+
+The cause of a give-up sets its code. The charge is the one loss of the given-up unit, and only `record.unreadable` refuses a pinned decode.
+
+| Cause | Code |
+| --- | --- |
+| The walk of the model stream stops at a form that the decoder has no reading for: an unknown opcode, `V` payload, shell variant, attribute mask, or line style table version. | `record.undecoded` |
+| A value is above a decoder bound: segment nesting above 256, an attribute mask longer than four words, a colour mask longer than four bytes, a shell vertex count above 16777216, a library body, tree node, display component, object slot, object, or text object count above its cap, or a shell instance id above 32 bits. | `record.undecoded` |
+| A shell mesh is above the mesh size caps, or a body has a coordinate too large for the weld grid or fails in the B-rep builder for a reason other than its triangles and points. | `record.undecoded` |
+| The zlib stream does not open, or a record of the model stream breaks its length rule or its fixed bytes. | `record.unreadable` |
+| A shell refers to an object that the store does not hold or that is not a shell, or its face list or strip indices are invalid. | `record.unreadable` |
+| A body mesh has a triangle that names a point that does not exist, or a point that is not finite. Every triangle of a body mesh repeats a point index or has three collinear stored points. A body has no triangle because a shell slot of the body names an object that the store does not hold. | `record.unreadable` |
+| A body has no shell slot, or its shells hold no triangle. The weld and the repairs of the B-rep builder (§4) leave no triangle of a body mesh. | `record.undecoded` |
+| An object repeats an earlier id. | `record.unreadable` |
+| A shell slot lies outside every library body, or an instance node names no library body. The library body rule of §3.5 holds for the include path forms of open item EDR-10, and a slot or include of another path form is a form that the decoder does not read. | `record.undecoded` |
 
 ## 5. Detection
 
@@ -289,17 +317,14 @@ Detection reads the byte prefix only. A prefix that starts with the ZIP local he
 | ---- | ------- |
 | `edrawings/source.dialect-unverified` | The stream version is none of `19.10`, `18.00`, and `19.00`. |
 | `edrawings/container.directory-recovered` | The ZIP central directory was unreadable. |
-| `edrawings/stream.malformed` | The zlib stream did not open. |
 | `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream. |
-| `edrawings/model.malformed` | A record rule of the model stream failed (severity Blocking). The message gives the byte offset. The package carries no model data. |
 | `edrawings/model.no-geometry` | The model stream has no instance with a body that the decoder could build. |
-| `edrawings/model.object-invalid` | A slot, id, or include is unusable: a repeated object id, a shell slot outside every library body, or an instance without a library body. |
-| `edrawings/model.shell-invalid` | Shells were left out of their body (§3.6). |
+| `edrawings/model.object-invalid` | Shell slots outside every library body whose object is absent or is the source of a shell instance, or body references of instances that name no library body. The message counts them. The text of a given-up repeated object, object of a slot outside every library body, or instance node without a library body (§4.1) starts with this code. |
+| `edrawings/model.shell-invalid` | Body slots name objects that the store does not hold, and their shells were left out of their body (§3.6). The text of a given-up shell that does not decode (§4.1) starts with this code. |
 | `edrawings/geometry.reconstructed-from-mesh` | Bodies were rebuilt from display meshes as planar faces. It is present whenever a body is built. |
 | `edrawings/geometry.open-body` | Bodies are not watertight and became sheets. |
 | `edrawings/geometry.body-reversed` | Closed components whose signed volume had the wrong sign for their nesting had their triangles reversed. |
 | `edrawings/geometry.degenerate-triangles` | Degenerate triangles were dropped, and closed components without a usable volume (zero-volume pieces and cavities thinner than the plane tolerance) were dropped. Open slivers below the part size and closed shells of fewer than four faces were dropped, and faces without an area were removed with their neighbours joined. The message counts each kind and the triangles of the dropped components. |
-| `edrawings/geometry.body-failed` | A body could not be built from its mesh. |
 | `edrawings/structure.placement-invalid` | An instance matrix has a value that is not finite. The identity replaced it. |
 | `edrawings/appearance.face-colour-reduced` | The materials of sub-segments differ from the material of their body. The body colour replaced them (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
 | `edrawings/appearance.override-dropped` | Part-level colour overrides and the colour or transparency overrides of display states were not transferred (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
@@ -309,4 +334,4 @@ Detection reads the byte prefix only. A prefix that starts with the ZIP local he
 | `edrawings/structure.display-states-dropped` | Display states other than the current state were not applied (§3.9, EDR-09). |
 | `edrawings/structure.occurrence-dropped` | An instance has no occurrence because none of its bodies was built. Its placement was not transferred. |
 
-All codes are Warning except `edrawings/stream.trailing-bytes` (Info) and `edrawings/stream.malformed` and `edrawings/model.malformed` (Blocking).
+All codes are Warning except `edrawings/stream.trailing-bytes` (Info). `edrawings/container.directory-recovered` carries strict floor Warning (CADIR §3.2): the decoder reads the members from their local headers. No other eDrawings code carries a strict floor.

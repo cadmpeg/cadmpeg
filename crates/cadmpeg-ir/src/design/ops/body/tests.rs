@@ -6,10 +6,9 @@
 mod joints;
 mod operations;
 mod patterns;
-#[cfg(feature = "schema")]
-mod schema;
 mod unit_variants;
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
@@ -23,6 +22,7 @@ use crate::design::construction::{
     InputReference, InputRole, PlaneValue, Relation, Subject,
 };
 use crate::design::dimension::Dimension;
+use crate::design::ids::ParameterId;
 use crate::design::names::{NameKind, TopoName};
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::read;
@@ -30,10 +30,9 @@ use crate::design::selection::{
     Anchor, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
     SetSelection,
 };
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::math::Point3;
 use crate::scalar::{Angle, Length};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -179,10 +178,10 @@ fn settings() -> NativeOptions {
 fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
     value: &T,
 ) -> Result<(), String> {
-    let first = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let first = json::to_string(value).map_err(|error| error.to_string())?;
     let back: T = read::from_str(&first, &ResourceLimits::desktop())
         .map_err(|error| format!("{first}: {error}"))?;
-    let second = serde_json::to_string(&back).map_err(|error| error.to_string())?;
+    let second = json::to_string(&back).map_err(|error| error.to_string())?;
     if first != second {
         return Err(format!("{first} wrote back as {second}"));
     }
@@ -193,7 +192,7 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
 }
 
 fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
-    serde_json::to_value(value).unwrap()
+    json::to_value(value).unwrap()
 }
 
 /// Reads `text`, requires a refusal, and returns its message.

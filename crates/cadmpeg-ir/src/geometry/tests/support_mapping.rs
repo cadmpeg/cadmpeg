@@ -5,6 +5,7 @@ use crate::geometry::procedural_curves::{DirectedParameterRange, SupportPcurve};
 use crate::scalar::FiniteReal;
 use crate::test_support::nurbs::pcurve;
 use crate::topology::ParameterInterval;
+use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn numerical_audit_identity_map_keeps_a_small_finite_parameter() {
@@ -52,8 +53,7 @@ fn support_mapping_preserves_decreasing_parameter_direction() {
     assert_eq!(range.endpoints(), [5.0, 2.0]);
     assert_eq!(range.finite_endpoints().map(FiniteReal::get), [5.0, 2.0]);
     assert_eq!(
-        serde_json::from_value::<IntcurveSupportSide>(serde_json::to_value(&side).unwrap())
-            .unwrap(),
+        json::from_value::<IntcurveSupportSide>(json::to_value(&side).unwrap()).unwrap(),
         side
     );
 }
@@ -117,7 +117,7 @@ fn support_mapping_preserves_endpoints_despite_subtraction_cancellation() {
 }
 
 #[test]
-fn a_support_context_over_an_increasing_interval_matches_its_raw_admission() {
+fn an_unstated_discontinuity_list_is_not_a_stated_empty_list() {
     use crate::geometry::intersection_curves::IntcurveSupportContext;
     use crate::topology::IncreasingParameterInterval;
 
@@ -133,14 +133,29 @@ fn a_support_context_over_an_increasing_interval_matches_its_raw_admission() {
         side(None),
     ];
     let interval = IncreasingParameterInterval::new([0.25, 3.0]).unwrap();
+    let stated_empty = IntcurveSupportContext::try_new(
+        sides.clone(),
+        interval.endpoints(),
+        std::array::from_fn(|_| Vec::new()),
+    )
+    .unwrap();
+    let unstated = IntcurveSupportContext::over_interval(sides, interval);
+    assert_eq!(stated_empty.discontinuity_lane_lengths(), Some([0, 0, 0]));
+    assert!(unstated.discontinuities().is_none());
+    assert_ne!(stated_empty, unstated);
+    let stated_wire = json::to_value(&stated_empty).unwrap();
     assert_eq!(
-        IntcurveSupportContext::try_new(
-            sides.clone(),
-            interval.endpoints(),
-            std::array::from_fn(|_| Vec::new()),
-        ),
-        Ok(IntcurveSupportContext::over_interval(sides, interval))
+        stated_wire["discontinuities"],
+        cadmpeg_core::json!([[], [], []])
     );
+    let unstated_wire = json::to_value(&unstated).unwrap();
+    assert!(unstated_wire.get("discontinuities").is_none());
+    let mut refused = stated_wire;
+    refused["discontinuities"] = cadmpeg_core::json!(null);
+    let error = json::from_value::<IntcurveSupportContext>(refused)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("discontinuities"), "{error}");
 }
 
 #[test]
@@ -159,17 +174,17 @@ fn a_support_context_holds_its_admitted_interval_and_discontinuities() {
         ParameterInterval::new([2.0, 5.0]).unwrap()
     );
     assert_eq!(
-        FiniteReal::raw_lanes(context.discontinuities()),
+        FiniteReal::raw_lanes(context.discontinuities().expect("stated discontinuities")),
         [vec![2.5], vec![], vec![3.0, 4.0]]
     );
-    let wire = serde_json::to_value(&context).unwrap();
-    assert_eq!(wire["parameter_range"], serde_json::json!([2.0, 5.0]));
+    let wire = json::to_value(&context).unwrap();
+    assert_eq!(wire["parameter_range"], cadmpeg_core::json!([2.0, 5.0]));
     assert_eq!(
         wire["discontinuities"],
-        serde_json::json!([[2.5], [], [3.0, 4.0]])
+        cadmpeg_core::json!([[2.5], [], [3.0, 4.0]])
     );
     assert_eq!(
-        serde_json::from_value::<IntcurveSupportContext>(wire).unwrap(),
+        json::from_value::<IntcurveSupportContext>(wire).unwrap(),
         context
     );
 }

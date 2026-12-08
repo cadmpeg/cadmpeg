@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -23,6 +22,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, IncreasingParameterInterval, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::checked::{ExactHypotUnitVector3, UnitFrame3};
@@ -32,7 +32,7 @@ use super::{SheetLine, SheetPlan};
 const ADMIT: &str = "admit outer sketch sheet entities";
 
 struct Annotation {
-    id: String,
+    key: cadmpeg_ir::annotations::AnnotationKey,
     offset: u64,
     tag: &'static str,
     fields: &'static [&'static str],
@@ -98,22 +98,23 @@ fn ports(line: &SheetLine) -> [(u32, Point2); 2] {
 fn annotation(
     prepared: &mut Prepared,
     (model, staged): (&ModelIndex<'_>, &HashSet<String>),
-    id: impl Display,
+    key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
     offset: u64,
     tag: &'static str,
     fields: &'static [&'static str],
 ) -> Result<(), CodecError> {
-    let id = id.to_string();
-    if model.contains(&id, StandardIndex)
-        || staged.contains(&id)
-        || !prepared.identities.insert(id.clone())
+    let key = key.into();
+    let id = key.as_str();
+    if model.contains(id, StandardIndex)
+        || staged.contains(id)
+        || !prepared.identities.insert(id.to_owned())
     {
         return Err(CodecError::malformed(
             "outer sheet entity identity is repeated",
         ));
     }
     prepared.annotations.push(Annotation {
-        id,
+        key,
         offset,
         tag,
         fields,
@@ -207,7 +208,6 @@ fn prepare_component(
             id: vertex,
             point,
             tolerance: None,
-            native_ref: None,
         });
 
         let line_key = format!("{key}:{}", line.source_offset);
@@ -243,7 +243,6 @@ fn prepare_component(
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
             parameter_range: Some(interval),
             source_object: None,
-            native_ref: None,
         });
         prepared.geometry.edges.push(Edge {
             id: edge.clone(),
@@ -262,7 +261,6 @@ fn prepare_component(
                 )?,
             )),
             tolerance: None,
-            native_ref: None,
         });
         prepared.geometry.coedges.push(Coedge {
             id: coedge.clone(),
@@ -276,38 +274,45 @@ fn prepare_component(
             },
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         coedges.push(coedge);
     }
     let Some(area) = polygon_area_twice(&polygon).filter(|area| area.get() != 0.0) else {
         return Ok(false);
     };
-    for (id, tag, fields) in [
-        (body.as_str(), "split_fill_component", &["kind"][..]),
+    for (key, tag, fields) in [
         (
-            region.as_str(),
+            cadmpeg_ir::annotations::AnnotationKey::from(&body),
+            "split_fill_component",
+            &["kind"][..],
+        ),
+        (
+            cadmpeg_ir::annotations::AnnotationKey::from(&region),
             "fill_component_region",
             &["body", "shells"][..],
         ),
         (
-            shell.as_str(),
+            cadmpeg_ir::annotations::AnnotationKey::from(&shell),
             "open_fill_component_shell",
             &["region", "members"][..],
         ),
-        (surface.as_str(), "sketch_chart_plane", &["geometry"][..]),
         (
-            face.as_str(),
+            cadmpeg_ir::annotations::AnnotationKey::from(&surface),
+            "sketch_chart_plane",
+            &["geometry"][..],
+        ),
+        (
+            cadmpeg_ir::annotations::AnnotationKey::from(&face),
             "planar_fill_component",
             &["shell", "surface", "sense", "loops"][..],
         ),
         (
-            loop_id.as_str(),
+            cadmpeg_ir::annotations::AnnotationKey::from(&loop_id),
             "closed_fill_boundary",
             &["face", "boundary"][..],
         ),
     ] {
-        annotation(prepared, existing, id, plan.source_offset, tag, fields)?;
+        annotation(prepared, existing, &key, plan.source_offset, tag, fields)?;
     }
     prepared.geometry.bodies.push(Body {
         id: body.clone(),
@@ -316,7 +321,6 @@ fn prepare_component(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     prepared
@@ -331,7 +335,6 @@ fn prepare_component(
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(carrier)),
         source_object: None,
-        native_ref: None,
     });
     prepared.geometry.faces.push(Face {
         id: face.clone(),
@@ -346,7 +349,6 @@ fn prepare_component(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     prepared.geometry.loops.push(Loop {
         id: loop_id,
@@ -354,7 +356,6 @@ fn prepare_component(
         boundary: LoopBoundary::Ring(
             LoopRing::new(coedges, Vec::new()).map_err(CodecError::malformed)?,
         ),
-        native_ref: None,
     });
     Ok(true)
 }
@@ -430,14 +431,14 @@ pub(super) fn emit(
     for note in prepared.annotations {
         crate::assemble::annotate(
             annotations,
-            &note.id,
+            &note.key,
             "outer-sketch",
             note.offset,
             note.tag,
             Exactness::Derived,
         )?;
         for field in note.fields {
-            annotations.derived(&note.id, field)?;
+            annotations.derived(&note.key, field)?;
         }
     }
     append_topology(&mut ir.geometry, &mut prepared.geometry);

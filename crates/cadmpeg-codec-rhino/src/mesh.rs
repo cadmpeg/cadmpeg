@@ -15,10 +15,10 @@ use cadmpeg_core::decode::{
     u64_from_index, DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, View,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteBinary32;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
@@ -92,26 +92,30 @@ const OPENNURBS4: Uuid = Uuid::from_canonical([
     0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52, 0x0d,
 ]);
 /// Codec-owned UV channel kind.
-const CHANNEL_UV: u32 = 0x5248_0001;
+const CHANNEL_UV: &str = "rhino:uv";
 /// Codec-owned color channel kind.
-const CHANNEL_COLOR: u32 = 0x5248_0002;
+const CHANNEL_COLOR: &str = "rhino:color";
 /// Codec-owned surface-parameter channel kind.
-const CHANNEL_SURFACE_PARAMETERS: u32 = 0x5248_0003;
+const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
 /// Codec-owned curvature channel kind.
-const CHANNEL_CURVATURE: u32 = 0x5248_0004;
-/// Maximum vertex count declared by one mesh.
-const MAX_MESH_VERTICES: usize = 1 << 24;
-/// Maximum face count declared by one mesh.
-const MAX_MESH_FACES: usize = 1 << 24;
+const CHANNEL_CURVATURE: &str = "rhino:curvature";
+/// The most vertices, and the most faces, one mesh declares.
+// resource-cap: MAX_MESH_COUNT = 2
+pub(crate) const MAX_MESH_COUNT: usize = 1 << 24;
 /// Maximum number of legacy n-gon records accepted by the bounded reader.
+// resource-cap: MAX_MESH_NGONS = 2
 const MAX_MESH_NGONS: usize = 1 << 20;
 /// Maximum corners in one legacy n-gon record.
+// resource-cap: MAX_MESH_NGON_CORNERS = 2
 const MAX_MESH_NGON_CORNERS: usize = 100_000;
 /// Maximum mapping-mesh face-source IDs accepted in one correspondence carrier.
+// resource-cap: MAX_MESH_FACE_SOURCE_IDS = 2
 const MAX_MESH_FACE_SOURCE_IDS: usize = 1 << 24;
 /// Maximum decompressed size of one mesh buffer.
+// resource-cap: MAX_BUFFER_OUTPUT = 2
 const MAX_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 /// Maximum retained mesh-buffer bytes per document.
+// resource-cap: MAX_DOCUMENT_BUFFER_OUTPUT = 4
 const MAX_DOCUMENT_BUFFER_OUTPUT: usize = 256 * 1024 * 1024;
 
 /// Monotonic document-wide count of retained mesh-buffer bytes.
@@ -254,8 +258,8 @@ pub(crate) fn decode(
             "mesh minor is newer than the V5 writer band",
         ));
     }
-    let vertex_count = count(&mut reader, MAX_MESH_VERTICES)?;
-    let face_count = count(&mut reader, MAX_MESH_FACES)?;
+    let vertex_count = count(&mut reader, MAX_MESH_COUNT)?;
+    let face_count = count(&mut reader, MAX_MESH_COUNT)?;
     for _ in 0..4 {
         interval(&mut reader)?;
     }
@@ -519,12 +523,15 @@ pub(crate) fn decode(
     let mut vertices = Vec::new();
     let mut append = |point: [f64; 3]| -> Result<(), GeometryError> {
         vertices.push(FinitePoint3::from_coordinates(
-            crate::wire::scaled_coordinate(point[0], scale)
-                .ok_or_else(|| error(reader.position(), "scaled mesh vertex is invalid"))?,
-            crate::wire::scaled_coordinate(point[1], scale)
-                .ok_or_else(|| error(reader.position(), "scaled mesh vertex is invalid"))?,
-            crate::wire::scaled_coordinate(point[2], scale)
-                .ok_or_else(|| error(reader.position(), "scaled mesh vertex is invalid"))?,
+            crate::wire::scaled_coordinate(point[0], scale).map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
+            })?,
+            crate::wire::scaled_coordinate(point[1], scale).map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
+            })?,
+            crate::wire::scaled_coordinate(point[2], scale).map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled mesh vertex is invalid"))
+            })?,
         ));
         Ok(())
     };
@@ -592,7 +599,7 @@ fn parse_mesh_correspondence_userdata(
             )
         })?;
         if count > MAX_MESH_FACE_SOURCE_IDS {
-            return Err(error(
+            return Err(GeometryError::undecoded(
                 count_offset,
                 "mesh correspondence face-source count exceeds cap",
             ));
@@ -611,7 +618,7 @@ fn parse_mesh_correspondence_userdata(
     Ok(())
 }
 
-fn native_proxy_fingerprint(
+pub(crate) fn native_proxy_fingerprint(
     faces: &[[u32; 4]],
     vertices: &[[FiniteBinary32; 3]],
 ) -> MeshProxyFingerprint {
@@ -820,7 +827,7 @@ fn read_raw_channels(
 enum MeshChannelAction {
     Vertices,
     Normals,
-    Raw(u32),
+    Raw(&'static str),
 }
 
 /// One compressed mesh vertex channel: its name, per-vertex size and decode action.
@@ -1241,7 +1248,7 @@ fn read_double_chunk<'a>(
             "unsupported double-vertex version",
         ));
     }
-    let count = checked_u32(&mut child, MAX_MESH_VERTICES)?;
+    let count = checked_u32(&mut child, MAX_MESH_COUNT)?;
     let expected = count
         .checked_mul(24)
         .ok_or_else(|| error(child.position(), "double-vertex size overflow"))?;
@@ -1319,7 +1326,7 @@ fn read_v5_double_vertices(
     let major = reader.i32()?;
     let _minor = reader.i32()?;
     if major != 1 {
-        return Err(error(
+        return Err(GeometryError::undecoded(
             reader.position() - 8,
             "unsupported V5 mesh double-precision userdata version",
         ));
@@ -1328,7 +1335,7 @@ fn read_v5_double_vertices(
     let _double_count = reader.i32()?;
     let _float_crc = reader.u32()?;
     let _double_crc = reader.u32()?;
-    let array_count = checked_u32(&mut reader, MAX_MESH_VERTICES)?;
+    let array_count = checked_u32(&mut reader, MAX_MESH_COUNT)?;
     let coordinate_bytes = array_count
         .checked_mul(24)
         .ok_or_else(|| error(reader.position(), "V5 double-vertex byte count overflow"))?;
@@ -1406,7 +1413,9 @@ fn read_v4v5_ngon_userdata(
     let count = usize::try_from(raw_count)
         .ok()
         .filter(|count| *count <= MAX_MESH_NGONS)
-        .ok_or_else(|| error(reader.position() - 4, "mesh n-gon count exceeds cap"))?;
+        .ok_or_else(|| {
+            GeometryError::undecoded(reader.position() - 4, "mesh n-gon count exceeds cap")
+        })?;
 
     let mesh_face_count = i32::try_from(face_count)
         .map_err(|_| error(reader.position(), "mesh face count exceeds i32"))?;
@@ -1557,12 +1566,19 @@ fn retained_channel(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<u8>, Co
     Ok(bytes.to_vec())
 }
 
-fn channel(kind: u32, item_size: u32, data: Vec<u8>) -> Result<TessellationChannel, GeometryError> {
+fn channel(
+    kind: &str,
+    item_size: u32,
+    data: Vec<u8>,
+) -> Result<TessellationChannel, GeometryError> {
+    let kind = kind.to_owned().try_into().map_err(|error: &str| {
+        GeometryError::unpositioned(format!("invalid mesh channel: {error}"))
+    })?;
     TessellationChannel::new(
         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
         item_size,
         kind,
-        0,
+        None,
         data,
     )
     .map_err(|error| GeometryError::unpositioned(format!("invalid mesh channel: {error}")))
@@ -1604,7 +1620,10 @@ fn checked_u32(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, Geom
     let value = usize::try_from(reader.u32()?)
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))?;
     if value > cap {
-        return Err(error(reader.position() - 4, "mesh count exceeds cap"));
+        return Err(GeometryError::undecoded(
+            reader.position() - 4,
+            "mesh count exceeds cap",
+        ));
     }
     Ok(value)
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::sampled::{PolylineSamples, PolylineVertex};
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
+use crate::units::FinitePoint3;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn samples(parameterized: bool) -> PolylineSamples<FiniteReal, FinitePoint3> {

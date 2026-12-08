@@ -161,10 +161,32 @@ fn same_content(before: &Record, after: &Record) -> bool {
     if before.name != after.name {
         return false;
     }
-    match (before.tokens.split_first(), after.tokens.split_first()) {
+    let (before, after) = (payload(before), payload(after));
+    match (before.split_first(), after.split_first()) {
         (Some((Token::Ref(_), before)), Some((Token::Ref(_), after))) => before == after,
-        _ => before.tokens == after.tokens,
+        _ => before == after,
     }
+}
+
+/// The payload fields of `record`. The first retained snapshot record keeps
+/// the entity name chain that the `End-of-ASM-History-Section` chain wraps
+/// at the start of its tokens; its fields follow the terminal identifier.
+fn payload(record: &Record) -> &[Token] {
+    let mut parts = Vec::new();
+    for (index, token) in record.tokens.iter().enumerate() {
+        match token {
+            Token::SubIdent(part) => parts.push(part.as_str()),
+            Token::Ident(part) => {
+                parts.push(part.as_str());
+                if parts.join("-") == record.name {
+                    return &record.tokens[index + 1..];
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+    &record.tokens
 }
 
 #[cfg(test)]

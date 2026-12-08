@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{
-    DecodeContext, DepthGuard, ResourceDimension, ResourceFailure, ResourceLimit, WorkBudget,
+    DecodeContext, DepthGuard, ResourceDimension, ResourceLimit, WorkBudget,
     WorkBudgetRecursionGuard,
 };
 
@@ -66,8 +66,9 @@ enum FrameDepth<'a> {
 }
 
 impl<'a> ModelEvaluationDepthGuard<'a> {
-    /// A session admission nests in the decode context; an independent work
-    /// slice and the standard admission have a 256-frame ceiling.
+    /// An admission that nests in its session nests in the decode context;
+    /// a work slice nests in its budget's recursion guard, and the standard
+    /// admission has a 256-frame ceiling.
     pub(super) fn enter(admission: EvaluationAdmission<'a, '_>) -> Result<Self, ResourceLimit> {
         let result = MODEL_EVALUATION_IDENTITIES.with(|path| {
             let mut path = path.borrow_mut();
@@ -76,38 +77,32 @@ impl<'a> ModelEvaluationDepthGuard<'a> {
                 MODEL_EVALUATION_CYCLE.with(|cycle| cycle.set(false));
                 MODEL_EVALUATION_REFUSAL.with(|refusal| refusal.set(None));
             }
-            let depth = match (admission.context(), admission.work_slice()) {
+            let depth = match (admission.nesting_context(), admission.work_slice()) {
                 (Some(context), _) => FrameDepth::Session {
                     _guard: context.enter_nested_limit("model evaluation recursion")?,
                 },
                 (None, Some(budget)) => FrameDepth::Slice {
-                    _guard: budget.recursion_guard().map_err(|_| ResourceLimit {
-                        scope: cadmpeg_core::decode::LimitScope::for_dimension(
+                    _guard: budget.recursion_guard().map_err(|_| {
+                        ResourceLimit::budget_exceeded(
                             ResourceDimension::RecursionDepth,
-                        ),
-                        dimension: ResourceDimension::RecursionDepth,
-                        reason: ResourceFailure::BudgetExceeded,
-                        limit: cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
-                        used: cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
-                        additional: 1,
-                        operation: "work_budget_recursion",
+                            cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
+                            cadmpeg_core::decode::u64_from_index(WorkBudget::RECURSION_DEPTH),
+                            1,
+                            "work_budget_recursion",
+                        )
                     })?,
                 },
                 (None, None) => {
                     if identities.len() >= INDEPENDENT_MODEL_EVALUATION_DEPTH {
-                        return Err(ResourceLimit {
-                            scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                                ResourceDimension::RecursionDepth,
-                            ),
-                            dimension: ResourceDimension::RecursionDepth,
-                            reason: ResourceFailure::BudgetExceeded,
-                            limit: cadmpeg_core::decode::u64_from_index(
+                        return Err(ResourceLimit::budget_exceeded(
+                            ResourceDimension::RecursionDepth,
+                            cadmpeg_core::decode::u64_from_index(
                                 INDEPENDENT_MODEL_EVALUATION_DEPTH,
                             ),
-                            used: cadmpeg_core::decode::u64_from_index(identities.len()),
-                            additional: 1,
-                            operation: "independent model evaluation recursion",
-                        });
+                            cadmpeg_core::decode::u64_from_index(identities.len()),
+                            1,
+                            "independent model evaluation recursion",
+                        ));
                     }
                     FrameDepth::Independent
                 }

@@ -10,8 +10,9 @@ use cadmpeg_ir::reference_walk::visit_edges;
 use std::collections::VecDeque;
 
 use anyhow::{bail, Result};
+use cadmpeg_core::json;
 use clap::Args;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::document::{CadirDocument, RecordRef, RecordSelection};
 use super::item::{emit_values, ArenaTarget};
@@ -40,8 +41,7 @@ pub(crate) struct GraphArgs {
     /// Comma-separated dotted field paths to follow. Omit to follow every
     /// string that equals another record's `id` in this document. Each path
     /// must match an extracted edge field exactly (`links`, `native_ref`,
-    /// `definition.parameters.segment_0_object`). Array members use the
-    /// array's path (`links`), not `links.0`. An array of objects uses the
+    /// `prototype`). Array members use the array's path (`links`), not `links.0`. An array of objects uses the
     /// nested field path without indices (`pcurves.pcurve`).
     #[arg(long, value_delimiter = ',', value_name = "PATH")]
     follow: Option<Vec<String>>,
@@ -256,7 +256,7 @@ mod tests {
     use super::super::document::{CadirDocument, RecordRef, RecordSelection};
     use super::super::item::ArenaTarget;
     use super::{walk, ADJ_EDGES_BUILT, DEFAULT_MAX_PATHS};
-    use serde_json::json;
+    use cadmpeg_core::json;
     use serde_json::Value;
 
     fn doc(v: &Value) -> CadirDocument {

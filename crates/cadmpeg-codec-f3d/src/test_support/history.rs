@@ -5,6 +5,7 @@ use crate::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmPreamble, AsmStateSnapshot,
 };
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
 /// A sample of `edge` at `interior` with no sample box and no carrier.
@@ -27,6 +28,31 @@ pub(crate) type State = (
     Option<AsmHistoricalTopology>,
     Vec<AsmEntityVersion>,
 );
+
+/// A state `state_id` with an empty topology whose header links to
+/// `previous_state_id`.
+pub(crate) fn linked_state(state_id: i64, previous_state_id: Option<i64>) -> State {
+    (
+        AsmDeltaState {
+            id: format!("history:state#{state_id}"),
+            parent: "history".into(),
+            byte_offset: 0,
+            state_id,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: None,
+            next_ref: previous_state_id,
+            node_index: state_id,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: None,
+        },
+        Some(AsmHistoricalTopology::default()),
+        Vec::new(),
+    )
+}
 
 /// Compute transitions from fixture topologies and full record-version maps.
 pub(crate) fn history(
@@ -203,7 +229,7 @@ pub(crate) fn bounded_face_operand(
     references: Vec<crate::records::dimensions::DesignRecipeReference>,
 ) -> crate::records::topology::face::DesignFaceOperand {
     let mut operand: crate::records::topology::face::DesignFaceOperand =
-        serde_json::from_value(serde_json::json!({
+        json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:design-face-operand#110",
             "scope_record_index": 42,
             "scope_reference_ordinal": 1,

@@ -7,6 +7,7 @@
 //! `inspect` pins the container summary; `decode` pins the IR, losses, and
 //! source fidelity. Shared harness: [`cadmpeg_test_support::golden`].
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -41,8 +42,8 @@ fn branches() -> [Branch; 2] {
 fn inspect_snapshot(bytes: &[u8]) -> String {
     let value =
         match CreoCodec.inspect(&mut Cursor::new(bytes.to_vec()), &InspectOptions::default()) {
-            Ok(summary) => serde_json::to_value(&summary).expect("serialize inspect summary"),
-            Err(error) => serde_json::json!({ "inspect_error": error.to_string() }),
+            Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
+            Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
         };
     snapshot_text(&value)
 }
@@ -55,13 +56,13 @@ fn decode_snapshot(bytes: &[u8]) -> String {
     {
         Ok(result) => {
             let result = EditableDecodeResult::from(result);
-            serde_json::json!({
-                "ir": serde_json::to_value(result.ir()).expect("serialize ir"),
-                "report": serde_json::to_value(result.report()).expect("serialize report"),
-                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.source_fidelity()),
+            cadmpeg_core::json!({
+                "ir": json::to_value(result.ir()).expect("serialize ir"),
+                "report": json::to_value(result.report()).expect("serialize report"),
+                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.ir(), result.source_fidelity()),
             })
         }
-        Err(error) => serde_json::json!({ "decode_error": error.to_string() }),
+        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
     };
     snapshot_text(&value)
 }
@@ -87,4 +88,50 @@ fn geometry_depth_agrees_with_full_depth() {
         &harness().fixture_inputs(),
     );
     assert_eq!(summary.cut, 0, "{summary:?}");
+}
+
+/// A geometry-depth decode states no native arena of its own: the only Creo
+/// arena it keeps is the retained unknown records, while a full decode of the
+/// same fixtures states the codec's native arenas.
+#[test]
+fn geometry_depth_omits_native_arenas() {
+    let mut full_arenas = 0;
+    for (name, bytes) in harness().fixture_inputs() {
+        let decode = |depth| {
+            CreoCodec.decode(
+                &mut Cursor::new(bytes.clone()),
+                &DecodeOptions {
+                    depth,
+                    ..DecodeOptions::default()
+                },
+            )
+        };
+        let (Ok(full), Ok(geometry)) = (
+            decode(cadmpeg_core::decode::DecodeDepth::Design),
+            decode(cadmpeg_core::decode::DecodeDepth::Geometry),
+        ) else {
+            continue;
+        };
+        let arenas = |result: &cadmpeg_ir::codec::DecodeResult| {
+            result
+                .ir()
+                .native
+                .namespace("creo")
+                .map(|namespace| {
+                    namespace
+                        .arenas()
+                        .keys()
+                        .map(|key| key.as_str().to_owned())
+                        .filter(|key| key != "unknowns")
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        full_arenas += arenas(&full).len();
+        assert_eq!(arenas(&geometry), Vec::<String>::new(), "{name}");
+    }
+    assert!(
+        full_arenas > 0,
+        "no fixture states a native arena at full depth"
+    );
 }

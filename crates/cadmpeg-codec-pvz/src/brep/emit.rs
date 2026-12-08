@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -31,6 +30,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
     ParameterInterval, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::eval::{cross, curve_interval, dot, nearest_distance, norm, scale};
@@ -237,20 +237,23 @@ struct Writer<'w, 's, 'c, 'k> {
 }
 
 impl Writer<'_, '_, '_, '_> {
-    fn derived(&mut self, id: &impl std::fmt::Display) {
-        self.sink
-            .annotations
-            .exactness(id.to_string(), Exactness::Derived);
+    fn derived(&mut self, key: impl Into<cadmpeg_ir::annotations::AnnotationKey>) {
+        self.sink.annotations.exactness(key, Exactness::Derived);
     }
 
-    fn located(&mut self, id: &impl std::fmt::Display, offset: usize, tag: &str) {
+    fn located(
+        &mut self,
+        key: impl Into<cadmpeg_ir::annotations::AnnotationKey> + Copy,
+        offset: usize,
+        tag: &str,
+    ) {
         self.sink.annotations.note(
-            id.to_string(),
+            key,
             self.sink.stream,
             cadmpeg_core::decode::u64_from_index(offset),
             Some(tag),
         );
-        self.derived(id);
+        self.derived(key);
     }
 
     fn write(&mut self) -> Result<Vec<BodyId>, CodecError> {
@@ -293,10 +296,9 @@ impl Writer<'_, '_, '_, '_> {
                 id: id.clone(),
                 geometry: IrSurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             });
             self.sink.annotations.note(
-                id.to_string(),
+                &id,
                 self.sink.stream,
                 cadmpeg_core::decode::u64_from_index(face.offset),
                 Some("0x13"),
@@ -306,7 +308,7 @@ impl Writer<'_, '_, '_, '_> {
             } else {
                 Exactness::Unknown
             };
-            self.sink.annotations.exactness(id.to_string(), exactness);
+            self.sink.annotations.exactness(&id, exactness);
             carriers.push(Some(carrier.unwrap_or(FaceCarrier {
                 geometry: SolvedSurfaceGeometry::Unknown { record: None },
                 transfer: PcurveTransfer::Omitted,
@@ -610,7 +612,6 @@ impl Writer<'_, '_, '_, '_> {
                 geometry: IrCurveGeometry::Solved(chart.geometry.clone()),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             });
             self.located(&id, record.offset, "0x14");
             charts.insert(*edge, chart);
@@ -672,13 +673,10 @@ impl Writer<'_, '_, '_, '_> {
                         )
                     })
                     .flatten(),
-                native_ref: None,
             });
             self.located(&id, record.offset, "0x14");
             if merged {
-                self.sink
-                    .annotations
-                    .exactness(id.to_string(), Exactness::Inferred);
+                self.sink.annotations.exactness(&id, Exactness::Inferred);
             }
             vertices.extend([start, end]);
         }
@@ -697,7 +695,6 @@ impl Writer<'_, '_, '_, '_> {
                     self.ids.vertex(end),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             self.derived(&id);
             vertices.extend([start, end]);
@@ -723,12 +720,11 @@ impl Writer<'_, '_, '_, '_> {
                 id: id.clone(),
                 point: point_id,
                 tolerance: cadmpeg_ir::scalar::PositiveLength::new(tolerance),
-                native_ref: None,
             });
             self.derived(&id);
             self.sink
                 .annotations
-                .field_exactness(id.to_string(), "tolerance", Exactness::Inferred)
+                .field_exactness(&id, "tolerance", Exactness::Inferred)
                 .map_err(annotation_error)?;
         }
         Ok(())
@@ -860,7 +856,6 @@ impl Writer<'_, '_, '_, '_> {
                             },
                             pcurves,
                             use_curve: None,
-                            native_ref: None,
                         });
                         self.located(&coedge_id, source.offset, "0x11");
                         radial.entry(edge_id).or_default().push(coedge_id.clone());
@@ -874,7 +869,6 @@ impl Writer<'_, '_, '_, '_> {
                         id: loop_id.clone(),
                         face: face_id.clone(),
                         boundary: LoopBoundary::Ring(boundary),
-                        native_ref: None,
                     });
                     let offset = self.exact.loops[loop_topology.index].offset;
                     self.located(&loop_id, offset, "0x01000010");
@@ -908,19 +902,18 @@ impl Writer<'_, '_, '_, '_> {
                     name: None,
                     color: None,
                     tolerance,
-                    native_ref: None,
                 });
                 self.located(&face_id, record.offset, "0x13");
                 if !face_topology.side_derived {
                     self.sink
                         .annotations
-                        .field_exactness(face_id.to_string(), "sense", Exactness::Inferred)
+                        .field_exactness(&face_id, "sense", Exactness::Inferred)
                         .map_err(annotation_error)?;
                 }
                 if tolerance.is_some() {
                     self.sink
                         .annotations
-                        .field_exactness(face_id.to_string(), "tolerance", Exactness::Derived)
+                        .field_exactness(&face_id, "tolerance", Exactness::Derived)
                         .map_err(annotation_error)?;
                 }
                 ids.push(face_id);
@@ -1002,13 +995,12 @@ impl Writer<'_, '_, '_, '_> {
             id: id.clone(),
             geometry,
             metadata: PcurveMetadata::general(None, None, fit),
-            native_ref: None,
         });
         self.located(&id, offset, "0x15");
         if fit.is_some() {
             self.sink
                 .annotations
-                .field_exactness(id.to_string(), "metadata", Exactness::Derived)
+                .field_exactness(&id, "metadata", Exactness::Derived)
                 .map_err(annotation_error)?;
         }
         let parameter_range = interval.and_then(|[start, end]| {
@@ -1143,7 +1135,6 @@ impl Writer<'_, '_, '_, '_> {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
             self.derived(&id);

@@ -53,7 +53,6 @@ fn admission_findings() -> cadmpeg_ir::report::check::ValidationReport {
                 entity: None,
             },
         ],
-        losses: Vec::new(),
     }
 }
 
@@ -129,7 +128,10 @@ fn rejected_candidate_leaves_annotations_unchanged() {
     with_expand(&scan, |expand| {
         let mut context = DecodeContext::new(&scan, expand).unwrap();
         let mut annotations = AnnotationBuilder::new();
-        annotations.exactness("rhino:test:point#candidate", Exactness::Derived);
+        annotations.exactness(
+            cadmpeg_ir::ids::Identity::new("rhino:test:point#candidate").expect("identity grammar"),
+            Exactness::Derived,
+        );
         context.annotations = annotations.build();
         let original = context.annotations.clone();
         let result = context.validate_candidate_fallible(|_, annotations| {

@@ -2,14 +2,38 @@
 //! Revolves and the work axes they turn about.
 
 use super::*;
-use crate::feature::{
-    parse_work_axis, project_revolve, FeatureFamily, REVOLVE_CLASS_ID, REVOLVE_EXTENT_FULL,
-};
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use crate::feature::maps::ProfileRead;
+use crate::feature::operation::{BodyBoolean, Operation};
+use crate::feature::result::FeatureResult;
+use crate::feature::{parse_work_axis, FeatureFamily, REVOLVE_CLASS_ID, REVOLVE_EXTENT_FULL};
+use cadmpeg_core::serde_erase::json;
+
+fn revolve_signature(
+    operation: &Operation,
+) -> (
+    &ProfileRead,
+    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::units::NonzeroVector3,
+    cadmpeg_ir::scalar::PositiveAngle,
+    BodyBoolean,
+) {
+    let Operation::Revolve {
+        profile,
+        origin,
+        direction,
+        angle,
+        op,
+        ..
+    } = operation
+    else {
+        panic!("revolve")
+    };
+    (profile, *origin, *direction, *angle, *op)
+}
 
 /// A revolve of one profile selection about a work axis through
 /// (0.5, 0, 0) cm along the sketch v axis, with extent value `extent`.
-fn generated_revolve(extent: u16) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+fn generated_revolve(extent: u16) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_revolve_with(extent, |_, _, _, _| {})
 }
 
@@ -18,10 +42,10 @@ fn generated_revolve_with(
     configure: impl FnOnce(
         &mut PmDcFeature,
         &mut Vec<PmDcFeatureProperty>,
-        &mut Vec<DesignParameter>,
+        &mut Vec<ReadParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     generated_revolve_with_losses(extent, configure, &mut Vec::new())
 }
 
@@ -30,11 +54,11 @@ fn generated_revolve_with_losses(
     configure: impl FnOnce(
         &mut PmDcFeature,
         &mut Vec<PmDcFeatureProperty>,
-        &mut Vec<DesignParameter>,
+        &mut Vec<ReadParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let raw_sketch = Located::new(
         crate::sketch::PmDcSketchPayload {
             save_version_major: 16,
@@ -54,21 +78,7 @@ fn generated_revolve_with_losses(
         segment().clone(),
         50,
     );
-    let neutral_sketch = Sketch {
-        id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment()))
-            .expect("valid test fixture"),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid test fixture"),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: Some(raw_sketch.id()),
-    };
+    let neutral_sketch = test_sketch(&raw_sketch);
     let entity_link = Located::new(
         PmDcEntityStyleLinkPayload {
             save_version_major: 16,
@@ -302,7 +312,18 @@ fn generated_revolve_with_losses(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    project_revolve(&ctx, &feature, &label, &index, losses)
+    let result = crate::feature::project_revolve(&ctx, &feature, &label, &index, losses)?;
+    Some(result.map(|result| {
+        (
+            index
+                .operations
+                .borrow()
+                .get(&feature.id())
+                .expect("operation")
+                .clone(),
+            result,
+        )
+    }))
 }
 
 #[test]
@@ -314,24 +335,18 @@ fn projects_a_full_revolve_about_its_work_axis() {
     let (projected, _) = generated_revolve(REVOLVE_EXTENT_FULL)
         .expect("revolve candidate")
         .expect("revolve projection");
-    let FeatureDefinition::Operation(FeatureOperation::Revolve {
-        construction:
-            cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                axis,
-                extent:
-                    cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                        termination:
-                            cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                    },
-                ..
-            },
-        op: BooleanOp::Cut,
-    }) = projected.evaluation.definition()
+    let Operation::Revolve {
+        origin,
+        direction,
+        angle,
+        op: BodyBoolean::Cut,
+        ..
+    } = projected
     else {
-        panic!("full revolve");
+        panic!("full revolve")
     };
-    assert_eq!(axis.origin.get(), Point3::new(5.0, 0.0, 0.0));
-    assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+    assert_eq!(origin.get(), Point3::new(5.0, 0.0, 0.0));
+    assert_eq!(direction.get(), Vector3::new(0.0, 1.0, 0.0));
     assert_eq!(angle.get(), std::f64::consts::TAU);
 }
 
@@ -402,10 +417,10 @@ fn parses_a_version_25_work_axis_after_its_stamps_and_third_value() {
 }
 
 fn replace_slot(source: &mut PmDcFeature, slot: usize, value: u32) {
-    let mut json = serde_json::to_value(&source).expect("feature JSON");
+    let mut json = json::to_value(&source).expect("feature JSON");
     json["properties"]["references"][slot] =
-        serde_json::to_value(reference(value)).expect("reference JSON");
-    *source = serde_json::from_value(json).expect("feature frame");
+        json::to_value(reference(value)).expect("reference JSON");
+    *source = json::from_value(json).expect("feature frame");
 }
 
 #[test]
@@ -482,10 +497,7 @@ fn an_absent_profile_repeat_keeps_the_selected_profile_and_result() {
     })
     .expect("candidate")
     .expect("revolve");
-    assert_eq!(
-        actual.evaluation.definition(),
-        expected.evaluation.definition()
-    );
+    assert_eq!(revolve_signature(&actual), revolve_signature(&expected));
     assert_eq!(actual_result, expected_result);
 }
 
@@ -523,14 +535,9 @@ fn a_multi_member_profile_requires_the_same_repeated_patch() {
     })
     .expect("candidate")
     .expect("revolve");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                profile: PlanarProfileRef::SketchSelection { selections, .. }, ..
-            }, ..
-        }) if selections.len() == 2
-    ));
+    assert!(
+        matches!(feature, Operation::Revolve { profile: ProfileRead::Selection { names, .. }, .. } if names.len() == 2)
+    );
     assert!(
         generated_revolve_with(REVOLVE_EXTENT_FULL, |source, properties, _, _| {
             configure(source, properties, true);
@@ -546,9 +553,10 @@ fn revolve_requires_an_angle_parameter_and_matching_feature_dimension() {
         Some(ParameterValue::Length(Length::new(1.0).expect("length"))),
     ] {
         assert!(
-            generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, parameters, _| parameters[0]
-                .value =
-                value)
+            generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, parameters, _| cache(
+                &mut parameters[0],
+                value
+            ))
             .is_none()
         );
     }
@@ -559,9 +567,9 @@ fn revolve_requires_an_angle_parameter_and_matching_feature_dimension() {
     );
     assert!(
         generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, _, dimensions| {
-            let mut json = serde_json::to_value(&dimensions[0]).expect("dimension JSON");
-            json["parameter"] = serde_json::to_value(reference(72)).expect("reference JSON");
-            dimensions[0] = serde_json::from_value(json).expect("dimension");
+            let mut json = json::to_value(&dimensions[0]).expect("dimension JSON");
+            json["parameter"] = json::to_value(reference(72)).expect("reference JSON");
+            dimensions[0] = json::from_value(json).expect("dimension");
         })
         .is_none()
     );
@@ -570,26 +578,17 @@ fn revolve_requires_an_angle_parameter_and_matching_feature_dimension() {
 #[test]
 fn native_dimension_annotation_data_does_not_change_the_angular_travel() {
     let (feature, _) = generated_revolve_with(1, |_, _, _, dimensions| {
-        let mut json = serde_json::to_value(&dimensions[0]).expect("dimension JSON");
-        json["item_count"] = serde_json::json!(1);
-        json["metadata"] = serde_json::to_value(crate::pmdc::PmDcListMetadata::U32([1, 0]))
-            .expect("metadata JSON");
-        json["items"] =
-            serde_json::to_value(cadmpeg_ir::native::bytes::NativeBytes::new([0x5au8; 24]))
-                .expect("data JSON");
-        dimensions[0] = serde_json::from_value(json).expect("dimension");
+        let mut json = json::to_value(&dimensions[0]).expect("dimension JSON");
+        json["item_count"] = cadmpeg_core::json!(1);
+        json["metadata"] =
+            json::to_value(crate::pmdc::PmDcListMetadata::U32([1, 0])).expect("metadata JSON");
+        json["items"] = json::to_value(cadmpeg_ir::native::bytes::NativeBytes::new([0x5au8; 24]))
+            .expect("data JSON");
+        dimensions[0] = json::from_value(json).expect("dimension");
     })
     .expect("candidate")
     .expect("revolve");
-    assert!(
-        matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Revolve {
-        construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-            extent: cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-            }, ..
-        }, ..
-    }) if angle.get() == 1.25)
-    );
+    assert!(matches!(feature, Operation::Revolve { angle, .. } if angle.get() == 1.25));
 }
 
 #[test]
@@ -615,9 +614,9 @@ fn revolve_rejects_an_unknown_operation_a_non_axis_and_a_zero_span() {
     );
     assert!(
         generated_revolve_with(REVOLVE_EXTENT_FULL, |_, properties, _, _| {
-            let mut json = serde_json::to_value(&properties[3]).expect("axis JSON");
-            json["kind"]["span"] = serde_json::json!([0.0, 0.0, 0.0]);
-            properties[3] = serde_json::from_value(json).expect("axis");
+            let mut json = json::to_value(&properties[3]).expect("axis JSON");
+            json["kind"]["span"] = cadmpeg_core::json!([0.0, 0.0, 0.0]);
+            properties[3] = json::from_value(json).expect("axis");
         })
         .is_none()
     );
@@ -634,28 +633,20 @@ fn revolve_extents_without_closed_operands_stay_native() {
 fn projects_the_positive_one_sided_angular_travel() {
     for value in [1.25, std::f64::consts::TAU + 1.0] {
         let (feature, _) = generated_revolve_with(1, |_, _, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(value).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(value).expect("angle"))),
+            );
         })
         .expect("candidate")
         .expect("partial revolve");
-        let FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction:
-                cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                    axis,
-                    extent:
-                        cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                            termination:
-                                cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                        },
-                    solid: Some(true),
-                    ..
-                },
-            ..
-        }) = feature.evaluation.definition()
+        let Operation::Revolve {
+            direction, angle, ..
+        } = feature
         else {
-            panic!("partial revolve");
+            panic!("partial revolve")
         };
-        assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+        assert_eq!(direction.get(), Vector3::new(0.0, 1.0, 0.0));
         assert_eq!(angle.get(), value);
     }
 }
@@ -670,26 +661,35 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
 
     for (span, low_z, high_z) in [(2.0, -20.0, 0.0), (-2.0, 0.0, 20.0)] {
         let (feature, _) = generated_revolve_with(1, |_, properties, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(
-                Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
-            ));
-            let mut json = serde_json::to_value(&properties[3]).expect("axis JSON");
-            json["kind"]["span"] = serde_json::json!([0.0, span, 0.0]);
-            properties[3] = serde_json::from_value(json).expect("axis");
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(
+                    Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
+                )),
+            );
+            let mut json = json::to_value(&properties[3]).expect("axis JSON");
+            json["kind"]["span"] = cadmpeg_core::json!([0.0, span, 0.0]);
+            properties[3] = json::from_value(json).expect("axis");
         })
         .expect("candidate")
         .expect("partial revolve");
-        let FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction:
-                cadmpeg_ir::features::revolve::RevolveConstruction::Resolved { axis, extent, .. },
+        let Operation::Revolve {
+            origin,
+            direction,
+            angle,
             ..
-        }) = feature.evaluation.definition()
+        } = feature
         else {
-            panic!("partial revolve");
+            panic!("partial revolve")
+        };
+        let axis = cadmpeg_ir::design::construction::AxisValue {
+            origin,
+            direction: cadmpeg_ir::units::UnitVector3::normalized(direction.get())
+                .expect("a nonzero axis direction"),
         };
         // A profile on the +X side of the axis, which passes through x = 5 mm.
         let profile = [Point3::new(15.0, 0.0, 0.0), Point3::new(25.0, 3.0, 0.0)];
-        let (low, high) = swept_box(&profile, axis, extent);
+        let (low, high) = swept_box(&profile, &axis, 0.0..=angle.get());
         assert!((low[2] - low_z).abs() <= EPS_SWEEP_MM, "{low:?}");
         assert!((high[2] - high_z).abs() <= EPS_SWEEP_MM, "{high:?}");
         assert!((low[0] - 5.0).abs() <= EPS_SWEEP_MM, "{low:?}");
@@ -701,7 +701,10 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
 fn a_fixed_angle_requires_positive_travel_and_a_proven_direction() {
     for value in [0.0, -1.0] {
         assert!(generated_revolve_with(1, |_, _, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(value).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(value).expect("angle"))),
+            );
         })
         .is_none());
     }
@@ -726,7 +729,10 @@ fn a_fixed_angle_requires_positive_travel_and_a_proven_direction() {
 fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
     let with_control = |control: u16, angle: f64| {
         generated_revolve_with(1, |_, properties, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(angle).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(angle).expect("angle"))),
+            );
             let record = properties
                 .iter_mut()
                 .find(|p| p.identity.record_ordinal == 9)
@@ -746,14 +752,8 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
             .expect("candidate")
             .expect("full turn");
         assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                    axis,
-                    extent: cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                        termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                    }, ..
-                }, ..
-            }) if angle.get() == std::f64::consts::TAU && axis.direction.get() == Vector3::new(0.0, 1.0, 0.0)),
+            matches!(feature, Operation::Revolve { angle, direction, .. }
+            if angle.get() == std::f64::consts::TAU && direction.get() == Vector3::new(0.0, 1.0, 0.0)),
             "control {control}"
         );
     }
@@ -769,18 +769,15 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
 fn a_full_turn_does_not_consume_the_stored_angle_value() {
     for value in [0.0, -1.0, 1.25, std::f64::consts::TAU + 1.0] {
         let (feature, _) = generated_revolve_with(REVOLVE_EXTENT_FULL, |_, _, parameters, _| {
-            parameters[0].value = Some(ParameterValue::Angle(Angle::new(value).expect("angle")));
+            cache(
+                &mut parameters[0],
+                Some(ParameterValue::Angle(Angle::new(value).expect("angle"))),
+            );
         })
         .expect("candidate")
         .expect("full turn");
         assert!(
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Revolve {
-            construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved {
-                extent: cadmpeg_ir::features::revolve::RevolveExtent::OneSided {
-                    termination: cadmpeg_ir::features::extents::AngularTermination::Angle { angle },
-                }, ..
-            }, ..
-        }) if angle.get() == std::f64::consts::TAU)
+            matches!(feature, Operation::Revolve { angle, .. } if angle.get() == std::f64::consts::TAU)
         );
     }
 }
@@ -790,16 +787,16 @@ fn revolve_axis_controls_require_the_complete_default_pattern() {
     for field in ["entity_flags", "values", "references", "marker", "state"] {
         assert!(
             generated_revolve_with(REVOLVE_EXTENT_FULL, |_, properties, _, _| {
-                let mut json = serde_json::to_value(&properties[3]).expect("axis JSON");
+                let mut json = json::to_value(&properties[3]).expect("axis JSON");
                 json["kind"][field] = match field {
-                    "entity_flags" => serde_json::json!(1),
-                    "values" => serde_json::json!([0, 1]),
-                    "references" => serde_json::to_value(reference_list(&[4])).expect("list JSON"),
-                    "marker" => serde_json::json!(true),
-                    "state" => serde_json::json!(2),
+                    "entity_flags" => cadmpeg_core::json!(1),
+                    "values" => cadmpeg_core::json!([0, 1]),
+                    "references" => json::to_value(reference_list(&[4])).expect("list JSON"),
+                    "marker" => cadmpeg_core::json!(true),
+                    "state" => cadmpeg_core::json!(2),
                     _ => unreachable!(),
                 };
-                properties[3] = serde_json::from_value(json).expect("axis");
+                properties[3] = json::from_value(json).expect("axis");
             })
             .is_none(),
             "axis {field}"
@@ -825,14 +822,10 @@ fn a_full_turn_accepts_both_stored_control_values() {
     })
     .expect("candidate")
     .expect("full turn");
-    let FeatureDefinition::Operation(FeatureOperation::Revolve {
-        construction: cadmpeg_ir::features::revolve::RevolveConstruction::Resolved { axis, .. },
-        ..
-    }) = feature.evaluation.definition()
-    else {
-        panic!("revolve");
+    let Operation::Revolve { direction, .. } = feature else {
+        panic!("revolve")
     };
-    assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+    assert_eq!(direction.get(), Vector3::new(0.0, 1.0, 0.0));
 }
 
 #[test]
@@ -868,12 +861,12 @@ fn control_enumerations_keep_all_values_and_require_exact_versioned_frames() {
 #[test]
 fn reference_qualifiers_do_not_change_dimension_or_profile_joins() {
     let projected = generated_revolve_with(REVOLVE_EXTENT_FULL, |source, _, _, dimensions| {
-        let mut json = serde_json::to_value(&source).expect("feature JSON");
-        json["properties"]["references"][11]["qualified"] = serde_json::json!(false);
-        *source = serde_json::from_value(json).expect("feature frame");
-        let mut json = serde_json::to_value(&dimensions[0]).expect("dimension JSON");
-        json["parameter"]["qualified"] = serde_json::json!(false);
-        dimensions[0] = serde_json::from_value(json).expect("dimension frame");
+        let mut json = json::to_value(&source).expect("feature JSON");
+        json["properties"]["references"][11]["qualified"] = cadmpeg_core::json!(false);
+        *source = json::from_value(json).expect("feature frame");
+        let mut json = json::to_value(&dimensions[0]).expect("dimension JSON");
+        json["parameter"]["qualified"] = cadmpeg_core::json!(false);
+        dimensions[0] = json::from_value(json).expect("dimension frame");
     });
     assert!(projected.expect("same selected records").is_ok());
 }
@@ -926,10 +919,7 @@ fn slot16_projects_both_values_and_reports_only_the_true_control() {
             .expect("candidate")
             .expect("revolve");
             if extent == REVOLVE_EXTENT_FULL {
-                assert_eq!(
-                    projected.evaluation.definition(),
-                    expected.evaluation.definition()
-                );
+                assert_eq!(revolve_signature(&projected), revolve_signature(&expected));
                 assert_eq!(result, expected_result);
             }
             assert_eq!(losses.len(), usize::from(value));

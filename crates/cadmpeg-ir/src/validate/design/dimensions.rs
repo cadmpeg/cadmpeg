@@ -407,7 +407,7 @@ pub(super) fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Opt
         (ParameterValue::Text(text), false) => Json::String(text.clone()),
         (ParameterValue::Text(_), true) => return None,
     };
-    serde_json::from_value::<T>(wire).ok()
+    cadmpeg_core::serde_erase::from_json_value::<T>(&wire).ok()
 }
 
 /// A bound dimension's parameter has the kind its value type takes, a cached
@@ -449,10 +449,11 @@ fn check_bound(
     let Some(record) = index.parameters.get(id) else {
         return;
     };
-    if matches!(record.kind, ValueKind::Native(_)) {
+    let Some(kind) = &record.kind else { return };
+    if matches!(kind, ValueKind::Native(_)) {
         return;
     }
-    if record.kind != value.kind {
+    if *kind != value.kind {
         super::error(
             findings,
             holder,
@@ -460,7 +461,7 @@ fn check_bound(
                 "design.dimension-binds-kind",
                 "a {} dimension binds {id}, whose kind is {:?}",
                 value.name,
-                record.kind
+                kind
             ),
         );
         return;

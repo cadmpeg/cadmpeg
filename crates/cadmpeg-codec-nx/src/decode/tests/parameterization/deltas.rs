@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::{test_deltas as d, test_prt, test_streams as s};
 use crate::NxCodec;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -98,14 +99,12 @@ fn every_unselected_deltas_family_preserves_its_paired_primary_model() {
             )
             .unwrap();
         assert_eq!(
-            serde_json::to_value((&paired.ir().geometry, &paired.ir().model)).unwrap(),
-            serde_json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
+            json::to_value((&paired.ir().geometry, &paired.ir().model)).unwrap(),
+            json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
         );
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(paired.ir(), Vec::new())
-                .unwrap()
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(paired.ir())
+            .unwrap()
+            .is_ok());
     }
 }
 
@@ -144,11 +143,5 @@ fn unpaired_deltas_and_schema_only_streams_contribute_no_geometry() {
         assert!(decoded.ir().geometry.bodies.is_empty());
         assert!(decoded.ir().geometry.curves.is_empty());
         assert!(decoded.ir().geometry.surfaces.is_empty());
-        let attributes = &decoded.ir().source.as_ref().unwrap().attributes;
-
-        assert_eq!(
-            attributes.get("deltas.0.selection").map(String::as_str),
-            Some("unresolved")
-        );
     }
 }

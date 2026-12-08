@@ -681,6 +681,11 @@ pub(crate) fn patch_sketch_curves(
                     12,
                 )
             }
+            SketchCurveGeometry::Ellipse { .. } => {
+                return Err(CodecError::NotImplemented(
+                    "F3D sketch ellipse edits have no writer".into(),
+                ));
+            }
             SketchCurveGeometry::Nurbs { geometry, .. } => {
                 let knots = geometry.knots();
                 patch_sketch_nurbs(
@@ -785,8 +790,9 @@ pub(super) fn patch_sketch_relations(
 
 #[cfg(test)]
 mod tests {
-    use super::patch_material_assignments;
+    use super::{patch_material_assignments, patch_sketch_curves};
     use crate::records::references::DesignMaterialAssignment;
+    use cadmpeg_core::serde_erase::json;
 
     const SUFFIX_AT: usize = 0;
     const ENTITY_ID_AT: usize = 8;
@@ -798,7 +804,7 @@ mod tests {
     }
 
     fn assignment_document(located: bool) -> serde_json::Value {
-        let mut document = serde_json::json!({
+        let mut document = cadmpeg_core::json!({
             "id": "material#0",
             "asm_body_key": 42,
             "asm_body_key_offset": 200,
@@ -817,14 +823,14 @@ mod tests {
 
     #[test]
     fn every_admitted_material_physical_token_is_patched_into_the_source_bytes() {
-        let error = serde_json::from_value::<DesignMaterialAssignment>(assignment_document(false))
+        let error = json::from_value::<DesignMaterialAssignment>(assignment_document(false))
             .expect_err("a token the patch cannot write is not admitted")
             .to_string();
         assert!(error.contains("physical_token"), "{error}");
         assert!(error.contains("physical_token_offset"), "{error}");
 
         let assignment: DesignMaterialAssignment =
-            serde_json::from_value(assignment_document(true)).expect("located material token");
+            json::from_value(assignment_document(true)).expect("located material token");
         let mut bytes = vec![0u8; 128];
         patch_material_assignments(&mut bytes, std::slice::from_ref(&assignment))
             .expect("patch material assignment");
@@ -835,5 +841,31 @@ mod tests {
         );
         assert_eq!(&bytes[ENTITY_ID_AT..VISUAL_GUID_AT], &utf16("0_985")[..]);
         assert_eq!(&bytes[SUFFIX_AT..SUFFIX_AT + 8], &985u64.to_le_bytes()[..]);
+    }
+
+    #[test]
+    fn a_sketch_ellipse_edit_is_refused_and_leaves_the_bytes() {
+        let geometry = crate::records::sketch_geometry::SketchCurveGeometry::ellipse(
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            [
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+            ],
+            [20.0, 10.0],
+            [0.0, 1.0],
+        )
+        .unwrap();
+        let mut bytes = vec![0; 256];
+        let error = patch_sketch_curves(
+            &mut bytes,
+            &[crate::writer::patch::edits::SketchCurveEdit {
+                offset: 0,
+                geometry_offset: 133,
+                geometry,
+            }],
+        )
+        .expect_err("ellipse edits have no writer");
+        assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+        assert!(bytes.iter().all(|byte| *byte == 0));
     }
 }

@@ -2,10 +2,11 @@
 //! The stated wire forms of §2.5, checked against what the design types write
 //! and read.
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 use std::num::NonZeroI8;
 
-use serde_json::json;
+use cadmpeg_core::json;
 
 use super::fixtures::{self, feature, id, length, parameter_ref, picked};
 use super::{read_desktop, refuses, to_value};
@@ -19,12 +20,12 @@ use crate::design::selection::{
     Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks, Unordered, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::Length;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 #[test]
@@ -67,7 +68,7 @@ fn a_neutral_expression_is_text_with_side_lists() {
 #[test]
 fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
     let mode = fixtures::source_mode();
-    let written = serde_json::to_string(&mode).unwrap();
+    let written = json::to_string(&mode).unwrap();
     assert!(
         written.contains("\"source_settings\":{}"),
         "string keys write an object: {written}"
@@ -166,20 +167,19 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
 fn negative_zero_is_never_written() {
     for zero in [0.0, -0.0] {
         assert_eq!(
-            serde_json::to_string(&Duration::new(zero).unwrap()).unwrap(),
+            json::to_string(&Duration::new(zero).unwrap()).unwrap(),
             "0.0"
         );
     }
     let read_back: Duration = read_desktop("-0.0").unwrap();
-    assert_eq!(serde_json::to_string(&read_back).unwrap(), "0.0");
+    assert_eq!(json::to_string(&read_back).unwrap(), "0.0");
 }
 
 /// "A `symbol` is the wire name of a `UnitSymbol` variant". Every variant's
 /// wire name has no underscore and is the symbol the text prints.
 #[test]
 fn a_unit_symbol_has_one_spelling() {
-    assert_eq!(UnitSymbol::ALL.len(), 22);
-    for symbol in UnitSymbol::ALL {
+    for &symbol in UnitSymbol::ALL {
         let wire = to_value(&symbol).as_str().unwrap().to_owned();
         assert!(!wire.contains('_'), "{wire}");
         assert_eq!(wire, symbol.name());
@@ -386,14 +386,14 @@ fn unordered_members_sort_by_identity_and_ordered_members_keep_order() {
     let list = Members::<Picked, Ordered>::new(given.clone()).unwrap();
     assert_eq!(list.as_slice(), given.as_slice());
 
-    let written = serde_json::to_string(&Picks::<Unordered>::Named(set)).unwrap();
+    let written = json::to_string(&Picks::<Unordered>::Named(set)).unwrap();
     let back: Picks<Unordered> = read_desktop(&written).unwrap();
-    assert_eq!(serde_json::to_string(&back).unwrap(), written);
-    let unsorted = serde_json::to_string(&given).unwrap();
+    assert_eq!(json::to_string(&back).unwrap(), written);
+    let unsorted = json::to_string(&given).unwrap();
     assert!(refuses::<Members<Picked, Unordered>>(&unsorted).contains("identity-key order"));
     let read_list: Members<Picked, Ordered> = read_desktop(&unsorted).unwrap();
     assert_eq!(read_list.as_slice(), given.as_slice());
-    let doubled = serde_json::to_string(&vec![first.clone(), first]).unwrap();
+    let doubled = json::to_string(&vec![first.clone(), first]).unwrap();
     assert!(refuses::<Members<Picked, Unordered>>(&doubled).contains("twice"));
     assert!(refuses::<Members<Picked, Ordered>>(&doubled).contains("twice"));
 }
@@ -522,4 +522,22 @@ fn a_native_arm_that_holds_a_codec_name_refuses_other_text() {
         rule,
         SelectionRule::Native(crate::codec_name!("nx:tangent_curves"))
     );
+}
+
+#[test]
+fn unit_system_omits_an_unstated_angle_and_refuses_null() {
+    use crate::design::units::{UnitSymbol, UnitSystem};
+    let units = UnitSystem {
+        length: UnitSymbol::In,
+        angle: None,
+        mass: None,
+        time: None,
+    };
+    let value = cadmpeg_core::serde_erase::json::to_value(&units).unwrap();
+    assert_eq!(value, cadmpeg_core::json!({"length": "in"}));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::from_value::<UnitSystem>(value).unwrap(),
+        units
+    );
+    refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
 }

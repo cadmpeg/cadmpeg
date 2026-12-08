@@ -5,19 +5,19 @@ use std::collections::BTreeSet;
 
 use super::picks::{self, Class};
 use super::{assembly, error, warning, Site};
-use crate::design::ids::SheetMetalRuleId;
 use crate::design::names::NameKind;
 use crate::design::ops::shared::{Limit, Span};
 use crate::design::ops::sheet_metal::{
     BendAllowance, BendEquations, BendSet, BendTable, ConnectBetween, ConvertBend, ConvertFrom,
-    Flange, FlangeHeight, FlangeWidth, HeightDatum, Hem, KFactorTable, Rip, RipPath, SheetMetal,
+    Flange, FlangeHeight, FlangeWidth, HeightDatum, KFactorTable, Rip, RipPath, SheetMetal,
     SheetMetalKind, StampForm, StampOutline,
 };
-use crate::design::options::{Thickness, WallSide};
-use crate::design::selection::{PickContext, SetSelection};
+use crate::design::options::{ProfileRef, Thickness, WallSide};
+use crate::design::selection::{PickContext, PickTarget, SetSelection};
 use crate::report::check::Finding;
 
 use super::super::records::DesignRecords;
+use super::super::sheets::named_rule;
 use super::options;
 
 /// Rule ids are unique, and each rule's tables and equations are ordered.
@@ -142,26 +142,9 @@ fn check_equations(id: &str, equations: &BendEquations, findings: &mut Vec<Findi
     }
 }
 
-/// The rule a sheet-metal kind names.
-const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleId> {
-    match kind {
-        SheetMetalKind::ApplyRule { rule, .. } => Some(rule),
-        SheetMetalKind::Wall { rule, .. }
-        | SheetMetalKind::ContourFlange { rule, .. }
-        | SheetMetalKind::ExtrudedHole { rule, .. }
-        | SheetMetalKind::Stamp { rule, .. }
-        | SheetMetalKind::ToolForm { rule, .. } => rule.as_ref(),
-        SheetMetalKind::Flange(Flange { rule, .. }) | SheetMetalKind::Hem(Hem { rule, .. }) => {
-            rule.as_ref()
-        }
-        SheetMetalKind::Convert(convert) => convert.rule.as_ref(),
-        _ => None,
-    }
-}
-
 /// A selection holds one pick, of a kind `allowed` admits.
 fn check_one(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     field: &str,
     what: &str,
     selection: &SetSelection,
@@ -183,7 +166,7 @@ fn check_one(
 
 pub(super) fn check_sheet_metal(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     sheet: &SheetMetal,
     findings: &mut Vec<Finding>,
 ) {
@@ -277,6 +260,7 @@ pub(super) fn check_sheet_metal(
                     let message = "a ContourFlange.extent end is other than AtOrigin, a positive Amount, ToPoint, ToPlane, or ToGeometry";
                     match &**limit {
                         Limit::AtOrigin
+                        | Limit::Unread
                         | Limit::ToPoint(_)
                         | Limit::ToPlane(_)
                         | Limit::ToGeometry { .. } => {}
@@ -328,7 +312,8 @@ pub(super) fn check_sheet_metal(
                         ),
                     );
                 }
-                if bend.radius.as_ref() == Some(&vertex_bend.radius)
+                if vertex_bend.radius.is_some()
+                    && bend.radius == vertex_bend.radius
                     && bend.radius_side == vertex_bend.radius_side
                 {
                     warning(
@@ -564,6 +549,7 @@ pub(super) fn check_sheet_metal(
                         allowed,
                         findings,
                     );
+                    check_open_edge(index, site, profile, open_edge, findings);
                 }
                 StampForm::Bead { path, .. } => {
                     options::check_profile(site, "StampForm::Bead.path", path, findings);
@@ -651,7 +637,63 @@ pub(super) fn check_sheet_metal(
     }
 }
 
-fn check_bends(site: Site<'_>, bends: Option<&BendSet>, findings: &mut Vec<Finding>) {
+/// A `Louver.open_edge` picks a curve of the sketch its profile picks, where
+/// the profile names its sketch.
+fn check_open_edge(
+    index: &DesignRecords<'_>,
+    site: Site<'_, '_>,
+    profile: &ProfileRef,
+    open_edge: &SetSelection,
+    findings: &mut Vec<Finding>,
+) {
+    let (Some(profile), Some(open_edge)) = (picks::named(profile), picks::named(open_edge)) else {
+        return;
+    };
+    let sketch_of = |entity: &str| {
+        index
+            .ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|record| record.id.as_str() == entity)
+            .map(|record| record.sketch.as_str())
+    };
+    let mut sketches = BTreeSet::new();
+    for pick in profile {
+        let sketch = match &pick.target {
+            PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => {
+                Some(sketch.as_str())
+            }
+            PickTarget::SketchEntity(entity) => sketch_of(entity.as_str()),
+            _ => None,
+        };
+        let Some(sketch) = sketch else {
+            return;
+        };
+        sketches.insert(sketch);
+    }
+    for pick in open_edge {
+        let PickTarget::SketchEntity(entity) = &pick.target else {
+            continue;
+        };
+        let Some(sketch) = sketch_of(entity.as_str()) else {
+            continue;
+        };
+        if !sketches.contains(sketch) || super::sketches::picks_point(index, &pick.target) {
+            error(
+                findings,
+                site.entity,
+                crate::rule!(
+                    "design.louver-open-edge-no-curve-profile-sketch",
+                    "Louver.open_edge picks {}, which is no curve of its profile's sketch",
+                    entity.as_str()
+                ),
+            );
+        }
+    }
+}
+
+fn check_bends(site: Site<'_, '_>, bends: Option<&BendSet>, findings: &mut Vec<Finding>) {
     if let Some(BendSet::Selected(selection)) = bends {
         if let Some(class) = picks::refused(selection, picks::is_face) {
             error(
@@ -666,14 +708,14 @@ fn check_bends(site: Site<'_>, bends: Option<&BendSet>, findings: &mut Vec<Findi
     }
 }
 
-fn check_outline(site: Site<'_>, outline: &StampOutline, findings: &mut Vec<Finding>) {
+fn check_outline(site: Site<'_, '_>, outline: &StampOutline, findings: &mut Vec<Finding>) {
     if let StampOutline::Profile(profile) = outline {
         options::check_profile(site, "StampOutline::Profile", profile, findings);
     }
 }
 
 fn check_relief(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     bend: &crate::design::ops::sheet_metal::BendSpec,
     findings: &mut Vec<Finding>,
 ) {
@@ -691,7 +733,7 @@ fn check_relief(
     }
 }
 
-fn check_flange(site: Site<'_>, flange: &Flange, findings: &mut Vec<Finding>) {
+fn check_flange(site: Site<'_, '_>, flange: &Flange, findings: &mut Vec<Finding>) {
     let distance = matches!(flange.height, Some(FlangeHeight::Distance(_)));
     if flange.height_datum.is_some() && !distance && flange.outline.is_none() {
         error(
@@ -753,7 +795,7 @@ fn check_flange(site: Site<'_>, flange: &Flange, findings: &mut Vec<Finding>) {
 
 /// A rip's faces pick faces and are not empty; a ruling or a line picks one
 /// face, and a line's ends differ.
-pub(super) fn check_rip(site: Site<'_>, rip: &Rip, convert: bool, findings: &mut Vec<Finding>) {
+pub(super) fn check_rip(site: Site<'_, '_>, rip: &Rip, convert: bool, findings: &mut Vec<Finding>) {
     match rip {
         Rip::Faces { faces } => {
             if picks::is_empty(faces) {
@@ -790,7 +832,7 @@ pub(super) fn check_rip(site: Site<'_>, rip: &Rip, convert: bool, findings: &mut
     }
 }
 
-fn check_rip_path(site: Site<'_>, path: &RipPath, findings: &mut Vec<Finding>) {
+fn check_rip_path(site: Site<'_, '_>, path: &RipPath, findings: &mut Vec<Finding>) {
     match path {
         RipPath::Ruling { face, .. } => {
             check_one(

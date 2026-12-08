@@ -4,13 +4,14 @@ use crate::hash::digest::Sha256Digest;
 use crate::provenance::SourceOwner;
 use crate::source_fidelity::{DecodeSidecar, RetainedSourceRecord};
 use crate::{CadIr, UnknownRecord};
+use cadmpeg_core::serde_erase::json;
 
 fn sidecar_wire() -> serde_json::Value {
     let mut fidelity = super::fidelity();
     fidelity
         .insert_retained_record(id("a"), record(b"abc"))
         .unwrap();
-    serde_json::to_value(DecodeSidecar::bind_sha256(
+    json::to_value(DecodeSidecar::bind_sha256(
         crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
         report(),
         fidelity,
@@ -167,19 +168,20 @@ fn charged_native_unknown_attachment_refuses_nesting_limit() {
 fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
     let valid = sidecar_wire();
     assert_eq!(valid["ir_version"], crate::IR_VERSION);
-    assert!(DecodeSidecar::from_json(&valid.to_string()).is_ok());
-    assert!(serde_json::from_value::<DecodeSidecar>(valid.clone()).is_ok());
+    assert!(DecodeSidecar::read(&valid.to_string())
+        .map(|(sidecar, _)| sidecar)
+        .is_ok());
     for version in [
         None,
         Some(serde_json::Value::Null),
-        Some(serde_json::json!(0)),
-        Some(serde_json::json!(false)),
-        Some(serde_json::json!("unsupported")),
-        Some(serde_json::json!("7")),
-        Some(serde_json::json!("8")),
-        Some(serde_json::json!("9")),
-        Some(serde_json::json!("12")),
-        Some(serde_json::json!({})),
+        Some(cadmpeg_core::json!(0)),
+        Some(cadmpeg_core::json!(false)),
+        Some(cadmpeg_core::json!("unsupported")),
+        Some(cadmpeg_core::json!("7")),
+        Some(cadmpeg_core::json!("8")),
+        Some(cadmpeg_core::json!("9")),
+        Some(cadmpeg_core::json!("12")),
+        Some(cadmpeg_core::json!({})),
     ] {
         let mut wire = valid.clone();
         match version {
@@ -190,9 +192,9 @@ fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
                 wire.as_object_mut().unwrap().remove("ir_version");
             }
         }
-        let error = DecodeSidecar::from_json(&wire.to_string()).unwrap_err();
-        assert!(error.to_string().contains("ir_version"), "{error}");
-        let error = serde_json::from_value::<DecodeSidecar>(wire).unwrap_err();
+        let error = DecodeSidecar::read(&wire.to_string())
+            .map(|(sidecar, _)| sidecar)
+            .unwrap_err();
         assert!(error.to_string().contains("ir_version"), "{error}");
     }
 }
@@ -200,7 +202,9 @@ fn complete_sidecar_requires_the_current_ir_version_on_both_read_routes() {
 #[test]
 fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
     let valid = sidecar_wire();
-    assert!(DecodeSidecar::from_json(&valid.to_string()).is_ok());
+    assert!(DecodeSidecar::read(&valid.to_string())
+        .map(|(sidecar, _)| sidecar)
+        .is_ok());
     for digest in [
         String::new(),
         "a".repeat(63),
@@ -210,7 +214,9 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
     ] {
         let mut wire = valid.clone();
         wire["ir_sha256"] = digest.into();
-        assert!(DecodeSidecar::from_json(&wire.to_string()).is_err());
+        assert!(DecodeSidecar::read(&wire.to_string())
+            .map(|(sidecar, _)| sidecar)
+            .is_err());
     }
     for key in ["", "record", "a:b:c#", "a:b:c#with space"] {
         let mut wire = valid.clone();
@@ -220,29 +226,37 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
         let record = records.remove(id("a").as_str()).unwrap();
         records.insert(key.into(), record);
         assert!(
-            DecodeSidecar::from_json(&wire.to_string()).is_err(),
+            DecodeSidecar::read(&wire.to_string())
+                .unwrap()
+                .0
+                .fidelity
+                .is_none(),
             "{key:?}"
         );
     }
     let mut wire = valid;
-    wire["fidelity"]["retained_records"][id("a").as_str()]["bytes"] = serde_json::json!({
+    wire["fidelity"]["retained_records"][id("a").as_str()]["bytes"] = cadmpeg_core::json!({
         "kind": "digest", "byte_len": 3, "sha256": "wire-value"
     });
-    let error = DecodeSidecar::from_json(&wire.to_string()).unwrap_err();
-    assert!(error.to_string().contains(id("a").as_str()), "{error}");
+    let (sidecar, notes) = DecodeSidecar::read(&wire.to_string()).unwrap();
+    assert!(sidecar.fidelity.is_none());
+    assert!(notes[0].message.contains(id("a").as_str()));
 }
 
 #[test]
 fn complete_sidecar_admission_checks_inline_and_digest_extents() {
     for (image, admitted) in [
-        (serde_json::json!({"kind": "inline", "data": ""}), true),
-        (serde_json::json!({"kind": "inline", "data": "AQ=="}), false),
+        (cadmpeg_core::json!({"kind": "inline", "data": ""}), true),
         (
-            serde_json::json!({"kind": "digest", "byte_len": 0, "sha256": Sha256Digest::digest(b"")}),
+            cadmpeg_core::json!({"kind": "inline", "data": "AQ=="}),
+            false,
+        ),
+        (
+            cadmpeg_core::json!({"kind": "digest", "byte_len": 0, "sha256": Sha256Digest::digest(b"")}),
             true,
         ),
         (
-            serde_json::json!({"kind": "digest", "byte_len": 1, "sha256": Sha256Digest::digest(b"a")}),
+            cadmpeg_core::json!({"kind": "digest", "byte_len": 1, "sha256": Sha256Digest::digest(b"a")}),
             false,
         ),
     ] {
@@ -250,20 +264,21 @@ fn complete_sidecar_admission_checks_inline_and_digest_extents() {
         let record = &mut wire["fidelity"]["retained_records"][id("a").as_str()];
         record["offset"] = u64::MAX.into();
         record["bytes"] = image;
-        let parsed = DecodeSidecar::from_json(&wire.to_string());
+        let parsed = DecodeSidecar::read(&wire.to_string()).map(|(sidecar, _)| sidecar);
         if admitted {
             let parsed = parsed.unwrap();
             assert_eq!(
                 parsed
                     .fidelity
+                    .as_ref()
+                    .unwrap()
                     .retained_record(id("a").as_str())
                     .unwrap()
                     .end_offset(),
                 u64::MAX
             );
         } else {
-            let error = parsed.unwrap_err();
-            assert!(error.to_string().contains(id("a").as_str()), "{error}");
+            assert!(parsed.unwrap().fidelity.is_none());
         }
     }
     assert!(RetainedSourceRecord::from_bytes(
@@ -448,7 +463,7 @@ fn failed_existing_native_admission_leaves_both_destinations_unchanged() {
         .set_arena(
             &crate::native::test_ctx(),
             "unknowns",
-            &[serde_json::json!({"id": id("bad"), "links": [1]})],
+            &[cadmpeg_core::json!({"id": id("bad"), "links": [1]})],
         )
         .unwrap();
     let mut fidelity = super::fidelity();
@@ -521,7 +536,7 @@ fn attached_unknown_record_retains_its_native_text_once() {
 
     let link = "synthetic:model:point#target";
     let incoming = UnknownRecord::retained(id("bytes"), 0, vec![1, 2, 3, 4], vec![link.into()]);
-    let native_text = serde_json::to_vec(&serde_json::json!({
+    let native_text = json::to_vec(&cadmpeg_core::json!({
         "id": id("bytes").as_str(),
         "links": [link],
     }))

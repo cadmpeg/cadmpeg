@@ -3,10 +3,10 @@
 //! one `v`, for inner integrals along the isoline.
 
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::placement::Placement;
 use super::surface::{Chart, Partials};
@@ -14,6 +14,7 @@ use crate::context::Eval;
 use crate::failure::Measure;
 
 /// The highest degree a column evaluates with stack basis buffers.
+// resource-cap: MAX_COLUMN_DEGREE = N
 const MAX_COLUMN_DEGREE: usize = 15;
 
 /// Basis values of one degree, on the stack.
@@ -152,7 +153,7 @@ impl<'a> Isoline<'a> {
         let mut controls = Vec::with_capacity(v_count);
         let mut across = Vec::with_capacity(v_count);
         let mut twice_across = offset_distance.map(|_| Vec::with_capacity(v_count));
-        let rational = surface.pole_weights().is_some();
+        let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
         if let Some(twice_across) = &mut twice_across {
             for j in 0..v_count {
                 let mut control = [0.0; 4];
@@ -285,7 +286,7 @@ impl<'a> Isoline<'a> {
         eval.charge(work)?;
         let mut controls = Vec::with_capacity(u_count);
         let mut across = Vec::with_capacity(u_count);
-        let rational = surface.pole_weights().is_some();
+        let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
         if rational {
             for i in 0..u_count {
                 let mut control = [0.0; 4];
@@ -646,7 +647,7 @@ pub(crate) fn nurbs_surface_partials_fast(
     let mut point = [0.0; 4];
     let mut du_lanes = [0.0; 4];
     let mut dv_lanes = [0.0; 4];
-    let rational = surface.pole_weights().is_some();
+    let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
     for a in 0..=u_degree {
         let row = u_span + a - u_degree;
         let mut row_val = [0.0; 4];

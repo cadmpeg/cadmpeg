@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `EXTRACT_FACE` extraction and composed neutral, fidelity, and native admission.
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
 
 fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
@@ -29,21 +30,26 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
     let records = &result.ir().native.namespace("nx").unwrap().arenas()
         ["feature_extract_face_construction_envelopes"];
     assert_eq!(records.len(), 1);
-    let wire = serde_json::to_value(&records[0]).unwrap();
-    let relation = serde_json::json!({"key":7,"left":{"object_index":0,"raw_object_index":"00"},"right":{"object_index":1,"raw_object_index":"8001"}});
+    let wire = json::to_value(&records[0]).unwrap();
+    let relation = cadmpeg_core::json!({"key":7,"left":{"object_index":0,"raw_object_index":"00"},"right":{"object_index":1,"raw_object_index":"8001"}});
     assert_eq!(
         wire["lanes"],
-        serde_json::json!([[relation.clone(), relation], []])
+        cadmpeg_core::json!([[relation.clone(), relation], []])
     );
     assert_eq!(wire["navigator_text"], "é");
     assert_eq!(wire["byte_len"], 55);
-    assert_eq!(
-        serde_json::to_value(result.ir().model.features[0].evaluation.definition()).unwrap(),
-        serde_json::json!({"kind": "operation", "value": {"kind": "unresolved", "value": {"family":"extract_face"}}})
-    );
-    let (mut ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
+    let cadmpeg_ir::design::feature::FeatureOperation::Extract(extract) =
+        &result.ir().design.features[0].definition.operation
+    else {
+        panic!("extract operation")
+    };
+    assert!(matches!(
+        extract.source.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+    assert_eq!(extract.reversed, None);
+    let (mut ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(
@@ -52,7 +58,7 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
                 .is_empty()
         );
         let mut invalid = wire;
-        invalid["lanes"][0][0]["right"]["object_index"] = serde_json::json!(2);
+        invalid["lanes"][0][0]["right"]["object_index"] = cadmpeg_core::json!(2);
         ir.native
             .namespace_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(

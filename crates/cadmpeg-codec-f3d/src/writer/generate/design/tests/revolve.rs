@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::codec::write::MissingStateForm;
 use cadmpeg_ir::design::construction::{
     AxisValue, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOptions, SolidOutput,
 };
-use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
@@ -28,22 +29,25 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::parameters::ParameterValue as V10Value;
-use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::super::item::{Decision, Item};
 use super::super::parameters::OwnedParameter;
 use super::super::{plan, Fallback};
 use super::roster::segment;
-use super::sketch::{entity_id, feature, feature_id, frame, picked, point2, principal, Source};
-use super::{loss, neutral, number, parameter, parameter_id, reference, root, write, write_bytes};
+use super::sketch::{
+    entity_id, feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
+};
+use super::{
+    loss, neutral, number, parameter, parameter_id, reference, root, write, write_bytes,
+    write_bytes_as,
+};
 
 mod body;
 
@@ -239,6 +243,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
     let revolve = feature_id("revolve");
     let timeline = ContainerId::mint("test:design:container#timeline").expect("identity grammar");
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: timeline.clone(),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(sketch), Member::Feature(revolve.clone())],
@@ -261,6 +266,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir
 }
@@ -277,12 +283,16 @@ fn tube_design() -> CadIr {
 /// The item the design writes for `ir`'s revolve, or the reason the Base
 /// Feature holds it.
 fn decided(ir: &CadIr) -> Result<usize, String> {
-    let design = plan(ir, &Fallback::default())
+    let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
         .expect("a plan")
         .expect("a design scope");
     match design.item {
-        Decision::Item(Item::Revolve(plan)) => Ok(plan.sides.len()),
-        Decision::Item(Item::Extrude(_)) => Err("an Extrude".to_owned()),
+        Decision::Items(items) => match items.as_slice() {
+            [Item::Revolve(plan)] => {
+                Ok(plan.result.as_ref().map_or(0, |result| result.sides.len()))
+            }
+            other => Err(format!("{other:?}")),
+        },
         Decision::BaseFeature { reason, .. } => Err(reason),
         Decision::None => Err("no item".to_owned()),
     }
@@ -306,21 +316,14 @@ fn reference_at(bytes: &[u8], at: usize) -> u64 {
     u64_at(bytes, at + 1)
 }
 
-/// The decoded v10 `Revolve`: its construction and its operation.
-fn decoded_revolve(
-    decoded: &CadIr,
-) -> (
-    &RevolveConstruction,
-    &cadmpeg_ir::features::operation_settings::BooleanOp,
-) {
+/// The decoded Revolve operation in the design.
+fn decoded_revolve(decoded: &CadIr) -> &Revolve {
     decoded
-        .model
+        .design
         .features
         .iter()
-        .find_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Revolve { construction, op },
-            ) => Some((construction, op)),
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Revolve(revolve) => Some(revolve.as_ref()),
             _ => None,
         })
         .expect("a decoded Revolve")
@@ -332,23 +335,27 @@ fn a_rectangle_beside_a_centreline_is_a_revolve_of_four_sides() {
     let (report, decoded, bytes) = write_bytes(&tube_design());
     let missing = loss(&report, EVALUATION_MISSING).join("\n");
     assert!(!missing.contains("feature#revolve"), "{missing}");
-    let (construction, op) = decoded_revolve(&decoded);
-    assert_eq!(
-        *op,
-        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody
+    let revolve = decoded_revolve(&decoded);
+    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+    let Some(Span::Between { start, end }) = &revolve.span else {
+        panic!("one-sided span: {:?}", revolve.span)
+    };
+    assert!(matches!(**start, Limit::AtOrigin));
+    let Limit::Amount(Dimension::Parameter(parameter)) = &**end else {
+        panic!("angle: {end:?}")
+    };
+    let parameter = decoded
+        .design
+        .parameters
+        .iter()
+        .find(|row| &row.id == parameter)
+        .expect("angle parameter");
+    assert!(
+        matches!(&parameter.value, Some(ParameterValue::Number(angle)) if (angle.get() - TAU).abs() <= TOLERANCE)
     );
-    let RevolveConstruction::Resolved { extent, axis, .. } = construction else {
-        panic!("a resolved revolve: {construction:?}");
-    };
-    let RevolveExtent::OneSided { termination } = extent else {
-        panic!("one side: {extent:?}");
-    };
-    let cadmpeg_ir::features::extents::AngularTermination::Angle { angle } = termination else {
-        panic!("an angle: {termination:?}");
-    };
-    assert!((angle.get() - TAU).abs() <= TOLERANCE, "{angle:?}");
-    assert!(axis.reference.is_some(), "{axis:?}");
-    let direction = cadmpeg_ir::features::geometry::FiniteVector3::from(axis.direction).get();
+    let axis = revolve.axis.as_ref().expect("axis");
+    assert!(!axis.inputs.is_empty(), "{axis:?}");
+    let direction = Vector3::from(axis.resolved.as_ref().expect("resolved axis").direction);
     assert!((direction.z.abs() - 1.0).abs() <= TOLERANCE, "{axis:?}");
 
     let design = segment(&bytes, "FusionDesignSegmentType1");
@@ -691,7 +698,7 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| {
             revolve.output.boolean = Some(Boolean::Apply {
                 op: BooleanOp::Cut,
-                targets: None,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
             });
         }),
         reason("it does not make one new solid")
@@ -773,7 +780,7 @@ fn turn_parameter(degrees: f64) -> DesignParameter {
         neutral(number(degrees, Some(UnitSymbol::Deg))),
         Some(degrees.to_radians()),
     );
-    turn.kind = ValueKind::Quantity(Quantity::ANGLE);
+    turn.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     turn
 }
 
@@ -793,13 +800,16 @@ fn bound_to(parameters: Vec<DesignParameter>) -> CadIr {
 /// The `AlongAngle` parameter of the Revolve the design writes for `ir`, or
 /// the reason the Base Feature holds it.
 fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
-    let design = plan(ir, &Fallback::default())
+    let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
         .expect("a plan")
         .expect("a design scope");
     match design.item {
-        Decision::Item(Item::Revolve(plan)) => Ok(plan.angle.clone()),
+        Decision::Items(items) => match items.as_slice() {
+            [Item::Revolve(plan)] => Ok(plan.angle.clone()),
+            other => Err(format!("{other:?}")),
+        },
         Decision::BaseFeature { reason, .. } => Err(reason),
-        other => Err(format!("{other:?}")),
+        Decision::None => Err("no item".to_owned()),
     }
 }
 
@@ -807,28 +817,23 @@ fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
 fn decoded_parameter<'a>(
     decoded: &'a CadIr,
     name: &str,
-) -> (
-    &'a cadmpeg_ir::features::parameters::DesignParameter,
-    &'a cadmpeg_ir::features::FeatureId,
-) {
+) -> (&'a DesignParameter, &'a cadmpeg_ir::design::ids::FeatureId) {
     let revolve = decoded
-        .model
+        .design
         .features
         .iter()
-        .find(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::Revolve { .. }
-                )
-            )
-        })
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Revolve(_)))
         .expect("a decoded Revolve");
     let parameter = decoded
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == name)
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|value| value.as_str() == name)
+        })
         .unwrap_or_else(|| panic!("a decoded parameter {name}"));
     (parameter, &revolve.id)
 }
@@ -846,8 +851,12 @@ fn an_angle_bound_to_a_full_turn_parameter_is_owned_by_the_revolve() {
     let missing = loss(&report, EVALUATION_MISSING).join("\n");
     assert!(!missing.contains("feature#revolve"), "{missing}");
     let (turn, revolve) = decoded_parameter(&decoded, "Turn");
-    assert_eq!(turn.owner.as_ref(), Some(revolve), "{turn:#?}");
-    let Some(V10Value::Angle(value)) = &turn.value else {
+    assert_eq!(
+        turn.owner,
+        Some(ParameterOwner::Feature(revolve.clone())),
+        "{turn:#?}"
+    );
+    let Some(ParameterValue::Number(value)) = &turn.value else {
         panic!("Turn is an angle: {turn:#?}");
     };
     assert!((value.get() - TAU).abs() <= TOLERANCE, "{turn:#?}");
@@ -856,7 +865,7 @@ fn an_angle_bound_to_a_full_turn_parameter_is_owned_by_the_revolve() {
 #[test]
 fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
     let mut again = parameter("again", "Again", neutral(reference("turn")), Some(TAU));
-    again.kind = ValueKind::Quantity(Quantity::ANGLE);
+    again.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let ir = bound_to(vec![turn_parameter(360.0), again]);
     let angle = planned_angle(&ir).expect("a Revolve");
     assert_eq!(angle.expression, "Turn", "{angle:?}");
@@ -869,7 +878,29 @@ fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
     let (turn, _) = decoded_parameter(&decoded, "Turn");
     assert_eq!(turn.owner, None, "{turn:#?}");
     let (owned, revolve) = decoded_parameter(&decoded, &angle.name);
-    assert_eq!(owned.owner.as_ref(), Some(revolve), "{owned:#?}");
+    assert_eq!(
+        owned.owner,
+        Some(ParameterOwner::Feature(revolve.clone())),
+        "{owned:#?}"
+    );
+}
+
+#[test]
+fn a_revolve_refused_after_its_angle_row_leaves_the_parameter_a_user_parameter() {
+    let mut ir = bound_to(vec![turn_parameter(360.0)]);
+    ir.geometry.bodies[0].kind = BodyKind::Sheet;
+    let design = plan(&ir, MissingStateForm::GeometryTrue, &Fallback::default())
+        .expect("a plan")
+        .expect("a design scope");
+    let Decision::BaseFeature { reason, .. } = &design.item else {
+        panic!("the Base Feature holds the revolve: {:?}", design.item);
+    };
+    assert_eq!(reason, "its body is not a solid");
+    let turn = parameter_id("turn");
+    assert!(
+        design.parameters.written().any(|written| *written == turn),
+        "Turn stays a user parameter"
+    );
 }
 
 #[test]
@@ -908,11 +939,8 @@ fn a_sketch_on_xy_stores_the_axis_carrier_without_a_matrix() {
     );
     assert_eq!(decided(&ir), Ok(4));
     let (_, decoded, bytes) = write_bytes(&ir);
-    let (construction, _) = decoded_revolve(&decoded);
-    let RevolveConstruction::Resolved { axis, .. } = construction else {
-        panic!("a resolved revolve: {construction:?}");
-    };
-    let direction = cadmpeg_ir::features::geometry::FiniteVector3::from(axis.direction).get();
+    let axis = decoded_revolve(&decoded).axis.as_ref().expect("axis");
+    let direction = Vector3::from(axis.resolved.as_ref().expect("resolved axis").direction);
     assert!((direction.y.abs() - 1.0).abs() <= TOLERANCE, "{axis:?}");
 
     let design = segment(&bytes, "FusionDesignSegmentType1");
@@ -932,4 +960,125 @@ fn a_sketch_on_xy_stores_the_axis_carrier_without_a_matrix() {
     let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-12);
     assert!(near(at(21), [0.0, -0.1, 0.0]), "{:?}", at(21));
     assert!(near(at(45), [0.0, 0.8, 0.0]), "{:?}", at(45));
+}
+
+#[test]
+fn a_rolled_back_revolve_follows_the_marker_with_its_definition() {
+    let mut ir = tube_design();
+    let second = feature(
+        "second",
+        FeatureOperation::Revolve(Box::new(revolve(Some(axis("axis"))))),
+    );
+    let second_id = second.id.clone();
+    ir.design.features.push(second);
+    let Some(Container::Ordered {
+        members, rollback, ..
+    }) = ir.design.containers.last_mut()
+    else {
+        panic!("the tube's timeline");
+    };
+    members.push(Member::Feature(second_id.clone()));
+    *rollback = Some(Rollback::Before(Member::Feature(second_id.clone())));
+
+    let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let Container::Ordered { members, .. } = &decoded.design.containers[0] else {
+        panic!("timeline")
+    };
+    let revolves = members
+        .iter()
+        .filter_map(|member| {
+            let Member::Feature(id) = member else {
+                return None;
+            };
+            let feature = decoded
+                .design
+                .features
+                .iter()
+                .find(|feature| &feature.id == id)?;
+            matches!(feature.definition.operation, FeatureOperation::Revolve(_))
+                .then_some(feature.name.as_deref())
+                .flatten()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(revolves, ["Revolve1", "Revolve2"], "{:#?}", report.losses);
+    let [Container::Ordered {
+        members, rollback, ..
+    }] = decoded.design.containers.as_slice()
+    else {
+        panic!("one decoded timeline: {:#?}", decoded.design.containers);
+    };
+    assert_eq!(members.len(), 3);
+    assert_eq!(rollback, &Some(Rollback::Before(members[2].clone())));
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(
+        missing.contains(&format!(
+            "rolled back with their definitions and without their states (1): {second_id}"
+        )),
+        "{missing}"
+    );
+}
+
+/// A circle apart from the tube's rectangle, on the same side of the axis,
+/// is a second region of the sketch.
+#[test]
+fn one_region_of_two_is_turned_as_that_region() {
+    let with = |targets: Vec<PickTarget>| {
+        let mut sketch = profile(&tube(), Some(0.0));
+        sketch.entity(
+            "apart",
+            PlanarCurve::Circle {
+                center: Plane::Xz.at(3.0 * OUTER, 0.0),
+                radius: PositiveLength::new(OUTER / 2.0).expect("a radius"),
+            },
+            &[],
+        );
+        let mut operation = revolve(Some(axis("axis")));
+        let Picks::Named(members) = &operation.profile.picks else {
+            panic!("a named profile");
+        };
+        let pick = members.as_slice()[0].clone();
+        operation.profile.picks = Picks::Named(
+            Members::new(
+                targets
+                    .into_iter()
+                    .map(|target| Picked {
+                        target,
+                        ..pick.clone()
+                    })
+                    .collect(),
+            )
+            .expect("distinct picks"),
+        );
+        decided(&design(revolved(&tube()), sketch, operation))
+    };
+    let lines = (0..4)
+        .map(|line| PickTarget::SketchEntity(entity_id("profile", &format!("l{line}"))))
+        .collect();
+    assert_eq!(with(lines), Ok(4));
+    assert_eq!(
+        with(vec![PickTarget::Sketch(sketch_id("profile"))]),
+        Err("its profile has several regions".to_owned())
+    );
+}
+
+/// A line inside the profile region that bounds nothing is no entry of the
+/// Revolve's loops.
+#[test]
+fn an_open_curve_inside_the_turned_region_is_named() {
+    let mut sketch = profile(&tube(), Some(0.0));
+    let middle = f64::midpoint(INNER, OUTER);
+    sketch.entity(
+        "open",
+        PlanarCurve::Line {
+            start: Plane::Xz.at(middle, 0.25 * HEIGHT),
+            end: Plane::Xz.at(middle, 0.75 * HEIGHT),
+        },
+        &[],
+    );
+    let ir = design(revolved(&tube()), sketch, revolve(Some(axis("axis"))));
+    assert_eq!(decided(&ir), Ok(4));
+    let (report, _) = write(&ir);
+    let residual = loss(&report, "export/record.residual-unavailable").join("\n");
+    assert!(residual.contains("DR-654"), "{residual}");
 }

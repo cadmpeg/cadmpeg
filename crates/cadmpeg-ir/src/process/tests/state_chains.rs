@@ -4,6 +4,7 @@
 //! refuses a cycle (§2.5, §7.9).
 
 use cadmpeg_core::decode::{ResourceDimension, ResourceFailure, ResourceLimits};
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 
 use super::fixtures::{id, setup_id};
@@ -101,13 +102,13 @@ fn document(evaluations: Vec<Evaluation>, states: Vec<ProcessState>) -> String {
     ir.design.evaluations = evaluations;
     ir.process.states = states;
     ir.finalize();
-    serde_json::to_string(&ir).unwrap()
+    json::to_string(&ir).unwrap()
 }
 
 fn admitted(text: &str, limits: &ResourceLimits) {
     let back = read::from_str::<CadIr>(text, limits)
         .unwrap_or_else(|error| panic!("a chain within the ceiling is refused: {error}"));
-    assert_eq!(serde_json::to_string(&back).unwrap(), text);
+    assert_eq!(json::to_string(&back).unwrap(), text);
 }
 
 fn refused_past(text: &str, limits: &ResourceLimits) {
@@ -230,4 +231,44 @@ fn from_json_walks_the_chains() {
     }
     let error = CadIr::from_json(&document(evaluation, Vec::new())).unwrap_err();
     assert!(error.to_string().contains("its own ancestor"), "{error}");
+}
+
+#[test]
+fn codec_boundaries_refuse_state_chains_past_caller_limit() {
+    use crate::codec::write::{CadirEncoder, EncodeError, EncodeInput, Encoder};
+    use crate::codec::{DecodeBody, DecodeFailure, DecodeResult, Decoded, FormatId};
+    use crate::report::decode::DecodeTransfer;
+    use crate::report::strictness::Strictness;
+    use crate::source_fidelity::SourceFidelity;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, LimitScope};
+
+    let mut ir = CadIr::empty();
+    ir.design.evaluations = evaluations(2);
+    ir.process.states = chain_from(1, 1, on_evaluation(2));
+    let limits = ResourceLimits {
+        max_state_chain_depth: 2,
+        ..ResourceLimits::default()
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy { limits };
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let decoded = Decoded {
+        ir: ir.clone(),
+        body: DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
+        source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test")),
+    };
+    let result =
+        DecodeResult::from_decoded(&ctx, decoded, FormatId::new("test"), &Strictness::default());
+    let decode_refused = matches!(&result, Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit))) if limit.scope == LimitScope::Session);
+    let decode_result = format!("{result:?}");
+    let result = CadirEncoder.plan(EncodeInput::new(&ir, None).with_limits(limits));
+    let encode_refused = matches!(result, Err(EncodeError::ResourceLimit(limit)) if limit.scope == LimitScope::Session);
+    assert_eq!(
+        (decode_refused, encode_refused),
+        (true, true),
+        "{decode_result}"
+    );
 }

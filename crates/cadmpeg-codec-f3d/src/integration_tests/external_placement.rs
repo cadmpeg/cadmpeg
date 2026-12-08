@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::test_support::assembly_test::{
+use crate::test_support::assembly_fixture::{
     f3d_with_identity_xrefs, f3d_with_redirections_json, f3d_without_brep, redirections_json,
 };
+use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows() {
@@ -20,7 +21,7 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
             ))
             .unwrap();
             table["references"][1]["type"] = "DERIVED".into();
-            f3d_with_redirections_json("assembly-design", &serde_json::to_vec(&table).unwrap())
+            f3d_with_redirections_json("assembly-design", &json::to_vec(&table).unwrap())
         } else {
             f3d_without_brep("assembly-design", "root.f3d", &targets)
         };
@@ -43,7 +44,6 @@ fn placement_admission_preserves_existing_identity_and_omits_only_new_mixed_rows
             result.report()
         );
         assert_eq!(result.ir().model.occurrences.len(), 2 * usize::from(merged));
-        assert!(result.ir().model.assembly_joints.is_empty());
         let native = f3d_native(result.ir());
         assert_eq!(native.xref_references.len(), 1 + usize::from(merged));
         let reference = native
@@ -110,7 +110,6 @@ fn unadmitted_existing_references_report_one_identity_warning_each() {
     ));
     assert_eq!(result.ir().model.occurrences.len(), 2);
     assert!(result.ir().geometry.bodies.is_empty());
-    assert!(result.ir().model.assembly_joints.is_empty());
     assert_eq!(f3d_native(result.ir()).xref_references.len(), 2);
     assert_eq!(
         result

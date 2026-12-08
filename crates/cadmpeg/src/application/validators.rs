@@ -5,35 +5,31 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_measure::WorkProfile;
-use cadmpeg_registry::InputCatalog;
+use cadmpeg_registry::{GeometryFindings, InputCatalog};
 
 use super::document::LoadedDocument;
 use super::refusal::{ApplicationError, RefusalStage};
 
 /// Validate a loaded document under one session and retain check-stage
-/// refusals. `work` sets the allowance of the measurement findings pass.
+/// refusals. `work` sets the allowance of the measurement findings pass, and
+/// `geometry` the measurement findings it adds.
 pub(crate) fn validate_loaded(
     inputs: &InputCatalog,
     document: &LoadedDocument,
     policy: &DecodePolicy,
     work: WorkProfile,
+    geometry: GeometryFindings,
 ) -> Result<ValidationReport, ApplicationError> {
     let arena = DecodeArena::new();
     let result = (|| {
         let ctx = DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)?;
-        // A neutral load has no decode report; the sidecar it ignored is its
-        // one loss.
-        let mut losses = document
-            .decode_report()
-            .map_or_else(Vec::new, |report| report.losses.clone());
-        losses.extend(document.stale_sidecar.clone());
         let report = cadmpeg_registry::check_with_context(
             &ctx,
             inputs,
             &document.ir,
             document.fidelity(),
-            losses,
             work,
+            geometry,
         )?;
         ctx.finish_session()?;
         Ok::<_, CodecError>(report)
@@ -47,6 +43,7 @@ mod tests {
     mod deltas_source;
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::CadIr;
     use cadmpeg_registry::validate_native;
     use cadmpeg_registry::InputCatalog;
@@ -74,12 +71,12 @@ mod tests {
             &document,
             &policy,
             super::WorkProfile::Service,
+            super::GeometryFindings::All,
         )
         .expect_err("validation must admit the loaded input length");
         assert_eq!(error.exit_code(), 2);
-        let report =
-            serde_json::to_value(error.refusal().expect("typed resource refusal").report())
-                .expect("serialize resource evidence");
+        let report = json::to_value(error.refusal().expect("typed resource refusal").report())
+            .expect("serialize resource evidence");
         assert_eq!(report["stage"], "check");
         assert_eq!(report["resource"]["dimension"], "input_bytes");
         assert_eq!(report["resource"]["operation"], "admit loaded input length");

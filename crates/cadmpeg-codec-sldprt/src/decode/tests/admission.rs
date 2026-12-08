@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container admission, strict-mode, and resource-limit decode tests.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -307,7 +306,10 @@ fn decode_keeps_container_stream_and_model_entity_admission_additive() {
     };
     let previous_undercount = (container_entities + stream_entities).max(model_entities);
     let error = refusal(previous_undercount);
-    assert!(refused_at(&error, "admit SLDPRT entities"), "{error:?}");
+    assert!(
+        matches!(error, cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(ref limit)) if limit.dimension == ResourceDimension::Entities),
+        "{error:?}"
+    );
     let error =
         refusal(container_entities + stream_entities + model_entities + design_entities - 1);
     assert!(
@@ -345,7 +347,7 @@ fn a_container_decode_states_no_model_record() {
         let full = SldprtCodec
             .decode(&mut Cursor::new(&fixture), &DecodeOptions::default())
             .expect("full decode");
-        assert!(full.ir().model.features.len() + full.ir().model.attributes.len() > 0);
+        assert!(full.ir().entity_count() > 0);
         let container = SldprtCodec
             .decode(
                 &mut Cursor::new(&fixture),
@@ -363,9 +365,9 @@ fn a_container_decode_states_no_model_record() {
 }
 
 #[test]
-fn strict_rejects_unrepresentable_geometry_while_salvage_records_loss_codes() {
+fn a_pinned_decode_admits_unrepresentable_geometry_and_records_its_loss_codes() {
     use crate::loss::SldprtLossCode;
-    use cadmpeg_ir::report::loss::{LossTaxonomy, StrictConsequence};
+    use cadmpeg_ir::report::loss::LossTaxonomy;
 
     let fixture = synthetic_sldprt();
 
@@ -383,34 +385,65 @@ fn strict_rejects_unrepresentable_geometry_while_salvage_records_loss_codes() {
         .losses
         .iter()
         .any(|note| note.code.taxonomy() == LossTaxonomy::TopologyNotTransferred));
-    assert!(salvaged
+    let pinned = SldprtCodec
+        .decode(&mut Cursor::new(fixture), &strict_options())
+        .expect("no SLDPRT code pins a strict floor");
+    assert!(pinned
         .report()
         .losses
         .iter()
-        .any(|note| note.strict_consequence() == StrictConsequence::Reject));
+        .any(|note| note.code == SldprtLossCode::GeometryParasolidNotTransferred.kind()));
+}
 
-    // Name the code rather than the `sldprt/` prefix: this fixture also
-    // declares no `swVersion`, so `source.dialect-unverified` rejects under
-    // strict too, and a prefix test would pass on either. The invariant here
-    // is that unrepresentable *geometry* is what refuses.
-    let strict = SldprtCodec.decode(&mut Cursor::new(fixture), &strict_options());
-    match strict {
-        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => {
-            assert_eq!(
-                rejection.loss().code,
-                SldprtLossCode::GeometryParasolidNotTransferred.kind(),
-                "unexpected loss code: {}",
-                rejection.loss().code
-            );
-        }
-        other => panic!("strict decode must reject unrepresentable geometry, got {other:?}"),
-    }
+#[test]
+fn a_pinned_decode_keeps_a_partition_whose_entity_records_build_no_geometry() {
+    use crate::loss::SldprtLossCode;
+    use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind};
+
+    let mut body = crate::test_support::parasolid::entity51(1, 10, 0, &[]);
+    body.extend([0; 8]);
+    let mut fixture = outer_header();
+    fixture.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &parasolid_with_body("partition body", "SCH_SW_33103_11000", &body),
+    ));
+    add_solidworks_version(&mut fixture, 13100);
+
+    let salvaged = SldprtCodec
+        .decode(&mut Cursor::new(fixture.clone()), &DecodeOptions::default())
+        .expect("a salvage decode admits the given-up partition");
+    assert!(!salvaged.report().geometry_transferred());
+    let losses = &salvaged.report().losses;
+    // The site give-up is the one loss of the geometry.
+    assert!(!losses.iter().any(|note| [
+        SldprtLossCode::GeometryParasolidNotTransferred.kind(),
+        SldprtLossCode::TopologyGraphNotTransferred.kind()
+    ]
+    .contains(&note.code)));
+    let [site] = losses
+        .iter()
+        .filter(|note| gives_up(&note.code))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one give-up names the partition site: {losses:#?}");
+    };
+    assert_eq!(site.code, record_undecoded_kind());
+    assert!(site.message.starts_with("part parasolid-site "));
+    assert!(!site.message.contains("sldprt:file:"));
+
+    let pinned = SldprtCodec
+        .decode(&mut Cursor::new(fixture), &strict_options())
+        .expect("a pinned decode keeps a partition it does not build");
+    assert!(pinned
+        .report()
+        .losses
+        .iter()
+        .any(|note| note.code == record_undecoded_kind()));
 }
 
 #[test]
 fn strict_accepts_tolerable_gauge_substitution_geometry() {
-    use cadmpeg_ir::report::loss::StrictConsequence;
-
     // The fixture declares a `swVersion` so this test keeps asserting what it
     // is about. A part that declares nothing classifies as `sldprt:unknown`
     // and charges `source.dialect-unverified`, whose strict floor rejects; the
@@ -426,11 +459,11 @@ fn strict_accepts_tolerable_gauge_substitution_geometry() {
         .report()
         .losses
         .iter()
-        .all(|note| note.strict_consequence() == StrictConsequence::Tolerate));
+        .all(|note| !strict_options().strictness.refuses(note, false)));
 }
 
 #[test]
-fn strict_rejects_residual_parasolid_schema_while_salvage_reports_it() {
+fn a_pinned_decode_admits_and_reports_a_residual_parasolid_schema() {
     use crate::loss::SldprtLossCode;
 
     let mut fixture = outer_header();
@@ -450,14 +483,14 @@ fn strict_rejects_residual_parasolid_schema_while_salvage_reports_it() {
             && note.message.contains("SCH_TEST_1_9999")
     }));
 
-    let strict = SldprtCodec.decode(&mut Cursor::new(fixture), &strict_options());
-    match strict {
-        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => assert_eq!(
-            rejection.loss().code,
-            SldprtLossCode::KernelDialectUnverified.kind()
-        ),
-        other => panic!("strict decode must reject the residual kernel layer, got {other:?}"),
-    }
+    let pinned = SldprtCodec
+        .decode(&mut Cursor::new(fixture), &strict_options())
+        .expect("a residual kernel layer pins no strict floor");
+    assert!(pinned
+        .report()
+        .losses
+        .iter()
+        .any(|note| note.code == SldprtLossCode::KernelDialectUnverified.kind()));
 }
 
 #[test]

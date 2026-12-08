@@ -55,7 +55,7 @@ fn sparse_provenance_edits_leave_unselected_entries_unchanged() {
     transaction.note(ID, &stream, 11, Some("replacement"));
     transaction.prepare().apply(&mut annotations);
     assert_eq!(annotations.provenance["test:model:point#untouched"], before);
-    assert_eq!(annotations.provenance[ID].offset, 11);
+    assert_eq!(annotations.provenance[ID].offset, Some(11));
     assert_eq!(
         annotations.provenance[ID].tag.as_deref(),
         Some("replacement")
@@ -81,7 +81,7 @@ fn sparse_long_identity_edits_admit_thousands_without_binary_tree_overbilling() 
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut transaction = annotations.sparse_transaction();
     for index in 0..COUNT {
-        transaction.exactness(&identity(index), Exactness::Inferred);
+        transaction.exactness(identity(index), Exactness::Inferred);
     }
     transaction.prepare().apply(&mut annotations);
     assert_eq!(annotations.exactness().len(), COUNT);

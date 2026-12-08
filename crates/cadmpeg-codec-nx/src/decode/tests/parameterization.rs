@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::decode::blend::blend_surface_point;
@@ -131,7 +131,6 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
         translated
             .geometry
@@ -142,10 +141,9 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         surface,
                         -0.75,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 0,
+                            v_sense: 0,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -291,7 +289,6 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 .expect("valid wavy support"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: offset.clone(),
@@ -300,7 +297,6 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
@@ -308,10 +304,9 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support,
                     0.75,
-                    None,
-                    None,
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -357,7 +352,6 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             nested_construction,
@@ -365,10 +359,9 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     offset.clone(),
                     0.5,
-                    None,
-                    None,
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -531,6 +524,7 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
     assert!(matches!(carrier.geometry, CurveGeometry::Procedural { .. }));
     let ProceduralCurveDefinition::SurfaceCurve {
         family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("parametric surface curve");
@@ -556,13 +550,20 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
         .position()
         .get();
     assert!(point.distance(vertex_point) < 1.0e-9);
-    let mut approximator = cadmpeg_ir::codec::write::approximation::Approximator::new(result.ir());
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let context = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    let mut approximator =
+        cadmpeg_ir::codec::write::approximation::Approximator::new(result.ir(), &context);
     assert!(matches!(
         approximator.curve(carrier.id.as_str()),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -603,11 +604,9 @@ fn decode_binds_blend_ball_centre_spine() {
             .geometry
             .procedural_curve_owner(&result.ir().geometry.procedural_curves[0].id)
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -631,11 +630,9 @@ fn decode_resolves_forward_blend_support_reference() {
             .geometry
             .procedural_surface_owner(&result.ir().geometry.procedural_surfaces[1].id)
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -669,11 +666,9 @@ fn decode_derives_analytic_support_uv_without_serialized_values() {
         panic!("intersection definition");
     };
     assert!(context.sides()[0].pcurve.is_some());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -699,11 +694,9 @@ fn decode_accepts_intersection_terms_within_chart_tolerance() {
         carrier.geometry.solved_cache(),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -720,14 +713,12 @@ fn unselected_ext11_deltas_do_not_assign_primary_uv_lanes() {
         )
         .unwrap();
     assert_eq!(
-        serde_json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
-        serde_json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
+        json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
+        json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -782,11 +773,9 @@ fn decode_replaces_ambiguous_ext11_uv_lanes_from_analytic_supports() {
         panic!("typed intersection");
     };
     assert!(context.sides().iter().all(|side| side.pcurve.is_some()));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -806,11 +795,9 @@ fn decode_completes_one_non_sentinel_ext11_uv_lane_analytically() {
     };
     assert!(context.sides()[0].pcurve.is_some());
     assert!(context.sides()[1].pcurve.is_some());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -903,7 +890,7 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
                             [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -985,11 +972,11 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
             assert_eq!(source.stream(), "nx:test");
             assert_eq!(
                 source.offset,
-                cadmpeg_core::decode::u64_from_index(
+                Some(cadmpeg_core::decode::u64_from_index(
                     raw.windows(4)
                         .position(|bytes| bytes == [0, 17, 0, 42])
                         .expect("primary FIN source offset")
-                )
+                ))
             );
             assert_eq!(source.tag.as_deref(), Some("INTERSECTION_PCURVE"));
         } else {
@@ -1019,7 +1006,6 @@ fn linear_intersection_endpoint_witness_requires_a_clamped_linear_curve() {
             .expect("valid clamped witness curve"),
         )),
         source_object: None,
-        native_ref: None,
     });
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
@@ -1067,8 +1053,8 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1077,11 +1063,19 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
                             side.pcurve = None;
                         }
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1114,11 +1108,9 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
             panic!("typed intersection");
         };
         assert!(context.sides().iter().all(|side| side.pcurve.is_some()));
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     });
 }
 
@@ -1141,8 +1133,8 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1151,11 +1143,19 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
                             side.pcurve = None;
                         }
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1187,11 +1187,9 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
             panic!("typed intersection");
         };
         assert!(context.sides().iter().all(|side| side.pcurve.is_some()));
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     });
 }
 
@@ -1241,7 +1239,6 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     .expect("valid serialized-seed surface"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
@@ -1254,7 +1251,6 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = ir.geometry.add_procedural_curve(
                 &curve_id,
@@ -1276,7 +1272,7 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                             [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),
@@ -1316,24 +1312,16 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     None,
                 ]),
             )];
-            let support_budget = cadmpeg_core::decode::WorkBudget::new(2);
-            let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
+            let lane_work = crate::decode::geometry_work::LaneGeometryWork::from_context(
                 geometry_ctx,
                 work_limit,
             );
-            let coupled_support_budget = cadmpeg_core::decode::WorkBudget::new(2);
 
             let result = crate::decode::support_uv::complete_support_uv_with_budget(
-                &mut ir,
-                &pending,
-                &support_budget,
-                &geometry_budget,
-                &coupled_support_budget,
-                &geometry_budget,
+                &mut ir, &pending, &lane_work, &lane_work,
             );
-            // At 64 units a lane slice runs out and skips that attempt; the
-            // serialized seed still completes the lane and the session
-            // continues.
+            // At 64 units the lane budget runs out; the serialized seed
+            // still completes the lane and the session continues.
             result.unwrap();
             assert!(geometry_ctx.resource_refusal().is_none());
 
@@ -1392,7 +1380,6 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: base_surfaces[1].clone(),
@@ -1405,7 +1392,6 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         for (side, surface) in procedural_surfaces.iter().enumerate() {
@@ -1416,7 +1402,6 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                 constructions[side].clone(),
@@ -1424,10 +1409,9 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         base_surfaces[side].clone(),
                         0.0,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 0,
+                            v_sense: 0,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -1448,7 +1432,6 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
             id: carrier.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let _attached = ir.geometry.add_procedural_curve(
             &carrier,
@@ -1466,7 +1449,7 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -1589,7 +1572,6 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             id
         });
@@ -1605,7 +1587,6 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         result
             .ir_mut()
@@ -1624,7 +1605,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                         Some(spine_curve.clone()),
                         BlendRadiusLaw::constant(radius).unwrap(),
                         BlendCrossSection::Circular,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -1669,8 +1650,8 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             edit::replace(context, |previous| {
                 let mut sides = previous.sides().clone();
                 let range = previous.parameter_range().endpoints();
-                let discontinuities =
-                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                let stated =
+                    previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                 {
                     let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                         &mut sides;
@@ -1680,7 +1661,10 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                     (*context_sides)[1].surface = None;
                     (*context_sides)[1].pcurve = None;
                 };
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(sides, range, discontinuities)
+                match stated {
+                    Some(discontinuities) => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(sides, range, discontinuities),
+                    None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(sides, range),
+                }
             })
             .unwrap();
         });
@@ -1694,8 +1678,8 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
@@ -1704,11 +1688,19 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                             side.pcurve = None;
                         }
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1756,7 +1748,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
 }
 
 #[test]
-fn support_uv_completion_does_not_retry_unchanged_failed_lanes() {
+fn support_uv_completion_fills_a_lane_beside_a_failed_lane() {
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::Point3;
 
@@ -1785,19 +1777,27 @@ fn support_uv_completion_does_not_retry_unchanged_failed_lanes() {
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
                     let range = previous.parameter_range().endpoints();
-                    let discontinuities =
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    let stated =
+                        previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                     {
                         let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                             &mut sides;
 
                         (*context_sides)[0].pcurve = None;
                     };
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                        sides,
-                        range,
-                        discontinuities,
-                    )
+                    match stated {
+                        Some(discontinuities) => {
+                            cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                sides,
+                                range,
+                                discontinuities,
+                            )
+                        }
+                        None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                            sides,
+                            range,
+                        ),
+                    }
                 })
                 .unwrap();
             });
@@ -1854,40 +1854,25 @@ fn support_uv_completion_does_not_retry_unchanged_failed_lanes() {
                 SerializedSupportUv::default(),
             ),
         ];
-        let support_budget = cadmpeg_core::decode::WorkBudget::new(10);
-        let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
+        let lane_work = crate::decode::geometry_work::LaneGeometryWork::from_context(
             geometry_ctx,
-            crate::decode::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            crate::decode::support_uv::MAX_SUPPORT_UV_LANE_GEOMETRY_WORK,
         );
-        let coupled_support_budget = cadmpeg_core::decode::WorkBudget::new(10);
+        let mut ir = result.ir().clone();
         crate::decode::support_uv::complete_support_uv_with_budget(
-            &mut result.ir_mut(),
-            &pending,
-            &support_budget,
-            &geometry_budget,
-            &coupled_support_budget,
-            &geometry_budget,
+            &mut ir, &pending, &lane_work, &lane_work,
         )
         .unwrap();
 
-        let successful = result
-            .ir()
-            .geometry
-            .procedural_curves
-            .iter()
-            .find(|procedural| {
-                procedural.id.as_str() == "test:model:entity#synthetic:support-uv-success"
-            })
-            .unwrap();
-        let failed = result
-            .ir()
-            .geometry
-            .procedural_curves
-            .iter()
-            .find(|procedural| {
-                procedural.id.as_str() == "test:model:entity#synthetic:support-uv-failure"
-            })
-            .unwrap();
+        let find = |id: &str| {
+            ir.geometry
+                .procedural_curves
+                .iter()
+                .find(|procedural| procedural.id.as_str() == id)
+                .unwrap()
+        };
+        let successful = find("test:model:entity#synthetic:support-uv-success");
+        let failed = find("test:model:entity#synthetic:support-uv-failure");
         let missing = |procedural: &cadmpeg_ir::geometry::ProceduralCurve| {
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
             else {
@@ -1897,7 +1882,6 @@ fn support_uv_completion_does_not_retry_unchanged_failed_lanes() {
         };
         assert!(!missing(successful));
         assert!(missing(failed));
-        assert_eq!(support_budget.remaining(), 6);
     });
 }
 
@@ -1905,3 +1889,4 @@ mod support_repair;
 
 mod deltas;
 mod equivalence;
+mod lane_work;

@@ -8,7 +8,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
 
-use cadmpeg_tessellate::Tessellator;
+use cadmpeg_tessellate::{FaceMesh, Refusal, Tessellator};
+
+/// The tessellation of each face that a write has already meshed.
+pub(super) type FaceMeshes = std::collections::BTreeMap<FaceId, Result<FaceMesh, Refusal>>;
 
 /// Mesh chord as a share of a body's box diagonal.
 const CHORD_RATIO: f64 = 2e-3;
@@ -20,6 +23,9 @@ const MESH_ANGLE: f64 = 0.3;
 /// across a singular parametrization, so the cap bounds that grind; the
 /// reported deviation stays honest for the returned mesh.
 const MESH_MAX_VERTICES: usize = 4096;
+/// Faces of a body meshed per worker thread before their meshes are copied
+/// into the body mesh.
+const MESHES_PER_WORKER: usize = 8;
 
 /// Expands `grow` by the axis-aligned box of an untrimmed analytic sphere or
 /// the control net of a NURBS face. A complete sphere has no vertices.
@@ -60,11 +66,12 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
             high[axis] = high[axis].max(value);
         }
     };
-    let geometry = &index.ir().geometry;
-    let faces = geometry
+    let lists = index.child_lists();
+    let faces = lists
         .stated_body_regions(&body.id)
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .flat_map(|shell| geometry.stated_shell_faces(shell));
+        .iter()
+        .flat_map(|region| region.stated_shells())
+        .flat_map(|shell| lists.stated_shell_faces(shell));
     for face in faces {
         if let Some(geometry) = index
             .surfaces(face.surface.as_str(), query)
@@ -110,20 +117,37 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
 pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 
 /// The mesh of `faces` of `body`, in order, with the triangles of each face;
-/// each face keeps its own points. Faces with no mesh are named with the
+/// each face keeps its own points. A face in `meshed` keeps that mesh; the
+/// tessellator meshes the others. Faces with no mesh are named with the
 /// reason.
 pub(super) fn mesh(
     body: &Body,
     faces: &[&FaceId],
     tessellator: &mut Tessellator<'_>,
+    mut meshed: FaceMeshes,
 ) -> (Option<(Tessellation, Vec<FaceTriangles>)>, Vec<String>) {
     let mut ranges = Vec::new();
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
     let mut unmeshed = Vec::new();
-    for face in faces {
-        let mesh = match tessellator.face(face) {
+    let mut kept = std::collections::BTreeSet::new();
+    let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
+    let mut fresh = Vec::new().into_iter();
+    for (at, face) in faces.iter().enumerate() {
+        if at % batch == 0 {
+            let missing: Vec<&FaceId> = faces[at..]
+                .iter()
+                .take(batch)
+                .copied()
+                .filter(|face| !(meshed.contains_key(*face) && kept.insert(*face)))
+                .collect();
+            fresh = tessellator.faces(&missing).into_iter();
+        }
+        let Some(tessellated) = meshed.remove(*face).or_else(|| fresh.next()) else {
+            continue;
+        };
+        let mesh = match tessellated {
             Ok(mesh) => mesh,
             Err(refusal) => {
                 unmeshed.push(format!("{face}: {refusal}"));

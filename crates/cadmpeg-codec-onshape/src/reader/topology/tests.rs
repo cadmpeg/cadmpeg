@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super as topology;
-use serde_json::{json, Value};
+use cadmpeg_core::json;
+use serde_json::Value;
 
 #[test]
 fn tangent_propagation_follows_vertices_and_refuses_incomplete_chains() {
@@ -17,9 +18,11 @@ fn tangent_propagation_follows_vertices_and_refuses_incomplete_chains() {
             topology::point([0.0, 1.0, 0.0]),
         ),
     ]);
-    let selected = json!({"kind":"historical","value":{"state":"input","edges":["first"]}});
+    let selected = topology::Picked {
+        ids: vec!["first".to_owned()],
+    };
     let expanded = state.tangent_chain(&selected).unwrap();
-    assert_eq!(expanded["value"]["edges"], json!(["first", "next"]));
+    assert_eq!(expanded.ids, ["first", "next"]);
     let state = topology::State::testing(vec![edge("first", json!(["a", "b"]), Value::Null)]);
     assert!(state
         .tangent_chain(&selected)

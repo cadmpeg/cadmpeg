@@ -15,6 +15,7 @@ use crate::geometry::surface_curves::{
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point2, Vector3};
 use crate::scalar::{FiniteReal, PositiveI64};
+use cadmpeg_core::serde_erase::json;
 
 fn line_side(origin: Point2, direction: Point2) -> IntcurveSupportSide {
     IntcurveSupportSide {
@@ -101,7 +102,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                     [0.0, 3.0],
                     [Some(0.25), Some(2.75)],
                 ),
-                CacheContract::Revision { form },
+                Some(CacheContract::Revision { form }),
                 0.25,
                 [0.5, 2.0],
             )
@@ -118,7 +119,7 @@ fn context_families_reverse_about_zero_and_back() {
     let assert_context = |context: &IntcurveSupportContext| {
         assert_eq!(context.parameter_range().endpoints(), [-4.0, -1.0]);
         assert_eq!(
-            FiniteReal::raw_lanes(context.discontinuities()),
+            FiniteReal::raw_lanes(context.discontinuities().expect("stated discontinuities")),
             [vec![-2.0], vec![], vec![]]
         );
         assert_eq!(line_direction(&context.sides()[0]), Point2::new(-1.0, 0.5));
@@ -154,10 +155,9 @@ fn context_families_reverse_about_zero_and_back() {
                     }) if interval == [FiniteReal::new(-4.0), FiniteReal::new(-1.0)]
                 ));
                 assert_eq!(payload.direction(), &0);
-                let restored: ProceduralCurveDefinition = serde_json::from_value(
-                    serde_json::to_value(&reversed).expect("serialize spring"),
-                )
-                .expect("deserialize spring");
+                let restored: ProceduralCurveDefinition =
+                    json::from_value(json::to_value(&reversed).expect("serialize spring"))
+                        .expect("deserialize spring");
                 assert_eq!(restored, reversed);
             }
             ProceduralCurveDefinition::SurfaceOffset(payload) => {
@@ -208,7 +208,7 @@ fn spring_reversal_failure_preserves_both_contexts_and_the_form() {
     *own = IntcurveSupportContext::try_new(
         sides,
         own.parameter_range().endpoints(),
-        FiniteReal::raw_lanes(own.discontinuities()),
+        FiniteReal::raw_lanes(own.discontinuities().expect("stated discontinuities")),
     )
     .expect("context with an offset pcurve");
     let mut definition = ProceduralCurveDefinition::Spring(

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -258,7 +257,7 @@ fn color_definition_requires_definition_directory_fields() {
         .unwrap();
 
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::DisplayDataNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::DisplayDataNotProjected)
             && loss.message.contains("color definition Directory fields")
     }));
     assert!(!result
@@ -413,7 +412,7 @@ fn color_definition_requires_a_standard_fallback_color() {
         .unwrap();
 
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::DisplayDataNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::DisplayDataNotProjected)
             && loss.message.contains("color definition Directory fields")
     }));
     assert!(!result
@@ -530,8 +529,7 @@ fn decode_applies_standard_body_color_and_face_color_override() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

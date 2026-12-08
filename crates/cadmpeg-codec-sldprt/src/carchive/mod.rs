@@ -7,6 +7,9 @@
 //! object is read by its class's rule, so the map counter stays exact and a
 //! class tag inside the stream names one class.
 
+mod profile_inputs;
+use profile_inputs::recover_profile_inputs;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -42,9 +45,58 @@ pub(crate) struct Walk {
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
+    pub(crate) profile_inputs: Vec<(String, String)>,
+    /// The seed lists of the feature patterns read, by name.
+    pub(crate) pattern_seeds: Vec<PatternSeeds>,
     /// Top-level pointers read.
     #[cfg(test)]
     pub(crate) tops: usize,
+}
+
+/// A feature pattern's seeds, named through the map indices its seed list
+/// references (sldprt.md §2.2, §2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PatternSeeds {
+    pub(crate) at: usize,
+    /// The pattern's name, when its header gave one.
+    pub(crate) pattern: Option<String>,
+    /// Each seed's name, `None` where the entry names no object this stream
+    /// read under a name.
+    pub(crate) seeds: Vec<Option<String>>,
+    /// The parameter objects the pattern holds.
+    pub(crate) parameters: Vec<reader::ParameterRecord>,
+    /// A circular pattern's axis tail: its seven f64 and the byte after them.
+    pub(crate) axis: Option<([f64; 7], u8)>,
+    /// Whether the pattern's object holds a seed identity record or a
+    /// temporary-axis carrier.
+    pub(crate) other_sources: bool,
+}
+
+/// The seeds of `lists`, named through `positions` and `names`.
+fn pattern_seeds(
+    lists: &[reader::PatternSeedList],
+    positions: &HashMap<u32, usize>,
+    names: &HashMap<usize, String>,
+) -> Vec<PatternSeeds> {
+    lists
+        .iter()
+        .map(|list| PatternSeeds {
+            at: list.at,
+            pattern: names.get(&list.at).cloned(),
+            seeds: list
+                .seeds
+                .iter()
+                .map(|seed| {
+                    seed.and_then(|index| positions.get(&index))
+                        .and_then(|at| names.get(at))
+                        .cloned()
+                })
+                .collect(),
+            parameters: list.parameters.clone(),
+            axis: list.axis,
+            other_sources: list.other_sources,
+        })
+        .collect()
 }
 
 /// A sketch's profile body and the stream extent of the profile-family object
@@ -84,6 +136,7 @@ pub(crate) fn walk<'b>(
     known: &BTreeMap<u32, String>,
     resolved: &'b [u8],
     ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
 ) -> Option<Walk> {
     let counter = View::u32_le_at(resolved, 0)?;
     let known = known
@@ -93,7 +146,7 @@ pub(crate) fn walk<'b>(
     let mut r = reader::Reader::new(ctx, resolved, 6, known, counter, ver);
     #[cfg(test)]
     let mut tops = 0;
-    let status = loop {
+    let mut status = loop {
         if r.p + 1 >= resolved.len() {
             break Status::End;
         }
@@ -107,9 +160,16 @@ pub(crate) fn walk<'b>(
             Err(stop) => break Status::Stop(stop),
         }
     };
+    if matches!(&status, Status::Stop(stop) if !matches!(stop, reader::Stop::Refused(_))) {
+        if let Err(refusal) = recover_profile_inputs(&mut r, names) {
+            status = Status::Stop(refusal);
+        }
+    }
     Some(Walk {
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         status,
+        pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
+        profile_inputs: r.profile_inputs,
         parameters: r.parameters,
         marks: r.marks,
         #[cfg(test)]
@@ -128,8 +188,9 @@ pub(crate) fn walk_configuration(
     map: &BTreeMap<u32, String>,
     resolved: &[u8],
     ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
 ) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
-    let walk = walk(ctx, map, resolved, ver);
+    let walk = walk(ctx, map, resolved, ver, names);
     if let Some(Status::Stop(reader::Stop::Refused(limit))) = walk.as_ref().map(|walk| &walk.status)
     {
         return Err((*limit).into());

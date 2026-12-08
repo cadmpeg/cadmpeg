@@ -21,8 +21,14 @@ use crate::loss::F3dLossCode;
 const NAME: &str = "OverrideTransformAttribute";
 const COUNTED_NAME: &[u8] =
     b"\x1a\0\0\0O\0v\0e\0r\0r\0i\0d\0e\0T\0r\0a\0n\0s\0f\0o\0r\0m\0A\0t\0t\0r\0i\0b\0u\0t\0e\0";
+const COUNTED_VISIBILITY: &[u8] =
+    b"\x13\0\0\0V\0i\0s\0i\0b\0i\0l\0i\0t\0y\0A\0t\0t\0r\0i\0b\0u\0t\0e\0";
+const COUNTED_OVERRIDE_VISIBILITY: &[u8] =
+    b"\x26\0\0\0O\0v\0e\0r\0r\0i\0d\0e\0I\0n\0A\0c\0t\0i\0v\0a\0t\0e\0d\0V\0i\0s\0i\0b\0i\0l\0i\0t\0y\0A\0t\0t\0r\0i\0b\0u\0t\0e\0";
 const PATH_CLASS: &str = "PersistentPassiveNodePath";
+// resource-cap: MAX_PATH_ELEMENTS = 2
 const MAX_PATH_ELEMENTS: usize = 1024;
+// resource-cap: MAX_STRING_UNITS = 2
 const MAX_STRING_UNITS: u32 = 128;
 const EPS_SCENE_ORTHONORMAL: f64 = 1e-6;
 const EPS_SCENE_DETERMINANT: f64 = 1e-6;
@@ -31,7 +37,7 @@ const TAGGED_HIGH_WORD: u32 = 0x0100_0000;
 
 pub(crate) type Sources = BTreeMap<String, [u64; 2]>;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum SceneBinding {
     Bound { occurrence: OccurrenceId },
@@ -238,7 +244,7 @@ fn row(
         *index = (u64::from(middle) << 32) | u64::from(low);
     }
     Ok(DisplayPose {
-        id: format!("f3d:{stream}:display-pose#{offset}"),
+        id: crate::ids::native_scoped_id(stream, "display-pose", offset),
         stream: stream.to_owned(),
         byte_offset: offset,
         path: ScenePath(path),
@@ -281,6 +287,13 @@ fn read(
         losses.push(F3dLossCode::SceneOverrideRefused.note(format!(
             "{stream}: {refused} display override candidate(s) refused; first: {}",
             first.unwrap_or_default()
+        )));
+    }
+    let native_names = memchr::memmem::find_iter(view.window(), COUNTED_VISIBILITY).count()
+        + memchr::memmem::find_iter(view.window(), COUNTED_OVERRIDE_VISIBILITY).count();
+    if native_names != 0 {
+        losses.push(F3dLossCode::SceneVisibilityNative.note(format!(
+            "{stream}: {native_names} saved scene visibility name(s) remain in the native source image with unresolved node framing and instance bindings (DR-252)."
         )));
     }
     Ok(rows)
@@ -406,7 +419,7 @@ pub(crate) fn bind(
         if !occurrence
             .native_ref
             .as_ref()
-            .is_some_and(|reference| sources.contains_key(reference))
+            .is_some_and(|reference| sources.contains_key(reference.as_str()))
         {
             continue;
         }
@@ -420,7 +433,7 @@ pub(crate) fn bind(
                 break;
             }
             if let Some(reference) = &record.native_ref {
-                if let Some(pair) = sources.get(reference) {
+                if let Some(pair) = sources.get(reference.as_str()) {
                     chain.push(*pair);
                 } else {
                     valid = false;
