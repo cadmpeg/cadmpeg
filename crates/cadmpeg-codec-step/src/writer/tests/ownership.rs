@@ -124,12 +124,15 @@ fn independent_curve_preserves_its_active_parameter_interval() {
     for (slot, expected) in [(2, 2.0), (3, 3.0)] {
         assert_eq!(
             trimmed.parameters[slot],
-            crate::parse::Value::List(vec![crate::parse::Value::Typed(
-                "PARAMETER_VALUE".into(),
-                Box::new(crate::parse::Value::Real(
-                    cadmpeg_ir::scalar::FiniteReal::new(expected).unwrap()
-                ))
-            )])
+            crate::parse::Value::List(
+                vec![crate::parse::Value::Typed(
+                    "PARAMETER_VALUE".into(),
+                    Box::new(crate::parse::Value::Real(
+                        cadmpeg_ir::scalar::FiniteReal::new(expected).unwrap()
+                    ))
+                )]
+                .into()
+            )
         );
     }
 }
@@ -209,7 +212,7 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
 }
 
 #[test]
-fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
+fn procedural_support_is_not_an_export_root_with_optional_subset_senses() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
@@ -266,7 +269,7 @@ fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
                 .flat_map(|record| &record.partials)
                 .filter(|partial| partial.name == "GEOMETRIC_SET")
                 .flat_map(|partial| match &partial.parameters[1] {
-                    crate::parse::Value::List(items) => items.as_slice(),
+                    crate::parse::Value::List(items) => &items[..],
                     _ => panic!("root members are a list"),
                 })
                 .map(|value| match value {
@@ -277,27 +280,19 @@ fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
                 })
                 .collect();
             assert_eq!(members.contains(&"PLANE"), independent);
-            assert_eq!(
-                members.contains(&"RECTANGULAR_TRIMMED_SURFACE"),
-                senses.is_some()
-            );
-            assert_eq!(
-                report
-                    .losses
-                    .iter()
-                    .any(|loss| loss.code == StepLossCode::ProceduralDefinitionNotWritten.kind()),
-                senses.is_none()
-            );
+            assert!(members.contains(&"RECTANGULAR_TRIMMED_SURFACE"));
+            assert!(!report
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::ProceduralDefinitionNotWritten.kind()));
             assert!(!report
                 .losses
                 .iter()
                 .any(|loss| loss.code == StepLossCode::ProceduralReducedToCarrier.kind()));
-            if senses.is_some() {
-                assert!(!report
-                    .losses
-                    .iter()
-                    .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
-            }
+            assert!(!report
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
         }
     }
 }

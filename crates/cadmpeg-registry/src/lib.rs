@@ -44,4 +44,4 @@ pub use views::{
 pub mod repro;
 /// Composed document validation.
 mod validation;
-pub use validation::{check_with_context, validate_native};
+pub use validation::{check_with_context, validate_native, GeometryFindings};

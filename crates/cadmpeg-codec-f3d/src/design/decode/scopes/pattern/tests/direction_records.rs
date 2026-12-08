@@ -47,3 +47,95 @@ fn an_inactive_direction_keeps_its_stored_record_out_of_the_direction_list() {
     let one = super::super::active_direction_records(&construction(1, 0.5), vec![x]);
     assert_eq!(one.len(), 1);
 }
+
+/// A persistent entity selection `23` whose nested reference names record
+/// `nested`, with the identity record `26` holding `identity` and record `27`
+/// after it; `paired` headers with index `23` close the selection.
+fn selection_stream(nested: u32, identity: &[u8], paired: usize) -> Vec<u8> {
+    use crate::test_support::{indexed_header, lp_utf16};
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"369", 23);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&nested.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
+    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    for _ in 0..paired {
+        indexed_header(&mut bytes, *b"257", 23);
+    }
+    indexed_header(&mut bytes, *b"306", 24);
+    indexed_header(&mut bytes, *b"359", 25);
+    indexed_header(&mut bytes, *b"360", 26);
+    bytes.extend_from_slice(identity);
+    indexed_header(&mut bytes, *b"400", 27);
+    bytes
+}
+
+#[test]
+fn a_direction_selection_names_the_identity_of_its_compact_identity_record() {
+    use crate::design::decode::sketch::IndexedRecordOffsets;
+    use std::collections::HashMap;
+    let selection = ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 1);
+    let tracked = ("90055C05-546C-4EE7-B3C9-3DD922AD0C9C", 0);
+    let other = ("00112233-4455-4677-8899-AABBCCDDEEFF", 0);
+    let types = |selection, tracked| HashMap::from([(23_u64, selection), (26_u64, tracked)]);
+    let compact = |value: u64| {
+        let mut bytes = vec![0; 10];
+        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes
+    };
+    let identity = |bytes: Vec<u8>, types: HashMap<u64, (&str, u32)>| {
+        let records = IndexedRecordOffsets::build(&bytes);
+        super::super::selection_identity(&bytes, &records, &types, 23)
+            .map(|identity| (identity.value, identity.offset))
+    };
+    let bytes = selection_stream(26, &compact(39), 1);
+    let at = bytes
+        .windows(7)
+        .position(|window| window[4..] == *b"360")
+        .unwrap();
+    assert_eq!(
+        identity(bytes, types(selection, tracked)),
+        Some((39, u64::try_from(at + 21).unwrap()))
+    );
+    let stream = || selection_stream(26, &compact(39), 1);
+    // Each record has its registered type and version.
+    for (selection, tracked) in [
+        (other, tracked),
+        ((selection.0, 0), tracked),
+        (selection, other),
+        (selection, (tracked.0, 1)),
+    ] {
+        assert_eq!(identity(stream(), types(selection, tracked)), None);
+    }
+    // The nested reference names record 26, the selection has one paired
+    // header, and the identity is the compact form.
+    assert_eq!(
+        identity(
+            selection_stream(30, &compact(39), 1),
+            types(selection, tracked)
+        ),
+        None
+    );
+    assert_eq!(
+        identity(
+            selection_stream(26, &compact(39), 2),
+            types(selection, tracked)
+        ),
+        None
+    );
+    let mut expanded = compact(0);
+    expanded.extend_from_slice(&7_u64.to_le_bytes());
+    expanded.extend_from_slice(&39_u64.to_le_bytes());
+    assert_eq!(
+        identity(
+            selection_stream(26, &expanded, 1),
+            types(selection, tracked)
+        ),
+        None
+    );
+}
