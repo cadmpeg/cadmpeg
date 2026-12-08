@@ -251,6 +251,7 @@ mod tests {
             owner: 7,
             owners: 1,
             generators: 2,
+            secondary: 0,
             item: 3,
             geometry: EdgeGeometry {
                 start: point(0.0),

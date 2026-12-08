@@ -127,10 +127,6 @@ fn missing(operation: &Operation) -> Option<&'static str> {
         Operation::MirrorBodies { .. } => {
             Some("the mirror source has no v11 copy or replacement disposition")
         }
-        Operation::AttachedPlate {
-            attachment: crate::feature::operation::operands::EdgeRead::Native(_),
-            ..
-        } => Some("the attached plate attachment is unresolved"),
         _ => None,
     }
 }
