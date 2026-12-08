@@ -41,7 +41,10 @@ fn failure(detail: impl std::fmt::Display) -> Error {
     Error::Decode(format!("Onshape bundle: {detail}"))
 }
 fn over_limit(detail: impl std::fmt::Display) -> Error {
-    Error::Refused(format!("Onshape bundle: {detail}"))
+    Error::Refused {
+        message: format!("Onshape bundle: {detail}"),
+        schema: None,
+    }
 }
 impl<'a> Bundle<'a> {
     pub(super) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, Error> {
