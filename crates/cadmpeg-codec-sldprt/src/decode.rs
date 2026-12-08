@@ -2376,7 +2376,13 @@ fn build_ir(
     )?;
     retention.give_up(history_given_up);
     let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
+        crate::resolved_features::assembly::lanes(
+            ctx,
+            scan,
+            &mut annotations,
+            &mut pmi_losses,
+            &mut histories,
+        )?;
     let stored_marks = if part && !geometry_only {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
     } else {
@@ -2413,6 +2419,7 @@ fn build_ir(
         DesignHistoryInput {
             histories: &histories,
             lanes: &lanes,
+            supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
         },
         scan,
@@ -2499,6 +2506,7 @@ fn build_ir(
     // geometry and constraints must use the same complete lane set.
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
+    crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
     let sketch_lanes = all_lanes.as_slice();
     let lane_cache =
         crate::resolved_features::lane_cache::LaneScanCache::new(&histories, sketch_lanes);
@@ -2693,6 +2701,7 @@ fn build_ir(
         .is_some_and(|index| given_up_partitions.contains(&index));
     let (current_bodies, stored_bodies) =
         configuration_body_roles(&ir, &configuration_bodies, active_given_up);
+    let stored_partitions = stored_body_partitions(&configuration_bodies, &stored_bodies);
     if solid {
         assign_configuration_bodies(
             &mut read.configurations,
@@ -3242,6 +3251,15 @@ fn build_ir(
             &projection.retired,
             &mut pmi_losses,
         );
+        retired_states::drop_unstated(
+            ctx,
+            &mut ir,
+            &mut read.configurations,
+            &mut annotations,
+            &mut unknowns,
+            &stored_partitions,
+            &mut pmi_losses,
+        )?;
         return Ok((ir, read, annotations, unknowns, retention, pmi_losses));
     }
     finish_design_projection(
@@ -3250,6 +3268,15 @@ fn build_ir(
         &mut annotations,
         &mut unknowns,
         projection,
+        &mut pmi_losses,
+    )?;
+    retired_states::drop_unstated(
+        ctx,
+        &mut ir,
+        &mut read.configurations,
+        &mut annotations,
+        &mut unknowns,
+        &stored_partitions,
         &mut pmi_losses,
     )?;
     pmi_losses.extend(plane_bindings.note(&read.sketches));
@@ -3375,6 +3402,20 @@ fn stored_partition_bodies(
         .filter(|body| !current.contains(body))
         .cloned()
         .collect()
+}
+
+/// The partition of each body of `stored`: the first partition that holds it.
+fn stored_body_partitions(
+    configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
+    stored: &HashSet<cadmpeg_ir::ids::BodyId>,
+) -> HashMap<cadmpeg_ir::ids::BodyId, usize> {
+    let mut partitions = HashMap::new();
+    for (index, bodies) in configuration_bodies {
+        for body in bodies.iter().filter(|body| stored.contains(*body)) {
+            partitions.entry(body.clone()).or_insert(*index);
+        }
+    }
+    partitions
 }
 
 /// The index of the active Parasolid partition, where the decode holds
@@ -3863,6 +3904,7 @@ fn build_container_ir(
 struct DesignHistoryInput<'a> {
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [crate::records::FeatureInputLane],
+    supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
 }
 
@@ -3889,6 +3931,7 @@ fn project_design_history(
     let DesignHistoryInput {
         histories,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
     } = input;
     let length_unit = crate::design_v11::length_unit(scan);
@@ -3899,6 +3942,7 @@ fn project_design_history(
         ctx,
         &mut semantic_projection,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read,
         length_unit,

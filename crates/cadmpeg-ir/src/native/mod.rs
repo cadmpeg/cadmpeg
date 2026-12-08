@@ -554,7 +554,7 @@ impl NativeRecord {
         if name == "id" || !self.may_hold_field(name) {
             return None;
         }
-        replay::value(replay::member(&self.json, name)?.get()).ok()
+        replay::value(replay::member(&self.json, name)?).ok()
     }
 
     /// Cheap text check before parsing `self.json` for `name`: canonical

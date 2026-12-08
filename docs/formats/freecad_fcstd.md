@@ -227,6 +227,10 @@ The exact-shape runtime type is `Part::PropertyPartShape`. Other runtime types d
 exact-shape or persistent element-map parsing. Part shape properties reference text or binary
 B-rep entries. Shape records retain native table
 indices, locations, geometry carriers, topology, tolerances, flags, parameter ranges, and pcurves.
+A B-rep payload states each table, pole, knot, node, and triangle count before the records it
+counts, so each record of a count follows it in the payload. A B-spline knot multiplicity is at
+most the degree plus one, and the multiplicities sum to at most the pole count plus the degree
+plus one.
 The direct `Part` carrier is the only exact-shape side-entry admission point. A non-empty `Part
 file` attribute names that property's one text or binary B-rep entry; an inline `brep` or `binary`
 carrier has no side entry. An exact-shape property has at most one `Part` carrier and at most one
@@ -2630,3 +2634,28 @@ rule, and the decoder reads past it:
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
 No other FreeCAD code carries a strict floor.
+
+## 15. Writer
+
+The schema-4 target constructs a new document when the input has no retained FCStd
+archive graph. Each supported body becomes a `Part::Feature`. Its `Shape` property
+requests a text B-rep member. Body placement is stored in the root shape location
+and the `Placement` property. Product definitions become `App::Part` containers;
+occurrences become `App::Link` objects with `LinkedObject` and `LinkPlacement`.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility. RGB channels
+have eight-bit precision; transparency is a percentage.
+
+Construction supports face shells with analytic surfaces, circular cones, and
+non-periodic NURBS surfaces with forward normals. Edge carriers support lines,
+conics, and non-periodic NURBS curves. Lines and open curves need a stated edge
+parameter interval. Closed circles and ellipses use a full turn when the interval
+is absent; `fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names
+unwritten topology and geometry, product fields, face display fields, and reduced
+color precision. The export arena vocabulary reports omitted features, PMI,
+materials, drawings, pcurves, and other unrepresented arenas. Native records from
+other formats are reported through native dispositions.
+
+An input with a retained FCStd archive graph uses the retained-document path. That
+path preserves its target resolution, archive members, property patching, and
+loss accounting. Schema 2 and schema 3 remain retained-document targets.

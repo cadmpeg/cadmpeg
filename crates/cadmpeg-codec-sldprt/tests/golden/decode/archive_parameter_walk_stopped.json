@@ -266,7 +266,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "the archive walk of Contents/Config-0 stopped before the end of the stream, so its scalars keep no parameter class",
+        "message": "the archive walk of Contents/Config-0 stopped before the end of the stream, so its scalars keep no parameter class: it stopped in Contents/Config-0-ResolvedFeatures on an object of class xyz at offset 81: no rule for class xyz",
         "severity": "warning"
       },
       {
