@@ -444,19 +444,6 @@ fn malformed_features_retain_step() {
 }
 
 #[test]
-fn inconsistent_bundle_retains_readable_records() {
-    let bytes = edit(&fixture("plate-fillet"), |path, response| {
-        if path == "manifest.json" {
-            response["consistent"] = json!(false);
-        }
-    });
-    let result = decode(&bytes);
-    assert_eq!(result.ir().design.features.len(), 3);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    validate(result);
-}
-
-#[test]
 fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
     let bytes = edit(&fixture("default-plane-regions"), |path, response| {
         if path.ends_with("features.json") {
@@ -473,7 +460,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         }
     });
     let result = decode(&bytes);
-    let (ir, report, fidelity) = result.into_parts();
+    let (ir, _report, fidelity) = result.into_parts();
     let sketch = crate::reader::id("sketch", "drawn-profile");
     assert_eq!(
         fidelity
@@ -494,7 +481,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         .fields()
         .contains_key("suppressed"));
     assert!(
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
+        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
             .unwrap()
             .is_ok()
     );

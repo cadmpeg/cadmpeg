@@ -67,7 +67,7 @@ fn binary_product_encoding_recovery_keeps_geometry_and_exact_header() {
                     .data(),
                 Some(&bytes[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -104,7 +104,7 @@ fn text_record_count_metadata_recovery_keeps_geometry_and_exact_header() {
                     .data(),
                 Some(&source.as_bytes()[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -140,7 +140,7 @@ fn text_header_metadata_recovery_preserves_geometry_and_exact_header() {
                     .data(),
                 Some(&source.as_bytes()[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .findings
                 .iter()
@@ -1003,9 +1003,7 @@ plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\nEnd-of-ACIS-data\n";
             .data(),
         Some(source.as_slice())
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
 #[test]
@@ -1154,6 +1152,53 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
         .losses
         .iter()
         .any(|loss| loss.code == SatLossCode::GeometryUseCurveIntervalInvalid.kind()));
+}
+
+#[test]
+fn an_assumed_helix_axis_has_a_sat_loss_code() {
+    use cadmpeg_asm::brep::AsmBrep;
+    use cadmpeg_asm::kernel_header::KernelHeader;
+    use std::collections::BTreeMap;
+    let bytes = text_sphere_stream(1.0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let stream = cadmpeg_asm::sat::parse(&ctx, &bytes).unwrap();
+    let header: KernelHeader = stream.header.as_kernel_header();
+    let evidence = super::StreamEvidence::Text(Some(super::TextEvidence {
+        branch: stream.terminator,
+        header: &header,
+    }));
+    for (assumed, reported) in [(0, false), (3, true)] {
+        let mut graph = AsmBrep::default();
+        graph.stats.helix_axes_assumed = assumed;
+        let result = super::build_result(
+            &ctx,
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
+            Some((
+                graph,
+                super::Unprojected {
+                    whole_stream: false,
+                    face_children: BTreeMap::new(),
+                },
+            )),
+            BTreeMap::new(),
+            &header,
+            Some(stream.terminator),
+            super::layers(&evidence),
+        )
+        .unwrap();
+        assert_eq!(
+            result.body.losses.iter().any(|loss| loss.code
+                == SatLossCode::GeometryHelixAxisAssumed.kind()
+                && loss.message.starts_with("3 helix curve record(s) ")),
+            reported
+        );
+    }
 }
 
 #[test]

@@ -22,13 +22,13 @@ use super::skin_surfaces::{NetSurfaceConstruction, SkinSurfaceConstruction};
 use super::sweep_surfaces::SweepSurfaceConstruction;
 use super::variable_blends::VariableBlendConstruction;
 use super::OffsetAsm;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::topology::IncreasingParameterInterval;
 use crate::units::{DirectionAboveEpsilon, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -426,7 +426,7 @@ const INVALID_REVOLUTION_AXIS: ProceduralGeometryError = ProceduralGeometryError
 /// Admit a revolution axis: a point on the axis with finite coordinates and
 /// a direction whose norm is within `1e-9` of one. Both revolution
 /// constructions store the axis in this form.
-pub fn admit_revolution_axis(
+pub(crate) fn admit_revolution_axis(
     origin: Point3,
     direction: Vector3,
 ) -> Result<(FinitePoint3, UnitVector3), ProceduralGeometryError> {
@@ -640,6 +640,10 @@ impl RevolutionSurfaceConstruction {
     /// Replace the axis origin and keep every other admitted field.
     pub fn set_axis_origin(&mut self, axis_origin: FinitePoint3) {
         self.axis_origin = axis_origin;
+    }
+    /// Replace the axis direction, keeping the admitted unit length.
+    pub fn set_axis_direction(&mut self, axis_direction: UnitVector3) {
+        self.axis_direction = axis_direction;
     }
     /// Return the admitted unit axis direction. A caller that passes it on
     /// keeps the unit-length guarantee and performs no new admission.
@@ -1201,6 +1205,10 @@ impl AxisRevolutionSurfaceConstruction {
     /// Replace the axis origin and keep the admitted directrix and direction.
     pub fn set_axis_origin(&mut self, axis_origin: FinitePoint3) {
         self.axis_origin = axis_origin;
+    }
+    /// Replace the axis direction, keeping the admitted unit length.
+    pub fn set_axis_direction(&mut self, axis_direction: UnitVector3) {
+        self.axis_direction = axis_direction;
     }
     /// Return the admitted unit axis direction. A caller that passes it on
     /// keeps the unit-length guarantee and performs no new admission.

@@ -671,7 +671,7 @@ fn a_state_reports_an_unavailable_byte_image_without_claiming_a_difference() {
 /// The findings of a validation of `ir` that a resolved state references a
 /// record that it does not hold.
 fn unclosed(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()

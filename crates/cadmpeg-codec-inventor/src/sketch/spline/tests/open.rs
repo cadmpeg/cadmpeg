@@ -279,8 +279,8 @@ fn open_cubic_endpoint_knots_have_exactly_four_repeats() {
 fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
     let entities = open_cubic_entities();
     let sources = index(&entities);
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#generated-2").expect("sketch");
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#generated-2")
+        .expect("sketch");
     let reads = entities
         .iter()
         .map(|source| crate::sketch::read::ReadEntity {

@@ -10,8 +10,8 @@ use super::scalar::ShiftedBinary64;
 /// Every pattern-lane atom states four times its value.
 const PATTERN_ATOM_SCALE: f64 = 0.25;
 
-/// A four-byte pattern atom: the leading four bytes of a binary64 whose first
-/// byte is stored 0x10 higher; the low four bytes are zero.
+/// A four-byte pattern atom: a shifted binary64 with its third byte repeated
+/// through the omitted middle bytes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PatternNarrow([u8; 4], FiniteReal);
 
@@ -23,9 +23,16 @@ impl PatternNarrow {
         if !matches!(raw[0], 0x40..=0x5f | 0xc0..=0xdf) {
             return None;
         }
-        let mut widened = [0_u8; 8];
-        widened[..4].copy_from_slice(&raw);
-        widened[0] -= 0x10;
+        let widened = [
+            raw[0] - 0x10,
+            raw[1],
+            raw[2],
+            raw[2],
+            raw[2],
+            raw[2],
+            raw[2],
+            raw[3],
+        ];
         // endian-exception: reconstructed-scalar
         let value = FiniteReal::new(f64::from_be_bytes(widened) * PATTERN_ATOM_SCALE)?;
         Some(Self(raw, value))

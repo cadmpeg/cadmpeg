@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
 
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;

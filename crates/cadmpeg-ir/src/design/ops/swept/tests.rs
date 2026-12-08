@@ -20,6 +20,7 @@ use crate::design::construction::{
     AxisValue, ConstructionInput, ConstructionKind, FrameValue, InputReference, InputRole,
     PlaneValue, PostStep, Relation, Subject,
 };
+use crate::design::ids::ParameterId;
 use crate::design::options::{BodyForm, BooleanOp, LimitOffset, Support, SymmetricMeasure};
 use crate::design::read;
 use crate::design::selection::{
@@ -27,9 +28,8 @@ use crate::design::selection::{
 };
 use crate::design::tests::arm_failures;
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::math::Point3;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 fn id<T>(kind: &str, key: u32) -> T

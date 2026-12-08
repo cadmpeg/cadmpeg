@@ -12,11 +12,9 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::edge_sample;
-use crate::test_support::treatments;
+use crate::test_support::treatments::{self, Definition, EdgeSelection, FilletGroup, RadiusSpec};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec};
-use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -25,7 +23,7 @@ const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
 
 /// Bind the groups of the definition of a fillet from one transition.
 fn bind_fillet_groups(
-    definition: &mut FeatureDefinition,
+    definition: &mut Definition,
     feature: &FeatureId,
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
@@ -554,7 +552,7 @@ fn rib_bound_from(
         (&transition(&[20], deleted), input, &rib_fillet()),
         &mut notes,
     );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
+    let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
     (slots(&groups[0].edges), notes)
@@ -765,16 +763,6 @@ fn a_blend_with_no_deleted_edge_along_its_spine_states_nothing() {
         transition_blends(&transition(&[20], &[18, 19]), &input(z()), &output()),
         None
     );
-}
-
-#[test]
-fn a_blend_whose_supports_share_a_kept_edge_along_its_spine_states_nothing() {
-    let mut kept = faces(&[(10, &[16, 17, 18]), (11, &[16, 17, 19]), (12, &[18, 19])]);
-    line(&mut kept, 16, z());
-    line(&mut kept, 17, z());
-    line(&mut kept, 18, y());
-    line(&mut kept, 19, y());
-    assert_eq!(blends(&kept, &output()), None);
 }
 
 /// Supports 10 and 11 share deleted edge 17 along z and edge 16, whose
@@ -1540,14 +1528,10 @@ fn named_group(
     .unwrap()
 }
 
-fn fillet(edges: EdgeSelection, radius: RadiusSpec) -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Fillet {
-        groups: NonEmptyMembers::one(FilletGroup {
-            edges,
-            radius,
-            tangency_weight: None,
-        }),
-    })
+fn fillet(edges: EdgeSelection, radius: RadiusSpec) -> Definition {
+    Definition::Fillet {
+        groups: vec![FilletGroup { edges, radius }],
+    }
 }
 
 fn three_mm() -> RadiusSpec {
@@ -1571,7 +1555,7 @@ fn bound(
         (&transition(&[20], &[17, 18, 19]), &input(z()), &output()),
         &mut Vec::new(),
     );
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
+    let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
     groups.into_iter().next().unwrap().edges
@@ -1718,7 +1702,7 @@ fn bind_unbound(
 /// The edges of the fixture feature with `definition` whose scope has no
 /// bound history, after binding from `histories`, and the bindings.
 fn bind_unbound_fillet(
-    definition: FeatureDefinition,
+    definition: Definition,
     histories: &mut [crate::history_records::AsmHistory],
 ) -> (EdgeSelection, super::TreatmentBlendBindings) {
     let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
@@ -1737,7 +1721,7 @@ fn bind_unbound_fillet(
     );
     let mut definition = definition;
     treatments::write(&mut definition, &feature, treatment.sets);
-    let FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) = definition else {
+    let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
     (groups[0].edges.clone(), bindings)

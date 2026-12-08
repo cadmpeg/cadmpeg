@@ -484,10 +484,13 @@ pub(super) fn print_id_delta(label: &str, ids: &[String]) {
     }
 }
 
+/// Writes `report` through a buffer: standard error writes each piece of a
+/// formatted line apart, and a report holds a line for each loss.
 pub(crate) fn print_decode_report(
     writer: &mut impl Write,
     report: &DecodeReport,
 ) -> io::Result<()> {
+    let mut writer = io::BufWriter::new(writer);
     writeln!(
         writer,
         "decode report ({}): depth={}, geometry_transferred={}",
@@ -513,7 +516,7 @@ pub(crate) fn print_decode_report(
     for note in &report.notes {
         writeln!(writer, "  note: {note}")?;
     }
-    Ok(())
+    writer.flush()
 }
 
 pub(crate) fn print_check_report(
@@ -647,6 +650,7 @@ mod tests {
             cadmpeg_registry::Format::Cadir,
             &crate::application::transcoder::ResolvedDestination::File(destination.clone()),
             &crate::application::document::LoadOrigin::Neutral,
+            None,
         )
         .unwrap();
         assert!(!destination.exists());
@@ -780,7 +784,6 @@ mod tests {
                 entity: Some("e1".into()),
                 related: Vec::new(),
             }],
-            losses: Vec::new(),
         };
         let mut out = Vec::new();
         super::print_check_report(&mut out, &report).unwrap();

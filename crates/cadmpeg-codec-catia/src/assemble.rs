@@ -95,7 +95,6 @@ pub(crate) fn neutral_model_is_admissible(
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
         cadmpeg_ir::CATIA_ADMISSION,
-        Vec::new(),
     )?
     .is_ok())
 }
@@ -732,15 +731,13 @@ pub(crate) fn build_geometry_report(
         ),
     );
 
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.losses = losses;
+        body
     }
 }
 
@@ -878,15 +875,13 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
         ),
     );
 
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.losses = losses;
+        body
     }
 }
 
@@ -1333,7 +1328,6 @@ mod route_tests {
         let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(unsorted
@@ -1359,7 +1353,6 @@ mod route_tests {
         let sorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(!sorted

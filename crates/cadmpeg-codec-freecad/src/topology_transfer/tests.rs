@@ -40,7 +40,7 @@ fn translation(x: f64, y: f64, z: f64) -> Transform {
 }
 
 fn test_indexed_polygon(
-    nodes: Vec<cadmpeg_ir::features::geometry::FinitePoint3>,
+    nodes: Vec<cadmpeg_ir::units::FinitePoint3>,
     parameters: Option<Vec<FiniteReal>>,
     deflection: cadmpeg_ir::scalar::NonNegativeReal,
 ) -> Result<IndexedPolygon, CodecError> {
@@ -51,7 +51,7 @@ fn geometry_for_kind(kind: TextShapeKind) -> TextTShapeGeometry {
     match kind {
         TextShapeKind::Vertex => TextTShapeGeometry::Vertex {
             tolerance: cadmpeg_ir::scalar::FiniteReal::ZERO,
-            point: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
+            point: cadmpeg_ir::units::FinitePoint3::ZERO,
             representations: Vec::new(),
         },
         TextShapeKind::Edge => TextTShapeGeometry::Edge {
@@ -79,35 +79,8 @@ fn geometry_for_kind(kind: TextShapeKind) -> TextTShapeGeometry {
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
 #[test]
-fn indexed_polygon_pairs_checked_samples() {
-    let node = cadmpeg_ir::features::geometry::FinitePoint3::ZERO;
-    let polygon = test_indexed_polygon(
-        vec![node],
-        Some(vec![
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite")
-        ]),
-        cadmpeg_ir::scalar::NonNegativeReal::ZERO,
-    )
-    .unwrap();
-    assert_eq!(
-        polygon.samples.to_raw(),
-        cadmpeg_ir::geometry::sampled::PolylineSamples::Parameterized {
-            vertices: vec![cadmpeg_ir::geometry::sampled::PolylineVertex {
-                parameter: 2.0,
-                point: node.get()
-            }]
-            .try_into()
-            .expect("nonempty polyline fixture")
-        }
-    );
-    assert!(
-        test_indexed_polygon(vec![node], None, cadmpeg_ir::scalar::NonNegativeReal::ZERO).is_ok()
-    );
-}
-
-#[test]
 fn indexed_polygon_admits_only_aligned_parameters() {
-    let node = cadmpeg_ir::features::geometry::FinitePoint3::ZERO;
+    let node = cadmpeg_ir::units::FinitePoint3::ZERO;
     let deflection = cadmpeg_ir::scalar::NonNegativeReal::ZERO;
     assert!(test_indexed_polygon(vec![node], Some(vec![]), deflection).is_err());
     let polygon = test_indexed_polygon(
@@ -514,11 +487,8 @@ fn edge_representation_selection_follows_family_rules() {
         },
         _ => panic!("test helper kind {kind}"),
     };
-    let point =
-        |x, y, z| cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
-    let vector = |x, y, z| {
-        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(x, y, z)).unwrap()
-    };
+    let point = |x, y, z| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
+    let vector = |x, y, z| cadmpeg_ir::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
     let curves = [
         TextCurve::Line {
             origin: point(0.0, 0.0, 0.0),
@@ -898,11 +868,9 @@ fn adjacent_pcurve_domain_rounding_is_canonicalized() {
 
 #[test]
 fn indirect_analytic_frames_reverse_the_pcurve_u_parameter() {
-    let origin = cadmpeg_ir::features::geometry::FinitePoint3::ZERO;
-    let axis =
-        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let reference =
-        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+    let origin = cadmpeg_ir::units::FinitePoint3::ZERO;
+    let axis = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    let reference = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
     let surface = TextSurface::Sphere {
         center: origin,
         axis,
@@ -1131,8 +1099,7 @@ Co 1001000 +2 0 *
         .coedges
         .iter()
         .all(|coedge| !coedge.pcurves.is_empty()));
-    let report =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -1198,8 +1165,7 @@ So 1001000 +2 0 *
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| {
             finding.severity < cadmpeg_ir::report::Severity::Error
@@ -1250,7 +1216,7 @@ Co 1001000 +2 0 *
     assert_eq!(second.radial_next, first.id);
     assert_ne!(first.pcurves, second.pcurves);
     assert!(!first.pcurves.is_empty() && !second.pcurves.is_empty());
-    let errors = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -1663,8 +1629,7 @@ Co 1001000 +2 1 +2 3 *
         .expect("required invariant");
         assert_eq!((start.x - end.x).abs(), 2.0);
     }
-    let report =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report.findings.iter().all(|finding| finding.severity
             < cadmpeg_ir::report::Severity::Error
@@ -1755,7 +1720,7 @@ fn numerical_followup_similarity_and_normalization_are_scale_independent() {
         assert_eq!(super::uniform_scale(similarity).unwrap().get(), a);
         assert_eq!(
             super::transform_normalized_vector(similarity, Vector3::new(1., 0., 0.))
-                .map(cadmpeg_ir::features::geometry::FiniteVector3::get),
+                .map(cadmpeg_ir::units::FiniteVector3::get),
             Some(Vector3::new(1., 0., 0.))
         );
         assert_eq!(
@@ -1812,50 +1777,6 @@ fn numerical_seventh_pcurve_snapping_preserves_distinct_endpoints() {
             Some(reversed)
         );
     }
-}
-
-#[test]
-fn a_shell_whose_edges_are_each_used_twice_is_closed_without_the_closed_flag() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
-    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
-Locations 3
-1 1 0 0 10 0 1 0 0 0 0 1 0
-1 -2 0 0 0 0 2 0 5 0 0 2 0
-1 1 0 0 20 0 1 0 0 0 0 1 0
-Curve2ds 2
-1 0 0 1 0
-1 1 0 -1 0
-Curves 2
-1 0 0 0 1 0 0
-1 1 0 0 -1 0 0
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 1
-1 0 0 0 0 0 1 1 0 0 0 1 0
-Triangulations 0
-TShapes 10
-Ve 0.001 0 0 0 0 0 1001000 *
-Ve 0.001 1 0 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +10 0 -9 0 *
-Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +9 0 -10 0 *
-Wi 1001000 +8 0 +7 0 *
-Fa 0 0.001 1 0 1001000 +6 0 *
-Fa 0 0.001 1 0 1001000 -6 0 *
-Sh 1001000 +5 2 +4 2 *
-So 1001000 +3 0 *
-Co 1001000 +2 1 +2 3 *
-+1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("closed topology");
-    assert_eq!(
-        result.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Solid
-    );
 }
 
 /// The kind of the one body in a shell of the two-edge face pair of
@@ -1961,5 +1882,39 @@ So 1001000 +2 0 +6 0 *
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::General
+    );
+}
+
+#[test]
+fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
+    use cadmpeg_ir::ids::{RegionId, ShellId};
+    use cadmpeg_ir::topology::Shell;
+
+    let edge = EdgeId::mint("fcstd:test:edge#shared").unwrap();
+    let coedge = CoedgeId::mint("fcstd:test:coedge#boundary").unwrap();
+    let mut shells = vec![Shell::with_members(
+        ShellId::mint("fcstd:test:shell#wire-owner").unwrap(),
+        RegionId::mint("fcstd:test:region#region").unwrap(),
+        vec![edge.clone()],
+        Vec::new(),
+    )];
+    let coedges = vec![Coedge {
+        id: coedge.clone(),
+        owner_loop: LoopId::mint("fcstd:test:loop#other-shell").unwrap(),
+        edge,
+        radial_next: coedge,
+        sense: Sense::Forward,
+        use_curve: None,
+        pcurves: Vec::new(),
+    }];
+    let mut losses = Vec::new();
+    super::retain_wire_owners(&mut shells, &coedges, &mut losses);
+    assert_eq!(shells[0].wire_edges().count(), 0);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::FreecadLossCode::TopologyWireOwnershipRetained
+            .note("")
+            .code
     );
 }

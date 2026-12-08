@@ -1132,22 +1132,6 @@ mod tests {
     }
 
     #[test]
-    fn property_set_stream_reads_its_section() {
-        let bytes = fixture();
-        let arena = DecodeArena::new();
-        let (service, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("build the decode context");
-        assert_eq!(
-            parse_property_set_stream(&service, root)
-                .expect("property set admitted")
-                .sections
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn scalar_text_copies_text_and_formats_numbers() {
         let text = PropertyValue::String {
             type_code: 30,

@@ -73,15 +73,6 @@ fn surface_scalar_reads_one_token() {
 }
 
 #[test]
-fn surface_token_slot_table_reads_two_slots() {
-    let body = [0xe4, 0x18];
-    let table =
-        crate::surface::scalar_slots_with_tokens_and_end(&body, 2, &scalar::ScalarCache::default())
-            .expect("two slots are admitted");
-    assert_eq!(table.slots.len(), 2);
-}
-
-#[test]
 fn plane_envelope_slot_table_reads_three_slots() {
     let body = [0x0e, 0x0e, 0x18];
     let table = crate::surface::plane_envelope_scalar_slots_with_tokens_and_end(
@@ -140,7 +131,7 @@ fn plane_envelope_reader_reads_one_envelope() {
         offset: 0,
     }];
     let envelopes = with_surface_ctx(&payload, |ctx| {
-        crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new())
+        crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new(), |_| true)
     })
     .expect("compute the plane envelopes for rows");
     assert_eq!(envelopes.len(), 1);

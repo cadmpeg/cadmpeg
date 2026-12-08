@@ -127,11 +127,16 @@ pub(crate) fn read_bytes(
             .is_some_and(|n| n.as_str().ends_with("export.step"))
         {
             if let cadmpeg_ir::assets::AssetContent::Embedded { data } = &a.content {
-                return Some(String::from_utf8(data.as_bytes().to_vec()).unwrap());
+                return String::from_utf8(data.as_bytes().to_vec()).ok();
             }
         }
         None
     });
+    let final_step = ir.model.assets.iter().any(|a| {
+        a.name
+            .as_ref()
+            .is_some_and(|n| n.as_str().ends_with("export.step"))
+    }) && !ir.geometry.bodies.is_empty();
     ir.model.assets.clear();
     let transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
@@ -142,6 +147,7 @@ pub(crate) fn read_bytes(
         body: cadmpeg_ir::codec::DecodeBody::new(transfer),
         source_fidelity,
         source_step,
+        final_step,
     })
 }
 pub(crate) mod assembly;

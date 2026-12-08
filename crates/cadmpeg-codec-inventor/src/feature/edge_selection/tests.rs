@@ -201,7 +201,7 @@ fn truncated_selector_cannot_supply_a_persistent_name() {
 
 fn feature_with_generated_group() -> (Vec<Node>, Operations) {
     let node = |ordinal: u64, key: &str| Node {
-        id: cadmpeg_ir::features::FeatureId::mint(format!("inventor:design:feature#{key}"))
+        id: cadmpeg_ir::design::ids::FeatureId::mint(format!("inventor:design:feature#{key}"))
             .expect("id"),
         record: format!("inventor:pmdc:feature#{key}"),
         ordinal,
@@ -267,7 +267,7 @@ fn adding_named_edges_keeps_existing_result_members_and_source_reference() {
 
 #[test]
 fn absent_or_later_producers_keep_the_native_group() {
-    let producer = cadmpeg_ir::features::FeatureId::compose(
+    let producer = cadmpeg_ir::design::ids::FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
         cadmpeg_ir::ids::IdentityKey::try_new("test-1").expect("valid edge selection fixture"),
     );
@@ -500,7 +500,7 @@ const LEGACY_SELECTOR: Selector = Selector {
 
 #[test]
 fn legacy_carriers_join_a_selector_to_the_same_name_as_a_schema_44_carrier() {
-    for schema in [38, 40, 42] {
+    for schema in [38, 40, 41, 42] {
         assert!(legacy_schema(schema));
         let names = names(
             &legacy_records(i64::from(schema)),
@@ -670,14 +670,14 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
 
 #[test]
 fn class_chain_matching_attributes_of_schema_43_read_like_schema_38() {
-    for schema in [38, 40, 42, 43] {
+    for schema in [38, 40, 41, 42, 43] {
         let records = legacy_records(i64::from(schema));
         assert_eq!(matched(&records[1], schema), Some((150, 7, 140)));
     }
     // The stored schema equals the carrier schema.
     assert_eq!(matched(&legacy_records(43)[1], 42), None);
     // Other carrier schemas do not read the class-chain form.
-    for schema in [0, 37, 39, 41, 45] {
+    for schema in [0, 37, 39, 45] {
         assert_eq!(matched(&legacy_records(i64::from(schema))[1], schema), None);
     }
     // Qualifier 1 names vertices, not the edge.
@@ -689,11 +689,11 @@ fn class_chain_matching_attributes_of_schema_43_read_like_schema_38() {
 fn the_selector_join_runs_for_legacy_carriers_only_with_a_flange() {
     assert!(names_joined(44, false));
     assert!(names_joined(44, true));
-    for schema in [38, 40, 42] {
+    for schema in [38, 40, 41, 42] {
         assert!(!names_joined(schema, false));
         assert!(names_joined(schema, true));
     }
-    for schema in [0, 37, 39, 41, 43, 45] {
+    for schema in [0, 37, 39, 43, 45] {
         assert!(!names_joined(schema, true));
     }
 }
@@ -739,4 +739,49 @@ fn only_versions_19_to_21_omit_the_qualifier_word() {
     assert!(selector(View::over_retained(&selector_bytes()), 19)
         .map_or(true, |parsed| parsed.is_none()));
     assert!(selector(View::over_retained(&without), 29).map_or(true, |parsed| parsed.is_none()));
+}
+
+#[test]
+fn schema_41_dispatches_generated_names_by_record_family() {
+    let mut records = legacy_records(41);
+    records[2] = attribute(
+        192,
+        140,
+        "INV_NMX_SWEEPGENERATED_TAG",
+        &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(
+        names(&records, &[LEGACY_SELECTOR], 41).get(&150),
+        Some(&Some(EdgeName {
+            generator: 115,
+            family: "INV_NMX_SWEEPGENERATED_TAG".into(),
+            associative_id: 3,
+            role: 18
+        }))
+    );
+    assert_eq!(
+        source_names(&records[2], &values(&records[2]), 41),
+        Some((140, HashSet::from([115])))
+    );
+    assert_eq!(matched(&legacy_records(38)[1], 41), None);
+    assert!(historical::supported_schema(41));
+}
+
+#[test]
+fn custom_matching_requires_schema_44_for_edges_and_faces() {
+    for qualifier in [0, 1] {
+        let record = attribute(
+            133,
+            140,
+            "INV_NMX_MATCHED_ATTRIB",
+            &[1, 150, -1, 7, qualifier],
+        );
+        assert_eq!(
+            matched_qualified(&record, 44),
+            Some((150, 7, 140, qualifier))
+        );
+        for schema in [0, 37, 38, 39, 40, 41, 42, 43, 45] {
+            assert_eq!(matched_qualified(&record, schema), None);
+        }
+    }
 }

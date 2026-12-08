@@ -158,12 +158,9 @@ fn decode_preserves_counted_curve_expression_programs() {
         "curve_expression_program",
         Exactness::ByteExact,
     );
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
-        result.ir(),
-        result.source_fidelity(),
-        result.report().losses.clone(),
-    )
-    .expect("validate the model and fidelity");
+    let validation =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .expect("validate the model and fidelity");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -210,8 +207,7 @@ fn decode_binds_unique_forward_curve_expression_dependencies() {
     assert_eq!((r.position, a.position), (Some(0), Some(1)));
     assert_eq!(design::value(r), None);
     assert_eq!(design::inputs(r), [&a.id]);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -654,8 +650,7 @@ fn decode_evaluates_dimensioned_relation_string_conversion() {
         ),
         3
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -933,8 +928,7 @@ fn decode_binds_curve_expression_dependencies_to_unique_dimensions() {
         design::value(relation),
         Some(Value::Angle(1.0 + 1.0f64.to_radians()))
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -1006,8 +1000,7 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
     assert_eq!(design::text(&parameters[4]), "rtos(123.456,2)");
     assert_eq!(design::text(&parameters[5]), "rel_model_type()");
     assert_eq!(design::value(&parameters[5]), None);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -1211,8 +1204,7 @@ fn decode_retains_cyclic_curve_expression_dependencies_without_invalid_edges() {
     assert_eq!(design::text(r), "a");
     assert!(design::inputs(a).is_empty());
     assert_eq!(design::text(a), "r");
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -1253,8 +1245,7 @@ fn decode_transfers_reassigned_curve_expression_names_without_identity_collision
             .len(),
         4
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

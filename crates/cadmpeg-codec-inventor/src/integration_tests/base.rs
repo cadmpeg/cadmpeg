@@ -86,13 +86,12 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
         &design,
         &base,
     );
-    let (ir, report, fidelity) = InventorCodec
+    let (ir, _report, fidelity) = InventorCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("synthetic Base decode")
         .into_parts();
-    let neutral =
-        cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
-            .expect("neutral validation");
+    let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+        .expect("neutral validation");
     assert!(
         !neutral
             .findings

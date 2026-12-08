@@ -9,6 +9,7 @@ use crate::design::decode::operands::FaceRecipeProgramKind;
 use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::face_resolve::resolved_face_group;
 use crate::design::face_resolve::resolved_historical_split_face_target_group;
+use crate::design::face_resolve::FaceSelection;
 use crate::ids::feature_input_topology_id;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::dimensions::DesignDimensionRecipeRecord;
@@ -27,7 +28,6 @@ use crate::records::topology::face::DesignFaceRecipeNode;
 use crate::records::topology::face::DesignFaceRecipeStructure;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::ids::FaceId;
 
 #[test]
