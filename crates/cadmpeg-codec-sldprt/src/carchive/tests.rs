@@ -1342,3 +1342,27 @@ fn a_context_component_from_11000_refuses_a_word_other_than_four_and_five() {
     let bytes = old_context_component(71);
     assert!(!read_context_component(&bytes, 17_000).0);
 }
+
+#[test]
+fn pattern_seeds_name_map_indices_through_positions() {
+    let lists = [super::reader::PatternSeedList {
+        at: 100,
+        seeds: vec![Some(7), Some(8), Some(9), None],
+        parameters: Vec::new(),
+        axis: Some(([0.0; 7], 1)),
+        other_sources: true,
+    }];
+    let positions = HashMap::from([(7, 20), (8, 30)]);
+    let names = HashMap::from([(100, "Pattern".into()), (20, "Seed".into())]);
+    let named = super::pattern_seeds(&lists, &positions, &names);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].at, 100);
+    assert_eq!(named[0].pattern.as_deref(), Some("Pattern"));
+    assert_eq!(named[0].seeds, vec![Some("Seed".into()), None, None, None]);
+    assert_eq!(named[0].axis, lists[0].axis);
+    assert!(named[0].other_sources);
+    assert!(named[0].parameters.is_empty());
+    let unnamed = super::pattern_seeds(&lists, &positions, &HashMap::new());
+    assert_eq!(unnamed[0].pattern, None);
+    assert_eq!(unnamed[0].seeds, vec![None; 4]);
+}
