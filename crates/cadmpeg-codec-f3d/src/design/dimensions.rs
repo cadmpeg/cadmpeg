@@ -5630,9 +5630,7 @@ fn exact_centered_entity_relation(
 }
 
 /// The relation of a state-zero counted-locus group: the relation of its
-/// owner role, else the relation of its typed loci. A group whose sole owner
-/// role is equal and that holds an elliptical locus takes no relation of its
-/// loci.
+/// owner role, else the relation of its typed loci.
 fn state_zero_group_relation(
     entities: &[&crate::design::sketches::SketchEntity],
     owner_role: u32,
@@ -5640,20 +5638,8 @@ fn state_zero_group_relation(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     let kinds =
         crate::records::sketch_relations::constraint_kinds_from_state(u64::from(owner_role)).0;
-    if let Some(definition) = counted_role_relation_at_tolerance(entities, &kinds, linear_tolerance)
-    {
-        return Some(definition);
-    }
-    let elliptical = entities.iter().any(|entity| {
-        matches!(
-            entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Ellipse { .. })
-        )
-    });
-    if kinds == [SketchConstraintKind::Equal] && elliptical {
-        return None;
-    }
-    exact_counted_dimension_relation(entities)
+    counted_role_relation_at_tolerance(entities, &kinds, linear_tolerance)
+        .or_else(|| exact_counted_dimension_relation(entities))
 }
 
 fn exact_counted_dimension_relation(

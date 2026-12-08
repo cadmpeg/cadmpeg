@@ -15,7 +15,7 @@ use crate::{
 
 /// Segment major versions of the work-plane trim form.
 const SIDE_TRUE_VERSION: u8 = 19;
-const SIDE_FALSE_VERSIONS: [u8; 2] = [19, 23];
+const SIDE_FALSE_VERSIONS: [u8; 3] = [16, 19, 23];
 
 pub(super) fn definition<'a>(
     source: &PmDcFeature,
