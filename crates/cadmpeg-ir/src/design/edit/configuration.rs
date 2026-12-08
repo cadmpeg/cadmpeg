@@ -18,10 +18,10 @@ use crate::design::container::Container;
 use crate::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::EvaluationId;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::document::Process;
-use crate::features::ConfigurationId;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::CadIr;

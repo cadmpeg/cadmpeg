@@ -6,23 +6,17 @@ mod order;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as ArenaParameter, DimensionDisplay, ParameterValue,
-};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::design::dimensions::{expression_identifiers, frame_readings};
+use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
-use crate::design::feature_project::{
-    design_angle_unit, design_length_unit, DESIGN_LENGTH_TO_MILLIMETRE,
-};
-use crate::design::features::Ordinals;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::ids::{self, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
@@ -31,13 +25,67 @@ use crate::records::dimensions::{
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
 
+/// Millimetres per Design length unit (the Design stream stores centimetres).
+pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+
+pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
+    let value = parameter.evaluated_value().get() * 10.0;
+    (parameter
+        .unit()
+        .map(|field| field.value.as_str())
+        .is_some_and(design_length_unit))
+    .then_some(cadmpeg_ir::scalar::Length::new(value)?)
+}
+
+pub(crate) fn design_length_unit(unit: &str) -> bool {
+    matches!(unit, "mm" | "cm" | "m" | "in" | "ft")
+}
+
+pub(super) fn design_angle_unit(unit: &str) -> bool {
+    matches!(unit, "deg" | "rad")
+}
+
+pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
+    let unit = parameter.unit().map(|field| field.value.as_str());
+    if parameter.source_kind_str().starts_with("Linear Dimension")
+        || parameter.source_kind_str().starts_with("Radius Dimension")
+        || parameter.source_kind_str().starts_with("Radial Dimension")
+        || parameter
+            .source_kind_str()
+            .starts_with("Diameter Dimension")
+    {
+        return unit.is_some_and(design_length_unit);
+    }
+    if parameter.source_kind_str().starts_with("Angular Dimension") {
+        return unit.is_some_and(design_angle_unit);
+    }
+    if parameter.source_kind_str().starts_with("Tangent Dimension") {
+        return unit.is_some_and(design_length_unit);
+    }
+    false
+}
+
+/// Count parameters whose unit token has no settled neutral quantity kind.
+pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> usize {
+    parameters
+        .iter()
+        .filter(|parameter| {
+            parameter.text_value().is_none()
+                && parameter
+                    .unit()
+                    .map(|field| field.value.as_str())
+                    .is_some_and(|unit| !design_length_unit(unit) && !design_angle_unit(unit))
+        })
+        .count()
+}
+
 /// The records that state the parameters.
 #[derive(Default)]
 pub(crate) struct Inputs<'a> {
     pub(crate) parameters: &'a [DesignParameter],
     pub(crate) owners: &'a [DesignParameterOwner],
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) ordinals: Ordinals<'a>,
+    pub(crate) ordinals: ScopeOrder<'a>,
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
     pub(crate) presentation_frames: &'a [DesignDimensionPresentationFrame],
 }
@@ -121,74 +169,6 @@ impl Parameter {
             Some(_) => None,
         }
     }
-
-    /// The arena copy.
-    pub(crate) fn arena(&self) -> ArenaParameter {
-        let mut properties = BTreeMap::new();
-        if let Some(role) = &self.role {
-            properties.insert(cadmpeg_core::nonblank_literal!("source_kind"), role.clone());
-        }
-        if let Owner::Unresolved(record) = self.owner {
-            properties.insert(
-                cadmpeg_core::nonblank_literal!("owner_record_index"),
-                record.to_string(),
-            );
-        }
-        if let Some(comment) = &self.comment {
-            properties.insert(cadmpeg_core::nonblank_literal!("comment"), comment.clone());
-        }
-        if let Value::Number {
-            unit: Some(unit), ..
-        } = &self.value
-        {
-            properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.clone());
-        }
-        let value = match &self.value {
-            Value::Text(text) => Some(ParameterValue::String(text.clone())),
-            Value::Number { value, .. } => match self.quantity() {
-                Some((Quantity::LENGTH, length)) => {
-                    Length::new(length.get()).map(ParameterValue::Length)
-                }
-                Some((Quantity::ANGLE, angle)) => {
-                    Angle::new(angle.get()).map(ParameterValue::Angle)
-                }
-                Some((_, value)) => Some(ParameterValue::Real(value)),
-                None => {
-                    properties.insert(
-                        cadmpeg_core::nonblank_literal!("evaluated_scalar"),
-                        value.get().to_string(),
-                    );
-                    None
-                }
-            },
-        };
-        if let Some(driven) = &self.driven {
-            properties.insert(cadmpeg_core::nonblank_literal!("driven"), "true".to_owned());
-            if let Some(measured) = driven.measured {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("measured_value"),
-                    measured.to_string(),
-                );
-            }
-        }
-        ArenaParameter {
-            product_definition: None,
-            id: self.id.clone(),
-            owner: self.owner.feature().cloned(),
-            ordinal: self.ordinal,
-            name: self.name.clone(),
-            expression: self.expression.clone(),
-            display: self.display.map(|display| match display {
-                Display::Diameter => DimensionDisplay::Diameter,
-                Display::Radius => DimensionDisplay::Radius,
-            }),
-            value,
-            dependencies: self.dependencies.iter().cloned().collect(),
-            properties,
-            pmi: None,
-            native_ref: Some(self.record.clone()),
-        }
-    }
 }
 
 /// The parameters that `inputs` state, in the order of their ids.
@@ -202,10 +182,15 @@ pub(crate) fn read(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        if let Some(ordinal) = inputs.ordinals.get(&(stream, scope.record_index)) {
+        if let Some(ordinal) = inputs.ordinals.positions.get(&(stream, scope.record_index)) {
             let feature = ids::neutral_feature_id(scope);
             features.insert((stream, scope.record_index), feature.clone());
             feature_order.insert(feature, *ordinal);
+        }
+    }
+    for (&(stream, envelope), &origin) in &inputs.ordinals.datum_envelopes {
+        if let Some(feature) = features.get(&(stream, origin)).cloned() {
+            features.entry((stream, envelope)).or_insert(feature);
         }
     }
     let owners = inputs
@@ -379,4 +364,50 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
     for (parameter, dependencies) in parameters.iter_mut().zip(dependencies) {
         parameter.dependencies = dependencies;
     }
+}
+
+pub(crate) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
+    let identifier_character = |character: char| {
+        character.is_alphanumeric() || matches!(character, '_' | '"' | '$' | '°' | 'µ')
+    };
+    let mut start = None;
+    let mut characters = expression
+        .char_indices()
+        .chain(std::iter::once((expression.len(), '\0')));
+    std::iter::from_fn(move || {
+        for (offset, character) in characters.by_ref() {
+            if identifier_character(character) {
+                start.get_or_insert(offset);
+                continue;
+            }
+            let Some(token_start) = start.take() else {
+                continue;
+            };
+            let token = &expression[token_start..offset];
+            if !token
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_alphabetic() || character == '_')
+            {
+                continue;
+            }
+            let next = expression[offset..]
+                .chars()
+                .find(|character| !character.is_whitespace());
+            if next == Some('(') {
+                continue;
+            }
+            let previous = expression[..token_start]
+                .chars()
+                .rev()
+                .find(|character| !character.is_whitespace());
+            if matches!(token, "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad")
+                && previous.is_some_and(|character| character.is_ascii_digit() || character == ')')
+            {
+                continue;
+            }
+            return Some(token);
+        }
+        None
+    })
 }

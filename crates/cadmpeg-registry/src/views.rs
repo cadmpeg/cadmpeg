@@ -18,6 +18,7 @@ use crate::{Format, InputCatalog};
 /// targets this build's encoder for that format can synthesize. How they are
 /// rendered belongs to the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DialectProvenance {
     /// The matched id.
     pub id: DialectId,
@@ -41,6 +42,7 @@ pub fn dialect_provenance(
 
 /// One row of the format table: what this build does with one readable format.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FormatRow {
     /// The format id.
     pub id: FormatId,
@@ -97,6 +99,7 @@ pub enum DialectTableError {
 
 /// Every declared dialect of one format, with this build's write catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FormatDialects {
     /// The format id.
     pub format: String,

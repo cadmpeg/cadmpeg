@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -16,6 +15,7 @@ use cadmpeg_ir::tessellation::{
     ShadedVertex, Strip, Strips, Tessellation, TessellationId, TessellationLaneError,
     TessellationMesh,
 };
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
@@ -630,9 +630,16 @@ pub(in super::super) fn build_ir(
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
     let mut source_carriers = SourceUnitCarriers::new(length_scale_mm);
-    emit_legacy_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    // The native arenas restate scanned records for a design-depth reader; no
+    // stage of the decode reads them back, so a geometry decode omits them.
+    let native_arenas = ctx.depth() >= DecodeDepth::Design;
+    if native_arenas {
+        emit_legacy_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    }
     let unknowns = preserve_passthrough_sections(ctx, scan, &mut annotations)?;
-    emit_reference_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    if native_arenas {
+        emit_reference_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    }
     transfer_reference_lines(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_reference_circles(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_reference_ellipses(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
@@ -680,9 +687,10 @@ pub(in super::super) fn build_ir(
         &mut annotations,
         &mut coverage,
         &mut source_carriers,
-        &mut transfer_losses,
     )?;
-    attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
+    if native_arenas {
+        attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
+    }
     emit_geometry_arenas(
         ctx,
         scan,
@@ -712,11 +720,9 @@ pub(in super::super) fn build_ir(
     collect_feature_coverage(
         scan,
         source_carriers.features(),
-        source_carriers.results(),
         geometry_generator_feature_count,
         &mut coverage,
     );
-    super::super::arenas::fill(&source_carriers, &mut ir);
     let definition =
         super::design_v11::root_definition(ctx, &mut ir, super::design_v11::model_kind(scan))?;
     if ctx.depth() >= DecodeDepth::Design {
@@ -732,9 +738,12 @@ pub(in super::super) fn build_ir(
         super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
     }
     let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
+    let mut annotations = annotations.build();
+    let read = source_carriers.record_ids();
+    annotations.retain_records_of(&ir, |owner| !read.contains(owner));
     Ok(BuiltIr {
         ir,
-        annotations: annotations.build(),
+        annotations,
         unknowns,
         coverage,
         brep_diagnostics,

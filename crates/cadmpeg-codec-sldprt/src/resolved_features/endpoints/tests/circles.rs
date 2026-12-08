@@ -12,6 +12,8 @@ use crate::resolved_features::endpoints::extended_geometry_full_circle;
 use crate::resolved_features::endpoints::legacy_coordinate_circle_radius;
 use cadmpeg_core::decode::u64_from_index;
 
+const EPS_RADIUS: f64 = 1.0e-12;
+
 #[test]
 fn current_coordinate_circle_uses_its_complete_square_handle_grid() {
     let mut payload = vec![0; 284];
@@ -607,7 +609,7 @@ fn compact_legacy_terminal_diameter_circle_uses_embedded_coordinate_roster() {
         panic!("terminal circle did not resolve");
     };
     assert_eq!(center, [0.03, 0.005]);
-    assert!((radius - 0.0098).abs() < 1.0e-12);
+    assert!((radius - 0.0098).abs() < EPS_RADIUS);
 
     payload[circle_offset + 44..circle_offset + 46].copy_from_slice(&1u16.to_le_bytes());
     assert_eq!(

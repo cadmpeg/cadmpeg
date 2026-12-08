@@ -10,14 +10,13 @@ use cadmpeg_ir::scalar::Length;
 
 #[test]
 fn numerical_0922_identical_circle_planes_match_tight_tolerance() {
-    let normal = cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(2.0, 13.0, 1.0))
-        .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
+    let normal = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(2.0, 13.0, 1.0))
+        .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
         .unwrap();
-    let reference = cadmpeg_ir::features::geometry::FiniteVector3::new(
-        normal.cross(Vector3::new(1.0, 0.0, 0.0)),
-    )
-    .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
-    .unwrap();
+    let reference =
+        cadmpeg_ir::units::FiniteVector3::new(normal.cross(Vector3::new(1.0, 0.0, 0.0)))
+            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+            .unwrap();
     let geometry = SpatialSketchGeometry::circle(
         Point3::new(0.0, 0.0, 0.0),
         normal,
@@ -114,9 +113,9 @@ fn circles_inward_of_a_body_stop_when_the_next_circle_passes_the_wall() {
 fn concentric_ring_regions_emit_disjoint_annuli_with_hole_boundaries() {
     use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
     use crate::design::sketches::SketchEntityUse;
+    use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::SketchEntityId;
 
     let make_use = |name: &str| SketchEntityUse {
         entity: SketchEntityId::mint(format!("test:sketch:entity#{name}")).unwrap(),

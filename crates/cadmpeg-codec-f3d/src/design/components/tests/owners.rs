@@ -31,16 +31,6 @@ fn a_bound_definition_retains_its_identity_without_an_occurrence() {
         .unwrap();
     assert_eq!(definition.source_name.as_deref(), Some("Bracket"));
     assert!(definition.bodies.is_empty());
-    assert_eq!(
-        projection.component_definitions_by_record,
-        std::collections::BTreeMap::from([
-            ((super::STREAM.to_owned(), 159), id),
-            (
-                (super::STREAM.to_owned(), 276),
-                crate::ids::neutral_component_id(&super::guid(super::ROOT_CONTEXT)),
-            ),
-        ])
-    );
 }
 
 #[test]
@@ -64,7 +54,6 @@ fn a_single_implicit_root_keeps_document_scope_without_an_occurrence() {
         };
         let projection = super::super::project_local_components(&sources).unwrap();
         assert!(projection.definitions.is_empty());
-        assert!(projection.component_definitions_by_record.is_empty());
         assert!(projection.occurrences.is_empty());
         assert!(projection.losses.is_empty());
     }

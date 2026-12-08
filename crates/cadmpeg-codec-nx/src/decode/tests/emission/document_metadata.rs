@@ -52,11 +52,9 @@ fn decode_projects_part_attributes_to_document_attributes() {
             "Steel".to_string()
         ))]
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -139,6 +137,105 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
 }
 
 #[test]
+fn decode_transfers_each_valid_model_view_jpeg_as_a_named_asset() {
+    let view = [
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xb9,
+        0x00, 0xf7, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
+    ];
+    let mut malformed = view;
+    malformed[10..12].copy_from_slice(&16u16.to_be_bytes());
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/images/preview", view.to_vec()),
+        ("/Root/images/model_views/preview", view.to_vec()),
+        ("/Root/images/model_views/MBD_A", malformed.to_vec()),
+        ("/Root/images/model_views/Front", view.to_vec()),
+    ]);
+    let container_only_file = file.clone();
+    let result = NxCodec
+        .decode(&mut Cursor::new(file), &DecodeOptions::default())
+        .unwrap();
+    let assets = result
+        .ir()
+        .model
+        .assets
+        .iter()
+        .map(|asset| {
+            assert_eq!(
+                asset
+                    .media_type
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+                Some("image/jpeg")
+            );
+            assert!(matches!(
+                &asset.content,
+                cadmpeg_ir::assets::AssetContent::Embedded { data } if data == &cadmpeg_ir::assets::AssetData::new(view.to_vec()).unwrap()
+            ));
+            (
+                asset.id.as_str(),
+                asset
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        assets,
+        std::collections::BTreeSet::from([
+            ("nx:container:jpeg-preview#0:asset", Some("preview.jpg")),
+            (
+                "nx:container:jpeg-model-view#0:asset",
+                Some("model-view-preview.jpg")
+            ),
+            (
+                "nx:container:jpeg-model-view#2:asset",
+                Some("model-view-Front.jpg")
+            ),
+        ])
+    );
+    let unknowns = result.ir().native_unknowns("nx").unwrap();
+    assert!(unknowns
+        .iter()
+        .any(|unknown| unknown.id.as_str() == "nx:container:jpeg-model-view#1"));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("model_views")));
+    let findings = cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validation")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.message.contains("asset"))
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "{findings:?}");
+
+    let container_only_result = NxCodec
+        .decode(
+            &mut Cursor::new(container_only_file),
+            &DecodeOptions {
+                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(container_only_result.ir().model.assets.is_empty());
+    let opaque = container_only_result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code.local_code() == "container.stream-opaque"
+                && loss.message.contains("/Root/images/model_views/")
+        })
+        .count();
+    assert_eq!(opaque, 3);
+}
+
+#[test]
 fn decode_rejects_repeated_nx_arrangement_terminators_atomically() {
     let mut arrangements =
         br#"<Arrangements><Arrangement Default="YES" Name="Model"/></Arrangements>"#.to_vec();
@@ -150,7 +247,7 @@ fn decode_rejects_repeated_nx_arrangement_terminators_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
-    assert!(result.ir().model.configurations.is_empty());
+    assert!(result.ir().design.arrangements.is_empty());
 }
 
 #[test]
@@ -191,7 +288,10 @@ fn retained_material_library_assets_do_not_imply_an_assignment_loss() {
             if data == &cadmpeg_ir::assets::AssetData::new(vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 0]).unwrap()
     ));
     assert_eq!(
-        asset.native_ref.as_deref(),
+        asset
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("nx:container:material-texture#0")
     );
     assert!(result
