@@ -361,13 +361,21 @@ fn decode_stream(
             limits: joint_limits(bytes, joint_start, record_end(joint_start), joint_index),
         });
     }
-    // A partner record repeats the entries of a motion record and names that
-    // record, wherever its references stand.
+    // A partner record repeats the entries of a motion record: two marked
+    // references to one `Assemble` scope precede its reference to that
+    // record, wherever the references stand.
     let unbound: Vec<u32> = unbound
         .into_iter()
         .filter(|&(start, end, _)| {
-            !out.iter()
-                .any(|bound| contains_reference(bytes, start, end, bound.motion_record_index))
+            !out.iter().any(|bound| {
+                partner_of(
+                    bytes,
+                    start,
+                    end,
+                    bound.motion_record_index,
+                    assemble_scopes,
+                )
+            })
         })
         .map(|(_, _, index)| index)
         .collect();
@@ -474,6 +482,39 @@ fn contains_reference(bytes: &[u8], start: usize, end: usize, target: u32) -> bo
     };
     memchr::memmem::find_iter(window, &needle)
         .any(|at| marked_record_reference(window, at) == Some(target))
+}
+
+/// Whether the record in `start..end` is a partner of the motion record
+/// `target`: a marked reference to `target` is preceded by two marked
+/// references to the same `Assemble` scope.
+fn partner_of(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    target: u32,
+    assemble_scopes: &HashMap<u32, bool>,
+) -> bool {
+    const REFERENCE_LEN: usize = 11;
+    let Some(record) = bytes.get(..end) else {
+        return false;
+    };
+    let mut needle = [0u8; 5];
+    needle[0] = 1;
+    needle[1..].copy_from_slice(&target.to_le_bytes());
+    let first = start + 11;
+    let Some(window) = record.get(first..) else {
+        return false;
+    };
+    memchr::memmem::find_iter(window, &needle).any(|at| {
+        let at = first + at;
+        if marked_record_reference(record, at) != Some(target) || at < first + 2 * REFERENCE_LEN {
+            return false;
+        }
+        marked_record_reference(record, at - REFERENCE_LEN).is_some_and(|scope| {
+            assemble_scopes.get(&scope) == Some(&true)
+                && marked_record_reference(record, at - 2 * REFERENCE_LEN) == Some(scope)
+        })
+    })
 }
 
 /// The limit lanes after the joint record's first self-reference.
