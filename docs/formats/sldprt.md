@@ -1115,9 +1115,9 @@ A sketch-block definition stores reusable planar geometry in its local `(u, v)` 
 
 A block sequence holds two `sgSketch` objects. The first follows the definition's name and holds the definition's records. The second holds the owning profile's own records; it follows the first, inside the stream interval of the definition or of a later instance object of the sequence. An `sgSketch` object written by class token is the token, a u32, two zero bytes, and its records, each led by two u32 cells. The first marker after the definition's name opens the definition's `sgSketch`; the next marker led at marker −16 by the same class token and at marker −10 by two zero bytes opens the profile's. Every marker from there to the end of the sequence belongs to the profile, and an instance object holds no `sgSketch` of its own. The profile's plane reference follows its `sgSketch`.
 
-The profile's `sgSketch` is followed by one sketch-block instance record for each instance of the sequence. An instance record has the sketch-marker prefix, f64 `1` at marker +48, eight zero bytes at marker +56, and the object identifier of its instance as the u32 at marker −4. Nine f64 values at marker +64 are three rows: the images of the definition's `u` axis, `v` axis, and normal in the owning sketch. The first two rows are orthonormal and have a zero third component. The third row is `(0, 0, d)`, where `d` is the determinant of the in-plane components of the first two rows, `1` or `−1`. The u32 at marker +136 is `1` when the three rows are the identity and `0` otherwise; the u32 at marker +140 is `0`. Three f64 values at marker +144 are the image of the definition's origin in metres, with a zero third component. The f64 at marker +168 is the scale `1`. The u64 at marker +176 is `1` when `d` is `−1`, a mirrored instance, and `0` otherwise. Three f64 triples at marker +184, +208, and +232 are the centre, the maximum corner, and the minimum corner of the instance's bounding box in the owning sketch; the centre is the mean of the two corners.
+The profile's `sgSketch` is followed by one sketch-block instance record for each instance of the sequence. The record lies in the stream that holds that `sgSketch`, which is the `Config-N-ResolvedFeatures` stream or the numeric `Config-N` stream. An instance record has the sketch-marker prefix, f64 `1` at marker +48, eight zero bytes at marker +56, and the object identifier of its instance as the u32 at marker −4. Nine f64 values at marker +64 are three rows: the images of the definition's `u` axis, `v` axis, and normal in the owning sketch. The first two rows are orthonormal and have a zero third component. The third row is `(0, 0, d)`, where `d` is the determinant of the in-plane components of the first two rows, `1` or `−1`. The u32 at marker +136 is `1` when the three rows are the identity and `0` otherwise; the four bytes at marker +140 are padding with no defined value. Three f64 values at marker +144 are the image of the definition's origin in metres, with a zero third component. The f64 at marker +168 is the instance scale `s`; it is positive, and an instance whose scale is not a positive finite value has no placement. The u64 at marker +176 is `1` when `d` is `−1`, a mirrored instance, and `0` otherwise. Three f64 triples at marker +184, +208, and +232 are the centre, the maximum corner, and the minimum corner of the instance's bounding box in the owning sketch; the centre is the mean of the two corners.
 
-An instance maps a definition point `(u, v)` to `origin + u · u_axis + v · v_axis` in the owning sketch's coordinates. The placement transform is that map with the third row as its normal column, so a mirrored instance is a half turn about an in-plane axis. A mirrored copy of an arc sweeps counter-clockwise from the image of the definition arc's end to the image of its start. When the owning profile has its own sketch, each instance adds its copies of the definition's entities that have neutral geometry, and of the profile chains those copies complete, to that sketch, in that sketch's plane. An instance with no resolved definition or placement adds none. The dimension and reference records that follow the profile's `sgSketch` in the sequence belong to the profile.
+An instance maps a definition point `(u, v)` to `origin + s · (u · u_axis + v · v_axis)` in the owning sketch's coordinates. The placement transform is that map with `s` times the third row as its normal column, so a mirrored instance is a half turn about an in-plane axis. A mirrored copy of an arc sweeps counter-clockwise from the image of the definition arc's end to the image of its start. When the owning profile has its own sketch, each instance adds its copies of the definition's entities that have neutral geometry, and of the profile chains those copies complete, to that sketch, in that sketch's plane. An instance with no resolved definition or placement adds none. The dimension and reference records that follow the profile's `sgSketch` in the sequence belong to the profile.
 
 The inline extrusion operation trailer establishes the extrusion object family independently of its class token. This applies when a repeated token is shared by more than one declared extrusion class.
 
@@ -2609,7 +2609,12 @@ Compact analytic records, `00 11` coedges, `00 12` vertex-uses, and `00 1d` poin
 `N`. The partition of the active configuration holds the document's current
 model. The partition of each other configuration holds that configuration's
 model, in a site namespace of its own (§3.2); its bodies belong to that
-configuration alone. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
+configuration alone. A body that only the partitions of configurations
+that are not active hold is never current: the evaluation of its
+configuration states it (§5.4), and where no configuration record that the
+design states joins its partition, the body and the records only it
+reaches leave the geometry, and a `config.state-unstated` loss names the
+body and its partition. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
 and Mirror Part features. The section name supplies the stock-body role.
 Both sections carry partition transmit headers and use independent site
 namespaces. Stock bodies remain derived-feature inputs. Configuration body
@@ -3789,7 +3794,7 @@ An `.sldasm` assembly document uses the container of §1. A document is an assem
 
 - `swHeader/swFile` lists documents. `id` is the file identity, `swDocType` is `ASSEMBLY` or `PART`, and `swPath` is the absolute path that the saving system used. The first `swFile` is the assembly document itself.
 - `swModelList/swModel` is one model of one document in one configuration. `id` is the model identity, `swFileRef` is the `swFile` identity and `swConfigurationName` is the configuration name. The `swName` of a sub-assembly model is the name of the top assembly, not of the sub-assembly; the document name comes from the `swFile` path.
-- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance.
+- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. An instance with `swExcludeFromBOM="YES"` states `excluded_from_bom` (CADIR §8.1). A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance.
 - A suppressed instance (`swSuppressed="YES"`) keeps its `id`, `swModelRef`, and `swTransform`. The model of a suppressed sub-assembly keeps its `swReference` children, also when every instance of that model is suppressed. Each child states its own `swSuppressed` value; the suppression of a parent instance does not change it.
 - `swConfigurationList/swConfiguration` lists the configurations of the assembly document. Exactly one has `swMostRecentConfiguration="YES"`; its `swModelRef` is the root model of the active configuration. Other configurations can have other root models, for example the generated `<name>-_flexible<n>` configuration of a flexible sub-assembly.
 
@@ -3804,6 +3809,12 @@ The decoder records one link for each sub-assembly definition, in the native are
 `swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9).
 
 The placement is relative to the assembly model that contains the `swReference`. The world placement of an occurrence is the product of the placements on its path from the root model.
+
+An instance that the Mirror Components command makes is a `swReference` with a proper rigid `swTransform`. Its model selects the geometry:
+
+- A copy names the model of its source component, for a part and for a sub-assembly. The instances of that sub-assembly model keep their placements. The rigid placement turns or moves the source geometry, so the copy of a component without mirror symmetry has the hand of the source.
+- An opposite-hand part names a model whose geometry is the mirror image: a model of a separate part document, or a model of another configuration of the source part document (`swConfigurationName`).
+- An opposite-hand sub-assembly can name a model of a separate assembly document, whose instances name opposite-hand part documents.
 
 An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` is not a proper rigid motion. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity, an instance that repeats an earlier identity, and an instance with a mirrored placement are omitted, and the loss `assembly.placement-unresolved` records each of them.
 
@@ -3836,6 +3847,34 @@ A distance mate record ends with a 16-byte distance tail: the u16 distance flip 
 ### 11.5 Virtual components
 
 A virtual component (`swIsVirtualComponent="YES"`) has its document stored in the assembly document that places it. The document of a virtual component model has a file stem `<name>^<assembly>`, where `<assembly>` is the stem of the assembly document that holds the section. Its section is `VirtualComp/<name>-sldprt`, where `<name>` matches without ASCII case. The section holds a complete part document of the container of §1, with the partition of each of that document's configurations. The Parasolid streams of the section belong only to the virtual component's document. A virtual component of a sub-assembly is stored in the sub-assembly's document.
+
+### 11.7 Component mirrors
+
+The `swXmlContents/KeyWords` index lists each Mirror Components feature as a `Feature` element whose `Type` is `MirrorComponent`. Its `id` is the feature identifier.
+
+A class declaration in the streams below is `ff ff`, a little-endian u16 class schema, a little-endian u16 name length, and the class name. After the declaration, a named object writes a u16 tag, its name as a Unicode `CString`, u32 `0`, a u32 of flags, and its u32 identifier. A later object of a declared class writes a class tag in place of the declaration.
+
+The `Contents/Config-N-ResolvedFeatures` stream holds the feature record of configuration `N`. The record holds these objects in order:
+
+1. `moMirrorCompFeat_c`, a named object whose identifier is the feature identifier.
+2. `moPlaneRef_w`, the mirror plane reference. It holds the plane as a point (three f64) and a unit normal (three f64) in metres, a flag byte, a frame, and f64 `1`. With the flag `1`, the frame is the three rows of a rotation (nine f64), whose columns are the first axis of the plane, its second axis, and the normal or its opposite, then a translation (three f64). With the flag `0`, the rotation is the identity and the frame is the translation. The translation is a point of the plane. The [layout table](../layouts/sldprt.md) gives the offsets of the flag-`1` form.
+3. `moMirrorCompFeatData_c`: after the declaration, a u16 and the u16 orientation code of a component copy.
+4. In the data object, a `su_CDWordArray` (class schema `0`): a little-endian u16 count and that many little-endian u32. Each is the `swTransformStamp` of the `swReference` of a seed component (§11.1).
+
+The orientation code names an axis of the seed component's own frame:
+
+| Code | Reversed |
+|---|---|
+| `0` | the Z axis |
+| `1` | the X axis |
+| `2` | the Y axis |
+| `3` | all three axes |
+
+The placement of a component copy is the placement of its seed reflected in the plane, with the seed then reversed along the axes that the code names, through a centre of the seed. For one axis, the position of that centre moves the copy only along the reversed axis.
+
+In `Contents/Config-N`, a component that a pattern or mirror makes is a `moReferencePattern_c`, a named object whose name is the instance name and whose identifier is the `swID` of its `swReference`. Later in the object, the instance name occurs again, followed by a u16 and the u32 identifier of the feature that made the component. Eight `ff` bytes and that feature identifier also come immediately before the component's `moLPatternItemId_c`.
+
+A mirror joins its seed and its result when all of these conditions are true: its feature record has the feature identifier and one seed stamp; the stamp names one component that the root model places; and the declared `moReferencePattern_c` names the feature, and its identifier names another such component. A listed mirror that does not join is a native operation of kind `sldprt:MirrorComponent`. A joined mirror is a component mirror feature of the root definition with its seed, plane, and result when one plane reads from the plane reference. A result that names another component model than the seed (§11.2) is an opposite-hand result, with no orientation. A result that names the seed's component model is a copy, with its orientation, when the two placements agree with the plane and the orientation code. The point of the reversal is not stated. Each other joined mirror is a feature of the component mirror family with no operands. The loss `assembly.mirror-not-typed` names each mirror that has no operands, and the reason. The mirror features are members of an unordered group in a design scope of the root definition.
 
 ## 12. Codec digests
 
