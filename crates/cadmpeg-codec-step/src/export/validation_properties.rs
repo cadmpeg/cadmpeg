@@ -11,7 +11,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::Builder;
 use crate::loss::StepLossCode;
-use crate::writer::{string, Emitter, Ref};
+use crate::writer::{refs, string, Emitter, Ref};
 use crate::StepSchema;
 
 /// What a validation property names.
@@ -21,6 +21,24 @@ enum Validated {
     /// A shape aspect of `shape` to write, identifying each item of the
     /// representation that holds it.
     Aspect { shape: Ref, items: Vec<(Ref, Ref)> },
+}
+
+/// The distinct items of `items` grouped by the representation that holds
+/// them, in first-seen order: the items one usage of an aspect identifies in
+/// each representation.
+fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
+    let mut held = Vec::<(Ref, Vec<Ref>)>::new();
+    for (representation, item) in items {
+        match held
+            .iter_mut()
+            .find(|(holding, _)| *holding == representation)
+        {
+            Some((_, group)) if !group.contains(&item) => group.push(item),
+            Some(_) => {}
+            None => held.push((representation, vec![item])),
+        }
+    }
+    held
 }
 
 /// The derived units of the written measures, in the writer's millimetres.
@@ -84,11 +102,28 @@ impl Builder<'_> {
                 let aspect = self
                     .emitter
                     .emit("SHAPE_ASPECT", &format!("'','',{shape},.F."));
-                for (representation, item) in items {
-                    self.emitter.emit(
-                        "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                        &format!("'','',{aspect},{representation},{item}"),
-                    );
+                let groups = if self.schema.supports_semantic_pmi() {
+                    held_items(items)
+                } else {
+                    items
+                        .into_iter()
+                        .map(|(representation, item)| (representation, vec![item]))
+                        .collect()
+                };
+                for (representation, held) in groups {
+                    match held[..] {
+                        [item] => self.emitter.emit(
+                            "GEOMETRIC_ITEM_SPECIFIC_USAGE",
+                            &format!("'','',{aspect},{representation},{item}"),
+                        ),
+                        _ => self.emitter.emit(
+                            "ITEM_IDENTIFIED_REPRESENTATION_USAGE",
+                            &format!(
+                                "'','',{aspect},{representation},SET_REPRESENTATION_ITEM({})",
+                                refs(&held)
+                            ),
+                        ),
+                    };
                 }
                 aspect
             }
