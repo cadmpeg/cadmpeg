@@ -4931,6 +4931,17 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `mate_list_compact_header`
+
+Spec §11.3 · layout: byte offsets · size: 2 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `mate_count` | `u16` | little | spec | The compact list header holds only the u16 number of mates |
+
 ## `from_end_spec_stamped_start`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B

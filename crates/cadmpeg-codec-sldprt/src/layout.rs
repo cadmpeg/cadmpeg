@@ -4436,16 +4436,6 @@ pub(crate) mod profile_line_side_words {
     pub(crate) const IDENTITY: usize = 88;
 }
 
-/// Byte offsets for the `mate_list_compact_header` record.
-///
-/// Spec §11.3. Record length 2 B.
-pub(crate) mod mate_list_compact_header {
-    /// Record length in bytes. Spec §11.3.
-    pub(crate) const LEN: usize = 2;
-    /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
-    pub(crate) const MATE_COUNT: usize = 0;
-}
-
 /// Byte offsets for the `sketch_dimension_parameter_trailer` record.
 ///
 /// Spec §Sketch objects. Record length 32 B.
@@ -4472,6 +4462,16 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const OPERAND_COUNT: usize = 22;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const WORD: usize = 24;
+}
+
+/// Byte offsets for the `mate_list_compact_header` record.
+///
+/// Spec §11.3. Record length 2 B.
+pub(crate) mod mate_list_compact_header {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const MATE_COUNT: usize = 0;
 }
 
 /// Byte offsets for the `from_end_spec_stamped_start` record.
