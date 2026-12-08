@@ -3560,8 +3560,66 @@ pub(crate) mod profile_block_after_instance_prefix {
 pub(crate) mod feature_object_block_tail {
     /// Record length in bytes. Spec §2.3.
     pub(crate) const LEN: usize = 64;
+    /// Offset of `marker` (`bytes[5]`). Spec §2.3.
+    pub(crate) const MARKER: usize = 0;
+    /// Offset of `slot` (`u8`). Spec §2.3.
+    pub(crate) const SLOT: usize = 5;
+    /// Offset of `all_ones` (`bytes[8]`). Spec §2.3.
+    pub(crate) const ALL_ONES: usize = 6;
+    /// Offset of `minus_one` (`f32`, little-endian). Spec §2.3.
+    pub(crate) const MINUS_ONE: usize = 14;
     /// Offset of `two` (`u16`, little-endian). Spec §2.3.
     pub(crate) const TWO: usize = 54;
+}
+
+/// Byte offsets for the `feature_object_block_tail_short` record.
+///
+/// Spec §2.3. Record length 60 B.
+///
+/// ```text
+/// Offsets from the block tail marker. The body head follows the word at +56.
+/// ```
+pub(crate) mod feature_object_block_tail_short {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 60;
+    /// Offset of `two` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const TWO: usize = 54;
+}
+
+/// Byte offsets for the `feature_object_block_tail_compact` record.
+///
+/// Spec §2.3. Record length 38 B.
+pub(crate) mod feature_object_block_tail_compact {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 38;
+}
+
+/// Byte offsets for the `feature_body_head_compact_end` record.
+///
+/// Spec §2.3. Record length 16 B.
+pub(crate) mod feature_body_head_compact_end {
+    /// Offset of `data` (`bytes[10]`). Spec §2.3.
+    pub(crate) const DATA: usize = 2;
+    /// Offset of `last_one` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const LAST_ONE: usize = 12;
+}
+
+/// Byte offsets for the `atom_compact_null_header` record.
+///
+/// Spec §Configuration objects. Record length 16 B.
+pub(crate) mod atom_compact_null_header {
+    /// Record length in bytes. Spec §Configuration objects.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `name_tag` (`u16`, little-endian). Spec §Configuration objects.
+    pub(crate) const NAME_TAG: usize = 0;
+}
+
+/// Byte offsets for the `atom_data` record.
+///
+/// Spec §Configuration objects. Record length 64 B.
+pub(crate) mod atom_data {
+    /// Record length in bytes. Spec §Configuration objects.
+    pub(crate) const LEN: usize = 64;
 }
 
 /// Byte offsets for the `units_length_unit_compound_three_word` record.
@@ -4508,6 +4566,58 @@ pub(crate) mod mate_list_compact_header {
     pub(crate) const LEN: usize = 2;
     /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
     pub(crate) const MATE_COUNT: usize = 0;
+}
+
+/// Byte offsets for the `split_surface_prefix` record.
+///
+/// Spec §Split surface-reference prefix. Record length 64 B.
+///
+/// ```text
+/// Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count.
+/// ```
+pub(crate) mod split_surface_prefix {
+    /// Offset of `count` (`u16`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const COUNT: usize = 60;
+}
+
+/// Byte offsets for the `split_surface_wide_prefix` record.
+///
+/// Spec §Split surface-reference prefix. Record length 68 B.
+///
+/// ```text
+/// Offsets start at the common tail marker.
+/// ```
+pub(crate) mod split_surface_wide_prefix {
+    /// Offset of `padding` (`u32`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const PADDING: usize = 60;
+    /// Stated value of `padding` (`u32`). Spec §Split surface-reference prefix.
+    pub(crate) const PADDING_VALUE: u32 = 0x0000_0000;
+    /// Offset of `count` (`u16`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const COUNT: usize = 64;
+}
+
+/// Byte offsets for the `split_first_surface_identity_short` record.
+///
+/// Spec §Split surface-reference prefix. Record length 26 B.
+///
+/// ```text
+/// The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short.
+/// ```
+pub(crate) mod split_first_surface_identity_short {
+    /// Offset of `word` (`u16`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const WORD: usize = 0;
+    /// Offset of `fr_class_token` (`u16`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const FR_CLASS_TOKEN: usize = 2;
+    /// Offset of `feature_id` (`u32`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const FEATURE_ID: usize = 6;
+    /// Offset of `stamp` (`u32`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const STAMP: usize = 10;
+    /// Offset of `own_word_0` (`u32`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const OWN_WORD_0: usize = 14;
+    /// Offset of `own_word_1` (`u32`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const OWN_WORD_1: usize = 18;
+    /// Offset of `own_word_2` (`u32`, little-endian). Spec §Split surface-reference prefix.
+    pub(crate) const OWN_WORD_2: usize = 22;
 }
 
 /// Byte offsets for the `net_blend_controls` record.

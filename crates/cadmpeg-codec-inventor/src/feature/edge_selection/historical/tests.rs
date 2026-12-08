@@ -1121,6 +1121,30 @@ fn historical_projection_checks_the_fillet_class_control_tuple() {
 }
 
 #[test]
+fn matched_input_edges_report_the_unresolved_body_state() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
+            .expect("context");
+    for chamfer in [false, true] {
+        let (inventory, mut feature) = fixture(&ctx, chamfer);
+        assert!(super::input_state_losses(&operations(std::slice::from_ref(&feature))).is_empty());
+        let groups =
+            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
+        assert_eq!(groups.len(), 1);
+        let mut second = feature.clone();
+        second.node.record.push_str("-second");
+        let losses = super::input_state_losses(&operations(&[feature, second]));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.edge-input-state-assumed"
+        );
+        assert!(losses[0].message.starts_with("2 feature(s)"));
+    }
+}
+
+#[test]
 fn secondary_names_charge_an_assumption_only_for_selected_operands() {
     let ctx = crate::native::test_ctx();
     for chamfer in [false, true] {

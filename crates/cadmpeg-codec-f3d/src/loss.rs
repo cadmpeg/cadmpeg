@@ -234,6 +234,8 @@ pub(crate) enum F3dLossCode {
     /// Design assembly joint scopes whose operands, frames, limits, or alignment values do not
     /// project.
     AssemblyJointUnprojected,
+    /// A linked member has no unique decoded source insertion and occurrence.
+    AssemblyLinkedMemberUnjoined,
     /// Partial assembly alignments with unresolved motion binding or operand paths.
     AssemblyAlignmentPartial,
     /// An `Assemble` copy differs from the solved `JointOrigin` carrier matrix.
@@ -266,6 +268,10 @@ pub(crate) enum F3dLossCode {
     /// where a record of freedom entries binds no joint record of its
     /// stream.
     AssemblyJointMotionAssumedRigid,
+    /// Design assembly joints whose freedom code 6 is read as a translation
+    /// along the joint's local x axis; the stored value does not settle x
+    /// over y.
+    AssemblyJointSlideAxisAssumed,
     /// Rotation limits retained natively because the zero-lane freedom value is unsettled.
     AssemblyJointAngularLimitsNative,
     /// Projected Design assembly joints whose operand paths carry occurrence
@@ -294,6 +300,9 @@ pub(crate) enum F3dLossCode {
     /// A projected joint reads an occurrence path with a nonzero identity-pair
     /// word as though the word were zero.
     AssemblyOperandPathWordAssumed,
+    /// A version-four wide locator takes its matrix as the operand frame and
+    /// assumes that its unread prefix leaves that frame unchanged.
+    AssemblyLocatorPrefixFrameAssumed,
     /// An F3Z drawing root was omitted while its derived 3D model transferred.
     DrawingDocumentOmitted,
     /// ASM history estimated retained size exceeded the session's remaining retained-byte allowance.
@@ -1393,6 +1402,7 @@ impl F3dLossCode {
             Self::AssemblyJointOriginEnvelopeMatrixDiscarded => {
                 "assembly.joint-origin-envelope-matrix-discarded"
             }
+            Self::AssemblyLinkedMemberUnjoined => "assembly.linked-member-unjoined",
             Self::AssemblyJointUnprojected => "assembly.joint-unprojected",
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
@@ -1401,6 +1411,7 @@ impl F3dLossCode {
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
+            Self::AssemblyJointSlideAxisAssumed => "assembly.joint-slide-axis-assumed",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
@@ -1417,6 +1428,7 @@ impl F3dLossCode {
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
+            Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
             Self::DrawingDocumentOmitted => "drawing.document-omitted",
             Self::HistoryBindingBudgetExceeded => "history.binding-budget-exceeded",
@@ -2283,6 +2295,7 @@ impl F3dLossCode {
             | Self::ComponentNamingSpaceUnbound
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
@@ -2292,6 +2305,7 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
+            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -2302,6 +2316,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyOperandNestedPathRetained
+            | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyMemberJointPlacementBound
             | Self::AssemblyOperandDescentAmbiguous
@@ -3201,6 +3216,7 @@ impl F3dLossCode {
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
@@ -3210,6 +3226,7 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
+            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -3220,6 +3237,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyOperandNestedPathRetained
+            | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyOperandDescentAmbiguous
             | Self::AssemblyRootPathIdentitiesNative
@@ -3527,6 +3545,7 @@ mod tests {
                 "assembly.local-occurrence-source-unregistered",
                 "assembly.saved-free-edge-body-unowned",
                 "assembly.joint-unprojected",
+                "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
                 "assembly.joint-motion-undecoded",
@@ -3536,6 +3555,7 @@ mod tests {
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
+                "assembly.joint-slide-axis-assumed",
                 "assembly.joint-angular-limits-native",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
@@ -3551,6 +3571,7 @@ mod tests {
                 "assembly.extended-typed-tail-assumed",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
+                "assembly.locator-prefix-frame-assumed",
                 "drawing.document-omitted",
                 "history.binding-budget-exceeded",
                 "history.binding-work-exceeded",

@@ -225,8 +225,8 @@ fn side_limit(side: &ReadSide, stating: &Stating<'_>, name: &str) -> Limit<Lengt
         ReadTermination::ThroughAll => Limit::ThroughAll,
         ReadTermination::ToFirst => Limit::Next,
         ReadTermination::ToLast => Limit::Last,
-        ReadTermination::ToFace { property, offset } => Limit::ToGeometry {
-            target: unread(Some(property), &stating.anchor),
+        ReadTermination::ToFace { selection, offset } => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
             offset: offset.filter(|value| value.get() != 0.0).map(|value| {
                 let offset_name = if name == "Length2" {
                     "Offset2"
@@ -238,8 +238,8 @@ fn side_limit(side: &ReadSide, stating: &Stating<'_>, name: &str) -> Limit<Lengt
             extend: None,
             far: None,
         },
-        ReadTermination::ToShape { property } => Limit::ToGeometry {
-            target: unread(Some(property), &stating.anchor),
+        ReadTermination::ToShape { selection } => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
             offset: None,
             extend: None,
             far: None,

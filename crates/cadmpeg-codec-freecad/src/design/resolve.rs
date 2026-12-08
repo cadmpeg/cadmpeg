@@ -299,20 +299,268 @@ pub(super) fn index_occurrences(
     index
 }
 
-/// Fill legacy picks from the snapshot identities of their selected Body members.
+/// Collect fallback geometric witnesses for unresolved native edge and face
+/// picks before intermediate payloads leave `ir.geometry`.
+pub(crate) fn collect_pick_witnesses(
+    ir: &CadIr,
+    properties: &[PropertyRecord],
+    occurrences: &[TopologyOccurrence],
+) -> HashMap<String, cadmpeg_ir::design::selection::Witness> {
+    use cadmpeg_ir::design::selection::Witness;
+    if ir.design.features.is_empty() && ir.design.sketches.is_empty() {
+        return HashMap::new();
+    }
+    let owners = feature_owners(ir);
+    let index = index_occurrences(occurrences);
+    let mut needed = HashMap::<&str, &'static str>::new();
+    visit_design_picks_ref(ir, |pick| {
+        if pick.resolved.is_some() || pick.witness.is_some() {
+            return;
+        }
+        if let Some((kind, id)) = native_occurrence(pick, &owners, properties, &index) {
+            needed.entry(id).or_insert(kind);
+        }
+    });
+    if needed.is_empty() {
+        return HashMap::new();
+    }
+    let mut witnesses = HashMap::<String, Witness>::new();
+    for (id, kind) in needed {
+        let witness = if kind == "Edge" {
+            edge_witness(&ir.geometry, id)
+        } else {
+            face_witness(&ir.geometry, id)
+        };
+        if let Some(witness) = witness {
+            witnesses.insert(id.to_owned(), witness);
+        }
+    }
+    witnesses
+}
+
+/// Fill Body member picks from the stored state entering each feature, and
+/// attach fallback witness geometry where no stored entering state holds them.
 pub(crate) fn resolve_state_picks(
     ir: &mut CadIr,
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
-    state_ids: &HashMap<String, String>,
+    state_ids: &HashMap<cadmpeg_ir::design::ids::FeatureId, HashMap<String, String>>,
+    witnesses: &HashMap<String, cadmpeg_ir::design::selection::Witness>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::design::ops::dressup::FilletSet;
-    if state_ids.is_empty() {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    use cadmpeg_ir::design::ops::swept::Spine;
+    use cadmpeg_ir::design::refs::Member;
+    if state_ids.is_empty() && witnesses.is_empty() {
         return Ok(());
     }
-    let owners = ir
+    let mut entering = HashMap::new();
+    for container in &ir.design.containers {
+        let Container::Ordered { members, .. } = container else {
+            continue;
+        };
+        let mut previous: Option<&cadmpeg_ir::design::ids::FeatureId> = None;
+        for member in members {
+            if let Member::Feature(feature) = member {
+                if let Some(prev) = previous {
+                    entering.insert(feature.clone(), prev.clone());
+                }
+                previous = Some(feature);
+            }
+        }
+    }
+    let sketch_owners = ir
         .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Sketch(sketch) => Some((sketch.clone(), feature.id.clone())),
+            _ => None,
+        })
+        .collect::<HashMap<_, _>>();
+    let owners = feature_owners(ir);
+    let index = index_occurrences(occurrences);
+    for feature in &mut ir.design.features {
+        let entering_feature = entering.get(&feature.id);
+        let resolve_inputs = |inputs: &mut [cadmpeg_ir::design::construction::ConstructionInput]| -> Result<(), cadmpeg_core::CodecError> {
+            for input in inputs {
+                if let Some(InputReference::Picks(selection)) = &mut input.reference {
+                    state_selection(
+                        selection,
+                        entering_feature,
+                        &owners,
+                        properties,
+                        &index,
+                        state_ids,
+                        witnesses,
+                    )?;
+                }
+            }
+            Ok(())
+        };
+        match &mut feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => {
+                for set in &mut fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        state_selection(
+                            edges,
+                            entering_feature,
+                            &owners,
+                            properties,
+                            &index,
+                            state_ids,
+                            witnesses,
+                        )?;
+                    }
+                }
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                for set in &mut chamfer.sets {
+                    state_selection(
+                        &mut set.edges,
+                        entering_feature,
+                        &owners,
+                        properties,
+                        &index,
+                        state_ids,
+                        witnesses,
+                    )?;
+                }
+            }
+            FeatureOperation::Shell(shell) => {
+                state_selection(
+                    &mut shell.removed,
+                    entering_feature,
+                    &owners,
+                    properties,
+                    &index,
+                    state_ids,
+                    witnesses,
+                )?;
+            }
+            FeatureOperation::Draft(draft) => {
+                for set in &mut draft.sets {
+                    if let Some(faces) = &mut set.faces {
+                        state_selection(
+                            faces,
+                            entering_feature,
+                            &owners,
+                            properties,
+                            &index,
+                            state_ids,
+                            witnesses,
+                        )?;
+                    }
+                }
+                if let Some(neutral) = &mut draft.neutral {
+                    resolve_inputs(&mut neutral.inputs)?;
+                }
+                if let Some(pull) = &mut draft.pull {
+                    resolve_inputs(&mut pull.inputs)?;
+                }
+            }
+            FeatureOperation::Sweep(sweep) => {
+                state_selection(
+                    &mut sweep.path,
+                    entering_feature,
+                    &owners,
+                    properties,
+                    &index,
+                    state_ids,
+                    witnesses,
+                )?;
+            }
+            FeatureOperation::Loft(loft) => {
+                if let Some(Spine::Path { path, .. }) = &mut loft.spine {
+                    state_selection(
+                        path,
+                        entering_feature,
+                        &owners,
+                        properties,
+                        &index,
+                        state_ids,
+                        witnesses,
+                    )?;
+                }
+            }
+            FeatureOperation::Extrude(extrude) => {
+                if let Some(Span::Between { start, end }) = &mut extrude.span {
+                    for limit in [start.as_mut(), end.as_mut()] {
+                        if let Limit::ToGeometry { target, .. } = limit {
+                            state_selection(
+                                target,
+                                entering_feature,
+                                &owners,
+                                properties,
+                                &index,
+                                state_ids,
+                                witnesses,
+                            )?;
+                        }
+                    }
+                }
+            }
+            FeatureOperation::Revolve(revolve) => {
+                if let Some(Span::Between { start, end }) = &mut revolve.span {
+                    for limit in [start.as_mut(), end.as_mut()] {
+                        if let Limit::ToGeometry { target, .. } = limit {
+                            state_selection(
+                                target,
+                                entering_feature,
+                                &owners,
+                                properties,
+                                &index,
+                                state_ids,
+                                witnesses,
+                            )?;
+                        }
+                    }
+                }
+            }
+            FeatureOperation::Datum(datum) => match &mut datum.element {
+                DatumElement::Plane(plane) => resolve_inputs(&mut plane.inputs)?,
+                DatumElement::Axis(axis) => resolve_inputs(&mut axis.inputs)?,
+                DatumElement::Frame(frame) => resolve_inputs(&mut frame.inputs)?,
+                DatumElement::Points(points) => {
+                    for point in points {
+                        resolve_inputs(&mut point.inputs)?;
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    for sketch in &mut ir.design.sketches {
+        let SketchPlane::Placed(plane) = &mut sketch.plane else {
+            continue;
+        };
+        let entering_feature = sketch_owners
+            .get(&sketch.id)
+            .and_then(|feature_id| entering.get(feature_id));
+        for input in &mut plane.inputs {
+            if let Some(InputReference::Picks(selection)) = &mut input.reference {
+                state_selection(
+                    selection,
+                    entering_feature,
+                    &owners,
+                    properties,
+                    &index,
+                    state_ids,
+                    witnesses,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn feature_owners(ir: &CadIr) -> HashMap<cadmpeg_ir::design::ids::FeatureId, String> {
+    ir.design
         .features
         .iter()
         .filter_map(|feature| {
@@ -321,112 +569,361 @@ pub(crate) fn resolve_state_picks(
                 feature.native_ref.as_ref()?.as_str().to_owned(),
             ))
         })
-        .collect::<HashMap<_, _>>();
-    let index = index_occurrences(occurrences);
-    for feature in &mut ir.design.features {
-        match &mut feature.definition.operation {
-            FeatureOperation::Fillet(fillet) => {
-                for set in &mut fillet.sets {
-                    if let FilletSet::Edges { edges, .. } = set {
-                        state_selection(edges, &owners, properties, &index, state_ids)?;
-                    }
-                }
-            }
-            FeatureOperation::Chamfer(chamfer) => {
-                for set in &mut chamfer.sets {
-                    state_selection(&mut set.edges, &owners, properties, &index, state_ids)?;
-                }
-            }
-            FeatureOperation::Shell(shell) => {
-                state_selection(&mut shell.removed, &owners, properties, &index, state_ids)?;
-            }
-            FeatureOperation::Draft(draft) => {
-                for set in &mut draft.sets {
-                    if let Some(faces) = &mut set.faces {
-                        state_selection(faces, &owners, properties, &index, state_ids)?;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+        .collect()
+}
+
+fn native_occurrence<'a>(
+    pick: &cadmpeg_ir::design::selection::Picked,
+    owners: &HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
+    properties: &[PropertyRecord],
+    occurrences: &HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
+) -> Option<(&'static str, &'a str)> {
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+    let PickTarget::Native {
+        within: Some(NativeOwner::Feature(owner)),
+    } = &pick.target
+    else {
+        return None;
+    };
+    let object = owners.get(owner)?;
+    let shape = properties
+        .iter()
+        .find(|p| &p.owner == object && p.name == "Shape")?;
+    let name = pick.native.as_ref()?;
+    let NativeNameValue::Text(name) = &name.value else {
+        return None;
+    };
+    let indexed = name.as_str().rsplit('.').next()?;
+    let (kind, number) = if let Some(number) = indexed.strip_prefix("Edge") {
+        ("Edge", number)
+    } else {
+        ("Face", indexed.strip_prefix("Face")?)
+    };
+    let index = number.parse::<usize>().ok()?;
+    let id = (*occurrences.get(&(shape.id.as_str(), kind, index))?)?;
+    Some((kind, id))
 }
 
 fn state_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
     selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    entering_feature: Option<&cadmpeg_ir::design::ids::FeatureId>,
     owners: &HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
     properties: &[PropertyRecord],
     occurrences: &HashMap<(&str, &str, usize), Option<&str>>,
-    state_ids: &HashMap<String, String>,
+    state_ids: &HashMap<cadmpeg_ir::design::ids::FeatureId, HashMap<String, String>>,
+    witnesses: &HashMap<String, cadmpeg_ir::design::selection::Witness>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::refs::EntityRef;
-    use cadmpeg_ir::design::selection::{Members, NativeOwner, PickTarget, Picks};
-    if selection.at != cadmpeg_ir::design::selection::Anchor::Input {
-        return Ok(());
-    }
+    use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+    use cadmpeg_ir::design::selection::{Anchor, Members, NativeOwner, PickTarget, Picks};
     let Picks::Named(members) = &mut selection.picks else {
         return Ok(());
     };
+    let anchored_feature = match &selection.at {
+        Anchor::Input => entering_feature,
+        Anchor::Pinned(Position::After(Member::Feature(feature))) => Some(feature),
+        _ => None,
+    };
+    let anchored_state_ids = anchored_feature.and_then(|id| state_ids.get(id));
     let mut picks = members.as_slice().to_vec();
+    let mut changed = false;
     for pick in &mut picks {
         if pick.resolved.is_some() {
             continue;
         }
-        let PickTarget::Native {
-            within: Some(NativeOwner::Feature(owner)),
-        } = &pick.target
+        let Some((kind, payload_id)) = native_occurrence(pick, owners, properties, occurrences)
         else {
             continue;
         };
-        let Some(object) = owners.get(owner) else {
-            continue;
-        };
-        let Some(shape) = properties
-            .iter()
-            .find(|p| &p.owner == object && p.name == "Shape")
-        else {
-            continue;
-        };
-        let Some(name) = &pick.native else {
-            continue;
-        };
-        let NativeNameValue::Text(name) = &name.value else {
-            continue;
-        };
-        let Some(indexed) = name.as_str().rsplit('.').next() else {
-            continue;
-        };
-        let (kind, number) = if let Some(number) = indexed.strip_prefix("Edge") {
-            ("Edge", number)
-        } else if let Some(number) = indexed.strip_prefix("Face") {
-            ("Face", number)
-        } else {
-            continue;
-        };
-        let Ok(index) = number.parse::<usize>() else {
-            continue;
-        };
-        let Some(Some(id)) = occurrences.get(&(shape.id.as_str(), kind, index)) else {
-            continue;
-        };
-        let Some(id) = state_ids.get(*id) else {
-            continue;
-        };
-        let entity = if kind == "Edge" {
-            EntityRef::Edge(
-                EdgeId::mint(id.clone())
-                    .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
-            )
-        } else {
-            EntityRef::Face(
-                FaceId::mint(id.clone())
-                    .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
-            )
-        };
-        pick.resolved = Some(vec![entity]);
+        let owner_matches = matches!(
+            (&pick.target, anchored_feature),
+            (
+                PickTarget::Native {
+                    within: Some(NativeOwner::Feature(owner)),
+                },
+                Some(anchored),
+            ) if owner == anchored
+        );
+        if owner_matches {
+            if let Some(id) = anchored_state_ids.and_then(|ids| ids.get(payload_id)) {
+                let entity =
+                    if kind == "Edge" {
+                        EntityRef::Edge(EdgeId::mint(id.clone()).map_err(|error| {
+                            cadmpeg_core::CodecError::malformed(error.to_string())
+                        })?)
+                    } else {
+                        EntityRef::Face(FaceId::mint(id.clone()).map_err(|error| {
+                            cadmpeg_core::CodecError::malformed(error.to_string())
+                        })?)
+                    };
+                pick.resolved = Some(vec![entity]);
+                changed = true;
+                continue;
+            }
+        }
+        if pick.witness.is_none() {
+            if let Some(witness) = witnesses.get(payload_id) {
+                pick.witness = Some(witness.clone());
+                changed = true;
+            }
+        }
     }
-    *members = Members::new(picks).map_err(cadmpeg_core::CodecError::malformed)?;
+    if changed {
+        *members = Members::new(picks).map_err(cadmpeg_core::CodecError::malformed)?;
+    }
     Ok(())
+}
+
+fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::selection::Picked)) {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    use cadmpeg_ir::design::ops::swept::Spine;
+    use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
+
+    fn visit_selection<O: MemberOrder>(
+        selection: &Selection<O>,
+        f: &mut impl FnMut(&cadmpeg_ir::design::selection::Picked),
+    ) {
+        if let Picks::Named(members) = &selection.picks {
+            for pick in members.as_slice() {
+                f(pick);
+            }
+        }
+    }
+
+    fn visit_inputs(
+        inputs: &[cadmpeg_ir::design::construction::ConstructionInput],
+        f: &mut impl FnMut(&cadmpeg_ir::design::selection::Picked),
+    ) {
+        for input in inputs {
+            if let Some(InputReference::Picks(selection)) = &input.reference {
+                visit_selection(selection, f);
+            }
+        }
+    }
+
+    for feature in &ir.design.features {
+        match &feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => {
+                for set in &fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        visit_selection(edges, &mut f);
+                    }
+                }
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                for set in &chamfer.sets {
+                    visit_selection(&set.edges, &mut f);
+                }
+            }
+            FeatureOperation::Shell(shell) => visit_selection(&shell.removed, &mut f),
+            FeatureOperation::Draft(draft) => {
+                for set in &draft.sets {
+                    if let Some(faces) = &set.faces {
+                        visit_selection(faces, &mut f);
+                    }
+                }
+                if let Some(neutral) = &draft.neutral {
+                    visit_inputs(&neutral.inputs, &mut f);
+                }
+                if let Some(pull) = &draft.pull {
+                    visit_inputs(&pull.inputs, &mut f);
+                }
+            }
+            FeatureOperation::Sweep(sweep) => visit_selection(&sweep.path, &mut f),
+            FeatureOperation::Loft(loft) => {
+                if let Some(Spine::Path { path, .. }) = &loft.spine {
+                    visit_selection(path, &mut f);
+                }
+            }
+            FeatureOperation::Extrude(extrude) => {
+                if let Some(Span::Between { start, end }) = &extrude.span {
+                    for limit in [start.as_ref(), end.as_ref()] {
+                        if let Limit::ToGeometry { target, .. } = limit {
+                            visit_selection(target, &mut f);
+                        }
+                    }
+                }
+            }
+            FeatureOperation::Revolve(revolve) => {
+                if let Some(Span::Between { start, end }) = &revolve.span {
+                    for limit in [start.as_ref(), end.as_ref()] {
+                        if let Limit::ToGeometry { target, .. } = limit {
+                            visit_selection(target, &mut f);
+                        }
+                    }
+                }
+            }
+            FeatureOperation::Datum(datum) => match &datum.element {
+                DatumElement::Plane(plane) => visit_inputs(&plane.inputs, &mut f),
+                DatumElement::Axis(axis) => visit_inputs(&axis.inputs, &mut f),
+                DatumElement::Frame(frame) => visit_inputs(&frame.inputs, &mut f),
+                DatumElement::Points(points) => {
+                    for point in points {
+                        visit_inputs(&point.inputs, &mut f);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    for sketch in &ir.design.sketches {
+        if let SketchPlane::Placed(plane) = &sketch.plane {
+            visit_inputs(&plane.inputs, &mut f);
+        }
+    }
+}
+
+fn edge_witness(
+    topology: &cadmpeg_ir::document::Topology,
+    edge_id: &str,
+) -> Option<cadmpeg_ir::design::selection::Witness> {
+    use cadmpeg_ir::design::selection::Witness;
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    let edge = topology
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == edge_id)?;
+    let vertex_point = |id: &cadmpeg_ir::ids::VertexId| -> Option<FinitePoint3> {
+        let vertex = topology.vertices.iter().find(|v| &v.id == id)?;
+        let point = topology.points.iter().find(|p| p.id == vertex.point)?;
+        Some(point.position())
+    };
+    let endpoints = edge
+        .ends
+        .as_ref()
+        .and_then(|ends| Some([vertex_point(&ends.start)?, vertex_point(&ends.end)?]));
+    let curve = edge
+        .curve()
+        .and_then(|id| topology.curves.iter().find(|curve| &curve.id == id));
+    let midpoint = endpoints.and_then(|[a, b]| {
+        let (a, b) = (a.get(), b.get());
+        FinitePoint3::new(Point3::new(
+            0.5 * (a.x + b.x),
+            0.5 * (a.y + b.y),
+            0.5 * (a.z + b.z),
+        ))
+    });
+    let (point, direction) = match curve.and_then(|c| Some((c.geometry.solved()?, c))) {
+        Some((SolvedCurveGeometry::Line(line), curve)) => {
+            let dir = line.direction();
+            let pt = midpoint
+                .or_else(|| {
+                    let [start, end] = curve.parameter_range.as_ref()?.endpoints();
+                    let t = 0.5 * (start + end);
+                    let o = line.origin().get();
+                    let d = dir.as_raw();
+                    FinitePoint3::new(Point3::new(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t))
+                })
+                .or_else(|| Some(line.origin()));
+            (pt, Some(dir))
+        }
+        Some((SolvedCurveGeometry::Circle(circle), curve)) => {
+            let angle = curve.parameter_range.as_ref().map_or(0.0, |range| {
+                let [start, end] = range.endpoints();
+                0.5 * (start + end)
+            });
+            let (sin_t, cos_t) = angle.sin_cos();
+            let center = circle.center().get();
+            let radius = circle.radius().get();
+            let u_axis = circle.frame().reference().as_raw();
+            let v_axis = circle.frame().binormal();
+            let v_axis = v_axis.as_raw();
+            let pt = FinitePoint3::new(Point3::new(
+                center.x + radius * (cos_t * u_axis.x + sin_t * v_axis.x),
+                center.y + radius * (cos_t * u_axis.y + sin_t * v_axis.y),
+                center.z + radius * (cos_t * u_axis.z + sin_t * v_axis.z),
+            ))
+            .or(midpoint);
+            let dir = UnitVector3::normalized(Vector3::new(
+                -sin_t * u_axis.x + cos_t * v_axis.x,
+                -sin_t * u_axis.y + cos_t * v_axis.y,
+                -sin_t * u_axis.z + cos_t * v_axis.z,
+            ));
+            (pt, dir)
+        }
+        _ => (midpoint, None),
+    };
+    if point.is_none() && direction.is_none() && endpoints.is_none() {
+        return None;
+    }
+    Some(Witness {
+        point,
+        direction,
+        endpoints,
+        ..Witness::default()
+    })
+}
+
+fn face_witness(
+    topology: &cadmpeg_ir::document::Topology,
+    face_id: &str,
+) -> Option<cadmpeg_ir::design::selection::Witness> {
+    use cadmpeg_ir::design::selection::Witness;
+    use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
+
+    let face = topology
+        .faces
+        .iter()
+        .find(|face| face.id.as_str() == face_id)?;
+    let surface_record = topology
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)?;
+    let solved = surface_record.geometry.solved()?;
+    let (point, direction, surface) = match solved {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let normal = *plane.frame().axis();
+            let normal = if matches!(face.sense, cadmpeg_ir::topology::Sense::Forward) {
+                normal
+            } else {
+                normal.reversed()
+            };
+            (
+                Some(plane.origin()),
+                Some(normal),
+                Some(InlineSurface::Plane(*plane)),
+            )
+        }
+        SolvedSurfaceGeometry::Cylinder(cylinder) => (
+            Some(cylinder.origin()),
+            Some(*cylinder.frame().axis()),
+            Some(InlineSurface::Cylinder(*cylinder)),
+        ),
+        SolvedSurfaceGeometry::Cone(cone) => (
+            Some(cone.origin()),
+            Some(*cone.frame().axis()),
+            Some(InlineSurface::Cone(*cone)),
+        ),
+        SolvedSurfaceGeometry::Sphere(sphere) => (
+            Some(sphere.center()),
+            None,
+            Some(InlineSurface::Sphere(*sphere)),
+        ),
+        SolvedSurfaceGeometry::Torus(torus) => (
+            Some(torus.center()),
+            Some(*torus.frame().axis()),
+            Some(InlineSurface::Torus(*torus)),
+        ),
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            (None, None, Some(InlineSurface::Nurbs(nurbs.clone())))
+        }
+        SolvedSurfaceGeometry::Polygonal(poly) => {
+            (None, None, Some(InlineSurface::Polygonal(poly.clone())))
+        }
+        _ => return None,
+    };
+    Some(Witness {
+        point,
+        direction,
+        surface,
+        ..Witness::default()
+    })
 }
