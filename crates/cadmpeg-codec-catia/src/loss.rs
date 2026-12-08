@@ -70,7 +70,7 @@ pub(crate) enum CatiaLossCode {
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
     GeometryRollingSheetExtended,
-    /// A result V window exceeds the retained native rolling-ball chart.
+    /// A stated result V window differs from the retained rolling-ball chart.
     GeometryRollingResultWindowInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,

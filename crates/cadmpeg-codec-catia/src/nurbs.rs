@@ -208,8 +208,8 @@ impl LaneRefusals {
     ) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryRollingResultWindowInferred.note(format!(
-                "Retained the native rolling-ball chart [0, {chart_end}] at source offset \
-                 {source_offset} with result V window [{}, {}] extending beyond that chart",
+                "Retained the rolling-ball chart [0, {chart_end}] at source offset \
+                 {source_offset} instead of the stated result V window [{}, {}]",
                 stated[0], stated[1],
             )),
         );

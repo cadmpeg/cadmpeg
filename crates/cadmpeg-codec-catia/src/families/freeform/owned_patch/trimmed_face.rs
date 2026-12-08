@@ -205,10 +205,8 @@ where
                                 })
                             };
                             if let Some(carrier) = carrier {
-                                if native.is_some()
-                                    && ((bounds[1][0] < 0.0 && !super::near(bounds[1][0], 0.0))
-                                        || (bounds[1][1] > chart_end
-                                            && !super::near(bounds[1][1], chart_end)))
+                                if !super::near(bounds[1][0], 0.0)
+                                    || !super::near(bounds[1][1], chart_end)
                                 {
                                     refusal.push_rolling_result_window(
                                         record.byte_offset(),

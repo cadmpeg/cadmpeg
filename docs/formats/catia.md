@@ -697,8 +697,10 @@ scalar is positive. In the 79-byte, 87-byte, and `87 + 24*K`-byte forms, it
 is bit-identical to the current V upper limit. Maximal V contains current V.
 The station rails and center define the ball radius. The terminal transverse
 chart extent sets the V parameter scale. A class-`30` result window retains
-that scale and the support's native U knot domain. Its V limits can select a
-subinterval of the transverse chart.
+that scale and the support's native U knot domain. The retained V limits keep
+the full transverse chart extent. A stated V window that differs beyond the
+chart tolerance charges `geometry.rolling-result-window-inferred`, including
+when only a cached carrier is available.
 
 The 79-byte form has this 22-byte suffix after the prefix:
 

@@ -103,11 +103,24 @@ fn result_stream(bounds: [[f64; 2]; 2]) -> Vec<u8> {
 #[test]
 fn cropped_rolling_results_keep_the_native_transverse_parameterization() {
     for cached in [false, true] {
-        for v in [[0.0, 2.0], [0.0, 1.5], [0.5, 1.5], [1.0, 1.5]] {
+        for (v, inferred) in [
+            ([0.0, 2.0], false),
+            ([0.0, 1.5], true),
+            ([0.5, 1.5], true),
+            ([1.0, 1.5], true),
+            ([f64::EPSILON, 2.0], false),
+            ([0.0, f64::from_bits(2.0_f64.to_bits() - 1)], false),
+        ] {
             let bytes = result_stream([[0.2, 0.8], v]);
             with_carrier(&bytes, 3, cached, |carrier, notes| {
                 assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 2.0]]));
-                assert!(notes.is_empty());
+                assert_eq!(notes.len(), usize::from(inferred));
+                if let Some(note) = notes.first() {
+                    assert_eq!(
+                        note.code.local_code(),
+                        "geometry.rolling-result-window-inferred"
+                    );
+                }
                 for u in [0.0, 0.5, 1.0] {
                     let point = carrier
                         .evaluate(carrier.point([u, 1.0]))
@@ -133,7 +146,8 @@ fn rolling_result_windows_do_not_reject_native_supports() {
             let bytes = result_stream(bounds);
             with_carrier(&bytes, 3, cached, |carrier, notes| {
                 assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 2.0]]));
-                let discrepancy = bounds[1][0] < 0.0 || bounds[1][1] == 2.1;
+                let discrepancy =
+                    bounds[1][0] != 0.0 || bounds[1][1] != f64::from_bits(2.0_f64.to_bits() + 1);
                 assert_eq!(notes.len(), usize::from(discrepancy));
                 if discrepancy {
                     assert_eq!(
@@ -166,4 +180,41 @@ fn cached_rolling_result_survives_unavailable_native_sites() {
         assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 2.0]]));
     })
     .expect("cached support remains available");
+}
+
+#[test]
+fn cached_extended_rolling_results_report_replaced_positive_lower_limit() {
+    let mut bytes = result_stream([[0.0, 1.0], [0.5, 1.5]]);
+    let records = consolidated_records(&bytes);
+    let support = &records[1];
+    let end = support.payload().expect("support payload").end;
+    let mut tail = bytes[end - 79..end].to_vec();
+    tail[24..32].copy_from_slice(&4.0_f64.to_le_bytes());
+    tail[49..57].copy_from_slice(&4.0_f64.to_le_bytes());
+    tail[57] = 1;
+    tail.extend(2.0_f64.to_le_bytes());
+    tail.extend([0, 0]);
+    let length =
+        u32::try_from(support.payload().expect("payload").len() + 10).expect("short support");
+    let header = support.byte_offset() + 3;
+    bytes[header..header + 4].copy_from_slice(&length.to_le_bytes());
+    bytes.splice(end - 79..end, tail);
+    let records = consolidated_records(&bytes);
+    assert!(
+        crate::families::a5a8::records::a5_extended_rolling_curve(&bytes, &records[1]).is_some()
+    );
+    assert!(
+        a5_owned_rolling_curves(&bytes, &records).all(|jet| jet.pos != records[1].byte_offset())
+    );
+    with_carrier(&bytes, 3, true, |carrier, notes| {
+        assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 1.5]]));
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].code.local_code(),
+            "geometry.rolling-result-window-inferred"
+        );
+        assert!(notes[0].message.contains("[0, 1.5]"));
+        assert!(!notes[0].message.contains("native"));
+    })
+    .expect("cached extended support remains available");
 }
