@@ -989,6 +989,34 @@ fn the_mirror_class_guid_selects_the_mirror_family_for_any_stored_name() {
 }
 
 #[test]
+fn the_replace_face_class_guid_selects_replace_face_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let replace = super::family::from_type_guid("8bd31492-18f4-45c9-8512-d720ccfc2450");
+    assert_eq!(replace, Some(DesignFeatureKind::ReplaceFace));
+    for stored in ["ReplaceFace", "RemplacerLaFace"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, replace.as_ref()),
+            Some(DesignFeatureKind::ReplaceFace)
+        );
+    }
+}
+
+#[test]
+fn the_ruled_surface_class_guid_selects_surface_ruled_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let ruled = super::family::from_type_guid("bb4edd5d-0be0-4e13-b667-365b7c99c972");
+    assert_eq!(ruled, Some(DesignFeatureKind::SurfaceRuled));
+    for stored in ["SurfaceRuled", "SurfaceR\u{e9}gl\u{e9}e"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, ruled.as_ref()),
+            Some(DesignFeatureKind::SurfaceRuled)
+        );
+    }
+}
+
+#[test]
 fn the_modify_class_guid_selects_the_modify_family() {
     use crate::records::feature::scope::DesignFeatureKind;
 

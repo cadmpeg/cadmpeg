@@ -2116,6 +2116,10 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
+                        sweep_class: features
+                            .feature_swp104_parameter_classes
+                            .get(label.id.as_str())
+                            .map(String::as_str),
                     },
                 )
             }

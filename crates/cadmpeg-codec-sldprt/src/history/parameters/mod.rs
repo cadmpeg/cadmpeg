@@ -307,6 +307,15 @@ pub(crate) fn native_parameter_is_length(
     }
     let cosmetic_thread = classify(feature) == Some(FeatureClass::CosmeticThread);
     match name {
+        "Thickness"
+            if feature_family(feature, "SheetMetal")
+                || matches!(
+                    feature.input_class.as_deref(),
+                    Some("moTemplateSheetMetal_c" | "moSheetMetal_c")
+                ) =>
+        {
+            true
+        }
         "D1" => {
             is_extrude(feature)
                 || is_fillet(feature)

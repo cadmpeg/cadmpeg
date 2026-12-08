@@ -725,6 +725,95 @@ fn ordered_legacy_sketch_children_identify_the_unique_hole_profile() {
     assert_eq!(history.features[2].source_id, None);
 }
 
+/// A history whose roster order differs from the Keywords order: each record
+/// keeps the serialized position in its id and the construction order in its
+/// `ordinal`.
+fn reordered_sketch(
+    template: &crate::records::Feature,
+    serialized: u32,
+    construction: u32,
+    bore: Option<&str>,
+) -> crate::records::Feature {
+    let mut sketch = template.clone();
+    sketch.id = format!("sldprt:history:feature#0:{serialized}");
+    sketch.source_id = None;
+    sketch.ordinal = construction;
+    sketch.xml_tag = "Sketch".into();
+    sketch.kind = "Sketch".into();
+    sketch.input_class = Some("moProfileFeature_c".into());
+    sketch.parameters.clear();
+    sketch.content.clear();
+    if let Some(bore) = bore {
+        sketch.parameters = [
+            (cadmpeg_core::nonblank_literal!("bore"), bore.into()),
+            (cadmpeg_core::nonblank_literal!("depth"), "6.8".into()),
+        ]
+        .into();
+        sketch.content = vec![
+            crate::records::FeatureContent::Dimension("bore".into()),
+            crate::records::FeatureContent::Dimension("depth".into()),
+        ];
+    }
+    sketch
+}
+
+#[test]
+fn hole_child_order_reads_serialized_positions_after_construction_order() {
+    let mut history = native_history();
+    let template = history.features[0].clone();
+    history.features[0].id = "sldprt:history:feature#0:0".into();
+    history.features[0].ordinal = 9;
+    history
+        .features
+        .push(reordered_sketch(&template, 1, 7, None));
+    history
+        .features
+        .push(reordered_sketch(&template, 2, 3, Some("<MOD-DIAM>4.2")));
+
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[]);
+
+    assert_eq!(
+        history.features[0]
+            .properties
+            .get("DissectableChildren")
+            .map(String::as_str),
+        Some("sldprt:history:feature#0:2")
+    );
+}
+
+#[test]
+fn hole_position_sketch_binds_by_serialized_position_after_construction_order() {
+    let mut history = native_history();
+    let template = history.features[0].clone();
+    history.features[0].id = "sldprt:history:feature#0:0".into();
+    history.features[0].ordinal = 9;
+    // The position sketch is serialized at 12 and built last; the profile is
+    // serialized next to it and built first. A sketch built at 12 but
+    // serialized far away must not stand for the position.
+    history
+        .features
+        .push(reordered_sketch(&template, 12, 30, None));
+    history
+        .features
+        .push(reordered_sketch(&template, 13, 2, Some("<MOD-DIAM>4.2")));
+    history
+        .features
+        .push(reordered_sketch(&template, 40, 12, None));
+
+    enrich_history_hole_constructions(
+        std::slice::from_mut(&mut history),
+        &[lane_with_position_reference(12)],
+    );
+
+    assert_eq!(
+        history.features[0]
+            .properties
+            .get("DissectableChildren")
+            .map(String::as_str),
+        Some("sldprt:history:feature#0:13")
+    );
+}
+
 #[test]
 fn parameter_class_supplies_an_operandless_scalar_unit() {
     let mut history = native_history();

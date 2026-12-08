@@ -651,15 +651,18 @@ fn projects_the_positive_one_sided_angular_travel() {
     }
 }
 
-/// `inventor.md` states positive rotation about the work-axis span, so the
-/// sign of the span selects the side of the sketch plane that the travel reaches.
 #[test]
 fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
     use cadmpeg_test_support::revolve::swept_box;
 
     const EPS_SWEEP_MM: f64 = 1.0e-9;
 
-    for (span, low_z, high_z) in [(2.0, -20.0, 0.0), (-2.0, 0.0, 20.0)] {
+    for (span, control, low_z, high_z) in [
+        (2.0, 0, -20.0, 0.0),
+        (-2.0, 0, 0.0, 20.0),
+        (2.0, 1, 0.0, 20.0),
+        (-2.0, 1, -20.0, 0.0),
+    ] {
         let (feature, _) = generated_revolve_with(1, |_, properties, parameters, _| {
             cache(
                 &mut parameters[0],
@@ -670,6 +673,18 @@ fn a_quarter_turn_reaches_the_side_that_the_work_axis_span_selects() {
             let mut json = json::to_value(&properties[3]).expect("axis JSON");
             json["kind"]["span"] = cadmpeg_core::json!([0.0, span, 0.0]);
             properties[3] = json::from_value(json).expect("axis");
+            let record = properties
+                .iter_mut()
+                .find(|p| p.identity.record_ordinal == 9)
+                .expect("control");
+            *record = test_property(
+                9,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Auxiliary,
+                    type_value: 3,
+                    value: control,
+                },
+            );
         })
         .expect("candidate")
         .expect("partial revolve");
@@ -718,7 +733,7 @@ fn a_fixed_angle_requires_positive_travel_and_a_proven_direction() {
             PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::Auxiliary,
                 type_value: 3,
-                value: 1,
+                value: 2,
             },
         );
     })
@@ -757,11 +772,15 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
             "control {control}"
         );
     }
-    // A direction value other than 0 and 1, and an angle short of one turn,
-    // keep the direction unresolved.
     assert!(with_control(2, std::f64::consts::TAU).is_none());
+    assert!(with_control(1, std::f64::consts::TAU + 1.0).is_none());
     for angle in [std::f64::consts::TAU - 1.0e-6, std::f64::consts::PI] {
-        assert!(with_control(1, angle).is_none(), "{angle}");
+        let (feature, _) = with_control(1, angle)
+            .expect("reverse candidate")
+            .expect("reverse revolve");
+        assert!(matches!(feature,
+            Operation::Revolve { direction, .. }
+            if direction.get() == Vector3::new(0.0, -1.0, 0.0)));
     }
 }
 
@@ -959,4 +978,29 @@ fn slot16_requires_a_boolean_record() {
         })
         .is_none()
     );
+}
+
+#[test]
+fn reverse_partial_revolves_require_segment_major_16() {
+    for version in [15, 17, 19, 21] {
+        assert!(
+            generated_revolve_with(1, |source, properties, _, _| {
+                source.edit(|payload| payload.save_version_major = version);
+                let record = properties
+                    .iter_mut()
+                    .find(|p| p.identity.record_ordinal == 9)
+                    .expect("control");
+                *record = test_property(
+                    9,
+                    PmDcFeaturePropertyKind::Enumeration {
+                        family: PmDcFeatureEnumFamily::Auxiliary,
+                        type_value: 3,
+                        value: 1,
+                    },
+                );
+            })
+            .is_none(),
+            "{version}"
+        );
+    }
 }

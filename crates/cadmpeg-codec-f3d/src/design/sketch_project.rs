@@ -497,6 +497,23 @@ pub(crate) fn project_planar_sketches(
                     )?,
                 ))
             }
+            SketchCurveGeometry::Conic { geometry, .. }
+                if geometry.poles().points().all(planar_point) =>
+            {
+                let poles = geometry.poles();
+                SketchGeometry::Curve(PlanarCurve::Nurbs(
+                    cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        poles
+                            .points()
+                            .map(|point| Point2::new(point.x, point.y))
+                            .collect(),
+                        Some(poles.weights().collect()),
+                        false,
+                    )?,
+                ))
+            }
             _ => continue,
         };
         let sketch = crate::ids::neutral_sketch_id(placement);
@@ -788,6 +805,23 @@ pub(crate) fn project_spatial_sketch_design(
                         geometry.knots_copy(),
                         transformed_poles,
                         weights,
+                        false,
+                    )?;
+                    let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
+                        continue;
+                    };
+                    geometry
+                }
+                SketchCurveGeometry::Conic { geometry, .. } => {
+                    let poles = geometry.poles();
+                    let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        poles
+                            .points()
+                            .map(|point| transform_point(placement, point))
+                            .collect(),
+                        Some(poles.weights().collect()),
                         false,
                     )?;
                     let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
