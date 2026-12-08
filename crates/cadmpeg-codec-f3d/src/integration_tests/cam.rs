@@ -522,7 +522,8 @@ fn cam_named_cutter_dimensions_use_canonical_millimeters() {
         ("6.", "", true, false),
         ("6.", r#" unit="inches""#, true, false),
         ("0.6cm", r#" unit="inches""#, false, false),
-        ("6mm", r#" unit="unknown""#, false, true),
+        ("6mm", r#" unit="unknown""#, false, false),
+        ("6.", r#" unit="unknown""#, false, true),
     ] {
         let xml = format!(
             r#"<document><model><tool id="t1" type="flat end mill"{unit}><Parameters><Parameter name="tool_diameter" value="6" expression="{expression}"/></Parameters></tool></model></document>"#

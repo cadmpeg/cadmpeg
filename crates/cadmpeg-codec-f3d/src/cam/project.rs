@@ -479,6 +479,11 @@ fn project(
                     .parameters
                     .iter()
                     .find(|parameter| parameter.name == *name)?;
+                if parameter.unit.is_some() {
+                    return measure(parameter)
+                        .filter(|(_, quantity)| *quantity == LENGTH)
+                        .map(|(value, _)| value);
+                }
                 let Some(tool_scale) = tool_scale else {
                     losses.push(F3dLossCode::CamToolUnitUnread.note(format!(
                         "Tool {} cutter {field}: unit {}",
@@ -487,11 +492,6 @@ fn project(
                     )));
                     return None;
                 };
-                if parameter.unit.is_some() {
-                    return measure(parameter)
-                        .filter(|(_, quantity)| *quantity == LENGTH)
-                        .map(|(value, _)| value);
-                }
                 let value = parameter.value.parse::<f64>().ok()?;
                 let body = name.starts_with("body.");
                 let converted = value * if body { tool_scale } else { 1.0 };
