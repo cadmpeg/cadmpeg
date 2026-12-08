@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
@@ -54,8 +53,8 @@ fn history(items: Vec<(&str, Operation)>) -> (Vec<Node>, Operations) {
     (nodes, operations)
 }
 
-fn point(values: [f64; 3]) -> cadmpeg_ir::features::geometry::FinitePoint3 {
-    cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+fn point(values: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
+    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
         values[0], values[1], values[2],
     ))
     .expect("point")
@@ -76,8 +75,6 @@ fn input_edge(name: &str, selector: u32) -> InputEdge {
 
 fn historical() -> EdgeRead {
     EdgeRead::Historical {
-        state: FeatureInputTopologyId::mint("inventor:design:feature-input#plate")
-            .expect("state identity"),
         edges: vec![input_edge("second", 2), input_edge("first", 1)],
         native: ATTACHMENT.to_owned(),
     }
@@ -92,8 +89,6 @@ fn plate_profile() -> (ProfileRead, SketchId) {
             regions: vec![RegionRead::Loops {
                 outer: vec![circle],
                 holes: Vec::new(),
-                table_outer: 0,
-                table_holes: Vec::new(),
             }],
         },
         sketch,

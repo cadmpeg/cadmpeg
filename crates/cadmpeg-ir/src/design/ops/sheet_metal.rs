@@ -15,10 +15,9 @@ use super::shared::{Joint, PairElement, Span};
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
-use crate::design::ids::SheetMetalRuleId;
+use crate::design::ids::{FeatureId, SheetMetalRuleId};
 use crate::design::options::{NativeOptions, ProfileRef, Thickness};
 use crate::design::selection::{DefinitionRef, OrderedSelection, SetSelection};
-use crate::features::FeatureId;
 use crate::ids::{Identity, ProductDefinitionId};
 use crate::scalar::{
     Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
@@ -1419,6 +1418,7 @@ pub enum ReliefShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AttachedRelief {
     /// The source relief form.
     pub form: AttachedReliefForm,
@@ -1436,6 +1436,7 @@ pub struct AttachedRelief {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AttachedReliefForm {
     /// The source document's sheet-metal style relief.
     StyleDefault,
@@ -1445,6 +1446,7 @@ pub enum AttachedReliefForm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TransitionForm {
     /// The source document's sheet-metal style transition.
     StyleDefault,
