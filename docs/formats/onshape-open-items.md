@@ -112,9 +112,11 @@ Note: A face-supported offset plane retains its feature as Native with `plane.no
 
 Question: Does the sign of the `sketchMatrix` normal of a face sketch follow the rollback face `orientation` value?
 
-Known: The `sketchMatrix` normal sign and the face `orientation` value are both stored.
+Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value.
 
-Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal with the surface normal and the orientation value.
+Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal sign with the surface normal and the orientation value.
+
+Conflict: The stored sign can equal the surface normal, or the outward normal of the solid. The two readings differ on faces whose `orientation` is `false`.
 
 ## ONSHAPE-011 — Assembly mate frames and parameter quantities
 

@@ -205,7 +205,7 @@ The rotation is right-handed and orthonormal.
 A sketch placed on a planar face stores its attachment frame in the same
 `sketchMatrix` when the feature has no `plane` object. The matrix origin lies
 on the face surface plane and the matrix normal is collinear with the surface
-normal; the matrix stores the sign of the normal. The origin retains
+normal; the matrix stores the sign of the normal. The reader applies the stored sign for each face `orientation` value. The origin retains
 tangential translation, the x axis retains in-plane rotation and the normal
 carries the attachment sense.
 
