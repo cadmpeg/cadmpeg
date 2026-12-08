@@ -583,6 +583,17 @@ and `thickness2` are the normal and opposite-normal offsets;
 sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
 result Boolean.
 
+`chamfer` stores `chamferType` as `EQUAL_OFFSETS`, `TWO_OFFSETS`, or
+`OFFSET_ANGLE`, default `EQUAL_OFFSETS`; the edge query in `entities`; and
+`tangentPropagation`, default false. `EQUAL_OFFSETS` stores `width` and
+measures it on both faces of each edge. `TWO_OFFSETS` stores `width1` and
+`width2`, one on each face of the edge. `OFFSET_ANGLE` stores `width` and
+`angle`; `width` is measured on one face and the chamfer leaves that
+offset edge at `angle`. For the two sided types, `oppositeDirection`
+(default false) exchanges the two faces: `width1` and `width` move to
+the other face and `width2` moves to the first face. `oppositeDirection`
+has no effect on `EQUAL_OFFSETS`.
+
 `draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
 `pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
 `rib` stores `profiles`, `parts`, `thickness`,
