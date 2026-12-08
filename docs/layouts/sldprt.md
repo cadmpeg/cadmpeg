@@ -3511,7 +3511,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `alignment` | `u16` | little | spec | the u16 alignment |
-| 2 | 3 | `marker` | `bytes[3]` | n/a | spec | the bytes `01 00 00` · value `[1, 0, 0]` |
+| 2 | 1 | `flag` | `u8` | little | spec | the u8 flag, `1` or `0` |
+| 3 | 2 | `zero_pair` | `bytes[2]` | n/a | spec | two zero bytes · value `[0, 0]` |
 | 5 | 4 | `count` | `u32` | little | spec | the u32 operand count |
 | 9 | 4 | `zero` | `u32` | little | spec | a u32 zero. The first operand follows the head · value `0` |
 
@@ -3531,6 +3532,21 @@ Parsed by:
 Unstated regions:
 
 - `0..22` (22 B): The name tail head, as in mate_name_tail, and bytes with no stated field.
+
+## `mate_side_mark`
+
+Spec §11.3 · layout: byte offsets · size: 20 B
+
+Offsets are from the marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates/sides.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `marker` | `bytes[2]` | n/a | spec | a 2-byte marker |
+| 2 | 2 | `two` | `u16` | little | spec | the bytes `02 00` · value `2` |
+| 4 | 16 | `zero` | `bytes[16]` | n/a | spec | 16 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `mate_concentric_tail`
 
@@ -4931,43 +4947,34 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
-## `wrap_scalar_compact`
+## `draft_addressed_face_reference`
 
-Spec §Wrap scalar records · layout: byte offsets · size: 73 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs`
+Spec §2 · layout: byte offsets · size: 128 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `header_value` | `f64` | little | spec | starts with f64 `2` |
-| 55 | 8 | `scalar` | `f64` | little | spec | scalar at +55 |
-| 63 | 2 | `reference` | `u16` | little | spec | token at +63 |
-| 65 | 4 | `marker` | `u32` | little | spec | u32 `30` at +65 · value `30` |
-| 69 | 4 | `empty_text` | `bytes[4]` | little | spec | CString at +69 · value `[255, 254, 255, 0]` |
+| 0 | 63 | `common_prefix` | `bytes[63]` | little | spec | Bytes +0 through +62 match the plane-reference prefix |
+| 63 | 20 | `zero` | `bytes[20]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 83 | 4 | `address` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 87 | 1 | `zero_tail` | `u8` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 88 | 2 | `instance_token` | `u16` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 90 | 20 | `selection_header` | `bytes[20]` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
+| 110 | 16 | `component_marker` | `bytes[16]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 126 | 2 | `marker_tail` | `u16` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
 
-Unstated regions:
+## `draft_addressed_normal_frame`
 
-- `8..55` (47 B): The prefix fields have unresolved meanings.
-
-## `wrap_scalar_expanded`
-
-Spec §Wrap scalar records · layout: byte offsets · size: 81 B
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/wrap.rs`
+Spec §2 · layout: byte offsets · size: 128 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `header_value` | `f64` | little | spec | starts with f64 `2` |
-| 63 | 8 | `scalar` | `f64` | little | spec | scalar at +63 |
-| 71 | 2 | `reference` | `u16` | little | spec | token at +71 |
-| 73 | 4 | `marker` | `u32` | little | spec | marker at +73 · value `30` |
-| 77 | 4 | `empty_text` | `bytes[4]` | little | spec | text at +77 · value `[255, 254, 255, 0]` |
-
-Unstated regions:
-
-- `8..63` (55 B): The prefix fields have unresolved meanings.
+| 0 | 24 | `common_prefix` | `bytes[24]` | little | spec | Its fields through +23 match the 120-byte declared neutral frame |
+| 24 | 4 | `zero` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 28 | 4 | `sentinel` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 32 | 32 | `bounds` | `f64[4]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 64 | 24 | `origin` | `f64[3]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 88 | 24 | `normal` | `f64[3]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 112 | 16 | `zero_tail` | `bytes[16]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
 
 ## `from_end_spec_stamped_start`
 
