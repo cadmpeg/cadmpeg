@@ -108,7 +108,9 @@ fn conic_frame(normal_z: f64, angle_xu: f64) -> [[f64; 2]; 2] {
     [x, normal_cross(x)]
 }
 
-fn conic_attributes(fields: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+pub(super) fn conic_attributes(
+    fields: &[(&str, &str)],
+) -> std::collections::BTreeMap<String, String> {
     fields
         .iter()
         .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
