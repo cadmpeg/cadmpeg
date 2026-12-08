@@ -2237,7 +2237,7 @@ When every inserted cylindrical side face is one concentric sketch circle and ev
 
 For a one-sided planar face termination, the resolved face of the recipe takes precedence over a derived preceding-face set. A unique recipe candidate whose offset termination plane matches a changed transition cap selects the face in the feature-input state. An `Extrude` result state can follow its preceding state through a chain of several transitions. When every link of that chain is uniquely bound, the `Extrude` face selections read the preceding state, and the changed caps are the faces that any link inserts or updates and that the result state holds. If the recipe candidates leave the selection unresolved, a unique selected or preceding candidate with stored-cap agreement supplies the face. This agreement includes a cap on the start plane when the changed parallel caps share that plane. An unresolved conflict retains the native termination group.
 
-A native `FromFace` start with empty selected-face lanes can use active geometry only when its complete counted bounded-face recipe has nested support references and the active geometry contains exactly one face. That face must be planar and coincident with the profile Sketch. Several active faces leave the start as the native face selection, reported as `feature.face-selection-native`, even when exactly one face is coincident with the Sketch. A resolved reference takes precedence over sketch-plane coincidence.
+A native `FromFace` start with empty selected-face lanes can use active geometry only when its complete counted bounded-face recipe has nested support references. The start then binds the one active face that is planar and coincident with the profile Sketch. No such face, or more than one, keeps the native face selection, reported as `feature.design-operand-native`. A resolved reference takes precedence over sketch-plane coincidence.
 
 A native `ToFace` target selection resolves from exactly one qualifying referenced face in its termination group. The qualifying face has a planar surface whose normal is parallel to that side's oriented sweep direction and whose plane origin lies in that direction beyond the profile plane. More than one qualifying candidate, or no candidate with all three properties, retains the native selection. When an `Extrude` extent uses a `ToFace`, `ToPlane`, `ToShape`, or `ThroughNext` termination on any side and binds to a history transition, the transition chain evaluates inserted points, aligned curve axes, and aligned surface planes with signed distance magnitude above `0.1` centimetres from the start plane along the sketch normal. The signed distance of the qualifying candidate with minimum absolute value is recorded as `extrude_to_distance` in feature `native_options` when its absolute value exceeds `1.0e-4` centimetres.
 
@@ -4592,15 +4592,18 @@ A sketch group lists as unproduced only the bodies of definitions its scope span
 
 ### Bounded-face Extrude start prefix
 
-A selected-start bounded-face recipe with three prefix references uses the
-ordered face, edge, face form. The first reference selects the start face.
+A selected-start bounded-face recipe with three prefix references that all
+use selector 1 and the same design reference, and that have empty alternate
+selector lanes, uses the ordered face, edge, face form. Other three-reference
+forms, such as the form with negative design references in the first and third
+references (DR-335), keep the native selection. The first reference selects
+the start face.
 The second reference names an edge of that face boundary. The third reference
-names the adjacent support face. Each reference uses selector 1 and the same
-design reference. A unique first-reference face with a complete preceding
+names the adjacent support face. A unique first-reference face with a complete preceding
 boundary that contains the second-reference edge supplies the start slot.
-The unreferenced candidate face supplies no start-slot override. Resolve the
-selected face through its surface carrier in the preceding history state.
-A producer edit retains the prefix selection and updates the carrier revision.
+The unreferenced candidate face supplies no start-slot override. The start
+slot binds only when the selected face keeps its slot in the preceding history
+state; a carrier whose preceding slot differs keeps the native selection.
 
 ## 5. Manufacture XML
 
