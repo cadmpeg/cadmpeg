@@ -7,6 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -58,9 +59,14 @@ pub(super) fn project(
     }
     let mut retained = Vec::new();
     for feature in features {
-        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
-        else {
-            continue;
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::SheetMetal(sheet)
+                if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
+            {
+                &mut sheet.native_options
+            }
+            _ => continue,
         };
         let record = feature
             .native_ref
@@ -69,6 +75,12 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if record.input_class.as_deref() == Some("moSplitBody_c") {
+            losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
+                "feature {}: moSplitBody_c source bodies, tools and retained pieces are unread.",
+                feature.id
+            )));
+        }
         if crate::history::classify::is_thin_revolve(record) {
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
                 "feature {}: unitless D3 and D4 displays use millimetres and their length \
@@ -143,6 +155,21 @@ pub(super) fn project(
                     feature.id, name
                 )));
             }
+        }
+        let native_loss = match record.kind.as_str() {
+            "Attribute" => Some(SldprtLossCode::FeatureAttributeNativeRetained),
+            "Sketch Picture" => Some(SldprtLossCode::FeatureSketchPictureNativeRetained),
+            "Annotations" => Some(SldprtLossCode::FeatureAnnotationsNativeRetained),
+            "Weldment" => Some(SldprtLossCode::FeatureWeldmentNativeRetained),
+            "Coincident" => Some(SldprtLossCode::FeatureCoincidentNativeRetained),
+            "Surface-Imported" => Some(SldprtLossCode::FeatureImportedSurfaceNativeRetained),
+            _ => None,
+        };
+        if let Some(code) = native_loss {
+            losses.push(code.note(format!(
+                "feature {}: {} retains its native values; the design operation is incomplete.",
+                feature.id, record.kind
+            )));
         }
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS);
         let holds_values = !native_options.is_empty() || !record.content.is_empty();

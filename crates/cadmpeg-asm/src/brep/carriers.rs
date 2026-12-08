@@ -36,6 +36,7 @@ pub struct StreamCarriers<'t> {
     tables: Cell<u64>,
     procedural_surfaces: Decoded<DecodedProceduralSurface>,
     surface_caches: Decoded<NurbsSurface>,
+    untyped_surface_caches: Decoded<NurbsSurface>,
     procedural_curves: Decoded<DecodedProceduralCurve>,
     cacheless_curves: Decoded<HelixDefinition>,
     isolines: Decoded<NurbsCurve>,
@@ -52,6 +53,7 @@ impl<'t> StreamCarriers<'t> {
             tables: Cell::new(0),
             procedural_surfaces: Decoded::default(),
             surface_caches: Decoded::default(),
+            untyped_surface_caches: Decoded::default(),
             procedural_curves: Decoded::default(),
             cacheless_curves: Decoded::default(),
             isolines: Decoded::default(),
@@ -77,6 +79,7 @@ impl<'t> StreamCarriers<'t> {
         let table = self.tables.get();
         self.procedural_surfaces.keep(table);
         self.surface_caches.keep(table);
+        self.untyped_surface_caches.keep(table);
         self.procedural_curves.keep(table);
         self.cacheless_curves.keep(table);
         self.isolines.keep(table);
@@ -124,6 +127,22 @@ impl CarrierDecodes<'_> {
             ctx,
             (tokens, 0),
             || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
+        )
+    }
+
+    /// The face-surface cache of a `spline` record whose construction is
+    /// not decoded, with the fit tolerance stored after it.
+    pub(super) fn untyped_surface_cache(
+        self,
+        ctx: &DecodeContext<'_>,
+        tokens: &Arc<[Token]>,
+    ) -> Option<Result<NurbsSurface, CodecError>> {
+        decode(
+            self.shared
+                .map(|shared| (&shared.untyped_surface_caches, shared.tables.get())),
+            ctx,
+            (tokens, 0),
+            || crate::nurbs::core::untyped_surface_cache_resolving_refs(ctx, tokens, self.table),
         )
     }
 

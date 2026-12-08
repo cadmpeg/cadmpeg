@@ -28,6 +28,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum FreecadLossCode {
     /// Template geometry or positioned text remains in its SVG asset.
     TemplateNotTransferred,
+    /// A synthesized document omits a record or a record field.
+    WriterRecordOmitted,
+    /// A closed conic edge has no stated parameter interval.
+    WriterIntervalAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -52,6 +56,9 @@ pub(crate) enum FreecadLossCode {
     DrawingGeometryFormatNotTransferred,
     /// Persisted drawing content remains native.
     DrawingDimensionGeometryNotTransferred,
+    /// Annotation X/Y is read in the listing page or clip frame, since no view
+    /// or parent link names the frame it is measured from.
+    DrawingAnnotationPositionFrameAssumed,
     /// A mesh use has no complete neutral placement path.
     MeshPlacementNotTransferred,
     /// Mesh occurrence expansion reached its input-scaled local work cap.
@@ -130,6 +137,8 @@ pub(crate) enum FreecadLossCode {
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
     SketchNurbsNative,
+    /// A sketch conic uses an assumed axial normal.
+    SketchConicNormalAssumed,
     /// Sketch constraint retains a native relation kind without neutral semantics.
     SketchNativeConstraint,
     /// A sketch constraint has both index and name expression bindings.
@@ -210,6 +219,8 @@ impl FreecadLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
+            Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -221,6 +232,9 @@ impl FreecadLossCode {
             Self::DrawingCosmeticVertexNotTransferred => "drawing.cosmetic-vertex-not-transferred",
             Self::DrawingCenterLineNotTransferred => "drawing.center-line-not-transferred",
             Self::DrawingGeometryFormatNotTransferred => "drawing.geometry-format-not-transferred",
+            Self::DrawingAnnotationPositionFrameAssumed => {
+                "drawing.annotation-position-frame-assumed"
+            }
             Self::DrawingDimensionGeometryNotTransferred => {
                 "drawing.dimension-geometry-not-transferred"
             }
@@ -255,6 +269,7 @@ impl FreecadLossCode {
             }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
+            Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
             Self::SketchNurbsNative => "sketch.nurbs-native",
             Self::SketchNativeConstraint => "sketch.native-constraint",
             Self::SketchConstraintBindingConflict => "sketch.constraint-binding-conflict",
@@ -313,7 +328,9 @@ impl FreecadLossCode {
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
-            Self::DrawingViewAxisNotTransferred
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
             | Self::ViewGeometryNotTransferred
@@ -326,6 +343,8 @@ impl FreecadLossCode {
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
+            | Self::DrawingAnnotationPositionFrameAssumed
+            | Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::ParameterExpressionEmpty
@@ -382,6 +401,7 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -397,6 +417,7 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
+            Self::DrawingAnnotationPositionFrameAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -411,7 +432,8 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
-            Self::SketchExternalCacheUnresolved
+            Self::SketchConicNormalAssumed
+            | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
             | Self::SketchNurbsNative
@@ -504,6 +526,8 @@ mod tests {
             codes,
             [
                 "drawing.template-not-transferred",
+                "writer.record-omitted",
+                "writer.interval-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
@@ -516,6 +540,7 @@ mod tests {
                 "drawing.center-line-not-transferred",
                 "drawing.geometry-format-not-transferred",
                 "drawing.dimension-geometry-not-transferred",
+                "drawing.annotation-position-frame-assumed",
                 "geometry.mesh-placement-not-transferred",
                 "geometry.mesh-placement-bounded",
                 "metadata.persistence-payload-unresolved",
@@ -546,6 +571,7 @@ mod tests {
                 "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
+                "sketch.conic-normal-assumed",
                 "sketch.native-constraint",
                 "sketch.constraint-binding-conflict",
                 "sketch.external-reference-unresolved",

@@ -2,6 +2,7 @@
 //! Stable type identities of parameter-scope families.
 
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
+use crate::records::feature::derived_base;
 use crate::records::feature::scope::DesignFeatureKind;
 
 const FAMILIES: &[(&str, DesignFeatureKind)] = &[
@@ -159,6 +160,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::RemoveBody,
     ),
     (
+        "8BD31492-18F4-45C9-8512-D720CCFC2450",
+        DesignFeatureKind::ReplaceFace,
+    ),
+    (
         "693D6578-4BCE-44F8-B15A-2CE5162A23EE",
         DesignFeatureKind::ReverseNormal,
     ),
@@ -166,6 +171,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         "E3849A15-2FC6-42A0-AF3A-2F1D7273B406",
         DesignFeatureKind::Revolve,
     ),
+    (super::super::rib::RIB_TYPE_GUID, DesignFeatureKind::Rib),
     (
         "548B7CBE-2184-4DB5-8B56-24418E5005DF",
         DesignFeatureKind::Scale,
@@ -193,6 +199,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
         crate::records::feature::motion_link::SCOPE_TYPE,
         DesignFeatureKind::MotionLink,
+    ),
+    (
+        crate::records::feature::geometric_relationship::SCOPE_TYPE,
+        DesignFeatureKind::GeometricRelationship,
     ),
     (
         "65CA3206-E33A-471E-8E40-2C72B57C6181",
@@ -223,6 +233,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::SurfacePatch,
     ),
     (
+        "BB4EDD5D-0BE0-4E13-B667-365B7C99C972",
+        DesignFeatureKind::SurfaceRuled,
+    ),
+    (
         "16722593-7399-4963-9EB3-656FE1949577",
         DesignFeatureKind::SurfaceStitch,
     ),
@@ -250,6 +264,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         "13BE0EF0-467B-4F5A-BFFB-E0976171B678",
         DesignFeatureKind::TorusPrimitive,
     ),
+    (super::super::rib::WEB_TYPE_GUID, DesignFeatureKind::Web),
     (
         "803DEC43-AEA6-42CC-B8D0-F593B5124BDD",
         DesignFeatureKind::WorkAxis,
@@ -287,9 +302,25 @@ pub(super) fn paste_scope_prefix(
     }
 }
 
+/// Families that have no typed kind, by type GUID: the scope takes the family name.
+const NATIVE_FAMILIES: &[(&str, &str)] = &[
+    (super::super::position::TYPE_GUID, "Position"),
+    (derived_base::TYPE_GUID, derived_base::FAMILY),
+    ("BE693D4C-741E-4794-A93E-5BFED71E9E13", "MeshReduce"),
+    ("828DDA62-2750-447D-8728-06C9B7C2B117", "MeshRemesh"),
+    ("68691143-5EE3-428E-9CD3-F728E4718559", "MeshRepair"),
+    ("4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412", "MeshReverseNormals"),
+    ("8FFFCBD2-7102-4A62-BCA0-8229A3C3B9DB", "MeshSection"),
+    ("1514CDB8-BB81-4895-A953-7B12F4504F99", "MeshShell"),
+    ("F84CD988-9696-458D-8AF3-795D12E6B9EF", "MeshSmooth"),
+];
+
 pub(crate) fn from_type_guid(guid: &str) -> Option<DesignFeatureKind> {
-    if guid.eq_ignore_ascii_case(super::super::position::TYPE_GUID) {
-        return Some(DesignFeatureKind::native("Position"));
+    if let Some((_, family)) = NATIVE_FAMILIES
+        .iter()
+        .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
+    {
+        return Some(DesignFeatureKind::native(family));
     }
     FAMILIES
         .iter()
