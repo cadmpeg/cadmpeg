@@ -151,6 +151,7 @@ pub(crate) struct Document {
 pub(crate) fn parse(ctx: &DecodeContext<'_>, view: View<'_>) -> Result<Document, CodecError> {
     let text = std::str::from_utf8(view.window())
         .map_err(|error| CodecError::malformed(format_args!("design document: {error}")))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value = ctx.parse_json_value(text, "SolidCraft design document")?;
     let Value::Object(object) = value else {
         return Err(CodecError::malformed(

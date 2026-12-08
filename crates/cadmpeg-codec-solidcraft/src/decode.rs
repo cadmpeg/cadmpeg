@@ -235,7 +235,8 @@ fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) 
         .collect();
     if !unread.is_empty() {
         losses.push(SolidcraftLossCode::PendingChangeUnread.note(format!(
-            "the design lists pending changes this decoder does not read, which stay in the              retained document: {}",
+            "the design lists pending changes this decoder does not read, which stay in the \
+             retained document: {}",
             unread.join(", ")
         )));
     }

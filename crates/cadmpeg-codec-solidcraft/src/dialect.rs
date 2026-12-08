@@ -18,7 +18,6 @@ use crate::package::Marker;
 pub(crate) mod registry_ids;
 pub(crate) use self::registry_ids::*;
 
-/// The newest released design format.
 /// The synthesis catalog: the two current dialects the builder generates. The
 /// first is the default of a source-less model. Preserving a source in any
 /// other dialect is not listed here: an inherited target replays it.
@@ -33,6 +32,7 @@ pub(crate) const TARGETS: &[cadmpeg_core::target::TargetDescriptor] = &[
     },
 ];
 
+/// The newest released design format.
 pub(crate) const CURRENT_FORMAT: u32 = 57;
 
 /// Key of the container marker format in [`DialectMatch::declared`].

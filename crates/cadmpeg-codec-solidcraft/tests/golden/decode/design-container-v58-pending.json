@@ -307,7 +307,7 @@
             "namespace": "solidcraft"
           }
         },
-        "message": "the design lists pending changes this decoder does not read, which stay in the              retained document: bounding-solid-side-margins, move-rotate-about-edge, render-coat-flakes, sketch-3d-constraints, sketch-3d-dimensions, sketch-3d-relations, sketch-reference-placements, step-import-solid-items, surface-sweep-exact-spline-path, whole-profile-holes-share-a-curve",
+        "message": "the design lists pending changes this decoder does not read, which stay in the retained document: bounding-solid-side-margins, move-rotate-about-edge, render-coat-flakes, sketch-3d-constraints, sketch-3d-dimensions, sketch-3d-relations, sketch-reference-placements, step-import-solid-items, surface-sweep-exact-spline-path, whole-profile-holes-share-a-curve",
         "severity": "warning"
       },
       {

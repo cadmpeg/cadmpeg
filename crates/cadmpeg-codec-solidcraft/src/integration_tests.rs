@@ -1166,6 +1166,19 @@ mod replay {
         assert_eq!(replayed(&json, TargetRequest::Inherit), json);
     }
 
+    #[test]
+    fn a_bom_prefixed_plain_json_design_decodes_replays_and_patches() {
+        let mut bom_json = vec![0xef, 0xbb, 0xbf];
+        bom_json.extend(serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap());
+        assert_eq!(replayed(&bom_json, TargetRequest::Inherit), bom_json);
+        let edited = with_expression(&bom_json, "w", "35 mm");
+        assert!(edited.starts_with(&[0xef, 0xbb, 0xbf]));
+        assert_eq!(
+            expressions(&edited),
+            vec![("w".to_owned(), "35 mm".to_owned())]
+        );
+    }
+
     fn plan_bytes(decoded: &EditableDecodeResult, request: TargetRequest<'_>) -> Vec<u8> {
         let plan = SolidcraftCodec
             .plan(

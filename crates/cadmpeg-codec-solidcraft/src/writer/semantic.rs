@@ -192,10 +192,19 @@ pub(super) fn write(
         ctx.finish_session()?;
         out
     } else {
-        let mut document: Value = cadmpeg_core::serde_erase::json::from_slice(image)
+        const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
+        let (has_bom, json_bytes) = match image.strip_prefix(BOM) {
+            Some(stripped) => (true, stripped),
+            None => (false, image),
+        };
+        let mut document: Value = cadmpeg_core::serde_erase::json::from_slice(json_bytes)
             .map_err(|error| json_error(&error))?;
         patch(&mut document, &edits)?;
-        let mut out = serde_json::to_vec_pretty(&document).map_err(|error| json_error(&error))?;
+        let mut out = Vec::new();
+        if has_bom {
+            out.extend_from_slice(BOM);
+        }
+        serde_json::to_writer_pretty(&mut out, &document).map_err(|error| json_error(&error))?;
         if image.ends_with(b"\n") {
             out.push(b'\n');
         }

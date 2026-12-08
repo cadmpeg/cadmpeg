@@ -34,7 +34,8 @@ type CompoundScanProbe = fn(
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -68,7 +69,8 @@ macro_rules! scan_backend {
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! compound_scan_probe {
     (SLDPRT) => {
@@ -99,7 +101,8 @@ macro_rules! compound_scan_probe {
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! zip_scan_probe {
     (FCSTD) => {
@@ -217,7 +220,8 @@ impl OutputPhysics {
                 feature = "fcstd",
                 feature = "f3d",
                 feature = "sldprt",
-                feature = "rhino"
+                feature = "rhino",
+                feature = "solidcraft"
             ))]
             Self::Binary => true,
         }
@@ -343,8 +347,7 @@ impl FormatDescriptor {
     feature = "pvz",
     feature = "edrawings",
     feature = "alibre",
-    feature = "onshape",
-    feature = "solidcraft"
+    feature = "onshape"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {

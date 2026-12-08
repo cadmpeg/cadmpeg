@@ -4,9 +4,10 @@
 //! An unedited design is written back byte for byte from the retained source
 //! image. The document digest recorded at decode is the edit oracle: while the
 //! document still digests to it, nothing outside the image changed and the
-//! image is the whole answer. A document that changed, or one with no image,
-//! needs the semantic writer, which this module does not have yet: those are
-//! refused by name instead of written wrong.
+//! image is the whole answer. Parameter-expression edits are patched into the
+//! retained document by [`semantic`], and a source-less model or an explicit
+//! target dialect is generated as `solidcraft/57` by [`builder`]; unsupported
+//! edits and features are refused by name instead of written wrong.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -168,7 +169,8 @@ pub(crate) fn plan(
             Some(image) => return preserve(ctx, input, image),
             None if target.entry().is_none() => {
                 return Err(target.unavailable(
-                    "its retained source image is unavailable, and the dialect is not one this                      writer generates",
+                    "its retained source image is unavailable, and the dialect is not one this \
+                     writer generates",
                 ))
             }
             None => {}
