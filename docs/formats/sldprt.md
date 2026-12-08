@@ -3807,6 +3807,37 @@ In `Contents/Config-N`, a component that a pattern or mirror makes is a `moRefer
 
 A mirror joins its seed and its result when all of these conditions are true: its feature record has the feature identifier and one seed stamp; the stamp names one component that the root model places; and the declared `moReferencePattern_c` names the feature, and its identifier names another such component. A listed mirror that does not join is a native operation of kind `sldprt:MirrorComponent`. A joined mirror is a component mirror feature of the root definition with its seed, plane, and result when one plane reads from the plane reference. A result that names another component model than the seed (§11.2) is an opposite-hand result, with no orientation. A result that names the seed's component model is a copy, with its orientation, when the two placements agree with the plane and the orientation code. The point of the reversal is not stated. Each other joined mirror is a feature of the component mirror family with no operands. The loss `assembly.mirror-not-typed` names each mirror that has no operands, and the reason. The mirror features are members of an unordered group in a design scope of the root definition.
 
+### 11.8 Joints
+
+Each mate of the mate list of the active configuration is one `Joint` feature (CADIR §6.7, Joints). Where the document states no active configuration and its mate lists are of one configuration, that configuration is the active one. The joints are one ordered timeline of the design scope of the assembly's root definition. Where the root has no scope, the timeline is the only root of a new scope. Where the component mirrors of the root already state a scope (§11.7), the timeline is one more root of that scope, beside the mirror group. The members of the timeline are the joint features in the order of the mate records in the list, and one folder holds all of them, the mate group. Apart from the timeline and the mirror group, the scope states no member of the assembly history and has `unstated: members`. Each body of the root definition is unproduced.
+
+The feature takes its name from the mate name, its suppression from the suppression byte, and its native record from the mate record (§11.3). The class of the mate record, or of the mate object where the record does not give it, gives the joint kind:
+
+| Class | Joint kind | Connectors |
+|---|---|---|
+| `moMateCoincident` | `Coincident`, no offset | constructions |
+| `moMateConcentric` | `Concentric` | axes; an entity without an axis is an `Entity` connector |
+| `moMateDistanceDim_c` | `Distance` with the `D1` value in millimetres | constructions |
+| `moMateLimitDistanceDim_c` | `Distance`; the stored bounds are open item AS-15 | constructions |
+| `moMatePlanarAngleDim_c` | `Angle` with the `D1` value in radians | constructions |
+| `moMateLimitPlanarAngleDim_c` | `Angle`; the stored bounds are open item AS-15 | constructions |
+| `moMateParallel`, `moMatePerpendicular` | `Parallel`, `Perpendicular` | constructions |
+| `moMateTangent` | `Tangent` | `Entity` |
+| `moMateSymmetric` | `Symmetric` | constructions; the plane of the assembly is the symmetry plane |
+| `moMateWidth` | `Width`, centred | `Entity` |
+| `moMateCoordinate` | `Coincident` where both entities are points | constructions |
+| `moMateInPlace` | `Motion` with `Rigid` | `Entity` |
+| `moMateGearDim_c` | `Coupling` with `Gear`; the stored ratio is open item AS-15 | constructions |
+| other | `Native` with the text `sldprt:<class>`, or `sldprt:unread` where neither the record nor the object gives the class | constructions |
+
+The alignment word of §11.3 gives the alignment: `1` is `Aligned`, `2` is `Opposed`, and `0` states no alignment. The rotation lock of a concentric mate is the native option `sldprt:lock_rotation`. The flip word of a distance or angle mate is the native option `sldprt:dimension_flip`.
+
+The mated entities of the mate object (§11.3), in their stored order, give the connectors. A width mate's first two entities are the width faces: they are the `pair` of the joint as plane constructions and its first connector. Its last two entities are the tab and its second connector. The third entity of a concentric mate with three entities is the native option `sldprt:third_operand`. Entities after the second of another mate are the native option `sldprt:extra_operands`.
+
+The kind of the reference geometry gives the construction: a plane is a `Plane` construction `Coincident` with the entity; a cylinder, cone or circle is an `Axis` construction on the `AxisOf` relation; a line is an `Axis` construction `Coincident` with the entity; a point is a `Point` construction `Coincident` with the entity; a sphere is a `Point` construction on the `Center` relation. The input picks the entity with a `Native` target. The native name of the pick is the `SurfIdRep` string of the entity. The context of the pick is the occurrence path of the component instance text, `<instance>@<assembly>` for each level, from the root definition. A selected entity that states only a frame is on the one occurrence whose placement in the root definition is that frame. An entity of the assembly itself has no context. The witness of the pick holds the point and the direction of the reference geometry, and the construction's resolved value holds the plane, axis or point. These values are in the coordinates of the definition at the end of the path: the placement of the path in the root definition, inverted, applied to the assembly coordinates of the reference geometry. A pick whose identity key repeats an earlier pick's in one selection is left out.
+
+A mate whose mate object (§11.3) does not give its entities keeps its joint. A coincident, concentric, parallel, perpendicular, tangent, distance, or angle mate whose record states two listed sides, each a `moPlaneRef_w` or `moCylinderRef_w` side with one component string, one `SurfIdRep` string and no feature string, and whose components are root occurrences, picks each face by its `SurfIdRep` string with a `Native` target, in the context of the occurrence of its component. Each such joint is in the loss `assembly.joint-faces-unresolved`: no face of a decoded body is resolved. The connector of another such mate picks the component that the mate record names, by the instance text, through that occurrence, or is an `Unread` selection where the record names no component. An entity whose component does not resolve to an occurrence is a pick with no context, named by its `SurfIdRep` string or its instance text, and no witness. Each such joint is in the loss `assembly.mate-connector-unresolved`. Each width mate, and each symmetric mate that takes its third component entity as the symmetry plane, is in the loss `assembly.mate-reading-assumed`. Each limit mate is in the loss `assembly.mate-limits-unread`: its joint states no bounds. Each gear mate is in the loss `assembly.mate-value-unread`: its joint states no ratio. A mate other than a perpendicular mate whose alignment word is `0` and whose two connectors are two planes or two axes is in the loss `assembly.mate-value-unread`: its joint states no alignment.
+
 ## 12. Codec digests
 
 The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them. Each covers values computed with floating-point functions.

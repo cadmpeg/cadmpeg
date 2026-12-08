@@ -618,6 +618,21 @@ pub(crate) enum SldprtLossCode {
     /// A joint picks a face by the surface string its mate stores, and no face
     /// of a decoded body is resolved.
     AssemblyJointFacesUnresolved,
+    /// A joint feature of a mate has a connector that picks no resolved
+    /// entity of an occurrence: its mate object is not walked, its component
+    /// does not resolve, or its entity kind is not read.
+    AssemblyMateConnectorUnresolved,
+    /// A joint feature of a mate applies an assumed reading of its mate: the
+    /// roles of a width mate's entities, or the symmetry plane of a
+    /// symmetric mate.
+    AssemblyMateReadingAssumed,
+    /// A joint feature of a limit mate states no bounds: the record fields
+    /// that hold the bounds are not read.
+    AssemblyMateLimitsUnread,
+    /// A joint feature of a mate states no value for a stored mate value
+    /// that is not read: a gear ratio, or the sense of alignment word `0`
+    /// between two planes or two axes.
+    AssemblyMateValueUnread,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -1096,6 +1111,10 @@ impl SldprtLossCode {
             Self::AssemblyMateUnread => "assembly.mate-unread",
             Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
             Self::AssemblyJointFacesUnresolved => "assembly.joint-faces-unresolved",
+            Self::AssemblyMateConnectorUnresolved => "assembly.mate-connector-unresolved",
+            Self::AssemblyMateReadingAssumed => "assembly.mate-reading-assumed",
+            Self::AssemblyMateLimitsUnread => "assembly.mate-limits-unread",
+            Self::AssemblyMateValueUnread => "assembly.mate-value-unread",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
@@ -1412,6 +1431,10 @@ impl SldprtLossCode {
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyJointFacesUnresolved
+            | Self::AssemblyMateConnectorUnresolved
+            | Self::AssemblyMateReadingAssumed
+            | Self::AssemblyMateLimitsUnread
+            | Self::AssemblyMateValueUnread
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyMirrorNotTyped
@@ -1567,6 +1590,10 @@ impl SldprtLossCode {
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyJointFacesUnresolved
+            | Self::AssemblyMateConnectorUnresolved
+            | Self::AssemblyMateReadingAssumed
+            | Self::AssemblyMateLimitsUnread
+            | Self::AssemblyMateValueUnread
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => {
@@ -2199,6 +2226,10 @@ mod tests {
                 "assembly.mate-unread",
                 "assembly.mate-flip-assumed",
                 "assembly.joint-faces-unresolved",
+                "assembly.mate-connector-unresolved",
+                "assembly.mate-reading-assumed",
+                "assembly.mate-limits-unread",
+                "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",

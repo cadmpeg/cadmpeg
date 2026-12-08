@@ -181,6 +181,26 @@ pub(crate) fn walk<'b>(
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
 ) -> Option<Walk> {
+    read(ctx, known, resolved, ver, names).map(|(walk, _)| walk)
+}
+
+/// What a walk leaves besides its [`Walk`].
+struct Rest {
+    /// The mate objects read, as [`rules::feature::mate`] summarises them.
+    mates: Vec<reader::V>,
+    /// The class map when the walk ended.
+    known: HashMap<u32, Arc<str>>,
+    /// The map counter when the walk ended.
+    counter: u32,
+}
+
+fn read<'b>(
+    ctx: &'b DecodeContext<'b>,
+    known: &BTreeMap<u32, String>,
+    resolved: &'b [u8],
+    ver: Option<u32>,
+    names: &[crate::records::FeatureInputName],
+) -> Option<(Walk, Rest)> {
     let counter = View::u32_le_at(resolved, 0)?;
     let known = known
         .iter()
@@ -215,7 +235,7 @@ pub(crate) fn walk<'b>(
             status = Status::Stop(refusal);
         }
     }
-    Some(Walk {
+    let walk = Walk {
         stop_site,
         stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
@@ -234,7 +254,59 @@ pub(crate) fn walk<'b>(
         trace: r.trace,
         #[cfg(test)]
         tops,
-    })
+    };
+    let rest = Rest {
+        mates: r.mates,
+        known: r.known,
+        counter: r.counter,
+    };
+    Some((walk, rest))
+}
+
+/// The walk of a configuration's `MatesList` stream.
+#[derive(Debug, Clone)]
+pub(crate) struct MateWalk {
+    pub(crate) status: Status,
+    /// The mate objects read, as [`rules::feature::mate`] summarises them.
+    pub(crate) mates: Vec<reader::V>,
+}
+
+/// Walk a configuration's `MatesList` stream `mates`, which continues the
+/// class map that its `ResolvedFeatures` stream `resolved` ends with when
+/// read from `map`. `None` when that walk does not reach the end of its
+/// stream or ends at another map count than the list's header states. A
+/// decode-context refusal is an error, not a stop.
+pub(crate) fn walk_mates(
+    ctx: &DecodeContext<'_>,
+    map: &BTreeMap<u32, String>,
+    resolved: &[u8],
+    mates: &[u8],
+    ver: Option<u32>,
+) -> Result<Option<MateWalk>, cadmpeg_core::CodecError> {
+    let Some((first, rest)) = read(ctx, map, resolved, ver, &[]) else {
+        return Ok(None);
+    };
+    if let Status::Stop(reader::Stop::Refused(limit)) = &first.status {
+        return Err((*limit).into());
+    }
+    if first.status != Status::End || View::u32_le_at(mates, 0) != Some(rest.counter) {
+        return Ok(None);
+    }
+    let known = rest
+        .known
+        .iter()
+        .map(|(&index, name)| (index, name.to_string()))
+        .collect::<BTreeMap<_, _>>();
+    let Some((walk, rest)) = read(ctx, &known, mates, ver, &[]) else {
+        return Ok(None);
+    };
+    if let Status::Stop(reader::Stop::Refused(limit)) = &walk.status {
+        return Err((*limit).into());
+    }
+    Ok(Some(MateWalk {
+        status: walk.status,
+        mates: rest.mates,
+    }))
 }
 
 /// Walk a configuration's `ResolvedFeatures` stream from `map`, the class
