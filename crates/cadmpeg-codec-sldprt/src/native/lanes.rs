@@ -246,6 +246,7 @@ fn rebuild_scalar_relations(
     scalars: Vec<crate::records::FeatureInputScalar>,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     lane.scalars = scalars;
+    crate::resolved_features::parameter_classes::recover_lane_real_cells(lane);
     lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
         &lane.id,
         &lane.classes,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record-decoder tests for the `consolidated` family over synthetic byte fixtures.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
 
@@ -1517,7 +1517,7 @@ fn decode_routes_a_line_profile_only_nested_stream_to_a_wire() {
         decoded.ir().geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Wire
     );
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1553,7 +1553,7 @@ fn decode_routes_a_resolved_revolution_only_nested_stream_to_freeform() {
         ),
         _ => false,
     });
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

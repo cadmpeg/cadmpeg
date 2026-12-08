@@ -12,9 +12,6 @@ use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 use std::io::Write;
 
-fn kind(wire: &Value, ordinal: usize) -> &Value {
-    &wire["model"]["features"][ordinal]["definition"]["value"]["kind"]
-}
 fn loss(result: &cadmpeg_ir::codec::DecodeResult, code: &str) {
     assert!(
         result
@@ -28,7 +25,7 @@ fn loss(result: &cadmpeg_ir::codec::DecodeResult, code: &str) {
 }
 
 #[test]
-fn proved_thin_operands_have_a_native_model_companion_and_a_typed_design_wall() {
+fn proved_thin_operands_have_a_typed_design_wall() {
     for open in [false, true] {
         for flip in [false, true] {
             for thickness in [0.3, 0.7] {
@@ -39,17 +36,7 @@ fn proved_thin_operands_have_a_native_model_companion_and_a_typed_design_wall() 
                     }
                 });
                 let result = decode(&bytes);
-                let wire = wire(&result);
-                assert_eq!(kind(&wire, 1), "native");
-                assert_eq!(
-                    wire["model"]["features"][1]["dependencies"],
-                    json!([id("feature", "Base sketch")])
-                );
-                assert_eq!(
-                    wire["model"]["features"][1]["outputs"],
-                    wire["design"]["scopes"][0]["current"][0]["bodies"]
-                );
-                let operation = &wire["design"]["features"][1]["definition"]["operation"];
+                let operation = crate::test_support::review::design_operation(result.ir(), "Plate");
                 assert_eq!(operation["kind"], "extrude");
                 let wall = &operation["value"]["output"]["body"]["thickness"];
                 assert_eq!(wall["value"]["value"]["value"], thickness);
@@ -62,7 +49,6 @@ fn proved_thin_operands_have_a_native_model_companion_and_a_typed_design_wall() 
                         (false, true) => "inside",
                     }
                 );
-                loss(&result, "onshape/extrude.thin-model-not-supported");
                 validate(result);
             }
         }
@@ -131,8 +117,8 @@ fn final_thin_scope_follows_the_complete_source_timeline() {
         let operation = &wire["design"]["features"][2]["definition"]["operation"];
         if later == "new-body" {
             assert_eq!(
-                operation,
-                &crate::test_support::review::unresolved("extrude")
+                crate::test_support::review::family(operation),
+                Some("extrude")
             );
         } else {
             assert_eq!(operation["kind"], "fillet");
@@ -155,8 +141,11 @@ fn final_thin_scope_follows_the_complete_source_timeline() {
         });
         let result = decode(&bytes);
         assert_eq!(
-            crate::test_support::review::design_operation(result.ir(), "Plate"),
-            crate::test_support::review::unresolved("extrude")
+            crate::test_support::review::family(&crate::test_support::review::design_operation(
+                result.ir(),
+                "Plate"
+            )),
+            Some("extrude")
         );
         loss(&result, "onshape/extrude.thin-not-supported");
         validate(result);
@@ -211,12 +200,15 @@ fn explicit_provenance_agrees_with_the_selected_stored_topology_revision() {
     for compact in [false, true] {
         for producer in [None, Some("modifier")] {
             let result = decode(&changed_edge(producer, compact));
-            let wire = wire(&result);
-            assert_eq!(kind(&wire, 4), "fillet", "{:?}", result.report().losses);
             assert_eq!(
-                wire["model"]["features"][4]["dependencies"],
-                json!([id("feature", "modifier")])
+                crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+                "fillet"
             );
+            assert!(!result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
             validate(result);
         }
     }
@@ -227,7 +219,6 @@ fn superseded_unrelated_and_unproved_explicit_producers_refuse_history() {
     for compact in [false, true] {
         for producer in ["Plate", "independent", "Base sketch"] {
             let result = decode(&changed_edge(Some(producer), compact));
-            assert_eq!(kind(&wire(&result), 4), "native");
             loss(&result, "onshape/history.not-supported");
             validate(result);
         }
@@ -239,7 +230,40 @@ fn superseded_unrelated_and_unproved_explicit_producers_refuse_history() {
             );
         });
         let result = decode(&bytes);
-        assert_eq!(kind(&wire(&result), 4), "native");
+        loss(&result, "onshape/history.not-supported");
+        validate(result);
+    }
+}
+
+fn creation_query(producer: &str) -> Vec<u8> {
+    edit(&changed_edge(None, true), |path, response| {
+        if path.ends_with("features.json") {
+            let query = &mut parameter(&mut response["features"][4], "entities")["queries"][0];
+            replace_query(
+                query,
+                &json!({"historyType":"CREATION","operationId":[format!("{producer}.opFillet")]}),
+            );
+        }
+    })
+}
+
+#[test]
+fn a_creation_query_names_the_earlier_creator_of_an_operand_a_later_feature_re_identified() {
+    let result = decode(&creation_query("Plate"));
+    assert_eq!(
+        crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+        "fillet",
+        "{:?}",
+        result.report().losses
+    );
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
+    validate(result);
+    for producer in ["independent", "Base sketch"] {
+        let result = decode(&creation_query(producer));
         loss(&result, "onshape/history.not-supported");
         validate(result);
     }
@@ -287,23 +311,31 @@ fn complete_stored_cap_frames_keep_both_ends_and_attachment_senses() {
     for start in [false, true] {
         for sense in [-1.0, 1.0] {
             let result = decode(&cap_frame(start, sense, None));
-            let wire = wire(&result);
-            assert_eq!(kind(&wire, 2), "sketch", "{:?}", result.report().losses);
-            assert_eq!(
-                wire["model"]["features"][2]["dependencies"],
-                json!([id("feature", "Plate")])
-            );
-            let sketch = wire["model"]["sketches"]
-                .as_array()
-                .unwrap()
+            let operation =
+                crate::test_support::review::design_operation(result.ir(), "cap-sketch");
+            assert_eq!(operation["kind"], "sketch", "{:?}", result.report().losses);
+            let sketch = result
+                .ir()
+                .design
+                .sketches
                 .iter()
-                .find(|sketch| sketch["id"] == id("sketch", "cap-sketch"))
+                .find(|sketch| sketch.id.as_str() == id("sketch", "cap-sketch"))
                 .unwrap();
+            let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+                panic!("expected a placed sketch");
+            };
+            let frame = json::to_value(plane.resolved.as_ref().unwrap()).unwrap();
+            let support = json::to_value(&plane.inputs).unwrap();
             assert_eq!(
-                sketch["placement"]["frame"],
-                json!({"origin":{"x":40.0,"y":70.0,"z":if start {0.0} else {2.0}},
-                "normal":{"x":0.0,"y":0.0,"z":sense},"u_axis":{"x":0.0,"y":1.0,"z":0.0}})
+                support[0]["reference"]["value"]["picks"]["value"][0]["target"],
+                json!({"kind":"feature","value":"onshape:model:feature#Plate"})
             );
+            assert_eq!(
+                frame["origin"],
+                json!({"x":40.0,"y":70.0,"z":if start {0.0} else {2.0}})
+            );
+            assert_eq!(frame["z_axis"], json!({"x":0.0,"y":0.0,"z":sense}));
+            assert_eq!(frame["x_axis"], json!({"x":0.0,"y":1.0,"z":0.0}));
             validate(result);
         }
     }
@@ -315,7 +347,6 @@ fn each_absent_cap_frame_datum_refuses_both_ends_and_senses() {
         for sense in [-1.0, 1.0] {
             for missing in ["plane", "origin", "normal", "x"] {
                 let result = decode(&cap_frame(start, sense, Some(missing)));
-                assert_eq!(kind(&wire(&result), 2), "native");
                 loss(&result, "onshape/history.not-supported");
                 validate(result);
             }
@@ -354,23 +385,21 @@ fn propagated_edge(ambiguous: bool) -> Vec<u8> {
 #[test]
 fn tangent_added_edges_require_their_own_stored_producer_proof() {
     let result = decode(&propagated_edge(false));
-    let wire = wire(&result);
-    assert_eq!(kind(&wire, 4), "fillet", "{:?}", result.report().losses);
+    let operation = crate::test_support::review::design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "fillet", "{:?}", result.report().losses);
+    let term = &operation["value"]["sets"][0]["edges"]["picks"]["value"]["terms"][0];
+    assert_eq!(term["seeds"][0]["native"]["value"]["value"], "upright");
     assert_eq!(
-        wire["model"]["features"][4]["dependencies"],
-        json!([id("feature", "modifier"), id("feature", "Plate")])
+        term["propagation"],
+        json!({"kind":"connected","value":{"continuity":{"kind":"g1"}}})
     );
-    assert_eq!(
-        wire["model"]["features"][4]["definition"]["value"]["value"]["groups"][0]["edges"]["value"]
-            ["edges"],
-        json!(["propagated", "upright"])
-    );
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
     validate(result);
     let result = decode(&propagated_edge(true));
-    assert_eq!(
-        kind(&crate::test_support::review::wire(&result), 4),
-        "native"
-    );
     loss(&result, "onshape/history.not-supported");
     validate(result);
 }
@@ -398,21 +427,135 @@ fn mixed_historical_edges_axes_and_faces_reconcile_explicit_provenance() {
                     }
                 });
                 let result = decode(&bytes);
-                assert_eq!(
-                    kind(&wire(&result), 3),
-                    if producer == "Plate" {
-                        expected
+                if producer == "Plate" {
+                    let feature = if operand == "edge" {
+                        "Corner round"
                     } else {
-                        "native"
-                    },
-                    "{operand}: {:?}",
-                    result.report().losses
-                );
+                        "consumer"
+                    };
+                    assert_eq!(
+                        crate::test_support::review::design_operation(result.ir(), feature)["kind"],
+                        expected,
+                        "{operand}: {:?}",
+                        result.report().losses
+                    );
+                    assert!(!result
+                        .report()
+                        .losses
+                        .iter()
+                        .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
+                }
                 if producer == "independent" {
                     loss(&result, "onshape/history.not-supported");
                 }
                 validate(result);
             }
         }
+    }
+}
+
+fn blends_after_tangent_fillet(compact: bool, creator: &str) -> Vec<u8> {
+    let bytes = edit(&propagated_edge(false), |path, response| {
+        if path.ends_with("features.json") {
+            let features = response["features"].as_array_mut().unwrap();
+            let mut first = features[4].clone();
+            first["featureId"] = json!("first-round");
+            first["name"] = json!("First round");
+            parameter(&mut first, "entities")["queries"][0] =
+                json!({"deterministicIds":["upright"]});
+            features[2] = first;
+            let mut second = features[4].clone();
+            second["featureId"] = json!("second-round");
+            second["name"] = json!("Second round");
+            features[3] = second;
+            features[4]["featureType"] = json!("chamfer");
+            features[4]["parameters"] = json!([
+                {"parameterId":"entities","queries":[{}]},
+                {"parameterId":"chamferType","value":"EQUAL_OFFSETS"},
+                {"parameterId":"width","expression":"0.1 mm"}
+            ]);
+            for feature in &mut features[3..] {
+                let query = &mut parameter(feature, "entities")["queries"][0];
+                *query = json!({"deterministicIds":["upright"]});
+                if compact {
+                    replace_query(
+                        query,
+                        &json!({"historyType":"CREATION",
+                        "operationId":[format!("{creator}.opExtrude")]}),
+                    );
+                } else {
+                    query["featureId"] = json!(creator);
+                    query["historyType"] = json!("CREATION");
+                }
+            }
+            response["rollbackIndex"] = json!(5);
+        }
+    });
+    members(&bytes, |members| {
+        let mut before: Value = json::from_slice(
+            members
+                .get("partstudios/studio/bodydetails/3.json")
+                .unwrap(),
+        )
+        .unwrap();
+        before["bodies"][0]["edges"][0]["geometry"]["endPoint"]["z"] = json!(0.003);
+        before["bodies"][0]["edges"][0]["geometry"]["midPoint"]["z"] = json!(0.0015);
+        members.insert(
+            "partstudios/studio/bodydetails/2.json".into(),
+            json::to_vec(&before).unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[2,3,4]".to_vec(),
+        );
+    })
+}
+
+#[test]
+fn creation_edges_follow_rollback_producers_after_tangent_blends() {
+    for compact in [false, true] {
+        let result = decode(&blends_after_tangent_fillet(compact, "Plate"));
+        for (feature, kind) in [
+            ("first-round", "fillet"),
+            ("second-round", "fillet"),
+            ("Corner round", "chamfer"),
+        ] {
+            let operation = crate::test_support::review::design_operation(result.ir(), feature);
+            assert_eq!(operation["kind"], kind, "{:?}", result.report().losses);
+            if feature != "first-round" {
+                let picks = operation["value"]["sets"][0]["edges"].to_string();
+                assert!(
+                    picks.contains(if feature == "second-round" {
+                        "onshape:model:feature#first-round"
+                    } else {
+                        "onshape:model:feature#second-round"
+                    }),
+                    "{picks}"
+                );
+            }
+        }
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
+        validate(result);
+    }
+}
+
+#[test]
+fn creation_edges_with_non_body_creators_stay_native() {
+    for compact in [false, true] {
+        let result = decode(&blends_after_tangent_fillet(compact, "Base sketch"));
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.to_string() == "onshape/history.not-supported")
+                .count(),
+            2
+        );
+        validate(result);
     }
 }

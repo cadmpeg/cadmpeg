@@ -16,6 +16,7 @@ const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("alibre") {
     Err(_) => panic!("reserved codec namespace"),
 };
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one Alibre transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AlibreLossCode {
@@ -27,6 +28,9 @@ pub(crate) enum AlibreLossCode {
     GeometryProceduralSurfaceUntyped,
     /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    GeometryHelixAxisAssumed,
     /// The header scale is not the centimetre the decoder reads lengths in.
     HeaderScaleUnverified,
     /// A header tolerance cannot supply a positive finite document tolerance.
@@ -59,7 +63,7 @@ pub(crate) enum AlibreLossCode {
     HistoryDimensionAnnotationUnmapped,
     /// A feature selects edges by a topology signature that names no edge of the body.
     HistoryEdgeSelectionUnresolved,
-    /// A sketch lies on a face that a topology signature names, and the signature names no face of the body.
+    /// A sketch lies on a face that a topology signature names, and the signature names no single face of the body: no face carries it in the plane of the sketch, or a later feature split it.
     HistoryFaceSelectionUnresolved,
     /// A loft holds settings after its section list that the history does not map.
     HistoryLoftSettingsUnmapped,
@@ -79,44 +83,48 @@ pub(crate) enum AlibreLossCode {
     HistoryParameterEquationUnmapped,
     /// Sheet-metal settings of the part that the rule does not state or maps only as a native option.
     HistorySheetMetalSettingsUnmapped,
+    /// A component file of an assembly is not available beside the assembly.
+    AssemblyMemberUnavailable,
+    /// A component file of an assembly is available but does not decode.
+    AssemblyMemberUndecoded,
+    /// A component file of an assembly contains the assembly that places it.
+    AssemblyMemberCycle,
+    /// Nested assemblies or occurrences lie past an expansion limit.
+    AssemblyExpansionTruncated,
+    /// The design records of a component file are not merged into the assembly.
+    AssemblyMemberDesignUnmerged,
+    /// An inclusion has no readable placement.
+    AssemblyPlacementUnreadable,
+    /// An inclusion states an attribute that the occurrence does not carry.
+    AssemblyInclusionUnmapped,
+    /// An inclusion states the hidden state of a component below a subassembly.
+    AssemblyNestedStateUnread,
+    /// The assembly feature model holds entity families that are not read.
+    AssemblyEntitiesUnread,
+    /// An occurrence names a component configuration, or the assembly holds configurations and the active one is unknown, and the IR carries neither.
+    AssemblyConfigurationUnmapped,
+    /// A component file declares an ACIS save format outside the verified bands.
+    AssemblyMemberDialectUnverified,
+    /// The file beside the assembly is a different document than the one the inclusion references.
+    AssemblyMemberDocumentMismatch,
+    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it.
+    AssemblyRecordUnreadable,
+    /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
+    AssemblyMemberGuidUnmapped,
+    /// The default units of the assembly are not the centimetre that the decoder reads lengths in, or are not stated.
+    AssemblyUnitUnverified,
+    /// The origin datums of the assembly are missing or are not the standard frame at the origin.
+    AssemblyDatumsUnread,
+    /// A component states document tolerances that differ from those of the assembly, which keeps its own.
+    AssemblyMemberToleranceUnmerged,
+    /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
+    AssemblyConstraintUnresolved,
+    /// An assembly constraint states attributes that its joint does not carry.
+    AssemblyConstraintFieldUnmapped,
+}
 }
 
 impl AlibreLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [AlibreLossCode] = &[
-        Self::ContainerNoncanonical,
-        Self::GeometryFramedWithoutCarriers,
-        Self::GeometryProceduralSurfaceUntyped,
-        Self::GeometryPcurveUndecoded,
-        Self::HeaderScaleUnverified,
-        Self::HeaderToleranceUnresolved,
-        Self::VertexToleranceUnresolved,
-        Self::EdgeToleranceUnresolved,
-        Self::TopologyShellUnprojected,
-        Self::TopologyFaceOwnerUnprojected,
-        Self::TopologyFaceBoundaryUnstated,
-        Self::SourceRecordNameUnresolved,
-        Self::SourceRecordExtensionsUnprojected,
-        Self::SourceDialectUnverified,
-        Self::SourceStreamsUndecoded,
-        Self::HistoryOperationUnmapped,
-        Self::HistoryConstraintUnmapped,
-        Self::HistorySketchGeometryUnmapped,
-        Self::HistoryDimensionAnnotationUnmapped,
-        Self::HistoryEdgeSelectionUnresolved,
-        Self::HistoryFaceSelectionUnresolved,
-        Self::HistoryLoftSettingsUnmapped,
-        Self::HistoryDirectionFlagAssumed,
-        Self::HistoryStateUnread,
-        Self::HistoryStateIndexMismatch,
-        Self::HistoryHolePositionUnresolved,
-        Self::HistoryStreamUnread,
-        Self::HistoryPresentationUnmapped,
-        Self::HistoryParameterEquationUnmapped,
-        Self::HistorySheetMetalSettingsUnmapped,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
@@ -124,6 +132,7 @@ impl AlibreLossCode {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
+            Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
@@ -150,6 +159,25 @@ impl AlibreLossCode {
             Self::HistoryPresentationUnmapped => "history.presentation-unmapped",
             Self::HistoryParameterEquationUnmapped => "history.parameter-equation-unmapped",
             Self::HistorySheetMetalSettingsUnmapped => "history.sheet-metal-settings-unmapped",
+            Self::AssemblyMemberUnavailable => "assembly.member-unavailable",
+            Self::AssemblyMemberUndecoded => "assembly.member-undecoded",
+            Self::AssemblyMemberCycle => "assembly.member-cycle",
+            Self::AssemblyExpansionTruncated => "assembly.expansion-truncated",
+            Self::AssemblyMemberDesignUnmerged => "assembly.member-design-unmerged",
+            Self::AssemblyPlacementUnreadable => "assembly.placement-unreadable",
+            Self::AssemblyInclusionUnmapped => "assembly.inclusion-field-unmapped",
+            Self::AssemblyNestedStateUnread => "assembly.nested-member-state-unread",
+            Self::AssemblyEntitiesUnread => "assembly.entities-unread",
+            Self::AssemblyConfigurationUnmapped => "assembly.configuration-unmapped",
+            Self::AssemblyMemberDialectUnverified => "assembly.member-dialect-unverified",
+            Self::AssemblyMemberDocumentMismatch => "assembly.member-document-mismatch",
+            Self::AssemblyRecordUnreadable => "assembly.record-unreadable",
+            Self::AssemblyMemberGuidUnmapped => "assembly.member-guid-unmapped",
+            Self::AssemblyUnitUnverified => "assembly.unit-unverified",
+            Self::AssemblyDatumsUnread => "assembly.datums-unread",
+            Self::AssemblyMemberToleranceUnmerged => "assembly.member-tolerance-unmerged",
+            Self::AssemblyConstraintUnresolved => "assembly.constraint-unresolved",
+            Self::AssemblyConstraintFieldUnmapped => "assembly.constraint-field-unmapped",
         }
     }
 
@@ -160,6 +188,7 @@ impl AlibreLossCode {
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryPcurveUndecoded
+            | Self::GeometryHelixAxisAssumed
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
@@ -184,7 +213,26 @@ impl AlibreLossCode {
             | Self::HistoryStreamUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
-            | Self::HistorySheetMetalSettingsUnmapped => Severity::Warning,
+            | Self::HistorySheetMetalSettingsUnmapped
+            | Self::AssemblyMemberUnavailable
+            | Self::AssemblyMemberUndecoded
+            | Self::AssemblyMemberCycle
+            | Self::AssemblyExpansionTruncated
+            | Self::AssemblyMemberDesignUnmerged
+            | Self::AssemblyPlacementUnreadable
+            | Self::AssemblyInclusionUnmapped
+            | Self::AssemblyNestedStateUnread
+            | Self::AssemblyEntitiesUnread
+            | Self::AssemblyConfigurationUnmapped
+            | Self::AssemblyMemberDialectUnverified
+            | Self::AssemblyMemberDocumentMismatch
+            | Self::AssemblyRecordUnreadable
+            | Self::AssemblyMemberGuidUnmapped
+            | Self::AssemblyUnitUnverified
+            | Self::AssemblyDatumsUnread
+            | Self::AssemblyMemberToleranceUnmerged
+            | Self::AssemblyConstraintUnresolved
+            | Self::AssemblyConstraintFieldUnmapped => Severity::Warning,
         }
     }
 
@@ -199,7 +247,10 @@ impl AlibreLossCode {
             | Self::TopologyShellUnprojected
             | Self::TopologyFaceOwnerUnprojected
             | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
-            Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
+            Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
+                LossTaxonomy::SourceDialectUnverified
+            }
+            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::ContainerNoncanonical | Self::SourceRecordNameUnresolved => {
                 LossTaxonomy::NoncanonicalSourceSyntax
@@ -222,6 +273,24 @@ impl AlibreLossCode {
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped => LossTaxonomy::FeatureHistoryRetained,
+            Self::AssemblyMemberUnavailable
+            | Self::AssemblyMemberUndecoded
+            | Self::AssemblyMemberCycle
+            | Self::AssemblyExpansionTruncated
+            | Self::AssemblyMemberDesignUnmerged
+            | Self::AssemblyMemberDocumentMismatch => LossTaxonomy::AssemblyComponentsExternal,
+            Self::AssemblyPlacementUnreadable => LossTaxonomy::AssemblyPlacementsNotTransferred,
+            Self::AssemblyInclusionUnmapped
+            | Self::AssemblyNestedStateUnread
+            | Self::AssemblyEntitiesUnread
+            | Self::AssemblyRecordUnreadable
+            | Self::AssemblyMemberGuidUnmapped
+            | Self::AssemblyDatumsUnread
+            | Self::AssemblyConstraintUnresolved
+            | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::AssemblyConfigurationUnmapped
+            | Self::AssemblyUnitUnverified
+            | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
         }
     }
 
@@ -254,6 +323,7 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.pcurve-undecoded",
+                "geometry.helix-axis-assumed",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "vertex.tolerance-unresolved",
@@ -280,6 +350,25 @@ mod tests {
                 "history.presentation-unmapped",
                 "history.parameter-equation-unmapped",
                 "history.sheet-metal-settings-unmapped",
+                "assembly.member-unavailable",
+                "assembly.member-undecoded",
+                "assembly.member-cycle",
+                "assembly.expansion-truncated",
+                "assembly.member-design-unmerged",
+                "assembly.placement-unreadable",
+                "assembly.inclusion-field-unmapped",
+                "assembly.nested-member-state-unread",
+                "assembly.entities-unread",
+                "assembly.configuration-unmapped",
+                "assembly.member-dialect-unverified",
+                "assembly.member-document-mismatch",
+                "assembly.record-unreadable",
+                "assembly.member-guid-unmapped",
+                "assembly.unit-unverified",
+                "assembly.datums-unread",
+                "assembly.member-tolerance-unmerged",
+                "assembly.constraint-unresolved",
+                "assembly.constraint-field-unmapped",
             ]
         );
     }

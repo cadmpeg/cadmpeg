@@ -2,7 +2,50 @@
 //! Resolve the common boundary named by a recipe's primary side.
 
 use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
+use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use std::collections::BTreeSet;
+
+/// The edge that a one-side recipe selects. Its one side clause stores two
+/// distinct zero-based prefix-reference ordinals, `[header_value, scalar]`,
+/// that name the two faces the edge bounds. The edge is the one stable edge
+/// that bounds both faces and the recipe's candidate faces
+/// (`shared_edge_slots` of both contexts) and that the feature transition
+/// deletes.
+pub(super) fn fan_pair_common_edge(
+    structure: Option<&DesignEdgeRecipeStructure>,
+    reference_contexts: &[DesignEdgeRecipeReferenceContext],
+    transition_deleted_edges: &[i64],
+) -> Option<i64> {
+    let [side] = structure?.sides.as_slice() else {
+        return None;
+    };
+    let [scalar] = side.scalars.as_slice() else {
+        return None;
+    };
+    if side.header_value == *scalar {
+        return None;
+    }
+    let mut common: Option<Vec<i64>> = None;
+    for value in [side.header_value, *scalar] {
+        let ordinal = usize::try_from(value).ok()?;
+        let context = reference_contexts.get(ordinal)?;
+        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
+            return None;
+        }
+        match &mut common {
+            None => common = Some(context.shared_edge_slots.clone()),
+            Some(edges) => edges.retain(|edge| context.shared_edge_slots.contains(edge)),
+        }
+    }
+    let mut edges = common?;
+    edges.retain(|edge| transition_deleted_edges.contains(edge));
+    edges.sort_unstable();
+    edges.dedup();
+    match edges.as_slice() {
+        [edge] => Some(*edge),
+        _ => None,
+    }
+}
 
 pub(super) fn primary_reference_common_edge(
     structure: &DesignEdgeRecipeStructure,
@@ -45,8 +88,10 @@ pub(super) fn primary_reference_common_edge(
 
 #[cfg(test)]
 mod tests {
-    use crate::history::reference_edge::primary_reference_common_edge;
+    use crate::history::reference_edge::{fan_pair_common_edge, primary_reference_common_edge};
     use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
+    use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
+    use cadmpeg_core::serde_erase::json;
 
     const PROGRAM: &[i32] = &[
         -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0, -1,
@@ -151,6 +196,111 @@ mod tests {
             primary_reference_common_edge(&missing, |ordinal| {
                 [(10, vec![31]), (20, vec![31])].get(ordinal).cloned()
             }),
+            None
+        );
+    }
+    fn one_side(header_value: i32, scalars: &[i32]) -> DesignEdgeRecipeStructure {
+        json::from_value(cadmpeg_core::json!({
+            "root": 1,
+            "sides": [{
+                "field_count": scalars.len() + 1,
+                "header_value": header_value,
+                "scalars": scalars,
+                "payload_prefix": [0],
+                "payload_entry_count": 0,
+                "entries": []
+            }]
+        }))
+        .unwrap()
+    }
+
+    fn contexts(shared: &[&[i64]]) -> Vec<DesignEdgeRecipeReferenceContext> {
+        shared
+            .iter()
+            .enumerate()
+            .map(|(ordinal, edges)| {
+                json::from_value(cadmpeg_core::json!({
+                    "reference_ordinal": ordinal,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": [],
+                    "shared_edge_slots": edges,
+                    "changed_shared_edge_slots": []
+                }))
+                .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_side_pair_selects_the_common_deleted_edge_in_either_order() {
+        let contexts = contexts(&[&[30, 31, 32], &[31, 33]]);
+        for (header_value, scalar) in [(0, 1), (1, 0)] {
+            assert_eq!(
+                fan_pair_common_edge(
+                    Some(&one_side(header_value, &[scalar])),
+                    &contexts,
+                    &[31, 40],
+                ),
+                Some(31)
+            );
+        }
+    }
+
+    #[test]
+    fn one_side_pair_keeps_the_deleted_edge_of_several_common_edges() {
+        let contexts = contexts(&[&[30, 31], &[30, 31]]);
+        assert_eq!(
+            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[31]),
+            Some(31)
+        );
+        assert_eq!(
+            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[30, 31]),
+            None
+        );
+    }
+
+    #[test]
+    fn one_side_pair_refuses_an_edge_the_transition_keeps() {
+        let contexts = contexts(&[&[30, 31], &[31, 32]]);
+        assert_eq!(
+            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[30, 32]),
+            None
+        );
+        assert_eq!(
+            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn one_side_pair_refuses_other_clause_shapes() {
+        let contexts = contexts(&[&[31], &[31], &[31]]);
+        let deleted = [31];
+        for structure in [
+            one_side(0, &[0]),
+            one_side(0, &[3]),
+            one_side(-1, &[1]),
+            one_side(0, &[1, 2]),
+            one_side(0, &[]),
+        ] {
+            assert_eq!(
+                fan_pair_common_edge(Some(&structure), &contexts, &deleted),
+                None
+            );
+        }
+        assert_eq!(fan_pair_common_edge(None, &contexts, &deleted), None);
+        assert_eq!(
+            fan_pair_common_edge(Some(&structure()), &contexts, &deleted),
+            None
+        );
+    }
+
+    #[test]
+    fn one_side_pair_refuses_a_face_without_boundary() {
+        let contexts = contexts(&[&[31], &[]]);
+        assert_eq!(
+            fan_pair_common_edge(Some(&one_side(0, &[1])), &contexts, &[31]),
             None
         );
     }

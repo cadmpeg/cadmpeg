@@ -1,15 +1,15 @@
 //! Sketch entity projection from B-rep edges.
 
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchLocus,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntity,
-    SketchGeometry, SketchGeometryDefinition, SketchId, SketchLocus,
-};
-use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_SKETCH_EDGES_PROJECT_EDGE_E9: f64 = 1.0e-9;
@@ -54,13 +54,13 @@ pub(super) struct EndpointConstraintSource<'a> {
     pub(super) block_offset: usize,
     pub(super) stream_ordinal: usize,
     pub(super) face_ordinal: usize,
-    pub(super) stream: &'a cadmpeg_ir::StreamName,
 }
 
 pub(super) fn project_endpoint_constraints(
     source: EndpointConstraintSource<'_>,
     annotations: &mut Annotations,
     constraints: &mut Vec<SketchConstraint>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let EndpointConstraintSource {
         sketch,
@@ -68,70 +68,75 @@ pub(super) fn project_endpoint_constraints(
         block_offset,
         stream_ordinal,
         face_ordinal,
-        stream,
     } = source;
-    let mut loci_by_endpoint =
-        BTreeMap::<&str, Vec<(bool, &cadmpeg_ir::sketches::SketchEntityId)>>::new();
+    let mut entities_by_endpoint = BTreeMap::<&str, Vec<(usize, &SketchEntity)>>::new();
     for entity in entities {
         if entity.endpoint_refs.len() != 2 {
             continue;
         }
         for (index, endpoint) in entity.endpoint_refs.iter().enumerate() {
-            let loci = loci_by_endpoint.entry(endpoint).or_default();
-            loci.push((index == 0, entity.id()));
+            let sources = entities_by_endpoint.entry(endpoint).or_default();
+            if !matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Circle { .. } | SketchGeometryDefinition::Point { .. }
+            ) || !sources.iter().any(|(_, source)| source.id() == entity.id())
+            {
+                sources.push((index, entity));
+            }
         }
     }
-    for (_endpoint, sources) in loci_by_endpoint {
+    for (endpoint, sources) in entities_by_endpoint {
         let Some((_, first)) = sources.first() else {
             continue;
         };
-        if !sources.iter().any(|(_, entity)| entity != first) {
+        if !sources.iter().any(|(_, entity)| entity.id() != first.id()) {
             continue;
         }
-        let Ok(id) = SketchConstraintId::mint(format!(
-            "sldprt:model:sketch-constraint#{block_offset}:{stream_ordinal}:{face_ordinal}:{}",
-            constraints.len()
-        )) else {
-            continue;
-        };
-        let loci = sources
-            .into_iter()
-            .map(|(start, source)| {
-                if start {
-                    SketchLocus::Start(source.clone())
-                } else {
-                    SketchLocus::End(source.clone())
-                }
-            })
-            .collect();
-        let Ok(definition) = cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(
-            SketchConstraintDefinitionInput::CoincidentLoci { loci },
-        ) else {
-            continue;
-        };
-        crate::annotations::note(
-            annotations,
-            &id,
-            stream,
-            0,
-            "feature_input_shared_endpoint",
-            Exactness::Derived,
-        )?;
-        constraints.push(SketchConstraint {
-            id,
-            sketch: sketch.clone(),
-            definition,
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        });
+        let mut loci = Vec::new();
+        let mut circles = Vec::new();
+        for (index, entity) in sources {
+            let id = entity.id().clone();
+            match entity.geometry.definition() {
+                SketchGeometryDefinition::Circle { .. } => circles.push(id),
+                SketchGeometryDefinition::Point { .. } => loci.push(SketchLocus::Entity(id)),
+                _ if index == 0 => loci.push(SketchLocus::Start(id)),
+                _ => loci.push(SketchLocus::End(id)),
+            }
+        }
+        let mut definitions = Vec::new();
+        if let Some(point) = loci.first() {
+            for entity in circles {
+                definitions.push(SketchConstraintDefinitionInput::PointOnObject {
+                    point: point.clone(),
+                    entity,
+                });
+            }
+        } else {
+            losses.push(crate::loss::SldprtLossCode::SketchRelationUnprojected.note(format!(
+                "Sketch {sketch} shared vertex {endpoint} has only circular entities; no point locus states the shared vertex."
+            )));
+        }
+        if loci.len() > 1 {
+            definitions.insert(0, SketchConstraintDefinitionInput::CoincidentLoci { loci });
+        }
+        for input in definitions {
+            let id = SketchConstraintId::mint(format!(
+                "sldprt:model:sketch-constraint#{block_offset}:{stream_ordinal}:{face_ordinal}:{}",
+                constraints.len()
+            ))
+            .map_err(|error| CodecError::malformed(error.to_string()))?;
+            let definition =
+                crate::design_read::relations::SketchConstraintDefinition::try_from(input)
+                    .map_err(|error| CodecError::malformed(error.to_string()))?;
+            crate::annotations::derived(annotations, &id);
+            constraints.push(SketchConstraint {
+                id,
+                sketch: sketch.clone(),
+                definition,
+                driving: None,
+                native_ref: None,
+            });
+        }
     }
     Ok(())
 }
@@ -551,7 +556,7 @@ pub(super) fn project_edge(
                 SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
                     center,
                     major_angle: cadmpeg_ir::scalar::Angle::new(major_angle)?,
-                    radii: cadmpeg_ir::sketches::EllipseRadii {
+                    radii: crate::design_read::sketches::EllipseRadii {
                         major_radius: cadmpeg_ir::scalar::Length::from(
                             ellipse_curve.major_radius(),
                         ),

@@ -1,43 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The sketch fields a CADIR write carries because the design restates them
-//! (CADIR v11 §3.2; §6.1 "Flags").
+//! Sketch construction flags and endpoint records in design (§6.1).
 
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityDefinition, EntityRole, PlanarCurve};
 use cadmpeg_ir::document::CadIr;
 
-use super::sketch_and_extrude;
-use super::state_zero::{entity, project};
+use super::state_zero::{entity, project_read, read_fixture as base_fixture};
 
-/// The fields a CADIR write of `ir` names for the record `id` of the model
-/// arena `arena`: none where it carries the record whole.
-pub(crate) fn charge(ir: &CadIr, arena: &str, id: &str) -> Vec<String> {
-    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
-
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, None))
-        .expect("the CADIR writer drops what it cannot write");
-    let Some(loss) = plan.report().losses.iter().find(|loss| {
-        loss.code.local_code() == "arena.omitted"
-            && loss.message.contains(&format!("model arena `{arena}`"))
-    }) else {
-        return Vec::new();
-    };
-    let (omitted, part) = loss
-        .message
-        .split_once(" stated in part: ")
-        .unwrap_or((loss.message.as_str(), ""));
-    assert!(!omitted.contains(id), "{}", loss.message);
-    part.split_once(&format!("{id} ("))
-        .and_then(|(_, fields)| fields.split_once(')'))
-        .map(|(fields, _)| fields.split(", ").map(str::to_owned).collect())
-        .unwrap_or_default()
+fn read_fixture(diameter: f64) -> (CadIr, crate::design_read::DesignRead) {
+    let (ir, mut read) = base_fixture(diameter);
+    for entity in &mut read.sketch_entities {
+        if let Some(id) = &mut entity.native_ref {
+            if let Some(key) = id.strip_prefix("native:") {
+                *id = format!("synthetic:test:record#{key}");
+            }
+        }
+        for id in &mut entity.endpoint_refs {
+            if let Some(key) = id.strip_prefix("native:") {
+                *id = format!("synthetic:test:record#{key}");
+            }
+        }
+    }
+    (ir, read)
 }
+use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
+use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::scalar::{Angle, Length};
 
 fn design_entity<'a>(
     ir: &'a CadIr,
-    id: &cadmpeg_ir::sketches::SketchEntityId,
+    id: &cadmpeg_ir::design::ids::SketchEntityId,
 ) -> &'a cadmpeg_ir::design::ops::sketch::SketchEntity<cadmpeg_ir::design::ops::sketch::Planar> {
     ir.design
         .sketch_entities
@@ -51,23 +44,16 @@ fn design_entity<'a>(
 /// line whose flag the decoder did not read states none.
 #[test]
 fn a_read_construction_flag_false_is_stated() {
-    let (mut ir, _) = sketch_and_extrude();
-    let (read, unread) = (entity("l0"), entity("l1"));
-    for model in &mut ir.model.sketch_entities {
-        if model.id() == &read {
+    let (mut ir, mut read) = read_fixture(10.0);
+    let (stated, unread) = (entity("l0"), entity("l1"));
+    for model in &mut read.sketch_entities {
+        if model.id() == &stated {
             model.read_construction(false);
         }
     }
-    project(&mut ir, &HashSet::new());
-    assert_eq!(design_entity(&ir, &read).construction, Some(false));
+    project_read(&mut ir, &read, &HashSet::new());
+    assert_eq!(design_entity(&ir, &stated).construction, Some(false));
     assert_eq!(design_entity(&ir, &unread).construction, None);
-    for id in [&read, &unread] {
-        let fields = charge(&ir, "sketch_entities", id.as_str());
-        assert!(
-            !fields.iter().any(|field| field == "construction"),
-            "{fields:?}"
-        );
-    }
 }
 
 /// The ends of a line whose endpoint records no point entity of the sketch
@@ -75,30 +61,33 @@ fn a_read_construction_flag_false_is_stated() {
 /// states at those ends; a CADIR write carries the line's endpoint records.
 #[test]
 fn endpoint_records_without_point_entities_are_stated_as_points() {
-    use cadmpeg_ir::sketches::SketchConstraintDefinitionInput as Kind;
-
-    let (mut ir, _) = sketch_and_extrude();
-    let coincidence = ir
-        .model
+    let (mut ir, mut read) = read_fixture(10.0);
+    let coincidence = read
         .sketch_constraints
         .iter_mut()
         .find(|constraint| matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }))
         .unwrap();
-    coincidence.native_ref = Some("native:corner-relation".to_owned());
+    coincidence.native_ref = Some("synthetic:test:record#corner-relation".to_owned());
     let coincidence = coincidence.id.clone();
-    ir.model.sketch_entities.retain(|model| {
+    read.sketch_entities.retain(|model| {
         !matches!(
             model.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
+            SketchGeometryDefinition::Point { .. }
         )
     });
-    project(&mut ir, &HashSet::new());
+    project_read(&mut ir, &read, &HashSet::new());
     let (first, second) = (entity("l0"), entity("l1"));
     let shared = ir
         .design
         .sketch_entities
         .iter()
-        .filter(|point| point.native_ref.as_deref() == Some("native:b"))
+        .filter(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#b")
+        })
         .collect::<Vec<_>>();
     let [shared] = shared.as_slice() else {
         panic!("one point carries the shared corner: {shared:#?}");
@@ -126,10 +115,6 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
         .sketch_constraints
         .iter()
         .any(|constraint| constraint.id == coincidence));
-    assert_eq!(
-        charge(&ir, "sketch_constraints", coincidence.as_str()),
-        ["native_ref"]
-    );
     assert!(ir.design.sketch_constraints.iter().any(|constraint| {
         matches!(
             &constraint.relation,
@@ -140,24 +125,16 @@ fn endpoint_records_without_point_entities_are_stated_as_points() {
             } if id == &shared.id
         )
     }));
-    for line in 0..4 {
-        let id = entity(&format!("l{line}"));
-        let fields = charge(&ir, "sketch_entities", id.as_str());
-        assert!(
-            !fields.iter().any(|field| field == "endpoint_refs"),
-            "{fields:?}"
-        );
-    }
 }
 
 #[test]
 fn a_read_flag_takes_precedence_over_outside_profile_inference() {
-    let (mut ir, _) = sketch_and_extrude();
+    let (mut ir, mut read) = read_fixture(10.0);
     let id = entity("diagonal");
-    let model = cadmpeg_ir::sketches::SketchEntity::new(
+    let model = SketchEntity::new(
         id.clone(),
-        ir.model.sketches[0].id.clone(),
-        cadmpeg_ir::sketches::SketchGeometryDefinition::Line {
+        read.sketches[0].id.clone(),
+        SketchGeometryDefinition::Line {
             start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
             end: cadmpeg_ir::math::Point2::new(50.0, 30.0),
         }
@@ -165,43 +142,50 @@ fn a_read_flag_takes_precedence_over_outside_profile_inference() {
         .unwrap(),
     )
     .with_read_construction(false);
-    ir.model.sketch_entities.push(model);
-    project(&mut ir, &HashSet::from([id.clone()]));
+    read.sketch_entities.push(model);
+    project_read(&mut ir, &read, &HashSet::from([id.clone()]));
     assert_eq!(design_entity(&ir, &id).construction, Some(false));
-    assert!(!charge(&ir, "sketch_entities", id.as_str())
-        .iter()
-        .any(|field| field == "construction"));
 }
 
 #[test]
 fn a_bounded_ellipse_carries_its_endpoint_records() {
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::sketches::SketchEntity;
-
-    let (mut ir, _) = sketch_and_extrude();
+    let (mut ir, mut read) = read_fixture(10.0);
     let id = entity("ellipse");
-    let ellipse: SketchEntity = json::from_value(cadmpeg_core::json!({
-        "id": id.as_str(),
-        "sketch": ir.model.sketches[0].id.as_str(),
-        "construction": false,
-        "endpoint_refs": ["native:ellipse-start", "native:ellipse-end"],
-        "geometry": {
-            "kind": "ellipse",
-            "center": {"u": 10.0, "v": 10.0},
-            "major_angle": 0.0,
-            "major_radius": 3.0,
-            "minor_radius": 2.0,
-            "bounds": [0.0, std::f64::consts::FRAC_PI_2]
+    let ellipse = SketchEntity::new(
+        id.clone(),
+        read.sketches[0].id.clone(),
+        SketchGeometryDefinition::Ellipse {
+            center: cadmpeg_ir::math::Point2::new(10.0, 10.0),
+            major_angle: Angle::new(0.0).unwrap(),
+            radii: EllipseRadii {
+                major_radius: Length::new(3.0).unwrap(),
+                minor_radius: Length::new(2.0).unwrap(),
+            },
+            bounds: Some([
+                Angle::new(0.0).unwrap(),
+                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            ]),
         }
-    }))
-    .unwrap();
-    ir.model.sketch_entities.push(ellipse);
-    project(&mut ir, &HashSet::new());
+        .try_into()
+        .unwrap(),
+    )
+    .with_endpoint_refs(vec![
+        "synthetic:test:record#ellipse-start".into(),
+        "synthetic:test:record#ellipse-end".into(),
+    ]);
+    read.sketch_entities.push(ellipse);
+    project_read(&mut ir, &read, &HashSet::new());
     let end = ir
         .design
         .sketch_entities
         .iter()
-        .find(|point| point.native_ref.as_deref() == Some("native:ellipse-end"))
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#ellipse-end")
+        })
         .unwrap();
     assert!(matches!(
         end.definition,
@@ -215,27 +199,23 @@ fn a_bounded_ellipse_carries_its_endpoint_records() {
             role: DefiningRole::End
         }]
     );
-    assert!(!charge(&ir, "sketch_entities", id.as_str())
-        .iter()
-        .any(|field| field == "endpoint_refs"));
 }
 
 #[test]
-fn distant_endpoint_witnesses_keep_their_charge_at_large_coordinates() {
+fn nearby_endpoint_witnesses_share_their_stated_record_at_large_coordinates() {
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
 
-    let (mut ir, _) = sketch_and_extrude();
+    let (mut ir, mut read) = read_fixture(10.0);
     ir.tolerances =
         cadmpeg_ir::units::Tolerances::new(0.000_001, ir.tolerances.angular.get()).unwrap();
     for (key, x) in [
         ("first-witness", 10_000.0),
-        ("second-witness", 10_000.000_005),
+        ("second-witness", 10_000.000_000_005),
     ] {
-        ir.model.sketch_entities.push(
+        read.sketch_entities.push(
             SketchEntity::new(
                 entity(key),
-                ir.model.sketches[0].id.clone(),
+                read.sketches[0].id.clone(),
                 SketchGeometryDefinition::Line {
                     start: Point2::new(x, 0.0),
                     end: Point2::new(x, 5.0),
@@ -243,36 +223,46 @@ fn distant_endpoint_witnesses_keep_their_charge_at_large_coordinates() {
                 .try_into()
                 .unwrap(),
             )
-            .with_endpoint_refs(vec!["common-start".into(), format!("{key}-end")]),
+            .with_endpoint_refs(vec![
+                "synthetic:test:record#common-start".into(),
+                format!("synthetic:test:record#{key}-end"),
+            ]),
         );
     }
-    project(&mut ir, &HashSet::new());
-    assert!(
-        !charge(&ir, "sketch_entities", entity("first-witness").as_str())
-            .iter()
-            .any(|field| field == "endpoint_refs")
-    );
-    assert!(
-        charge(&ir, "sketch_entities", entity("second-witness").as_str())
-            .iter()
-            .any(|field| field == "endpoint_refs")
-    );
+    project_read(&mut ir, &read, &HashSet::new());
+    let point = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|point| {
+            point
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("synthetic:test:record#common-start")
+        })
+        .unwrap();
+    for key in ["first-witness", "second-witness"] {
+        assert!(
+            point.roles.contains(&EntityRole {
+                of: entity(key),
+                role: DefiningRole::Start
+            }),
+            "{point:#?}"
+        );
+    }
 }
 
 #[test]
 fn three_coincident_loci_are_restated_by_their_shared_point() {
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput as Kind, SketchEntity, SketchGeometryDefinition,
-    };
 
-    let (mut ir, _) = sketch_and_extrude();
+    let (mut ir, mut read) = read_fixture(10.0);
     let third = entity("third-at-corner");
-    ir.model.sketch_entities.push(
+    read.sketch_entities.push(
         SketchEntity::new(
             third.clone(),
-            ir.model.sketches[0].id.clone(),
+            read.sketches[0].id.clone(),
             SketchGeometryDefinition::Line {
                 start: Point2::new(50.0, 0.0),
                 end: Point2::new(60.0, 0.0),
@@ -280,25 +270,25 @@ fn three_coincident_loci_are_restated_by_their_shared_point() {
             .try_into()
             .unwrap(),
         )
-        .with_endpoint_refs(vec!["native:b".into(), "native:new-end".into()]),
+        .with_endpoint_refs(vec![
+            "synthetic:test:record#b".into(),
+            "synthetic:test:record#new-end".into(),
+        ]),
     );
-    let coincidence = ir
-        .model
+    let coincidence = read
         .sketch_constraints
         .iter_mut()
         .find(|constraint| matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }))
         .unwrap();
-    coincidence.definition = json::from_value(cadmpeg_core::json!({
-        "kind": "coincident_loci",
-        "loci": [
-            {"kind": "end", "value": entity("l0")},
-            {"kind": "start", "value": entity("l1")},
-            {"kind": "start", "value": third},
+    coincidence.definition = Kind::CoincidentLoci {
+        loci: vec![
+            SketchLocus::End(entity("l0")),
+            SketchLocus::Start(entity("l1")),
+            SketchLocus::Start(third),
         ],
-    }))
+    }
+    .try_into()
     .unwrap();
-    let constraint = coincidence.id.clone();
-    project(&mut ir, &HashSet::new());
+    project_read(&mut ir, &read, &HashSet::new());
     assert_eq!(design_entity(&ir, &entity("b")).roles.len(), 3);
-    assert!(charge(&ir, "sketch_constraints", constraint.as_str()).is_empty());
 }

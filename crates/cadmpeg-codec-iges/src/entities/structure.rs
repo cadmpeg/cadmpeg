@@ -496,20 +496,6 @@ fn has_association_back_pointer(
         .is_some_and(|groups| groups.associations().contains(&group_sequence))
 }
 
-fn has_property_pointer(
-    record: &ParameterRecord,
-    property_sequence: u32,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> bool {
-    trailing_pointer_analysis
-        .get(&record.directory_sequence)
-        .and_then(|analysis| match analysis {
-            TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-            _ => None,
-        })
-        .is_some_and(|groups| groups.properties().contains(&property_sequence))
-}
-
 fn legacy_primary_end_valid(
     record: &ParameterRecord,
     primary_end: usize,
@@ -1532,7 +1518,7 @@ fn linear_nurbs_is_simple_closed(
             context
                 .transform
                 .apply_point(point)
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -1690,7 +1676,7 @@ fn bounded_plane_curve_is_simple(
                     context
                         .transform
                         .apply_point(point.get())
-                        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                        .map(cadmpeg_ir::units::FinitePoint3::get)
                 })
                 .collect::<Option<Vec<_>>>();
             let Some(points) = points else {
@@ -1878,7 +1864,6 @@ fn plane_face_draft(
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         let ring_coedges = vec![coedge_id];
         let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(ring_coedges, Vec::new()) else {
@@ -1890,7 +1875,6 @@ fn plane_face_draft(
             id: loop_id.clone(),
             face: face_id.clone(),
             boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-            native_ref: None,
         });
         loop_ids.push(loop_id);
     }
@@ -1911,7 +1895,6 @@ fn plane_face_draft(
         name: None,
         color: None,
         tolerance,
-        native_ref: None,
     });
     let shell = Shell::new(shell_id.clone(), region_id.clone());
 
@@ -1934,7 +1917,6 @@ fn plane_face_draft(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     candidate.model_mut().finalize();
@@ -1985,6 +1967,7 @@ struct LostHole {
 
 /// The child of a [`LostHole`].
 enum LostChild {
+    Malformed,
     /// The child pointer names no Directory entry.
     Dangling(i64),
     /// The child at this Directory sequence bounds no hole, and why.
@@ -2008,7 +1991,6 @@ fn legacy_single_parent_face(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<Option<LegacyFace>, LegacyPlaneError> {
-    const INVALID_CHILD: &str = "legacy single-parent plane hole has an invalid child pointer";
     let LegacyPlaneSource {
         entry,
         record,
@@ -2020,17 +2002,24 @@ fn legacy_single_parent_face(
     };
     let mut children = Vec::new();
     for offset in 0..child_count {
-        let Some(pointer) = record.integer(4 + offset) else {
-            return Err(INVALID_CHILD.into());
-        };
-        children.push((pointer, existing_pointer(record, 4 + offset, entries)));
+        children.push((
+            record.integer(4 + offset),
+            existing_pointer(record, 4 + offset, entries),
+        ));
     }
     let has_plane_child = children.iter().any(|(_, sequence)| {
         sequence
             .and_then(|sequence| entries.get(&sequence))
-            .is_some_and(|child| child.entity_type == 108)
+            .is_some_and(|child| child.entity_type == 108 && child.form == -1)
     });
-    if !has_plane_child && children.iter().all(|(_, sequence)| sequence.is_some()) {
+    let has_independent_plane = children.iter().any(|(_, sequence)| {
+        sequence
+            .and_then(|sequence| entries.get(&sequence))
+            .is_some_and(|child| child.entity_type == 108 && child.form == 1)
+    });
+    if !has_plane_child
+        && (has_independent_plane || children.iter().all(|(_, sequence)| sequence.is_some()))
+    {
         return Ok(None);
     }
 
@@ -2064,16 +2053,17 @@ fn legacy_single_parent_face(
     // Each child bounds its own hole: one that does not leaves the holes of
     // the others stated (§3.3).
     let mut lost = Vec::new();
-    for (offset, (pointer, child)) in children
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, child))| has_plane_child || child.is_none())
-    {
+    for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
+        !child
+            .and_then(|id| entries.get(&id))
+            .is_some_and(|entry| entry.entity_type == 108 && entry.form == 1)
+            && (has_plane_child || child.is_none())
+    }) {
         let boundary_index = offset + 1;
         let Some(child) = child else {
             lost.push(LostHole {
                 loop_id: crate::ids::r#loop(&stem.slot(boundary_index)),
-                child: LostChild::Dangling(pointer),
+                child: pointer.map_or(LostChild::Malformed, LostChild::Dangling),
             });
             continue;
         };
@@ -2512,6 +2502,7 @@ pub(super) struct ProjectInputs<'a> {
     pub(super) directory: &'a [DirectoryEntry],
     pub(super) parameters: &'a [ParameterRecord],
     pub(super) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
+    pub(super) property_owners: &'a BTreeMap<u32, Vec<u32>>,
     pub(super) global: &'a ProjectedGlobal,
     pub(super) limits: super::geometry::ProjectionLimits,
 }
@@ -2526,6 +2517,7 @@ pub(super) fn project(
         directory,
         parameters,
         trailing_pointer_analysis,
+        property_owners: owners_by_property,
         global,
         limits,
     } = inputs;
@@ -2586,14 +2578,13 @@ pub(super) fn project(
             );
             continue;
         };
-        let mut owners = Vec::new();
-        for (sequence, owner_record) in &records {
-            if *sequence != entry.sequence
-                && has_property_pointer(owner_record, entry.sequence, trailing_pointer_analysis)
-            {
-                owners.push(*sequence);
-            }
-        }
+        let owners = owners_by_property
+            .get(&entry.sequence)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|sequence| *sequence != entry.sequence)
+            .collect::<Vec<_>>();
         let fields_valid = property_fields_valid(entry, record, record.parameter_end(), &entries);
         let attachment_valid =
             entry.status.subordinate() == Some(Subordinate::Independent) || !owners.is_empty();
@@ -3105,8 +3096,29 @@ pub(super) fn project(
                     trailing_pointer_analysis,
                 )
             };
-        if valid {
-            decoded.insert(entry.sequence);
+        let recoverable_plane_relation = entry.form == 9
+            && type402_structure_valid(entry, global.global_table())
+            && record.integer(1) == Some(1)
+            && record
+                .count(2)
+                .filter(|count| *count > 0)
+                .is_some_and(|count| record.parameter_end() == 4 + count)
+            && existing_pointer(record, 3, &entries).is_some_and(|parent| {
+                entries
+                    .get(&parent)
+                    .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1)
+                    && records.get(&parent).is_some_and(|parent| {
+                        has_association_back_pointer(
+                            parent,
+                            entry.sequence,
+                            trailing_pointer_analysis,
+                        )
+                    })
+            });
+        if valid || recoverable_plane_relation {
+            if valid {
+                decoded.insert(entry.sequence);
+            }
             let parent = existing_pointer(record, 3, &entries).filter(|parent| {
                 entries
                     .get(parent)
@@ -3154,7 +3166,8 @@ pub(super) fn project(
                     )),
                 }
             }
-        } else {
+        }
+        if !valid {
             super::push_entity_finding(
                 &mut losses,
                 entry,
@@ -3329,6 +3342,17 @@ pub(super) fn project(
     }
     for (entry, face, hole) in lost_holes {
         let (cause, why) = match hole.child {
+            LostChild::Malformed => (
+                Cause::Unreadable,
+                super::attributed_note(
+                    entry,
+                    crate::loss::IgesLossCode::EntityNotProjected,
+                    format_args!(
+                        "IGES entity type {} form {} child pointer is unreadable",
+                        entry.entity_type, entry.form
+                    ),
+                ),
+            ),
             LostChild::Dangling(pointer) => (
                 Cause::Unreadable,
                 super::attributed_note(

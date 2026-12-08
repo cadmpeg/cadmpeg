@@ -14,6 +14,7 @@ fn placement_table() -> crate::xref::XrefTable {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#4-occurrence-0".into(),
             ordinal: 4,
             occurrence_ordinal: 0,
@@ -36,13 +37,11 @@ fn placement_table() -> crate::xref::XrefTable {
 
 #[test]
 fn superseded_xref_placements_have_a_distinct_loss_note() {
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
     let table = placement_table();
 
     report_xref_placement_overrides(&mut report, &table);
@@ -57,13 +56,11 @@ fn superseded_xref_placements_have_a_distinct_loss_note() {
 
 #[test]
 fn missing_placement_metadata_has_a_distinct_loss_note() {
-    let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: Default::default(),
-    };
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
     let mut table = placement_table();
     table.placement_metadata_missing = true;
     super::super::report_xref_placement_failures(&mut report, &table);

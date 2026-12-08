@@ -208,28 +208,37 @@ fn design_records_project_from_design_depth() {
             )
             .expect("synthetic design envelope decodes")
     };
-    let full = decode(DecodeDepth::Full);
+    let full = decode(DecodeDepth::Design);
     let design = decode(DecodeDepth::Design);
     let geometry = decode(DecodeDepth::Geometry);
     let container = decode(DecodeDepth::Container);
 
-    assert_eq!(full.report().depth(), DecodeDepth::Full);
-    let [parameter] = full.ir().model.parameters.as_slice() else {
-        panic!("one projected parameter: {:#?}", full.ir().model.parameters)
+    assert_eq!(full.report().depth(), DecodeDepth::Design);
+    let [parameter] = full.ir().design.parameters.as_slice() else {
+        panic!(
+            "one projected parameter: {:#?}",
+            full.ir().design.parameters
+        )
     };
-    assert_eq!(parameter.name, "ratio");
+    assert_eq!(
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("ratio")
+    );
     assert_eq!(full.ir().geometry.faces.len(), 1);
 
     assert_eq!(design.report().depth(), DecodeDepth::Design);
     assert_eq!(design.ir().scope(), DecodeDepth::Design.scope());
-    assert_eq!(design.ir().model.parameters, full.ir().model.parameters);
+    assert_eq!(design.ir().design.parameters, full.ir().design.parameters);
 
     // A geometry request stops before design projection: the same geometry,
     // no design records.
     assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
     assert_eq!(geometry.ir().scope(), DecodeDepth::Geometry.scope());
     assert_eq!(geometry.ir().populated_arena(ArenaClass::Design), None);
-    assert!(geometry.ir().model.parameters.is_empty());
+    assert!(geometry.ir().design.parameters.is_empty());
     assert_eq!(geometry.ir().geometry.faces, full.ir().geometry.faces);
 
     assert_eq!(container.report().depth(), DecodeDepth::Container);
@@ -699,4 +708,52 @@ fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() 
     };
     assert_eq!(colours_of(&geometry), [Some(red)]);
     assert_eq!(colours_of(&states[&4].geometry), [Some(red), Some(blue)]);
+}
+
+#[test]
+fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
+    let codes = |stats: &cadmpeg_asm::brep::stats::Stats| {
+        super::kernel_stats_losses(stats)
+            .into_iter()
+            .map(|loss| (loss.code, loss.message))
+            .collect::<Vec<_>>()
+    };
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    assert!(codes(&stats).is_empty());
+    stats.helix_axes_assumed = 3;
+    let losses = codes(&stats);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].0,
+        InventorLossCode::GeometryHelixAxisAssumed.kind()
+    );
+    assert!(losses[0].1.starts_with("3 helix curve record(s) "));
+    stats.unknown_surface_kinds.insert("spline".into(), 2);
+    let losses = codes(&stats);
+    assert_eq!(losses.len(), 2);
+    assert_eq!(
+        losses[0].0,
+        InventorLossCode::GeometryProceduralSurfaceNotTransferred.kind()
+    );
+    assert!(losses[0].1.starts_with("2 face(s) "));
+}
+
+#[test]
+fn each_history_state_with_assumed_helix_axes_is_charged() {
+    let state = |helix_axes_assumed| crate::feature::history_bodies::StateRecords {
+        helix_axes_assumed,
+        ..Default::default()
+    };
+    let states = std::collections::BTreeMap::from([(2, state(0)), (5, state(3))]);
+    let losses = super::state_helix_losses(&states).collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, InventorLossCode::GeometryHelixAxisAssumed.kind());
+    assert!(
+        loss.message
+            .starts_with("history state 5: 3 helix curve record(s) "),
+        "{}",
+        loss.message
+    );
 }

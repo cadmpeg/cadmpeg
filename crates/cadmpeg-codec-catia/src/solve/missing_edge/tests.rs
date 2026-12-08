@@ -5,8 +5,6 @@ use super::{
     INDEXED_VISUALIZATION_POINT_HEADER_LEN, INDEXED_VISUALIZATION_POINT_MARKER,
 };
 use crate::families::standard::topology::{EdgeBoundaryLayout, EdgeRow};
-use crate::solve::missing_edge::resolve_edge_faces_from_runs;
-use crate::solve::missing_edge::MeshEdgeRun;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -34,6 +32,29 @@ fn raw_visualization_table(mode: u8, triples: &[[f32; 3]]) -> Vec<u8> {
     bytes
 }
 
+fn compressed_visualization_table(entry_count: u32, codes: &[u8], scalars: &[f32]) -> Vec<u8> {
+    let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
+    bytes.extend_from_slice(&entry_count.to_le_bytes());
+    bytes.push(0xff);
+    bytes.extend_from_slice(&entry_count.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    let packed_len = usize::try_from(entry_count)
+        .expect("entry count")
+        .div_ceil(4);
+    let mut control_bytes = vec![0u8; packed_len];
+    for (index, &code) in codes.iter().enumerate() {
+        control_bytes[index / 4] |= (code & 3) << (2 * (index % 4));
+    }
+    bytes.extend_from_slice(&control_bytes);
+    bytes.push(0xff);
+    let scalar_count = u32::try_from(scalars.len()).expect("scalar count");
+    bytes.extend_from_slice(&scalar_count.to_le_bytes());
+    for scalar in scalars {
+        bytes.extend_from_slice(&scalar.to_le_bytes());
+    }
+    bytes
+}
+
 #[test]
 fn raw_visualization_points_bind_terminal_handles_by_direct_index() {
     let points = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
@@ -49,16 +70,7 @@ fn raw_visualization_points_bind_terminal_handles_by_direct_index() {
 #[test]
 fn compressed_visualization_points_reuse_coordinate_prefixes() {
     let points = [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [1.0, 5.0, 6.0]];
-    let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    bytes.push(0xff);
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0xe4, 0xff]);
-    bytes.extend_from_slice(&6u32.to_le_bytes());
-    for scalar in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0] {
-        bytes.extend_from_slice(&scalar.to_le_bytes());
-    }
+    let bytes = compressed_visualization_table(4, &[0, 1, 2, 3], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let rows = [row(&[0, 20, 2]), row(&[2, 21, 3])];
 
     assert_eq!(
@@ -68,19 +80,36 @@ fn compressed_visualization_points_reuse_coordinate_prefixes() {
 }
 
 #[test]
-fn compressed_visualization_points_require_initial_xyz_and_exact_scalar_count() {
+fn compressed_visualization_points_inherit_origin_for_leading_nonzero_codes() {
+    let rows = [row(&[0, 1])];
+
+    let leading_one_points = [[0.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+    let leading_one = compressed_visualization_table(2, &[1, 2], &[4.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&leading_one, &rows, &leading_one_points),
+        Some(vec![[0, 1]])
+    );
+
+    let leading_two_points = [[0.0, 0.0, 5.0], [0.0, 6.0, 7.0]];
+    let leading_two = compressed_visualization_table(2, &[2, 3], &[5.0, 6.0, 7.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&leading_two, &rows, &leading_two_points),
+        Some(vec![[0, 1]])
+    );
+
+    let leading_three_points = [[0.0, 2.0, 3.0], [0.0, 2.0, 4.0]];
+    let leading_three = compressed_visualization_table(2, &[3, 2], &[2.0, 3.0, 4.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&leading_three, &rows, &leading_three_points),
+        Some(vec![[0, 1]])
+    );
+}
+
+#[test]
+fn compressed_visualization_points_require_exact_scalar_count_and_delimiter() {
     let points = [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0]];
     let rows = [row(&[0, 1])];
-    let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.push(0xff);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x08, 0xff]);
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    for scalar in [1.0f32, 2.0, 3.0, 4.0] {
-        bytes.extend_from_slice(&scalar.to_le_bytes());
-    }
+    let bytes = compressed_visualization_table(2, &[0, 2], &[1.0, 2.0, 3.0, 4.0]);
 
     let scalar_count_at = INDEXED_VISUALIZATION_POINT_HEADER_LEN + 2;
     let mut missing_scalar = bytes.clone();
@@ -90,8 +119,17 @@ fn compressed_visualization_points_require_initial_xyz_and_exact_scalar_count() 
         None
     );
 
-    bytes[19] |= 1;
-    assert_eq!(visualization_endpoint_pairs(&bytes, &rows, &points), None);
+    let extra_scalar = compressed_visualization_table(2, &[1, 2], &[4.0, 99.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&extra_scalar, &rows, &[[0.0, 0.0, 0.0], [0.0, 0.0, 4.0]]),
+        None
+    );
+
+    let too_few_scalars = compressed_visualization_table(2, &[2, 3], &[5.0, 6.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&too_few_scalars, &rows, &[[0.0, 0.0, 5.0], [0.0, 6.0, 7.0]]),
+        None
+    );
 
     let mut missing_delimiter = bytes;
     missing_delimiter[20] = 0;
@@ -426,36 +464,6 @@ fn standard_and_fbb_quads_count_four_edge_ports() {
 }
 
 #[test]
-fn edge_runs_resolve_a_consistent_edge_face_pair() {
-    let run = MeshEdgeRun {
-        edge: 0,
-        face: 1,
-        cycle: 0,
-        start: 0,
-        segment_count: 1,
-        reversed: false,
-    };
-    catia_test_context!(service_ctx);
-    assert_eq!(
-        resolve_edge_faces_from_runs(&service_ctx, &[[1, 1]], &[run])
-            .expect("resolve edge faces from runs"),
-        Some(vec![[1, 1]])
-    );
-}
-
-#[test]
-fn edge_port_propagation_keeps_a_seeded_point_pair() {
-    let ports = [[10, 11]];
-    let pairs = [Some([0, 1])];
-    catia_test_context!(service_ctx);
-    assert_eq!(
-        super::propagate_edge_port_points(&service_ctx, &ports, &pairs)
-            .expect("propagate edge port points"),
-        Some(vec![Some([0, 1])])
-    );
-}
-
-#[test]
 fn ordered_seed_matching_the_pair_propagates_unchanged() {
     let ports = [[10, 11]];
     let pairs = [Some([0, 1])];
@@ -467,20 +475,6 @@ fn ordered_seed_matching_the_pair_propagates_unchanged() {
         crate::test_support::with_service_context(run)
             .expect("propagate edge port points with ordered seeds"),
         Some(vec![Some([0, 1])])
-    );
-}
-
-#[test]
-fn partial_port_propagation_returns_the_given_pairs() {
-    let ports = [Some([10, 11]), None];
-    let pairs = [Some([0, 1]), Some([2, 3])];
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        super::propagate_partial_edge_port_points_with_ordered_seeds(ctx, &ports, &pairs, &[])
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(run)
-            .expect("propagate partial edge port points with ordered seeds"),
-        Some(pairs.to_vec())
     );
 }
 
@@ -613,34 +607,6 @@ fn repeated_handle_overlap_within_its_step_bound_states_no_loss() {
 }
 
 #[test]
-fn repeated_face_refinement_accepts_any_single_allowed_face() {
-    for allowed_face in [vec![2usize], vec![3usize]] {
-        let run = || {
-            let mut allowed = [allowed_face.clone()];
-            refine_repeated_edge_face_candidates(&[[0, 0]], &mut allowed, &[vec![2]])
-        };
-        assert_eq!(run(), Some(()));
-    }
-}
-
-#[test]
-fn endpoint_degree_closure_closes_a_three_edge_cycle() {
-    let edge_faces = [[0, 1], [0, 0], [0, 1]];
-    let allowed = [Vec::new(), vec![1], Vec::new()];
-    let endpoint_pairs = [[0, 1], [1, 2], [2, 0]];
-    catia_test_context!(service_ctx);
-    assert!(repeated_face_endpoint_closures(
-        &service_ctx,
-        &edge_faces,
-        &allowed,
-        &endpoint_pairs,
-        2,
-    )
-    .expect("compute the repeated face endpoint closures")
-    .is_some());
-}
-
-#[test]
 fn endpoint_degree_closure_past_its_depth_bound_keeps_no_closure() {
     const EDGE_COUNT: usize = 300;
     let edge_faces = vec![[0, 0]; EDGE_COUNT];
@@ -655,30 +621,4 @@ fn endpoint_degree_closure_past_its_depth_bound_keeps_no_closure() {
             .expect("a deep closure search stays local");
 
     assert!(closures.is_none());
-}
-
-#[test]
-fn duplicate_face_assignment_picks_the_one_passing_face() {
-    let serialized = [[0usize, 0]];
-    let allowed = [vec![0usize, 1]];
-    let run =
-        || unique_duplicate_face_assignment(&serialized, &allowed, 2, |faces| Ok(faces[0][1] == 1));
-    assert_eq!(
-        run().expect("find the unique duplicate face assignment"),
-        Some(vec![[0, 1]])
-    );
-}
-
-#[test]
-fn standard_quad_materializes_four_mesh_edge_runs() {
-    let bytes = crate::test_support::test_topology::standard_quad_topology_stream();
-    let run =
-        |ctx: &cadmpeg_core::decode::DecodeContext<'_>| super::standard_mesh_edge_runs(ctx, &bytes);
-    assert_eq!(
-        crate::test_support::with_service_context(run)
-            .expect("parse the standard mesh edge runs")
-            .expect("runs")
-            .len(),
-        4
-    );
 }

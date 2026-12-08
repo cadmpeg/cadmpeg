@@ -28,15 +28,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
     CodecName, GenerationRole, Generator, NameEntry, NameKind, NativeName, NativeNameValue,
     TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, FaceId};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::records::FeatureHistory;
@@ -89,10 +89,9 @@ impl<'a> Persistent<'a> {
 }
 
 /// What the history record of one native source id is.
-#[derive(Clone, Copy)]
-enum Producer<'a> {
+enum Producer {
     /// A member of the timeline.
-    Feature(&'a FeatureId),
+    Feature(FeatureId),
     /// A tree node that is no member: a folder or another node with no
     /// design meaning.
     Node,
@@ -105,7 +104,7 @@ enum Producer<'a> {
 pub(super) struct Names<'a> {
     faces: IdValues<'a>,
     bodies: IdValues<'a>,
-    producers: HashMap<u32, Producer<'a>>,
+    producers: HashMap<u32, Producer>,
     /// The sketch entity that generates a side face, by the producer's source
     /// id and the face's local identifier.
     generators: HashMap<(u32, u32), SketchEntityId>,
@@ -116,7 +115,7 @@ impl<'a> Names<'a> {
     pub(super) fn new(
         persistent: Persistent<'a>,
         histories: &[FeatureHistory],
-        features: &'a HashMap<String, FeatureId>,
+        features: &HashMap<String, FeatureId>,
     ) -> Self {
         let mut producers = HashMap::new();
         for record in histories.iter().flat_map(|history| &history.features) {
@@ -125,7 +124,7 @@ impl<'a> Names<'a> {
             };
             let producer = features
                 .get(&record.id)
-                .map_or(Producer::Node, Producer::Feature);
+                .map_or(Producer::Node, |feature| Producer::Feature(feature.clone()));
             producers
                 .entry(source)
                 .and_modify(|joined| *joined = Producer::Ambiguous)
@@ -177,6 +176,51 @@ impl<'a> Names<'a> {
         self.table(&faces, &persistent_bodies, topology, bodies, depends)
     }
 
+    /// Each of `bodies`, of `topology`, whose last modifying feature, whose source id
+    /// `modifiers` holds by body, no name of one of its faces in `entries`
+    /// states, with that feature.
+    pub(super) fn unnamed_modifiers<'s>(
+        &'s self,
+        modifiers: &HashMap<&str, u32>,
+        topology: &'s Topology,
+        bodies: impl Iterator<Item = &'s BodyId>,
+        entries: impl Iterator<Item = (&'s EntityRef, &'s NameEntry)>,
+    ) -> Vec<(&'s BodyId, &'s FeatureId)> {
+        let regions = topology.regions.iter();
+        let body_of_region = regions
+            .map(|region| (&region.id, &region.body))
+            .collect::<HashMap<_, _>>();
+        let shells = topology.shells.iter();
+        let body_of_shell = shells
+            .filter_map(|shell| Some((&shell.id, *body_of_region.get(&shell.region)?)))
+            .collect::<HashMap<_, _>>();
+        let faces = topology.faces.iter();
+        let body_of_face = faces
+            .filter_map(|face| Some((&face.id, *body_of_shell.get(&face.shell)?)))
+            .collect::<HashMap<_, _>>();
+        let mut named = HashSet::new();
+        for (entity, entry) in entries {
+            let (
+                EntityRef::Face(face),
+                Some(TopoName::Generated { feature, .. } | TopoName::Blend { feature, .. }),
+            ) = (entity, &entry.name)
+            else {
+                continue;
+            };
+            named.extend(body_of_face.get(face).map(|body| (*body, feature)));
+        }
+        bodies
+            .filter_map(|body| {
+                let source = modifiers.get(body.as_str())?;
+                match self.producers.get(source)? {
+                    Producer::Feature(feature) => Some((body, feature)),
+                    Producer::Node | Producer::Ambiguous => None,
+                }
+            })
+            .filter(|modifier| !named.contains(modifier))
+            .collect()
+    }
+
     fn table(
         &self,
         faces: &IdValues<'_>,
@@ -201,35 +245,43 @@ impl<'a> Names<'a> {
             let Some(values) = faces.get(face.as_str()) else {
                 continue;
             };
-            let &[code, producer, _, 0, ref fields @ ..] = *values else {
+            if !matches!(values, [_, _, _, 0, ..]) {
                 continue;
-            };
-            let name = match self.producers.get(&producer).copied() {
-                Some(Producer::Feature(feature)) if depends(feature) => {
-                    let generator = match (code, fields) {
-                        (
-                            class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT,
-                            [local, ..],
-                        ) => self
-                            .generators
-                            .get(&(producer, *local))
-                            .cloned()
-                            .map(Generator::SketchEntity),
-                        _ => None,
-                    };
-                    Some(face_name(feature, code, fields, generator))
-                }
-                _ => None,
-            };
+            }
             table.insert(
                 EntityRef::Face(face.clone()),
                 NameEntry {
-                    name,
+                    name: self.face(values, &depends),
                     native: Some(native(values)),
                 },
             );
         }
         table
+    }
+
+    /// The name of the face whose `FACE_ID_2001` list is `list`, where its
+    /// producer is a feature that `depends` admits.
+    pub(super) fn face(
+        &self,
+        list: &[u32],
+        depends: impl Fn(&FeatureId) -> bool,
+    ) -> Option<TopoName> {
+        let &[code, producer, _, 0, ref fields @ ..] = list else {
+            return None;
+        };
+        let Some(Producer::Feature(feature)) = self.producers.get(&producer) else {
+            return None;
+        };
+        depends(feature).then_some(())?;
+        let generator = match (code, fields) {
+            (class::FROM_SKETCH_ENTITY | class::FROM_SKETCH_ENTITY_3INT, [local, ..]) => self
+                .generators
+                .get(&(producer, *local))
+                .cloned()
+                .map(Generator::SketchEntity),
+            _ => None,
+        };
+        Some(face_name(feature, code, fields, generator))
     }
 }
 
@@ -287,7 +339,8 @@ fn face_name(
     }
 }
 
-fn native(values: &[u32]) -> NativeName {
+/// The native name of the entity whose persistent id is `values`.
+pub(super) fn native(values: &[u32]) -> NativeName {
     NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
         value: NativeNameValue::Integers(values.iter().copied().map(i64::from).collect()),

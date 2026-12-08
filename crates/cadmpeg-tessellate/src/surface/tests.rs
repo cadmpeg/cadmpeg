@@ -111,7 +111,6 @@ fn swept(revolution: bool) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap(),
         )),
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: surface.clone(),
@@ -120,7 +119,6 @@ fn swept(revolution: bool) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
-        native_ref: None,
     });
     ir.geometry
         .procedural_surfaces
@@ -187,7 +185,6 @@ fn a_rectangular_trim_bounds_its_carrier_domain() {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,

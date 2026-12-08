@@ -8,8 +8,8 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{BinaryOp, Expression, ExpressionToken, Neutral, Node, UnaryOp};
+use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
-use crate::features::ParameterId;
 
 /// The Boolean value of `parameter` in the configuration whose chain,
 /// nearest first, is `chain`. `None` where no stated value and no in-IR
@@ -126,12 +126,14 @@ fn reads_override(
 pub(super) fn references(expression: &Expression) -> Vec<&ParameterRef> {
     match expression {
         Expression::Neutral(Neutral(root)) => node_references(root),
-        Expression::Source { tokens, .. } => tokens
+        Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        } => tokens
             .iter()
-            .filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference),
-                ExpressionToken::Text(_) => None,
-            })
+            .filter_map(ExpressionToken::reference)
+            .chain(unplaced)
             .collect(),
     }
 }

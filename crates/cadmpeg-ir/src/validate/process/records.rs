@@ -234,9 +234,10 @@ impl<'a> ProcessRecords<'a> {
                         .entry(OwnerKey::Preset(preset.as_str()))
                         .or_default()
                         .insert(setup);
-                    if let Some(preset) = self.presets.get(preset.as_str()) {
+                    let preset = self.presets.get(preset.as_str());
+                    if let Some(tool) = preset.and_then(|preset| preset.tool.as_ref()) {
                         users
-                            .entry(OwnerKey::Tool(preset.tool.as_str()))
+                            .entry(OwnerKey::Tool(tool.as_str()))
                             .or_default()
                             .insert(setup);
                     }
