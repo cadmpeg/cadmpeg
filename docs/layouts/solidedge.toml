@@ -2515,3 +2515,87 @@ offset = 96
 type = "f64"
 source = "spec"
 anchor = "The numeric base follows"
+
+[[record]]
+name = "drawing_dimension_header"
+kind = "byte"
+size = 156
+section = "14.5"
+anchor = "The dimension numeric base"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "The dimension numeric base"
+
+[[record.gap]]
+offset = 2
+size = 134
+note = "Unresolved dimension fields."
+
+[[record.field]]
+name = "reference_count"
+offset = 136
+type = "u32"
+source = "spec"
+anchor = "The dimension numeric base"
+
+[[record.gap]]
+offset = 140
+size = 16
+note = "Unresolved dimension fields."
+
+[[record]]
+name = "drawing_dimension_reference"
+kind = "byte"
+size = 38
+section = "14.5"
+anchor = "The dimension numeric base"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 38
+note = "Unresolved dimension fields."
+
+[[record]]
+name = "drawing_dimension_value"
+kind = "byte"
+size = 97
+section = "14.5"
+anchor = "The dimension numeric base"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "measured"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "The dimension numeric base"
+
+[[record.gap]]
+offset = 8
+size = 57
+note = "Unresolved dimension fields."
+
+[[record.field]]
+name = "radial_copy"
+offset = 65
+type = "f64"
+source = "spec"
+anchor = "The dimension numeric base"
+
+[[record.gap]]
+offset = 73
+size = 16
+note = "Unresolved dimension fields."
+
+[[record.field]]
+name = "linear_copy"
+offset = 89
+type = "f64"
+source = "spec"
+anchor = "The dimension numeric base"

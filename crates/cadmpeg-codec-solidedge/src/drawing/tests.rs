@@ -446,3 +446,29 @@ fn absent_and_multiple_sheet_owners_keep_views() {
         }
     }
 }
+
+#[test]
+fn dimension_types_units_and_reference_stride() {
+    for (selector, kind, shift, factor) in [
+        (257u16, PmiDimensionKind::Linear, 0, 1000.0),
+        (258, PmiDimensionKind::Radius, 4, 1000.0),
+        (259, PmiDimensionKind::Angular, 0, 1.0),
+        (261, PmiDimensionKind::Diameter, 0, 1000.0),
+    ] {
+        for count in [1u32, 2] {
+            let at = dh::LEN - shift + count as usize * dr::LEN;
+            let mut body = vec![0; at + dv::LEN];
+            body[dh::KIND..dh::KIND + 2].copy_from_slice(&selector.to_le_bytes());
+            let n = dh::REFERENCE_COUNT - shift;
+            body[n..n + 4].copy_from_slice(&count.to_le_bytes());
+            body[at..at + 8].copy_from_slice(&0.125f64.to_le_bytes());
+            let (actual, value, base) = dimension(&body).expect("dimension fields");
+            assert_eq!(actual, kind);
+            assert_eq!(base, at);
+            assert!((value.value.get() - 0.125 * factor).abs() < 1e-12);
+            assert!(dimension(&body[..at + 7]).is_none());
+            body[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+            assert!(dimension(&body).is_none());
+        }
+    }
+}

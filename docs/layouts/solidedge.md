@@ -1039,3 +1039,52 @@ Unstated regions:
 - `8..32` (24 B): Unresolved numeric fields.
 - `40..64` (24 B): Unresolved numeric fields.
 - `88..96` (8 B): Unresolved numeric fields.
+
+## `drawing_dimension_header`
+
+Spec §14.5 · layout: byte offsets · size: 156 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `kind` | `u16` | little | spec | The dimension numeric base |
+| 136 | 4 | `reference_count` | `u32` | little | spec | The dimension numeric base |
+
+Unstated regions:
+
+- `2..136` (134 B): Unresolved dimension fields.
+- `140..156` (16 B): Unresolved dimension fields.
+
+## `drawing_dimension_reference`
+
+Spec §14.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+
+Unstated regions:
+
+- `0..38` (38 B): Unresolved dimension fields.
+
+## `drawing_dimension_value`
+
+Spec §14.5 · layout: byte offsets · size: 97 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `measured` | `f64` | little | spec | The dimension numeric base |
+| 65 | 8 | `radial_copy` | `f64` | little | spec | The dimension numeric base |
+| 89 | 8 | `linear_copy` | `f64` | little | spec | The dimension numeric base |
+
+Unstated regions:
+
+- `8..65` (57 B): Unresolved dimension fields.
+- `73..89` (16 B): Unresolved dimension fields.

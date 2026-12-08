@@ -16,6 +16,9 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetNameUnread,
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
+    DrawingDimensionUnread,
+    DrawingDimensionAssumed,
+    DrawingDimensionOwnerUnread,
     DrawingViewFormUnread,
     DrawingViewPrefixAssumed,
     DrawingViewDirectionUnread,
@@ -89,6 +92,17 @@ pub(crate) enum SolidEdgeLossCode {
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = match self {
+            Self::DrawingDimensionUnread => (
+                "drawing.dimension-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionAssumed => {
+                ("drawing.dimension-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingDimensionOwnerUnread => (
+                "drawing.dimension-owner-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::DrawingSheetFramingAssumed => (
                 "drawing.sheet-framing-assumed",
                 LossTaxonomy::DecodeDiagnostic,

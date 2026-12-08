@@ -786,3 +786,38 @@ pub(crate) mod drawing_view_numeric {
     /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
     pub(crate) const SCALE: usize = 96;
 }
+
+/// Byte offsets for the `drawing_dimension_header` record.
+///
+/// Spec §14.5. Record length 156 B.
+pub(crate) mod drawing_dimension_header {
+    /// Record length in bytes. Spec §14.5.
+    pub(crate) const LEN: usize = 156;
+    /// Offset of `kind` (`u16`, little-endian). Spec §14.5.
+    pub(crate) const KIND: usize = 0;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const REFERENCE_COUNT: usize = 136;
+}
+
+/// Byte offsets for the `drawing_dimension_reference` record.
+///
+/// Spec §14.5. Record length 38 B.
+pub(crate) mod drawing_dimension_reference {
+    /// Record length in bytes. Spec §14.5.
+    pub(crate) const LEN: usize = 38;
+}
+
+/// Byte offsets for the `drawing_dimension_value` record.
+///
+/// Spec §14.5. Record length 97 B.
+pub(crate) mod drawing_dimension_value {
+    /// Record length in bytes. Spec §14.5.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 97;
+    /// Offset of `measured` (`f64`, little-endian). Spec §14.5.
+    pub(crate) const MEASURED: usize = 0;
+    /// Offset of `radial_copy` (`f64`, little-endian). Spec §14.5.
+    pub(crate) const RADIAL_COPY: usize = 65;
+    /// Offset of `linear_copy` (`f64`, little-endian). Spec §14.5.
+    pub(crate) const LINEAR_COPY: usize = 89;
+}

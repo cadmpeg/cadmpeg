@@ -193,3 +193,11 @@ partitioned by object. Compare the occurrence and view-table frames with the
 view frames. Resolve view references across clusters with explicit ambiguity
 counts. Compare all object classes for the projection-angle change. Save an
 oblique view with known model axes if all candidate matrices remain identity.
+
+### DR-1254. Dimension display and attachment
+
+**Question.** Which fields select the angular display sector, aligned direction, display override and view attachment?
+
+**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities and secondary source values.
+
+**Need.** Save paired drawings that change only the angular sector, aligned direction, display override or owning view. Compare the dimension selector, reference region, secondary value and sheet or view lists.

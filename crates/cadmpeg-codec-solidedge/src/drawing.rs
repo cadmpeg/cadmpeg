@@ -149,6 +149,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
     views(cluster, types, &owners, ir, losses);
+    dimensions(cluster, types, &owners, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
@@ -285,6 +286,115 @@ fn views(
             drawing,
             DrawingDefinition::View(Box::new(view)),
         ));
+    }
+}
+
+use crate::layout::{
+    drawing_dimension_header as dh, drawing_dimension_reference as dr,
+    drawing_dimension_value as dv,
+};
+use cadmpeg_ir::design::{dimension::Dimension, names::CodecName, options::NativeOption};
+use cadmpeg_ir::pmi::{
+    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue,
+    Presentation,
+};
+use cadmpeg_ir::PmiId;
+
+fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
+    let selector = View::u16_le_at(body, dh::KIND)?;
+    let (kind, shift, quantity, factor) = match selector {
+        257 => (PmiDimensionKind::Linear, 0, PmiQuantity::Length, 1000.0),
+        258 => (PmiDimensionKind::Radius, 4, PmiQuantity::Length, 1000.0),
+        259 => (PmiDimensionKind::Angular, 0, PmiQuantity::Angle, 1.0),
+        261 => (PmiDimensionKind::Diameter, 0, PmiQuantity::Length, 1000.0),
+        _ => return None,
+    };
+    let count = View::u32_le_at(body, dh::REFERENCE_COUNT.checked_sub(shift)?)?;
+    let start = dh::LEN.checked_sub(shift)?;
+    let count = bounded_len(u64::from(count), dr::LEN, body.get(start..)?.len())?;
+    let at = start.checked_add(count.checked_mul(dr::LEN)?)?;
+    let value = PmiValue::new(View::f64_le_at(body, at + dv::MEASURED)? * factor, quantity)?;
+    Some((kind, value, at))
+}
+
+fn dimensions(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for object in cluster
+        .objects()
+        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDim"))
+    {
+        let Some(body) = object.bytes.get(crate::layout::object_frame::LEN..) else {
+            losses.push(Loss::DrawingDimensionUnread.note("dimension body is truncated"));
+            continue;
+        };
+        let Some((kind, value, at)) = dimension(body) else {
+            losses.push(
+                Loss::DrawingDimensionUnread
+                    .note("dimension selector, references or value is unread"),
+            );
+            continue;
+        };
+        let identity = PmiId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "dimension"),
+            object.id,
+        );
+        let mut payload = PmiDimension::new(kind);
+        payload.nominal = Some(Dimension::Literal(value));
+        let mut annotation = PmiAnnotation::new(
+            identity.clone(),
+            Vec::new(),
+            PmiDefinition::Dimension(payload),
+        );
+        let selector = View::u16_le_at(body, dh::KIND);
+        let copy = if selector == Some(257) || selector == Some(259) {
+            dv::LINEAR_COPY
+        } else {
+            dv::RADIAL_COPY
+        };
+        if let Some(raw) =
+            View::f64_le_at(body, at + copy).and_then(cadmpeg_ir::scalar::FiniteReal::new)
+        {
+            if let Some(key) =
+                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "dimension-secondary")
+            {
+                annotation
+                    .native_options
+                    .insert(key, NativeOption::Real(Dimension::Literal(raw)));
+            }
+        } else {
+            losses.push(Loss::DrawingDimensionUnread.note("dimension secondary value is unread"));
+        }
+        ir.model.pmi.push(annotation);
+        losses.push(Loss::DrawingDimensionAssumed.note("measured value supplies nominal; secondary value retains source units; targets and display are unread"));
+        if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
+            let presentation_id = PmiId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "dimension-presentation"),
+                object.id,
+            );
+            ir.model.pmi.push(PmiAnnotation::new(
+                presentation_id,
+                Vec::new(),
+                PmiDefinition::Presentation(Presentation::new(
+                    None,
+                    Some(Placement::Drawing {
+                        on: owner.clone(),
+                        at: None,
+                        rotation: None,
+                    }),
+                    vec![identity],
+                )),
+            ));
+        } else {
+            losses.push(
+                Loss::DrawingDimensionOwnerUnread
+                    .note("dimension has no unique sheet reference-list owner"),
+            );
+        }
     }
 }
 

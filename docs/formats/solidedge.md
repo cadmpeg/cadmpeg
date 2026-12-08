@@ -1201,3 +1201,25 @@ of 8. The kind fields describe the view kind independently of string lengths.
 
 The shifted numeric fields have the same units as the unshifted fields.
 The prefix body length does not select the label or the numeric offsets.
+
+### 14.5 Drawing dimensions
+
+`CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
+Selectors 257, 258, 259 and 261 select linear, radius, angular and diameter
+values. Aligned distances use the linear selector. The radius body has a
+four-byte shorter prefix.
+
+The dimension numeric base is 156 plus 38 times the u32 reference count
+at body offset 136. Subtract four from both fixed offsets for radius.
+The measured f64 is at the numeric base. Lengths use metres; angles use
+radians. The secondary f64 is at base plus 89 for linear and angular
+records, and base plus 65 for radius and diameter records. Linear secondary
+values store the display length; radius secondary values store the radius;
+diameter secondary values store the radius. Angular secondary semantics
+remain unresolved. The decoder retains the secondary value in source units.
+The measured value supplies the PMI nominal with
+`drawing.dimension-assumed`. This assumption also marks unread targets and
+presentation fields. A unique sheet reference-list owner supplies a drawing
+placement with absent position and rotation. Missing or multiple owners
+charge `drawing.dimension-owner-unread`. Unread fields charge
+`drawing.dimension-unread`.
