@@ -196,8 +196,8 @@ oblique view with known model axes if all candidate matrices remain identity.
 
 ### DR-1254. Dimension display and attachment
 
-**Question.** Which fields select the angular display sector, aligned direction, display override and view attachment?
+**Question.** Which fields select the angular display sector, aligned direction, display override, owning view, text position and graphic members?
 
 **Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities and secondary source values.
 
-**Need.** Save paired drawings that change only the angular sector, aligned direction, display override or owning view. Compare the dimension selector, reference region, secondary value and sheet or view lists.
+**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.

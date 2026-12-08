@@ -1220,6 +1220,7 @@ remain unresolved. The decoder retains the secondary value in source units.
 The measured value supplies the PMI nominal with
 `drawing.dimension-assumed`. This assumption also marks unread targets and
 presentation fields. A unique sheet reference-list owner supplies a drawing
-placement with absent position and rotation. Missing or multiple owners
+placement with absent position and rotation. This sheet attachment does not
+select an owning view. Missing or multiple owners
 charge `drawing.dimension-owner-unread`. Unread fields charge
 `drawing.dimension-unread`.
