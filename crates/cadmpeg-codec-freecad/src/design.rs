@@ -3461,6 +3461,16 @@ impl ConicSense {
         sense
     }
 
+    /// Charge the assumption that a stored axis angle or direction other
+    /// than `AngleXU` is a sketch angle under normal `-Z`.
+    fn report_unreflected(self, key: &str, losses: &mut Vec<LossNote>) {
+        if self == Self::Clockwise {
+            losses.push(FreecadLossCode::SketchConicNormalAssumed.note(format!(
+                "{key}: stored under normal -Z; read without reflection as a sketch angle"
+            )));
+        }
+    }
+
     /// The sketch angle of the conic's X axis for a stored `AngleXU`.
     fn axis_angle(self, angle_xu: f64) -> f64 {
         match self {
@@ -3543,9 +3553,22 @@ fn sketch_geometry(
                 "Part::GeomEllipse" | "Part::GeomArcOfEllipse" | "Ellipse" | "ArcOfEllipse"
             ) {
                 let sense = ConicSense::read_reported(attributes, losses);
-                let major_angle = number("MajorAngle")
-                    .or_else(|| number("AngleXU").map(|angle| sense.axis_angle(angle)))
-                    .or_else(|| Some(number("MajorAxisY")?.atan2(number("MajorAxisX")?)));
+                let major_angle = match (
+                    number("MajorAngle"),
+                    number("AngleXU"),
+                    number("MajorAxisX").zip(number("MajorAxisY")),
+                ) {
+                    (Some(angle), _, _) => {
+                        sense.report_unreflected("MajorAngle", losses);
+                        Some(angle)
+                    }
+                    (None, Some(angle), _) => Some(sense.axis_angle(angle)),
+                    (None, None, Some((x, y))) => {
+                        sense.report_unreflected("MajorAxisX, MajorAxisY", losses);
+                        Some(y.atan2(x))
+                    }
+                    (None, None, None) => None,
+                };
                 let bounds = if matches!(kind, "Part::GeomArcOfEllipse" | "ArcOfEllipse") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
@@ -3604,9 +3627,12 @@ fn sketch_geometry(
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU")
-                        .map(|angle| sense.axis_angle(angle))
-                        .or_else(|| number("MajorAngle")),
+                    match number("AngleXU") {
+                        Some(angle) => Some(sense.axis_angle(angle)),
+                        None => number("MajorAngle").inspect(|_| {
+                            sense.report_unreflected("MajorAngle", losses);
+                        }),
+                    },
                     number("MajorRadius"),
                     number("MinorRadius"),
                     bounds,
@@ -3640,9 +3666,12 @@ fn sketch_geometry(
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU")
-                        .map(|angle| sense.axis_angle(angle))
-                        .or_else(|| number("AxisAngle")),
+                    match number("AngleXU") {
+                        Some(angle) => Some(sense.axis_angle(angle)),
+                        None => number("AxisAngle").inspect(|_| {
+                            sense.report_unreflected("AxisAngle", losses);
+                        }),
+                    },
                     number("Focal"),
                     bounds,
                 ) {

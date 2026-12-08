@@ -1975,10 +1975,10 @@ circle, normal `+Z` and normal `-Z` give the same circle. The axis angle of an e
 `MajorAngle` when present, else from `AngleXU`, else from the direction `(MajorAxisX, MajorAxisY)`.
 The axis angle of a hyperbola is from `AngleXU` when present, else `MajorAngle`; of a parabola,
 from `AngleXU` when present, else `AxisAngle`. The `gp_Ax2` reflection for normal `-Z` applies
-only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. The decoder reads `MajorAngle`,
-`AxisAngle`, and a two-component major-axis direction as sketch angles or directions, because no
-file under `corpus/` stores these keys with a normal `-Z`. For these keys the normal changes only
-the parameter interval. Sketch endpoint positions 1 and 2 select the start and end of the
+only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. No file under `corpus/` stores
+`MajorAngle`, `AxisAngle`, or a two-component major-axis direction with a normal `-Z`. The decoder
+reads these keys as sketch angles or directions, applies the normal only to the parameter
+interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
 counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ellipse, hyperbola,
 or parabola with no axis angle or direction stays a named native geometry record. An absent
 normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
