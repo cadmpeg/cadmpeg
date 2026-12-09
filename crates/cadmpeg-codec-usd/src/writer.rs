@@ -56,7 +56,10 @@ use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;
-use text::{asset, float, floats, point32, quoted, real, tuple, tuple32, Emitter, Names};
+use text::{
+    asset, float, floats, past_binary32, point32, push_floats, push_formatted, push_point32,
+    quoted, real, tuple, tuple32, Emitter, Names,
+};
 
 /// Name of the root prim.
 const ROOT: &str = "World";
@@ -1686,6 +1689,13 @@ impl<'ir> Writer<'ir> {
     /// its binary32 coordinates. A point that binary32 rounds is counted in
     /// that prim, and a point past the binary32 range leaves the prim out.
     fn point_text(&mut self, point: cadmpeg_ir::math::Point3) -> (String, [f32; 3]) {
+        let (scene, values) = self.scene_point(point);
+        (point32(&scene), values)
+    }
+
+    /// `point` in scene units, and rounded to binary32. Records the point
+    /// when binary32 rounds it.
+    fn scene_point(&mut self, point: cadmpeg_ir::math::Point3) -> ([f64; 3], [f32; 3]) {
         let scene = [point.x, point.y, point.z].map(|value| value / self.millimetres_per_unit);
         let values = scene.map(crate::text::value::round_f32);
         let pairs = || values.iter().zip(scene);
@@ -1695,7 +1705,7 @@ impl<'ir> Writer<'ir> {
         {
             self.out.rounded_point();
         }
-        (point32(&scene), values)
+        (scene, values)
     }
 
     fn extent(&mut self, bounds: Option<([f32; 3], [f32; 3])>) {
@@ -1748,25 +1758,21 @@ impl<'ir> Writer<'ir> {
         let mut points = Vec::new();
         let mut bounds: Option<([f32; 3], [f32; 3])> = None;
         for vertex in tessellation.vertices() {
-            let (text, values) = self.point_text(vertex.get());
-            points.push(text);
+            let (scene, values) = self.scene_point(vertex.get());
+            points.push(scene);
             bounds = Some(grow(bounds, values));
         }
         self.extent(bounds);
         let triangles = tessellation.triangles();
-        self.out.array(
-            "int[] faceVertexCounts",
-            &triangles.iter().map(|_| "3".to_owned()).collect::<Vec<_>>(),
-            "",
-        );
-        self.out.array(
+        self.out
+            .values("int[] faceVertexCounts", &triangles, "", |line, _| {
+                line.push('3');
+            });
+        self.out.values(
             "int[] faceVertexIndices",
-            &triangles
-                .iter()
-                .flatten()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
+            triangles.as_flattened(),
             "",
+            |line, index| push_formatted(line, format_args!("{index}")),
         );
         let normals = match tessellation.mesh() {
             TessellationMesh::ShadedList { .. } | TessellationMesh::ShadedStrips { .. } => {
@@ -1778,19 +1784,34 @@ impl<'ir> Writer<'ir> {
             TessellationMesh::List { .. } | TessellationMesh::Strips { .. } => None,
         };
         if let Some((normals, interpolation)) = normals {
-            let normals: Vec<String> = normals
+            let normals: Vec<[f64; 3]> = normals
                 .iter()
                 .map(|normal| {
                     let normal = normal.get();
-                    floats(&[normal.x, normal.y, normal.z])
+                    [normal.x, normal.y, normal.z]
                 })
                 .collect();
-            self.out.array("normal3f[] normals", &normals, " (");
+            if normals
+                .as_flattened()
+                .iter()
+                .any(|value| past_binary32(*value))
+            {
+                let texts: Vec<String> = normals.iter().map(|normal| floats(normal)).collect();
+                self.out.array("normal3f[] normals", &texts, " (");
+            } else {
+                self.out
+                    .values("normal3f[] normals", &normals, " (", |line, normal| {
+                        push_floats(line, &normal);
+                    });
+            }
             self.out
                 .line(&format!("    interpolation = {}", quoted(interpolation)));
             self.out.line(")");
         }
-        self.out.array("point3f[] points", &points, "");
+        self.out
+            .values("point3f[] points", &points, "", |line, point| {
+                push_point32(line, &point);
+            });
         if let Some(colors) = tessellation.colors() {
             let interpolation = match colors.addressing {
                 ColorAddressing::Vertex => "vertex",
