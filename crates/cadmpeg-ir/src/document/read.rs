@@ -199,7 +199,7 @@ impl CadIr {
             stop: None,
             refusal: None,
         };
-        let (document, fidelity) = reader.document()?;
+        let (document, fidelity) = crate::ids::sharing_read_text(|| reader.document())?;
         let Reader {
             report, removed, ..
         } = reader;
