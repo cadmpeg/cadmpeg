@@ -1868,18 +1868,22 @@ fn project_with_type_130_policy(
     sequences: &mut super::geometry::SourceSequences,
     only_type_130_children: bool,
 ) -> Result<WireProjectionOutcome, CodecError> {
+    if !directory
+        .iter()
+        .any(|entry| entry.entity_type == 102 && entry.form == 0)
+    {
+        return Ok(WireProjectionOutcome {
+            decoded: BTreeSet::new(),
+            losses: Vec::new(),
+            wire_edges: Vec::new(),
+        });
+    }
     // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();

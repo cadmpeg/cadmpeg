@@ -15,9 +15,10 @@ use serde::ser::{
     Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
     SerializeTupleStruct, SerializeTupleVariant, Serializer,
 };
-use sha2::{Digest as _, Sha256};
+use sha2::Digest as _;
 
 use crate::decode::{DecodeContext, DepthGuard, ResourceLimit};
+use crate::digest_stream::Sha256Stream;
 use crate::serde_erase::{serialize_with, SerAdapter, SerError};
 use crate::CodecError;
 
@@ -56,7 +57,7 @@ pub enum FiniteJsonError {
     Write(std::io::Error),
 }
 
-struct DigestWriter(Sha256);
+struct DigestWriter(Sha256Stream);
 
 impl std::io::Write for DigestWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -80,12 +81,12 @@ pub fn canonical_json_sha256_erased(
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<[u8; 32], FiniteJsonError> {
     let mut buffered =
-        std::io::BufWriter::with_capacity(DIGEST_BUFFER_BYTES, DigestWriter(Sha256::new()));
+        std::io::BufWriter::with_capacity(DIGEST_BUFFER_BYTES, DigestWriter(Sha256Stream::new()));
     write_pretty_json_erased(admission, JsonFloats::Canonical, None, &mut buffered, write)?;
     let writer = buffered
         .into_inner()
         .map_err(|error| FiniteJsonError::Write(error.into_error()))?;
-    Ok(writer.0.finalize().into())
+    Ok(writer.0.finalize().finalize().into())
 }
 
 /// Writes an erased value as pretty JSON through `writer` with float policy

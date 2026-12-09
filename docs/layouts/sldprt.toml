@@ -14494,14 +14494,14 @@ name = "tail_word"
 offset = 82
 type = "u16"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "trailer"
 offset = 84
 type = "u32"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "record_id"
@@ -14581,21 +14581,21 @@ name = "tail_word"
 offset = 102
 type = "u16"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "trailer"
 offset = 104
 type = "u32"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "record_id"
 offset = 108
 type = "u32"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record]]
 name = "sketch_line_record_legacy"
@@ -16826,6 +16826,80 @@ offset = 22
 type = "u32"
 source = "spec"
 anchor = "the little-endian u32 second-direction termination code is at anchor +22"
+
+[[record]]
+name = "extrusion_depth_dimension_travel"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs"
+kind = "byte"
+section = "2"
+anchor = "An extrusion depth dimension stores the travel of its direction"
+size = 129
+endianness = "little"
+note = "Offsets from the f64 value of an extrusion depth dimension. The points and the direction are in model coordinates; the points are in metres."
+
+[[record.field]]
+name = "value"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "Offsets count from the f64 value"
+
+[[record.field]]
+name = "trailer_zero_prefix"
+offset = 8
+type = "bytes[3]"
+source = "spec"
+anchor = "The value is followed by three zero bytes"
+
+[[record.field]]
+name = "object_id"
+offset = 11
+type = "u32"
+source = "spec"
+anchor = "the scalar object identifier at +11"
+
+[[record.field]]
+name = "zero_before_points"
+offset = 15
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes at +15"
+
+[[record.field]]
+name = "start_point"
+offset = 31
+type = "f64[3]"
+source = "spec"
+anchor = "the start point at +31"
+
+[[record.field]]
+name = "end_point"
+offset = 55
+type = "f64[3]"
+source = "spec"
+anchor = "the end point at +55"
+
+[[record.field]]
+name = "zero_after_points"
+offset = 79
+type = "bytes[24]"
+source = "spec"
+anchor = "twenty-four zero bytes at +79"
+
+[[record.field]]
+name = "direction_marker"
+offset = 103
+type = "u16"
+source = "spec"
+anchor = "the u16 `1` at +103"
+value = 1
+
+[[record.field]]
+name = "direction"
+offset = 105
+type = "f64[3]"
+source = "spec"
+anchor = "the unit direction at +105"
 
 [[record]]
 name = "pmark_record_head"

@@ -2122,7 +2122,7 @@
             }
           },
           "id": "fcstd:design:evaluation#DraftBase:Shape:DraftBase.Shape.brp",
-          "native_ref": "fcstd:native:shape-payload#DraftBase:Shape:DraftBase.Shape.brp",
+          "native_ref": "fcstd:native:property#DraftBase:Shape",
           "of": {
             "kind": "state",
             "value": {
@@ -3976,7 +3976,7 @@
             }
           },
           "id": "fcstd:design:evaluation#Hole:AddSubShape:Hole.AddSubShape.brp",
-          "native_ref": "fcstd:native:shape-payload#Hole:AddSubShape:Hole.AddSubShape.brp",
+          "native_ref": "fcstd:native:property#Hole:AddSubShape",
           "of": {
             "kind": "tool",
             "value": "fcstd:design:feature#Hole"
@@ -5929,7 +5929,7 @@
             }
           },
           "id": "fcstd:design:evaluation#HoleBase:Shape:HoleBase.Shape.brp",
-          "native_ref": "fcstd:native:shape-payload#HoleBase:Shape:HoleBase.Shape.brp",
+          "native_ref": "fcstd:native:property#HoleBase:Shape",
           "of": {
             "kind": "state",
             "value": {
@@ -7809,7 +7809,7 @@
             }
           },
           "id": "fcstd:design:evaluation#LinearPattern:Shape:LinearPattern.Shape.brp",
-          "native_ref": "fcstd:native:shape-payload#LinearPattern:Shape:LinearPattern.Shape.brp",
+          "native_ref": "fcstd:native:property#LinearPattern:Shape",
           "of": {
             "kind": "state",
             "value": {
@@ -41474,7 +41474,6 @@
           "physical_ledger": 463,
           "product_nodes": 0,
           "properties": 700,
-          "shape_payloads": 43,
           "string_tables": 1
         }
       },
@@ -41498,7 +41497,6 @@
           "physical_ledger": "e0fa8e01bc9c5f04d7509c5a8ef27f8fda090261706babc6c148f01a26f9798b",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "2d1b49f2e8d33bfaaf04cec6dbc142e3d105be2f3ebb5617980dd950c5f82d38",
-          "shape_payloads": "b5e5fd4f40599dea1de1b4ec83793b8d8058b3e22fe82b966576269eacd8202c",
           "string_tables": "83efba105283529e24354f00afc5ec2f735311b0406ba662a788c5041661f826"
         }
       },
