@@ -141,8 +141,10 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             operation_poses: std::collections::BTreeMap::new(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
+            linked_assets: std::collections::BTreeMap::new(),
             instance_scopes: &mut crate::f3z::merge::InstanceScopes::new(),
             joints: Vec::new(),
+            histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
         }
         .merge(
@@ -514,6 +516,7 @@ fn occurrence_key_preserves_authored_roles() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: "f3d:xref:reference#1".into(),
         ordinal,
         occurrence_ordinal: 0,
@@ -549,6 +552,7 @@ fn occurrence_key_separates_same_role_references_with_reset_ordinals() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: format!("f3d:xref:reference#{ordinal}"),
         ordinal,
         occurrence_ordinal: 0,
@@ -780,6 +784,7 @@ fn a_repeated_member_states_its_joints_once() {
         ],
     );
     let member = crate::f3z::merge::MemberDefinition {
+        asset: None,
         definition: definition.clone(),
         scope: "first".into(),
         occurrences: vec![Occurrence {
@@ -788,6 +793,7 @@ fn a_repeated_member_states_its_joints_once() {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
+            excluded_from_bom: None,
             representation: None,
             overrides: Vec::new(),
             name: None,
@@ -1078,6 +1084,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         let member_scope = occurrence_key(&reference);
         let mut ir = merged_member_in(&ctx, component, &member_scope);
         let member = MemberDefinition {
+            asset: None,
             definition: ir.model.product_definitions[0].id.clone(),
             scope: member_scope.clone(),
             occurrences: std::mem::take(&mut ir.model.occurrences),
@@ -1137,8 +1144,10 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             operation_poses: std::collections::BTreeMap::new(),
             operation_protected: std::collections::BTreeSet::new(),
             component_path_tables: Vec::new(),
+            linked_assets: std::collections::BTreeMap::new(),
             instance_scopes: &mut instance_scopes,
             joints: vec![root_joint],
+            histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
         };
         let merged = merger

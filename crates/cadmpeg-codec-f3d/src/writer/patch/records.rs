@@ -652,6 +652,11 @@ pub(crate) fn patch_sketch_curves(
                     scalar_count,
                 )
             }
+            SketchCurveGeometry::Conic { .. } => {
+                return Err(CodecError::NotImplemented(
+                    "F3D sketch conic edits have no writer".into(),
+                ));
+            }
             SketchCurveGeometry::Arc {
                 center,
                 normal,

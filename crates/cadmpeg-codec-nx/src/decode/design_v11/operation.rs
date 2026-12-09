@@ -244,6 +244,9 @@ pub(super) fn state(
                 nearest: None,
             }))
         }
+        Definition::AssociativeLine => {
+            Stated::input_unread(curve(CurveDefinition::Constructed(unread_construction())))
+        }
         Definition::IntersectionCurve => {
             Stated::input_unread(curve(CurveDefinition::Intersection {
                 first: unread(),
@@ -313,6 +316,21 @@ pub(super) fn state(
         Definition::MirrorFace => {
             Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
                 seeds: PatternSeeds::Faces(unread()),
+                layout: PatternLayout::Mirror(MirrorLayout {
+                    plane: unread_construction(),
+                    stitch_tolerance: None,
+                }),
+                instances: PatternInstances::Implicit(Vec::new()),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })))
+        }
+        Definition::MirrorFeature => {
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
+                seeds: PatternSeeds::Features {
+                    features: unread(),
+                    method: None,
+                },
                 layout: PatternLayout::Mirror(MirrorLayout {
                     plane: unread_construction(),
                     stitch_tolerance: None,

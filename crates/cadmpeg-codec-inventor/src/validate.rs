@@ -121,6 +121,9 @@ const ARENAS: &[&str] = &[
 ];
 
 const OPTIONAL_ARENAS: &[&str] = &[
+    "component_instances",
+    "database_references",
+    "pm_dc_spatial_sketches",
     "pm_dc_thread_definitions",
     "body_wrapper_links",
     "composite_member_links",
@@ -513,6 +516,47 @@ fn validate_sketches_with_raw(
             .iter()
             .all(|reference| *reference == 0 || raw.contains_key(&(token, reference - 1)))
     };
+    unique(
+        findings,
+        data.pm_dc_spatial_sketches.iter().map(|record| {
+            (
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+            )
+        }),
+        "Inventor PmDc spatial sketch",
+    );
+    for record in &data.pm_dc_spatial_sketches {
+        let references = std::iter::once(record.header.next.index())
+            .chain(std::iter::once(record.header.context.index()))
+            .chain(
+                record
+                    .entities
+                    .references()
+                    .iter()
+                    .map(|reference| reference.index()),
+            )
+            .collect::<Vec<_>>();
+        if record.save_version_major != 31
+            || record.header.flags_extension != Some(0)
+            || record.entities.marker() != 8
+            || !record.header.stamps.is_empty()
+            || record.identity.type_id.as_str()
+                != crate::pmdc::type_id_string(crate::sketch::spatial::TYPE)
+            || !record_is_exact(
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+                record.identity.type_id.as_str(),
+            )
+            || !references_resolve(record.identity.segment_token.as_str(), &references)
+        {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor PmDc spatial-sketch record or reference does not resolve".into(),
+                Some(record.id()),
+            ));
+        }
+    }
     unique(
         findings,
         data.pm_dc_sketches.iter().map(|record| {
@@ -1529,6 +1573,40 @@ fn validate_presentation(
     }
 
     let raw_keys = raw_records.keys().copied().collect::<HashSet<_>>();
+    let mut stored_ordinals = HashMap::<&str, Vec<u32>>::new();
+    for record in &data.records {
+        stored_ordinals
+            .entry(record.token.as_str())
+            .or_default()
+            .push(record.ordinal);
+    }
+    // The segments whose records hold presentation references, with their
+    // segment major versions.
+    let referencing_segments = data
+        .pm_app_default_styles
+        .iter()
+        .map(|record| (record.segment_token.as_str(), record.segment_version_major))
+        .chain(
+            data.pm_graphics_faces
+                .iter()
+                .map(|record| (record.segment_token.as_str(), record.segment_version_major)),
+        )
+        .chain(
+            data.pm_graphics_style_collections
+                .iter()
+                .map(|record| (record.segment_token(), record.segment_version_major)),
+        )
+        .collect::<HashMap<_, _>>();
+    let mut reference_targets = crate::rse::RecordReferenceTargets::default();
+    for (token, version) in referencing_segments {
+        reference_targets.add_segment(
+            token,
+            version,
+            stored_ordinals.get(token).into_iter().flatten().copied(),
+        );
+    }
+    // The record ordinal that a one-based presentation reference selects.
+    let target = |token: &str, index: u32| reference_targets.resolve(token, index);
     let rendering_keys = data
         .pm_app_rendering_styles
         .iter()
@@ -1543,11 +1621,14 @@ fn validate_presentation(
                 Some(record.id.clone()),
             ));
         }
-        let target = record
-            .rendering_style_reference
-            .checked_sub(1)
-            .map(|ordinal| (record.segment_token.as_str(), ordinal));
-        if target.is_some_and(|target| !rendering_keys.contains(&target)) {
+        let resolves = matches!(
+            target(
+                record.segment_token.as_str(),
+                record.rendering_style_reference,
+            ),
+            Some(ordinal) if rendering_keys.contains(&(record.segment_token.as_str(), ordinal))
+        );
+        if record.rendering_style_reference != 0 && !resolves {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp default rendering-style reference does not resolve".into(),
@@ -1585,10 +1666,11 @@ fn validate_presentation(
             )
             .filter(|reference| *reference != 0)
         {
-            let Some(ordinal) = reference.checked_sub(1) else {
-                continue;
-            };
-            if !raw_keys.contains(&(record.segment_token.as_str(), ordinal)) {
+            let resolves =
+                target(record.segment_token.as_str(), reference).is_some_and(|ordinal| {
+                    raw_keys.contains(&(record.segment_token.as_str(), ordinal))
+                });
+            if !resolves {
                 findings.push(finding(
                     Check::NativeLinks,
                     format!("Inventor PmGraphics face reference {reference} does not resolve"),
@@ -1597,10 +1679,9 @@ fn validate_presentation(
             }
         }
         if record.styles.index() != 0 {
-            let target = record.styles.index() - 1;
-            if raw_records.get(&(record.segment_token.as_str(), target))
-                != Some(&"0786eb48d2110c076000f99ac5361ab0")
-            {
+            let collection = target(record.segment_token.as_str(), record.styles.index())
+                .and_then(|ordinal| raw_records.get(&(record.segment_token.as_str(), ordinal)));
+            if collection != Some(&"0786eb48d2110c076000f99ac5361ab0") {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor PmGraphics face style reference does not resolve to a style collection"
@@ -1620,9 +1701,9 @@ fn validate_presentation(
             ));
         }
         for reference in record.style_references.references() {
-            if reference.index() == 0
-                || !raw_keys.contains(&(record.segment_token(), reference.index() - 1))
-            {
+            let resolves = target(record.segment_token(), reference.index())
+                .is_some_and(|ordinal| raw_keys.contains(&(record.segment_token(), ordinal)));
+            if !resolves {
                 findings.push(finding(
                     Check::NativeLinks,
                     format!(
@@ -1706,6 +1787,8 @@ struct NativeData {
     design_view_representations: Vec<crate::native::DesignViewRepresentationRecord>,
     design_view_visibility: Vec<crate::native::DesignViewVisibilityOffRecord>,
     assembly_groundings: Vec<crate::native::AssemblyGroundingRecord>,
+    component_instances: Vec<crate::native::ComponentInstanceRecord>,
+    database_references: Vec<crate::native::DatabaseReferenceRecord>,
     assembly_record_issues: Vec<RecordIssue>,
     pm_app_default_styles: Vec<PmAppDefaultStyleRecord>,
     pm_app_rendering_styles: Vec<PmAppRenderingStyleRecord>,
@@ -1722,6 +1805,7 @@ struct NativeData {
     pm_dc_model_roots: Vec<crate::design::scope::PmDcModelRoot>,
     design_record_issues: Vec<RecordIssue>,
     pm_dc_sketches: Vec<PmDcSketch>,
+    pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
     pm_dc_sketch_entities: Vec<PmDcSketchEntity>,
     pm_dc_sketch_constraints: Vec<PmDcSketchConstraint>,
     pm_dc_transforms: Vec<PmDcTransform>,
@@ -1791,6 +1875,8 @@ impl NativeData {
                 .arena_as_for_decode(ctx, "design_view_representations")?,
             design_view_visibility: namespace.arena_as_for_decode(ctx, "design_view_visibility")?,
             assembly_groundings: namespace.arena_as_for_decode(ctx, "assembly_groundings")?,
+            component_instances: namespace.arena_as_for_decode(ctx, "component_instances")?,
+            database_references: namespace.arena_as_for_decode(ctx, "database_references")?,
             assembly_record_issues: namespace.arena_as_for_decode(ctx, "assembly_record_issues")?,
             pm_app_default_styles: namespace.arena_as_for_decode(ctx, "pm_app_default_styles")?,
             pm_app_rendering_styles: namespace
@@ -1811,6 +1897,7 @@ impl NativeData {
             pm_dc_model_roots: namespace.arena_as_for_decode(ctx, "pm_dc_model_roots")?,
             design_record_issues: namespace.arena_as_for_decode(ctx, "design_record_issues")?,
             pm_dc_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_sketches")?,
+            pm_dc_spatial_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_spatial_sketches")?,
             pm_dc_sketch_entities: namespace.arena_as_for_decode(ctx, "pm_dc_sketch_entities")?,
             pm_dc_sketch_constraints: namespace
                 .arena_as_for_decode(ctx, "pm_dc_sketch_constraints")?,
@@ -1983,6 +2070,20 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
             .map(|record| (record.token.as_str(), record.index)),
         "metadata type index",
     );
+    for section in &data.meta_sections {
+        if !section.long_references.is_empty()
+            && (u8::from(section.number) != 7
+                || usize::try_from(section.discriminator).ok()
+                    != Some(section.long_references.len())
+                || metadata_by_token
+                    .get(section.token.as_str())
+                    .is_none_or(|meta| meta.header_values[5] & 0xff != 10))
+        {
+            findings.push(finding(Check::NativeLinks,
+                "Long metadata references require section 7, segment major 10, and the declared entry count".into(),
+                Some(section.id.clone())));
+        }
+    }
     let sections_by_token = data.meta_sections.iter().fold(
         HashMap::<&str, HashSet<u8>>::new(),
         |mut sections, record| {
@@ -2027,9 +2128,21 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
             .iter()
             .fold(HashMap::<&str, u64>::new(), |mut counts, record| {
                 *counts.entry(record.token.as_str()).or_default() += 1;
+                let type_count = types_by_token
+                    .get(record.token.as_str())
+                    .map_or(0, HashSet::len);
+                if crate::records::selector_reading(record.selector(), type_count).index()
+                    != record.type_index()
+                {
+                    findings.push(finding(
+                        Check::NativeLinks,
+                        "Inventor RSe record type index does not follow its selector".into(),
+                        Some(record.id.clone()),
+                    ));
+                }
                 if !type_keys.contains(&(
                     record.token.as_str(),
-                    u32::from(record.type_index()),
+                    record.type_index(),
                     record.type_id.as_str(),
                 )) {
                     findings.push(finding(
@@ -2428,10 +2541,22 @@ fn validate_assembly(
             .map(|record| record.occurrence_id),
         "assembly placement occurrence id",
     );
+    unique(
+        findings,
+        data.component_instances
+            .iter()
+            .map(|record| record.occurrence_id),
+        "component instance occurrence id",
+    );
     let occurrence_ids = data
         .assembly_occurrences
         .iter()
         .map(|record| record.occurrence_id)
+        .chain(
+            data.component_instances
+                .iter()
+                .map(|record| record.occurrence_id),
+        )
         .collect::<HashSet<_>>();
     for placement in &data.assembly_placements {
         if !occurrence_ids.contains(&placement.occurrence_id) {
@@ -2474,19 +2599,37 @@ fn validate_assembly(
         .ufrx
         .representation()
         .map(|representation| representation.active_design_view.as_str());
-    let mut projected = crate::assembly::project_occurrences(
-        ctx,
-        data.ufrx.occurrences(),
-        data.ufrx.external_references(),
-        &data.assembly_occurrences,
-        &data.assembly_placements,
-        crate::assembly::OccurrenceStates {
-            active_design_view,
-            representations: &data.design_view_representations,
-            visibility_off: &data.design_view_visibility,
-            groundings: &data.assembly_groundings,
-        },
-    )?;
+    let record_ordinals = crate::rse::RecordReferenceTargets::from_records(
+        data.records
+            .iter()
+            .map(|record| (record.token.as_str(), record.ordinal)),
+        &segment_majors(data),
+    );
+    let mut projected =
+        if data.ufrx.occurrences().is_empty() && !data.component_instances.is_empty() {
+            crate::assembly::project_component_instances(
+                ctx,
+                &data.component_instances,
+                &data.database_references,
+                &data.assembly_placements,
+                &data.assembly_groundings,
+            )?
+        } else {
+            crate::assembly::project_occurrences(
+                ctx,
+                data.ufrx.occurrences(),
+                data.ufrx.external_references(),
+                &data.assembly_occurrences,
+                &data.assembly_placements,
+                crate::assembly::OccurrenceStates {
+                    active_design_view,
+                    representations: &data.design_view_representations,
+                    visibility_off: &data.design_view_visibility,
+                    groundings: &data.assembly_groundings,
+                    record_ordinals: Some(&record_ordinals),
+                },
+            )?
+        };
     projected
         .occurrences
         .sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
@@ -2502,6 +2645,29 @@ fn validate_assembly(
     }
     findings.extend(assembly_scope_findings(ir, &projected.grounded));
     Ok(())
+}
+
+/// The header value of a segment metadata record whose low byte is the major
+/// version of the segment's registry entry. Header values 4 through 7 hold the
+/// registry entry's version tuple: `revision`, `minor`, `major`, and state.
+const META_HEADER_REGISTRY_MAJOR: usize = 5;
+
+/// The segment major version of each segment whose metadata record joins
+/// exactly one registry record, by segment token. These are the segments that
+/// the decoder joins to a registry entry.
+fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
+    let mut entries = HashMap::<&str, usize>::new();
+    for entry in &data.registry {
+        *entries.entry(entry.segment_id.as_str()).or_default() += 1;
+    }
+    data.metadata
+        .iter()
+        .filter(|meta| entries.get(meta.segment_id.as_str()) == Some(&1))
+        .map(|meta| {
+            let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
+            (meta.token.as_str(), major)
+        })
+        .collect()
 }
 
 /// The assembly design scope against the one the typed grounding records
@@ -2727,6 +2893,7 @@ impl NativeData {
             structural_issues: Vec::new(),
             property_sets: Vec::new(),
             property_sections: Vec::new(),
+            pm_dc_spatial_sketches: Vec::new(),
             properties: Vec::new(),
             property_issues: Vec::new(),
             protein: ProteinRecord::Absent { id: String::new() },
@@ -2738,6 +2905,8 @@ impl NativeData {
             design_view_representations: Vec::new(),
             design_view_visibility: Vec::new(),
             assembly_groundings: Vec::new(),
+            component_instances: Vec::new(),
+            database_references: Vec::new(),
             assembly_record_issues: Vec::new(),
             pm_app_default_styles: Vec::new(),
             pm_app_rendering_styles: Vec::new(),

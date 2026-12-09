@@ -46,6 +46,7 @@ mod sketches;
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
+    Frozen(Value),
     Thin(Box<Thin>),
     Plane(OffsetPlane),
     Variable,
@@ -159,11 +160,25 @@ impl<'a> Source<'a> {
                     "extrude"
                         | "revolve"
                         | "sweep"
+                        | "loft"
                         | "fillet"
                         | "chamfer"
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "moveFace"
+                        | "split"
+                        | "splitPart"
+                        | "deleteFace"
+                        | "linearPattern"
+                        | "circularPattern"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
                         | "offsetSurface"
                         | "extendSurface"
                         | "fill"
@@ -273,7 +288,7 @@ impl<'a> Source<'a> {
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Length, Scalar};
+    use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
@@ -314,6 +329,48 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("sheetMetalStart") => &[
+            ("thickness", "Thickness", Length),
+            ("radius", "Radius", Length),
+            ("kFactor", "KFactor", Scalar),
+            ("minimalClearance", "MinimalClearance", Length),
+            ("depth", "AlongDistance", Length),
+            ("secondDirectionDepth", "AgainstDistance", Length),
+        ],
+        Some("sheetMetalFlange") => &[
+            ("distance", "Distance", Length),
+            ("bendAngle", "Angle", Angle),
+            ("bendRadius", "Radius", Length),
+        ],
+        Some("sheetMetalHem") => &[
+            ("length", "Length", Length),
+            ("innerRadius", "Radius", Length),
+            ("tipGap", "Gap", Length),
+            ("angle", "Angle", Angle),
+        ],
+        Some("moveFace") => &[
+            ("offsetDistance", "OffsetDistance", Length),
+            ("translationDistance", "TranslationDistance", Length),
+            ("angle", "Angle", Angle),
+        ],
+        Some("linearPattern") => &[
+            ("distance", "Distance", Length),
+            ("distanceTwo", "SecondDistance", Length),
+            ("instanceCount", "Count", Count),
+            ("instanceCountTwo", "SecondCount", Count),
+        ],
+        Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
+        Some("transform") => &[
+            ("dx", "TranslationX", Length),
+            ("dy", "TranslationY", Length),
+            ("dz", "TranslationZ", Length),
+            ("angle", "AlongAngle", Angle),
+        ],
+        Some("thicken") => &[
+            ("thickness", "MidplaneThickness", Length),
+            ("thickness1", "FirstWallThickness", Length),
+            ("thickness2", "SecondWallThickness", Length),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
         Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
@@ -332,6 +389,11 @@ impl Source<'_> {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
         match (self.kind(), key) {
+            (Some("moveFace"), "offsetDistance") => {
+                tag("moveFaceType").unwrap_or("OFFSET") == "OFFSET"
+            }
+            (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
+            (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
             (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
@@ -385,6 +447,12 @@ impl Source<'_> {
                 features::tapped_standard(self.record)
                     && features::tap_through(self.record) != Ok(true)
             }
+            (Some("transform"), "dx" | "dy" | "dz") => {
+                tag("transformType") == Some("TRANSLATION_3D")
+            }
+            (Some("transform"), "angle") => tag("transformType") == Some("ROTATION"),
+            (Some("thicken"), "thickness") => flag("midplane"),
+            (Some("thicken"), "thickness1" | "thickness2") => !flag("midplane"),
             (Some("sweep"), "scaleFactor") => flag("hasScale"),
             (Some("sweep"), "turns" | "angle" | "pitch") => {
                 flag("hasTwist")
@@ -439,14 +507,14 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
 /// # Errors
 ///
 /// A resource refusal, or a design record the IR refuses.
-pub(super) fn project(
+pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     notes: &mut Vec<LossNote>,
     bar: &RollbackBar,
-    sources: &Sources<'_>,
+    sources: &Sources<'a>,
     history: &History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<Vec<(String, String)>, CodecError> {
     let mut thin_refused = Vec::new();
     if sources.features.is_empty() {
@@ -469,6 +537,14 @@ pub(super) fn project(
         );
     }
     let definition = owner(ctx, ir)?;
+    for source in &sources.features {
+        if source.kind() == Some("sheetMetalStart") {
+            ir.design.sheet_metal_rules.push(
+                operation::sheet_metal::rule(source, definition.clone())
+                    .map_err(|reason| malformed(reason.to_string()))?,
+            );
+        }
+    }
     let stated_sketches: BTreeSet<&str> = ir
         .design
         .sketches
@@ -501,14 +577,17 @@ pub(super) fn project(
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(sources.features.len());
     let mut preceding = BTreeSet::new();
+    let mut seeds = BTreeSet::new();
     for source in &sources.features {
         let name = source.name.as_str();
         let feature = FeatureId::mint(source.id.as_str())
             .map_err(|_| malformed("the feature id is not an id".to_owned()))?;
         let context = operation::Context {
+            sources,
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,
+            seeds: &seeds,
             owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
@@ -582,6 +661,9 @@ pub(super) fn project(
         }
         if let FeatureOperation::Sketch(sketch) = &operation {
             preceding.insert(sketch.as_str().to_owned());
+        }
+        if projected && source.suppressed != Some(true) {
+            seeds.insert(source.id.clone());
         }
         let typed_operation = !matches!(
             operation,

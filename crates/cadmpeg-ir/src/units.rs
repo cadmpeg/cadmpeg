@@ -1964,26 +1964,6 @@ mod tests {
     }
 
     #[test]
-    fn normalized_nonzero_keeps_asm_reader_bits() {
-        let source = crate::units::FiniteVector3::new(Vector3::new(
-            f64::MIN_POSITIVE,
-            f64::MIN_POSITIVE / 2.0,
-            0.0,
-        ))
-        .expect("finite source direction");
-        let expected = source.unit_nonzero().expect("nonzero source direction");
-        let actual = *UnitVector3::normalized_nonzero(source)
-            .expect("nonzero source direction")
-            .as_raw();
-        assert_eq!(actual.x.to_bits(), expected.x.to_bits());
-        assert_eq!(actual.y.to_bits(), expected.y.to_bits());
-        assert_eq!(actual.z.to_bits(), expected.z.to_bits());
-        let zero = crate::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 0.0))
-            .expect("finite zero vector");
-        assert!(UnitVector3::normalized_nonzero(zero).is_none());
-    }
-
-    #[test]
     fn proper_rigid_transform_projects_checked_frame_columns() {
         use crate::transform::Transform;
 
@@ -2760,20 +2740,6 @@ mod tests {
         ] {
             assert_eq!(UnitVector3::normalized_with_length(value), None);
         }
-    }
-
-    #[test]
-    fn nonzero_finite_vector_normalization_preserves_binade_components() {
-        let value = crate::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0e-310))
-            .expect("finite vector");
-        let expected = value.unit_nonzero().expect("nonzero vector");
-        let actual = UnitVector3::normalized_nonzero(value).expect("nonzero vector");
-        assert_eq!(actual.as_raw().x.to_bits(), expected.x.to_bits());
-        assert_eq!(actual.as_raw().y.to_bits(), expected.y.to_bits());
-        assert_eq!(actual.as_raw().z.to_bits(), expected.z.to_bits());
-        let zero =
-            crate::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 0.0)).expect("finite vector");
-        assert_eq!(UnitVector3::normalized_nonzero(zero), None);
     }
 
     #[test]

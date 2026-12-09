@@ -4,7 +4,7 @@
 use super::construction_groups::{extrude_operand_role, PendingExtrudeRole};
 use crate::ids::native_stream;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
@@ -71,7 +71,6 @@ pub(crate) fn allows_slotted_extrude_face_targets(scope: &DesignParameterScope) 
         scope.extrude_prologue(),
         Some(DesignExtrudePrologue::ReferenceAware {
             extent: DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
-            operation: DesignExtrudeOperation::NewBody,
             start: DesignExtrudeStart::ProfilePlane,
             solid_operation: true,
             first_side_target_ordinal: None,

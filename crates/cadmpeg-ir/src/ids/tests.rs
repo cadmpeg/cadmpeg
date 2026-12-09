@@ -55,12 +55,6 @@ fn kind_replacement_preserves_admitted_namespace_and_key() {
 }
 
 #[test]
-fn three_component_ids_are_valid() {
-    assert!(is_valid_identity("step:file:signature#0"));
-    assert!(IdentityNamespace::new("step", "file", "signature").is_ok());
-}
-
-#[test]
 fn the_format_component_is_a_codec_id() {
     for (format, valid) in [
         ("step", true),

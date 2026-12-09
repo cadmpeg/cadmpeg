@@ -6,8 +6,9 @@
 //! A joint's kind is its motion record's freedom code (§6.7, the Fusion
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes. The scope joint of a revolute
-//! about the joint's y axis turns its frames so that y becomes z; the design
-//! joint states the frames as stored and names the y axis.
+//! about the joint's y axis, or of a slider along its x axis, turns its
+//! frames so that that axis becomes z; the design joint states the frames as
+//! stored and names the axis.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -359,6 +360,44 @@ pub(super) fn project(
     }
 }
 
+/// Give each `Assemble` feature of `stored` the suppression its joint's
+/// motion record stores, where its scope tail or the active configuration
+/// states none.
+pub(super) fn motion_suppression(
+    stored: &mut [crate::design::features::Feature<'_>],
+    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    losses: &mut Vec<LossNote>,
+) {
+    for feature in stored {
+        let Some(stream) = crate::ids::native_stream(&feature.scope.id) else {
+            continue;
+        };
+        let Some(activation) = crate::design::assembly::assemble_joint_activation(
+            feature.scope,
+            crate::design::assembly::scope_joint_motion(feature.scope, stream, motions),
+        ) else {
+            continue;
+        };
+        let motion = activation.suppressed.value;
+        match feature
+            .scope
+            .stated_suppression()
+            .or(feature.scope.configured_suppression)
+        {
+            Some(stated) => {
+                if stated != motion {
+                    losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
+                        "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
+                        feature.scope.id, activation.suppressed.offset
+                    )));
+                }
+                feature.suppressed = stated;
+            }
+            None => feature.suppressed = motion,
+        }
+    }
+}
+
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
 pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossNote> {
@@ -542,16 +581,21 @@ impl<'a> Site<'_, 'a> {
                     },
                     joints: Some(self.coupled(joints)?),
                 },
-                false,
+                Unturn::None,
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
-            JointForm::Fixed { .. } | JointForm::Revolute { .. } | JointForm::Slider { .. } => {
+            JointForm::Fixed { .. }
+            | JointForm::Revolute { .. }
+            | JointForm::Slider { .. }
+            | JointForm::Cylindrical { .. }
+            | JointForm::Ball => {
                 let freedom = freedom(form, source.motion);
-                let unturn = matches!(form, JointForm::Revolute { .. })
-                    && source
-                        .motion
-                        .is_some_and(|motion| freedom_codes(motion) == [1]);
+                let unturn = match (form, source.motion.map(freedom_codes).as_deref()) {
+                    (JointForm::Revolute { .. }, Some([1])) => Unturn::YToZ,
+                    (JointForm::Slider { .. }, Some([6])) => Unturn::XToZ,
+                    _ => Unturn::None,
+                };
                 let mut native_options = NativeOptions::new();
                 let mut source_settings = NativeOptions::new();
                 let limits = limits(
@@ -580,11 +624,12 @@ impl<'a> Site<'_, 'a> {
         }
         let connector = |index: usize| {
             let connector = &joint.connectors[index];
-            let frame = if unturn {
-                unturned(connector.frame).ok_or("its frame does not turn back")?
-            } else {
-                connector.frame
-            };
+            let frame = match unturn {
+                Unturn::None => Some(connector.frame),
+                Unturn::YToZ => unturned(connector.frame),
+                Unturn::XToZ => unturned_x(connector.frame),
+            }
+            .ok_or("its frame does not turn back")?;
             self.connector(connector, frame)
                 .ok_or("its connector names no pick")
         };
@@ -736,12 +781,18 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = self
-                .inputs
-                .places
-                .reach(&connector.operand)
-                .filter(|(_, below)| below.is_empty())
-                .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner));
+            let member = if matches!(connector.operand.container, OperandContainer::Root)
+                && connector.operand.object == "00000000-0000-0000-0000-000000000000"
+                && connector.operand.subelements.is_empty()
+            {
+                Some(OccurrencePath(Vec::new()))
+            } else {
+                self.inputs
+                    .places
+                    .reach(&connector.operand)
+                    .filter(|(_, below)| below.is_empty())
+                    .and_then(|(occurrence, _)| self.inputs.places.path(&occurrence, self.owner))
+            };
             let named = match &member {
                 Some(path) => steps(path),
                 None => {
@@ -763,8 +814,13 @@ impl<'a> Site<'_, 'a> {
                 members.insert(member);
             }
         }
-        if members.len() < 2 {
-            return Err("fewer than two of its members resolve to occurrences");
+        if members.len() == 1 {
+            return Err(
+                "only one distinct rigid-group member resolves; remaining locators stay native",
+            );
+        }
+        if members.is_empty() {
+            return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
             let ordinal = index + 2;
@@ -826,17 +882,32 @@ enum Freedom {
     Rigid,
     Rotation(FrameAxis),
     Translation(FrameAxis),
+    Cylindrical(FrameAxis),
+    Ball,
     Native(NonBlankString),
 }
 
 impl Freedom {
-    /// The freedom of a motion record's codes; a motion record stores one
-    /// code or more.
-    fn of(codes: &[u32]) -> Self {
-        match codes {
+    /// The freedom of a motion's codes; a motion record stores one code or
+    /// more. Codes `2, 8` and `3, 4, 5` read only from joint-record lanes
+    /// none of which is limited (§3.1 Assembly operands).
+    fn of(motion: &DesignJointMotion) -> Self {
+        let lanes = crate::design::assembly::unlimited_lanes(motion);
+        match freedom_codes(motion).as_slice() {
+            codes if motion.lanes_malformed => Self::Native(nonblank_literal!(
+                "f3d:freedom:malformed:{}",
+                codes
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
             [1] => Self::Rotation(FrameAxis::Y),
             [2] => Self::Rotation(FrameAxis::Z),
+            [6] => Self::Translation(FrameAxis::X),
             [8] => Self::Translation(FrameAxis::Z),
+            [2, 8] if lanes => Self::Cylindrical(FrameAxis::Z),
+            [3, 4, 5] if lanes => Self::Ball,
             codes => Self::Native(nonblank_literal!(
                 "f3d:freedom:{}",
                 codes
@@ -853,6 +924,8 @@ impl Freedom {
             Self::Rigid => JointMotion::Rigid,
             Self::Rotation(axis) => JointMotion::Revolute { axis: *axis },
             Self::Translation(axis) => JointMotion::Slider { axis: *axis },
+            Self::Cylindrical(axis) => JointMotion::Cylindrical { axis: *axis },
+            Self::Ball => JointMotion::Ball,
             Self::Native(name) => JointMotion::Native(name.clone()),
         }
     }
@@ -863,7 +936,7 @@ impl Freedom {
 /// rigid.
 fn freedom(form: &JointForm, motion: Option<&DesignJointMotion>) -> Freedom {
     match (motion, form) {
-        (Some(motion), _) => Freedom::of(&freedom_codes(motion)),
+        (Some(motion), _) => Freedom::of(motion),
         (None, JointForm::Revolute { .. }) => Freedom::Rotation(FrameAxis::Z),
         (None, JointForm::Slider { .. }) => Freedom::Translation(FrameAxis::Z),
         (None, _) => Freedom::Rigid,
@@ -888,6 +961,8 @@ fn offset(form: &JointForm) -> JointOffset {
         JointForm::Fixed { angle, offset, .. } => (*offset, *angle),
         JointForm::Revolute { angle } => ([zero; 3], *angle),
         JointForm::Slider { offset } => (*offset, zero),
+        JointForm::Cylindrical { angle, offset } => (*offset, *angle),
+        JointForm::Ball => ([zero; 3], zero),
         JointForm::Gears { .. } => {
             return JointOffset {
                 x: None,
@@ -1008,7 +1083,7 @@ fn limits(
                 rest,
             })
         }
-        Freedom::Rigid | Freedom::Native(_) => None,
+        Freedom::Rigid | Freedom::Cylindrical(_) | Freedom::Ball | Freedom::Native(_) => None,
     };
     entry.into_iter().collect()
 }
@@ -1017,6 +1092,30 @@ fn axis_bounds<Q>(min: f64, max: f64, value: impl Fn(f64) -> Option<Q>) -> Optio
     let min = value(min).map(Dimension::Literal);
     let max = value(max).map(Dimension::Literal);
     (min.is_some() || max.is_some()).then_some(Bounds { min, max })
+}
+
+/// How the scope joint turned its connector frames, for the freedom axis to
+/// lie on their z axis.
+#[derive(Clone, Copy)]
+enum Unturn {
+    None,
+    /// The y axis became the z axis.
+    YToZ,
+    /// The x axis became the z axis.
+    XToZ,
+}
+
+/// The frame as stored, from the frame an assembly joint turned so that
+/// its x axis became its z axis (axes (y, z, x)).
+fn unturned_x(frame: Transform) -> Option<Transform> {
+    let mut rows = frame.affine_rows();
+    for row in &mut rows {
+        let (turned_x, turned_y, turned_z) = (row[0], row[1], row[2]);
+        row[0] = turned_z;
+        row[1] = turned_x;
+        row[2] = turned_y;
+    }
+    Transform::affine(rows)
 }
 
 /// The frame as stored, from the frame an assembly joint turned so that

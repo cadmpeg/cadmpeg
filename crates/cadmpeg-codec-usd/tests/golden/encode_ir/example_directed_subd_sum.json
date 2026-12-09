@@ -82,7 +82,7 @@
             "namespace": "usd"
           }
         },
-        "message": "2 curves with no line or NURBS form and 1 surfaces that no face uses were not written",
+        "message": "2 curves with no line, conic, or NURBS form on a stated or whole range and 1 surfaces that no face uses were not written",
         "severity": "warning"
       },
       {

@@ -70,7 +70,7 @@ pub(super) fn wrapper_contained_range(
                 let first = low + phase;
                 [first, first + (to - from).rem_euclid(tau)]
             };
-            let held = |[_, last]: [f64; 2]| last <= high + ANGLE_EPSILON;
+            let held = |[first, last]: [f64; 2]| last - first <= high - low + ANGLE_EPSILON;
             let (forward, backward) = (arc(start, end), arc(end, start));
             match (held(forward), held(backward)) {
                 (true, false) => Some((forward, false)),

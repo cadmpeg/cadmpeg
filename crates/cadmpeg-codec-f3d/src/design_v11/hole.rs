@@ -30,6 +30,7 @@ use crate::design::feature_project::hole::{
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
@@ -124,6 +125,9 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source_settings: NativeOptions::new(),
     };
     super::thread::of_hole(&mut hole, source);
+    if tap == HOLE_TAP_TAPPED {
+        tapped_bore(&hole, source);
+    }
     Some(FeatureOperation::Hole(Box::new(hole)))
 }
 
@@ -136,11 +140,7 @@ const HOLE_TAP_TAPER_TAPPED: u32 = 3;
 /// Note what the bore that a tap type makes is read from.
 fn tap_type(tap: u32, source: &mut Source<'_>) {
     match tap {
-        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE => {}
-        HOLE_TAP_TAPPED => source.assume(
-            F3dLossCode::HoleTappedDiameterStored,
-            "the tapped hole keeps its stored HoleDiameter; Fusion models the bore diameter that its thread size gives",
-        ),
+        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE | HOLE_TAP_TAPPED => {}
         HOLE_TAP_TAPER_TAPPED => source.assume(
             F3dLossCode::HoleTaperTappedBoreCylindrical,
             "the taper-tapped hole keeps a cylindrical bore of its stored HoleDiameter; Fusion models the tapered bore that its thread size gives",
@@ -149,6 +149,21 @@ fn tap_type(tap: u32, source: &mut Source<'_>) {
             F3dLossCode::HoleExtentLeadingWordAssumed,
             format_args!("its sizes are read independently of its tap type {other} (DR-106)"),
         ),
+    }
+}
+
+/// Note a tapped hole whose thread states no minor diameter, the diameter to
+/// which its thread sets the bore.
+fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
+    if hole
+        .thread
+        .as_ref()
+        .is_none_or(|thread| thread.minor_diameter.is_none())
+    {
+        source.assume(
+            F3dLossCode::HoleTappedDiameterStored,
+            "the tapped hole keeps its stored HoleDiameter; the minor diameter of its thread, which Fusion gives the bore, is unread",
+        );
     }
 }
 
@@ -199,15 +214,6 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
-    let dimensioned = ["RefDim1", "RefDim2"]
-        .iter()
-        .any(|role| !source.held(role).is_empty());
-    if dimensioned {
-        source.assume(
-            F3dLossCode::HoleReferenceDimensionsNative,
-            "its carrier point is read as the point that its reference distances give (DR-254)",
-        );
-    }
     let references = references(source);
     match placed.as_mut_slice() {
         [point] => point.inputs = references,
@@ -217,8 +223,8 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     HolePositions::Placed(placed)
 }
 
-/// The edges that a hole lies at a stored distance from. Which of two
-/// distances belongs to which of two edges is not read.
+/// The edges that a hole lies at a stored distance from. `RefDimN` is the
+/// distance from the edge of the `N`-th edge group.
 fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
     let edges = source
         .read
@@ -227,16 +233,27 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .copied()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
         .collect::<Vec<_>>();
-    let distance = parameter("RefDim1", Quantity::LENGTH, source)
-        .filter(|_| edges.len() == 1 && parameter("RefDim2", Quantity::LENGTH, source).is_none());
-    if distance.is_none() && !edges.is_empty() {
+    let distances = match (
+        edges.len(),
+        parameter("RefDim1", Quantity::LENGTH, source),
+        parameter("RefDim2", Quantity::LENGTH, source),
+    ) {
+        (1, Some(first), None) => vec![first],
+        (2, Some(first), Some(second)) => vec![first, second],
+        _ => Vec::new(),
+    };
+    let held = ["RefDim1", "RefDim2"]
+        .iter()
+        .any(|role| !source.held(role).is_empty());
+    if distances.is_empty() && (held || !edges.is_empty()) {
         source.unstated("the distances of a position");
     }
     edges
         .into_iter()
-        .map(|edge| {
+        .enumerate()
+        .map(|(index, edge)| {
             let selection = source.members(Some(edge), "an edge of a position");
-            match &distance {
+            match distances.get(index) {
                 Some(distance) => ConstructionInput {
                     value: Some(ScalarDimension::Length(Dimension::Parameter(
                         distance.clone(),
@@ -394,8 +411,11 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
         (Some(1), None)
             if saved
-                && hole_start_faces_only(source.scope, source.read.index.face_operands)
-                    == Some(true) =>
+                && hole_start_faces_only(
+                    source.scope,
+                    source.read.index.face_operands,
+                    body_follower(source),
+                ) == Some(true) =>
         {
             Limit::ThroughAll
         }
@@ -405,6 +425,22 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             Limit::Unread
         }
     })
+}
+
+/// The face operand that names no face after the whole-body member of the
+/// scope's one role-0x5 group: the operand at the indexed record that
+/// immediately follows the member, with a `bounded_face` recipe without
+/// references.
+fn body_follower(source: &Source<'_>) -> Option<u32> {
+    let group = source.group(DesignOperandRole::ROLE_0X5)?;
+    let [member] = group.members() else {
+        return None;
+    };
+    let body = source.read.body_recipe(source.scope, member.value)?;
+    let follower = source.read.face(source.scope, body.next_record_index())?;
+    (follower.recipe_kind == ConstructionRecipeKind::BoundedFace
+        && follower.recipe_references.is_empty())
+    .then_some(follower.record_index())
 }
 
 #[cfg(test)]

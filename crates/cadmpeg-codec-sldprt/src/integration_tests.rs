@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
+mod cam;
+mod construction_order;
 mod scan;
+mod sheet_metal;
 
+mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
 mod mesh_bodies;
@@ -795,6 +799,8 @@ mod default_properties;
 
 mod weldment_refusal;
 
+mod class_map_reconciliation;
+
 mod partial_decode;
 
 mod partition_sketches;
@@ -802,6 +808,8 @@ mod partition_sketches;
 mod configuration_states;
 
 mod dimension_class_loss;
+
+mod solidworks_2026_sketch;
 
 fn face_table_bytes() -> Vec<u8> {
     let mut out = descriptor(4, 8, 1, &3_u32.to_le_bytes());
@@ -950,3 +958,7 @@ fn ignored_spun_profile_interval_reaches_the_decode_report() {
 }
 
 mod principal_plane_frames;
+
+mod native_sketch_inventory;
+
+mod revolve;
