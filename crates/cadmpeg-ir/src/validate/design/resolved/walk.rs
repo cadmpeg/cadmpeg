@@ -214,7 +214,8 @@ impl<'a> Forest<'a> {
     /// record on such a chain, each after its base. `bottom` gives the state
     /// a chain ends on, `None` where it does not resolve. `visit` applies the
     /// record's delta to the state and checks it; the walk undoes the delta
-    /// once every record resting on it is visited.
+    /// once every record resting on it is visited, and drops the state of a
+    /// bottom once every record above it is visited.
     pub(super) fn walk(
         &self,
         ctx: &DecodeContext<'_>,
@@ -258,14 +259,18 @@ impl<'a> Forest<'a> {
             let Some(mut state) = bottom(below)? else {
                 continue;
             };
+            let mut entering = roots.len();
             let mut steps: Vec<Step> = roots.into_iter().rev().map(Step::Enter).collect();
             while let Some(step) = steps.pop() {
                 match step {
                     Step::Enter(at) => {
+                        entering -= 1;
                         steps.push(Step::Leave(state.mark()));
                         visit(at, self.records[at], &mut state)?;
+                        entering += children[at].len();
                         steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
                     }
+                    Step::Leave(_) if entering == 0 => break,
                     Step::Leave(mark) => state.undo(ctx, mark)?,
                 }
             }
