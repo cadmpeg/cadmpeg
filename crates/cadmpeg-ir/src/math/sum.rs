@@ -1169,8 +1169,11 @@ pub(crate) fn product_sum<const N: usize>(
 #[derive(Clone, Copy)]
 pub(crate) struct LaneProductSums<const LANES: usize> {
     sum: [f64; LANES],
+    /// The largest magnitude of a lane product.
     largest: [f64; LANES],
-    exact: [bool; LANES],
+    /// The smallest magnitude of a lane product or of a product of shared
+    /// factors that a lane product is formed from.
+    smallest: [f64; LANES],
 }
 
 impl<const LANES: usize> Default for LaneProductSums<LANES> {
@@ -1178,7 +1181,7 @@ impl<const LANES: usize> Default for LaneProductSums<LANES> {
         Self {
             sum: [0.0; LANES],
             largest: [0.0; LANES],
-            exact: [false; LANES],
+            smallest: [f64::INFINITY; LANES],
         }
     }
 }
@@ -1213,23 +1216,28 @@ impl<const LANES: usize> LaneProductSums<LANES> {
         lanes: [f64; LANES],
     ) {
         let mut product = 1.0_f64;
-        let mut exact = false;
+        let mut smallest = f64::INFINITY;
         for factor in shared {
             if factor == 0.0 {
                 return;
             }
             product *= factor;
-            exact |= !product.is_normal();
+            smallest = smaller(smallest, product.abs());
         }
+        // A zero lane factor adds negative zero, which leaves the sum
+        // unchanged, so each lane takes the same steps without a branch.
         for (lane, factor) in lanes.into_iter().enumerate() {
-            if factor == 0.0 {
-                continue;
-            }
+            let live = factor != 0.0;
             let lane_product = product * factor;
-            self.exact[lane] |= exact || !lane_product.is_normal();
-            self.sum[lane] += lane_product;
-            self.largest[lane] = self.largest[lane].max(lane_product.abs());
-            self.exact[lane] |= !self.sum[lane].is_finite();
+            let term = if live { lane_product } else { -0.0 };
+            let low = if live {
+                smaller(smallest, lane_product.abs())
+            } else {
+                f64::INFINITY
+            };
+            self.sum[lane] += term;
+            self.largest[lane] = larger(self.largest[lane], term.abs());
+            self.smallest[lane] = smaller(self.smallest[lane], low);
         }
     }
 
@@ -1237,13 +1245,37 @@ impl<const LANES: usize> LaneProductSums<LANES> {
     pub(crate) fn finish(&self) -> [LaneSum; LANES] {
         std::array::from_fn(|lane| {
             let (sum, largest) = (self.sum[lane], self.largest[lane]);
-            let exact = self.exact[lane] || (largest != 0.0 && sum.abs() / largest < f64::EPSILON);
+            // A product outside the normal range, and a sum that left the
+            // finite range, which no later finite term brings back.
+            let outside =
+                self.smallest[lane] < f64::MIN_POSITIVE || largest > f64::MAX || !sum.is_finite();
+            let exact = outside || (largest != 0.0 && sum.abs() / largest < f64::EPSILON);
             if exact {
                 LaneSum::Replay
             } else {
                 LaneSum::Settled(scaled_finite(sum))
             }
         })
+    }
+}
+
+/// The smaller of two magnitudes that are not NaN.
+#[inline]
+fn smaller(left: f64, right: f64) -> f64 {
+    if right < left {
+        right
+    } else {
+        left
+    }
+}
+
+/// The larger of two magnitudes that are not NaN.
+#[inline]
+fn larger(left: f64, right: f64) -> f64 {
+    if right > left {
+        right
+    } else {
+        left
     }
 }
 
