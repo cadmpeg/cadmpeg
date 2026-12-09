@@ -4393,7 +4393,7 @@ anchor = '`u_x,u_y,u_z,v_y,v_z` | 67 |'
 name = "sheet_plane_signed_v_payload"
 parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
 kind = "byte"
-section = "6.3"
+section = "6.4"
 anchor = "Selector `08 68 1d` stores origin XYZ"
 size = 35
 
@@ -4422,7 +4422,7 @@ anchor = "Selector `08 68 1d` stores origin XYZ"
 name = "sheet_plane_implicit_v_payload"
 parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
 kind = "byte"
-section = "6.3"
+section = "6.4"
 anchor = "Selector `d4 a0` stores origin XYZ"
 size = 74
 
@@ -4465,7 +4465,7 @@ anchor = "Selector `d4 a0` stores origin XYZ"
 name = "sheet_plane_explicit_v_payload"
 parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
 kind = "byte"
-section = "6.3"
+section = "6.4"
 anchor = "Selector `d4 20` adds V's signed Y component"
 size = 82
 
@@ -4515,7 +4515,7 @@ anchor = "Selector `d4 20` adds V's signed Y component"
 name = "sheet_plane_explicit_v_a0_payload"
 parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
 kind = "byte"
-section = "6.3"
+section = "6.4"
 anchor = "The 82-byte `d4 a0` form stores V's signed Y component"
 size = 82
 
@@ -5335,3 +5335,529 @@ area = "`u32le`-headed class-`0x20`/`0x21`/`0x16`/`0x32` carriers, bitmask plane
 reason = "Each record begins with variable-width `allocation_reference` tokens, variable-length knot/pole lanes, or omitted-coordinate bitmasks that shift every subsequent offset."
 section = "6.3"
 anchor = "Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store"
+
+[[record]]
+name = "sheet_plane_a4_00_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `a4 00` stores origin"
+size = 98
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "Selector `a4 00` stores origin"
+value = [0xa4, 0x00]
+
+[[record.field]]
+name = "origin"
+offset = 2
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `a4 00` stores origin"
+note = "Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u"
+offset = 26
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `a4 00` stores origin"
+note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v_xz"
+offset = 50
+type = "f64[2]"
+source = "derived"
+anchor = "Selector `a4 00` stores origin"
+note = "Offset 50 is the 2-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 16 bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 66
+type = "f64[4]"
+source = "derived"
+anchor = "Selector `a4 00` stores origin"
+note = "Offset 66 is the 2-byte selector plus 64 bytes of preceding binary64 fields; this field occupies 32 bytes."
+
+[[record]]
+name = "sheet_plane_b4_50_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `b4 50` stores origin"
+size = 74
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "Selector `b4 50` stores origin"
+value = [0xb4, 0x50]
+
+[[record.field]]
+name = "origin"
+offset = 2
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `b4 50` stores origin"
+note = "Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u_y"
+offset = 26
+type = "f64"
+source = "derived"
+anchor = "Selector `b4 50` stores origin"
+note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record.field]]
+name = "direction_v_z"
+offset = 34
+type = "f64"
+source = "derived"
+anchor = "Selector `b4 50` stores origin"
+note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 42
+type = "f64[4]"
+source = "derived"
+anchor = "Selector `b4 50` stores origin"
+note = "Offset 42 is the 2-byte selector plus 40 bytes of preceding binary64 fields; this field occupies 32 bytes."
+
+[[record]]
+name = "sheet_plane_d4_68_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `d4 68` stores origin"
+size = 66
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "Selector `d4 68` stores origin"
+value = [0xd4, 0x68]
+
+[[record.field]]
+name = "origin"
+offset = 2
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `d4 68` stores origin"
+note = "Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v_y"
+offset = 26
+type = "f64"
+source = "derived"
+anchor = "Selector `d4 68` stores origin"
+note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 34
+type = "f64[4]"
+source = "derived"
+anchor = "Selector `d4 68` stores origin"
+note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 32 bytes."
+
+[[record]]
+name = "sheet_plane_b4_de_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `b4 de` stores origin"
+size = 42
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "Selector `b4 de` stores origin"
+value = [0xb4, 0xde]
+
+[[record.field]]
+name = "origin_x"
+offset = 2
+type = "f64"
+source = "derived"
+anchor = "Selector `b4 de` stores origin"
+note = "Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 10
+type = "f64[4]"
+source = "derived"
+anchor = "Selector `b4 de` stores origin"
+note = "Offset 10 is the 2-byte selector plus 8 bytes of preceding binary64 fields; this field occupies 32 bytes."
+
+[[record]]
+name = "sheet_plane_d4_e8_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `d4 e8` stores origin"
+size = 58
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "Selector `d4 e8` stores origin"
+value = [0xd4, 0xe8]
+
+[[record.field]]
+name = "origin"
+offset = 2
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `d4 e8` stores origin"
+note = "Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 26
+type = "f64[4]"
+source = "derived"
+anchor = "Selector `d4 e8` stores origin"
+note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 32 bytes."
+
+[[record]]
+name = "sheet_plane_e4_58_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `e4 58` stores origin"
+size = 66
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "Selector `e4 58` stores origin"
+value = [0xe4, 0x58]
+
+[[record.field]]
+name = "origin"
+offset = 2
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `e4 58` stores origin"
+note = "Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v_x"
+offset = 26
+type = "f64"
+source = "derived"
+anchor = "Selector `e4 58` stores origin"
+note = "Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record.field]]
+name = "bounds"
+offset = 34
+type = "f64[4]"
+source = "derived"
+anchor = "Selector `e4 58` stores origin"
+note = "Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 32 bytes."
+
+[[record]]
+name = "sheet_plane_08_00_1a_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 00 1a` stores origin"
+size = 67
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 00 1a` stores origin"
+value = [0x08, 0x00, 0x1a]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 1a` stores origin"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u"
+offset = 27
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 1a` stores origin"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v_xz"
+offset = 51
+type = "f64[2]"
+source = "derived"
+anchor = "Selector `08 00 1a` stores origin"
+note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 16 bytes."
+
+[[record]]
+name = "sheet_plane_08_40_1b_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 40 1b` stores origin"
+size = 51
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 40 1b` stores origin"
+value = [0x08, 0x40, 0x1b]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 40 1b` stores origin"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u_xy"
+offset = 27
+type = "f64[2]"
+source = "derived"
+anchor = "Selector `08 40 1b` stores origin"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 16 bytes."
+
+[[record.field]]
+name = "direction_v_z"
+offset = 43
+type = "f64"
+source = "derived"
+anchor = "Selector `08 40 1b` stores origin"
+note = "Offset 43 is the 3-byte selector plus 40 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record]]
+name = "sheet_plane_08_50_1b_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 50 1b` stores origin"
+size = 43
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 50 1b` stores origin"
+value = [0x08, 0x50, 0x1b]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 50 1b` stores origin"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u_y"
+offset = 27
+type = "f64"
+source = "derived"
+anchor = "Selector `08 50 1b` stores origin"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record.field]]
+name = "direction_v_z"
+offset = 35
+type = "f64"
+source = "derived"
+anchor = "Selector `08 50 1b` stores origin"
+note = "Offset 35 is the 3-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record]]
+name = "sheet_plane_08_58_1b_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 58 1b` stores origin"
+size = 35
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 58 1b` stores origin"
+value = [0x08, 0x58, 0x1b]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 58 1b` stores origin"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v_z"
+offset = 27
+type = "f64"
+source = "derived"
+anchor = "Selector `08 58 1b` stores origin"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record]]
+name = "sheet_plane_08_d0_1b_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 d0 1b` stores origin"
+size = 35
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 d0 1b` stores origin"
+value = [0x08, 0xd0, 0x1b]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 d0 1b` stores origin"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u_y"
+offset = 27
+type = "f64"
+source = "derived"
+anchor = "Selector `08 d0 1b` stores origin"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes."
+
+[[record]]
+name = "sheet_plane_08_d8_1b_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 d8 1b` stores origin"
+size = 27
+note = "Selector bytes followed by the stated binary64 fields; size is their summed width."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 d8 1b` stores origin"
+value = [0x08, 0xd8, 0x1b]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 d8 1b` stores origin"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record]]
+name = "sheet_plane_08_00_18_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 00 18` stores origin XYZ"
+size = 75
+note = "Selector bytes followed by the stated binary64 fields; no bounds are stored."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 00 18` stores origin XYZ"
+value = [0x08, 0x00, 0x18]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 18` stores origin XYZ"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u"
+offset = 27
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 18` stores origin XYZ"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v"
+offset = 51
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 18` stores origin XYZ"
+note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record]]
+name = "sheet_plane_08_e8_1d_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 e8 1d` stores origin XYZ"
+size = 27
+note = "Selector bytes followed by the stated binary64 fields; no bounds are stored."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 e8 1d` stores origin XYZ"
+value = [0x08, 0xe8, 0x1d]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 e8 1d` stores origin XYZ"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::brep::{
-    ShapePayloadRecord, Tables, TextOrientation, TextShapeKind, TextSurface, TextTShapeGeometry,
-};
+use crate::brep::{Tables, TextOrientation, TextShapeKind, TextSurface, TextTShapeGeometry};
 use crate::FcstdCodec;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -24,13 +22,7 @@ fn authored_binary_exact_shape_declared_reading_matches_source_dimensions() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     crate::test_support::test_archive::assert_valid_document(decoded.ir());
-    let payloads = decoded
-        .ir()
-        .native
-        .namespace("fcstd")
-        .unwrap()
-        .arena_as::<ShapePayloadRecord>("shape_payloads")
-        .unwrap();
+    let payloads = crate::test_support::shape_payloads(decoded.ir());
     let [payload] = payloads.as_slice() else {
         panic!("one shape payload")
     };

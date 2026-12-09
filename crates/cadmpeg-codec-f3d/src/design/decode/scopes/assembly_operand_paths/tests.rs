@@ -939,3 +939,58 @@ fn typed_path_keeps_its_identity_pair_words() {
     assert!(read(&listed, None).is_some_and(|path| path.identity_pair_words().is_empty()));
     assert!(read(&changed, None).is_none());
 }
+
+#[test]
+fn version_four_wide_locator_keeps_frame_with_assumed_prefix() {
+    check_version_four_wide_locator(0, [1, 2, 3], true);
+}
+
+#[test]
+fn version_four_wide_locator_clean_prefix_has_no_assumption() {
+    check_version_four_wide_locator(3, [0; 3], false);
+}
+
+fn check_version_four_wide_locator(prefix: u32, middle: [u8; 3], assumed: bool) {
+    let mut bytes = vec![0; 215];
+    bytes[..4].copy_from_slice(&3_u32.to_le_bytes());
+    bytes[4..7].copy_from_slice(b"337");
+    bytes[7..11].copy_from_slice(&64_u32.to_le_bytes());
+    bytes[39..43].copy_from_slice(&prefix.to_le_bytes());
+    bytes[46..49].copy_from_slice(&middle);
+    for ordinal in 0..16 {
+        let value = if ordinal % 5 == 0 { 1.0_f64 } else { 0.0 };
+        bytes[58 + ordinal * 8..66 + ordinal * 8].copy_from_slice(&value.to_le_bytes());
+    }
+    write_reference(&mut bytes, 187, 10);
+    write_reference(&mut bytes, 198, 66);
+    bytes[209..213].copy_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&envelope_bytes(10)[190..]);
+    let types = std::collections::HashMap::from([(64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 4))]);
+    let mut scope = DesignParameterScope::empty("generated:scope", DesignFeatureKind::AsBuilt, 10);
+    scope
+        .try_edit(|draft| {
+            crate::design::test_support::lengthen_scope_frame(draft, 257);
+            draft.reference_count_offset = 153;
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(Vec::new());
+            draft.layout_fixture_references();
+            draft.feature_ordinal_offset = 181;
+        })
+        .unwrap();
+    let path = exact_assembly_operand_path_envelope(&bytes, &scope, &types, 64, 1, 0, |_| Ok(()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(path.byte_offset(), 215);
+    let frame = super::super::assembly_operand_frames::exact_as_built_operand_frame(
+        &bytes, &path, &scope, &types,
+    )
+    .unwrap();
+    assert_eq!(frame.transform_offset, 58);
+    let loss = super::version_four_wide_prefix_loss(&bytes, &path, &types);
+    assert_eq!(loss.is_some(), assumed);
+    if let Some(loss) = loss {
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::AssemblyLocatorPrefixFrameAssumed.kind()
+        );
+    }
+}

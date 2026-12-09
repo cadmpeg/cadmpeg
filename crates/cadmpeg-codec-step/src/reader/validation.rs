@@ -21,6 +21,7 @@ use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
+use super::claims::Claims;
 use super::decode_text;
 use super::geometry::GeometryData;
 use super::topology::TopologyData;
@@ -49,7 +50,7 @@ pub(super) fn decode(
     if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
             value: (),
-            claims: HashSet::new(),
+            claims: Claims::default(),
             notes: Vec::new(),
             losses: Vec::new(),
         });
@@ -58,7 +59,7 @@ pub(super) fn decode(
         let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
         return Ok(StageOutcome {
             value: (),
-            claims,
+            claims: claims.into(),
             notes: Vec::new(),
             losses,
         });
@@ -256,7 +257,7 @@ pub(super) fn decode(
     losses.append(&mut material_losses);
     Ok(StageOutcome {
         value: (),
-        claims: typed,
+        claims: typed.into(),
         notes: Vec::new(),
         losses,
     })

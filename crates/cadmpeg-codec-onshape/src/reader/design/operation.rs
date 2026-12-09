@@ -225,9 +225,9 @@ fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
     }
 }
 
-fn read(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
+fn read<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
 ) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {

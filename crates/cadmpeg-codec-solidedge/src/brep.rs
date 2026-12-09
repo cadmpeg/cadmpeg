@@ -119,6 +119,66 @@ fn malformed(message: &str) -> CodecError {
 fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
     node.pointer(field).filter(|index| *index > 1)
 }
+/// The key of the attribute definition that holds the role string of a body.
+const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
+/// The role number of a construction body.
+const ROLE_CONSTRUCTION: u32 = 96;
+
+/// The number of a role string, `SE <build> Type<number>`.
+fn role_number(text: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(text).ok()?;
+    let (head, number) = text.rsplit_once("Type")?;
+    (head.len() > 3 && head.starts_with("SE ") && head.ends_with(' ')).then_some(())?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok()
+}
+
+/// The value nodes in the `fields` lists of the attributes of the role
+/// definition that `body` owns, in stored order.
+fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
+    nodes
+        .values()
+        .copied()
+        .filter(|node| node.kind() == kind::ATTRIBUTE && ptr(*node, "owner") == Some(body))
+        .filter(|attribute| {
+            let definition = ptr(*attribute, "definition").and_then(|index| nodes.get(&index));
+            let key = definition
+                .and_then(|definition| ptr(*definition, "identifier"))
+                .and_then(|index| nodes.get(&index));
+            matches!((definition, key), (Some(definition), Some(key))
+                if definition.kind() == kind::ATTRIB_DEF
+                    && key.kind() == kind::KEY
+                    && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
+        })
+        .flat_map(|attribute| attribute.pointer_list("fields").unwrap_or_default())
+        .filter(|index| *index > 1)
+        .filter_map(|index| nodes.get(&index).copied())
+        .collect()
+}
+
+/// The role number that an attribute of the role definition on `body` states.
+fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+    role_values(nodes, body)
+        .into_iter()
+        .filter(|values| values.kind() == kind::CHAR_VALUES)
+        .find_map(|values| role_number(&values.chars("values")?))
+}
+
+/// The body identifier: the first value of the `REAL_VALUES` node of the role
+/// attribute on `body` (`docs/formats/solidedge.md` §7.1).
+fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+    role_values(nodes, body)
+        .into_iter()
+        .filter(|values| values.kind() == kind::REAL_VALUES)
+        .find_map(|values| {
+            let first = *values.reals("values")?.first()?;
+            (first.trunc().to_bits() == first.to_bits())
+                .then(|| cadmpeg_core::convert::truncate_f64_to_u32(first))
+                .flatten()
+        })
+}
 fn sense(node: Node<'_>) -> Option<Sense> {
     match node.char("sense") {
         Some(b'+') => Some(Sense::Forward),
@@ -478,12 +538,15 @@ struct FaceRead {
 }
 
 /// The document of one partition, and the `res_linear` (metres) that each of
-/// its bodies stores.
+/// its bodies stores. `displays` maps a body identifier to its display state
+/// (§7.2); a body whose identifier it does not name has no stated display
+/// state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
+    displays: &BTreeMap<u32, bool>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -524,13 +587,22 @@ pub(crate) fn project(
                 "a body names an instance whose transform is not read; the body keeps the coordinates of its partition",
             ));
         }
+        // CADIR states no construction role for a body. The role stays in the
+        // loss so that a consumer does not read the body as design geometry.
+        if body_role(&nodes, body.index()) == Some(ROLE_CONSTRUCTION) {
+            losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
+                "the body of node {} is a construction body, not design geometry",
+                body.index()
+            )));
+        }
         ir.geometry.bodies.push(Body {
             id: body_id(stream, body.index()),
             kind: body_kind,
             transform: None,
             name: None,
             color: None,
-            visible: None,
+            visible: body_identifier(&nodes, body.index())
+                .and_then(|identifier| displays.get(&identifier).copied()),
             unstated: None,
         });
         let mut candidates = Vec::new();
@@ -903,7 +975,7 @@ pub(crate) fn project(
                         {
                             let owner = curve_id(stream, curve_index);
                             if let Some(fit) = &chart.fit {
-                                fit_tolerances.insert(owner.clone(), fit.fit_tolerance.get());
+                                fit_tolerances.insert(owner.clone(), fit.fit_tolerance().get());
                             }
                             if let Some((departure, moved)) = crate::trace::conform(
                                 ctx,
@@ -1596,7 +1668,7 @@ fn periodic_range([start, end]: [f64; 2], lower: f64, period: f64) -> [f64; 2] {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_id, edge_id, periodic_range, point_id, trim_edges, vertex_id};
+    use super::{curve_id, edge_id, periodic_range, point_id, role_number, trim_edges, vertex_id};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -1643,6 +1715,19 @@ mod tests {
         assert_eq!(ir.geometry.edges[0].carrier.curve(), Some(&curve_id(0, 1)));
         assert!(losses.is_empty());
         ctx.finish_session().expect("session");
+    }
+    #[test]
+    fn role_string_states_its_trailing_number() {
+        assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
+        assert_eq!(role_number(b"SE 7.0.0.1 Type86"), Some(86));
+        assert_eq!(role_number(b"SE 1 Type0"), Some(0));
+        assert_eq!(role_number(b"SE 7.0.0.1 Type"), None);
+        assert_eq!(role_number(b"SE 7.0.0.1 Type9x"), None);
+        assert_eq!(role_number(b"SE 7.0.0.1 Type+9"), None);
+        assert_eq!(role_number(b"7.0.0.1 Type96"), None);
+        assert_eq!(role_number(b"SE Type96"), None);
+        assert_eq!(role_number(b"SE 1 Type99999999999"), None);
+        assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
     #[test]
     fn periodic_trim_starts_in_the_canonical_turn() {
