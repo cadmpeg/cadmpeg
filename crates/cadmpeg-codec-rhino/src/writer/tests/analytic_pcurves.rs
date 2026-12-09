@@ -916,16 +916,11 @@ fn a_taken_patch_pcurve_identity_keeps_the_face_out() {
             },
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
         });
-    ir.geometry.faces.push(Face {
-        id: id("face", "other"),
-        shell: id("shell", "band"),
-        surface: id("surface", "band"),
-        sense: Sense::Reversed,
-        loops: FaceLoops::unspecified(vec![id("loop", "other")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    let mut other = ir.geometry.faces[0].clone();
+    other.id = id("face", "other");
+    other.sense = Sense::Reversed;
+    other.loops = FaceLoops::unspecified(vec![id("loop", "other")]);
+    ir.geometry.faces.push(other);
     ir.geometry.coedges.push(Coedge {
         id: id("coedge", "other"),
         owner_loop: id("loop", "other"),
