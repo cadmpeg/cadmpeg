@@ -3902,15 +3902,25 @@ an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
 The semantic writer writes an open edge that states no parameter range over
-the range that its vertices fix on its curve. A vertex farther from the curve
-than the edge's coincidence allowance has its tolerance raised to that
-distance (`geometry.vertex-tolerance-widened`). Where the curve passes a
-vertex on two arcs, the edge takes the shortest arc that passes neither vertex
-between its ends (`writer.edge-range-assumed`). A line or conic edge whose
-vertex lies beyond the allowance is ranged between the vertices' feet on the
-curve and is charged `export:record.invalid`. A trim or a use curve of the
-edge fixes its direction. An edge for which no range follows from its curve
-and vertices leaves out the faces that use it.
+the range that its vertices fix on its curve. Each vertex inverts onto the
+curve within the edge's coincidence allowance: the largest of the
+coincidence tolerance, the document linear tolerance, and the tolerances of
+the edge, its two vertices and the cache fit of its curve. An edge that runs
+against its line or aperiodic NURBS curve is written with its ends exchanged
+and its uses reversed, where no trim or use curve fixes its direction. Where
+the curve passes a vertex on two arcs, the edge takes the shortest arc that
+the writer can state: one that passes neither vertex between its ends and
+that runs in the edge's direction where a trim or use curve fixes it
+(`writer.edge-range-assumed`). A line or conic edge whose vertex lies beyond
+the allowance is ranged between the vertices' feet on the curve and is
+charged `export:record.invalid`. On any other ranged edge, a vertex farther
+from the end of the range than the larger of its own tolerance and the
+edge's tolerance (the document linear tolerance where the edge states none)
+has its tolerance raised to that distance
+(`geometry.vertex-tolerance-widened`). An edge for which no range follows
+from its curve and vertices, and an edge whose trim or use curve fixes a
+direction against its line or aperiodic NURBS curve, leave out the faces
+that use them.
 
 ### 15.3 Trim
 

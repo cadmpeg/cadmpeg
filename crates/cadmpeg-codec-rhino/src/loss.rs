@@ -241,10 +241,10 @@ pub(crate) enum RhinoLossCode {
     WriterEdgeSplit,
     /// An open edge that states no parameter range, on a curve that passes a
     /// vertex of the edge on two arcs, is written over the shortest arc that
-    /// passes neither vertex between its ends.
+    /// the writer can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
     /// A vertex is written with its tolerance raised to its distance from
-    /// the end of an edge's curve, so that the edge's range reaches it.
+    /// the end of the range the writer states for an open edge.
     VertexToleranceWidened,
     /// A subdivision cage is written as a mesh of its control net, without
     /// the subdivision rule.
