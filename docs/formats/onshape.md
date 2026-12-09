@@ -981,3 +981,22 @@ refuses a hem with no `hemAlignment` or another value as a native form.
 `oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
 negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
 from `oppositeExtrudeDirection`, as for an extrude.
+
+`sheetMetalCornerBreak` selects corners with `entities`. `allowEdgeOverflow`
+must be false; `keepEdges` is then inactive. `blendType = FILLET` with
+`crossSection = CIRCULAR`, `blendControlType = RADIUS`, and `isAsymmetric`
+false breaks each corner with a round of `radius`. `blendType = CHAMFER` with
+`chamferType = EQUAL_OFFSETS` and `chamferMethod = FACE_OFFSET` cuts each
+corner with equal legs of `width`. The parameters of the other blend form are
+inactive. The decoder refuses conic or curvature sections, width control,
+asymmetric rounds, edge overflow, `TWO_OFFSETS`, `OFFSET_ANGLE`, and
+`APEX_RANGE` as native forms.
+
+`sheetMetalUnfold` with `unfoldAll = true` flattens every bend about the face
+that `holdEntity` selects. The IR unfold has no part field, so `partToUnfold`
+stays a native option and is reported as not projected. The decoder refuses
+`unfoldAll = false`, an absent `unfoldAll`, and an empty `holdEntity`, because
+no stored parameter names the bends or the fixed face.
+
+`sheetMetalRefold` folds back the bends that `toRefold` selects. The decoder
+refuses an empty selection.

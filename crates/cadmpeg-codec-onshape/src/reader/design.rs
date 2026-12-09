@@ -342,6 +342,9 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("bendAngle", "Angle", Angle),
             ("bendRadius", "Radius", Length),
         ],
+        Some("sheetMetalCornerBreak") => {
+            &[("radius", "Radius", Length), ("width", "Distance", Length)]
+        }
         Some("sheetMetalHem") => &[
             ("length", "Length", Length),
             ("innerRadius", "Radius", Length),
@@ -424,6 +427,8 @@ impl Source<'_> {
             (Some("fillet"), "otherRadius") => {
                 flag("isAsymmetric") && tag("blendControlType") != Some("WIDTH")
             }
+            (Some("sheetMetalCornerBreak"), "radius") => tag("blendType") == Some("FILLET"),
+            (Some("sheetMetalCornerBreak"), "width") => tag("blendType") == Some("CHAMFER"),
             (Some("chamfer"), "width1" | "width2") => tag("chamferType") == Some("TWO_OFFSETS"),
             (Some("chamfer"), "width") => tag("chamferType") != Some("TWO_OFFSETS"),
             (Some("chamfer"), "angle") => {
