@@ -92,7 +92,7 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                         nodes.push((u, v));
                     }
                 }
-                let mut grid = CoarseGrid::take(surface, nodes.len());
+                let mut grid = CoarseGrid::take(surface, &nodes);
                 // A node whose lower bound exceeds the best distance found
                 // cannot be the first minimum, so it is not evaluated.
                 let bounds =
@@ -237,27 +237,35 @@ struct CoarseGrids {
 /// A surface's points at the coarse start nodes, so that searches from no
 /// seed on one surface evaluate each node once.
 struct CoarseGrid {
-    /// A copy of the surface, or `None` for a surface too large to keep.
-    surface: Option<NurbsSurface>,
+    /// A copy of the surface with its pole count, or `None` for a surface
+    /// too large to keep.
+    surface: Option<(NurbsSurface, usize)>,
     /// By node index; `None` for a node not evaluated yet.
     points: Vec<Option<PaidPoint>>,
 }
 
 impl CoarseGrid {
-    /// This thread's grid of `surface`, or an empty one.
-    fn take(surface: &NurbsSurface, nodes: usize) -> Self {
-        let poles = pole_count(surface);
+    /// This thread's grid of `surface` at `nodes`, or an empty one.
+    fn take(surface: &NurbsSurface, nodes: &[(FiniteReal, FiniteReal)]) -> Self {
         let kept = COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();
             let grid = grids.grids.remove(&std::ptr::from_ref(surface).addr())?;
-            grids.poles -= poles_of(&grid);
+            grids.poles -= grid.poles();
             Some(grid)
         });
-        kept.filter(|grid| grid.surface.as_ref() == Some(surface))
-            .unwrap_or_else(|| Self {
-                surface: (poles <= KEPT_SURFACE_POLES).then(|| surface.clone()),
-                points: vec![None; nodes],
-            })
+        kept.filter(|grid| {
+            grid.surface
+                .as_ref()
+                .is_some_and(|(kept, _)| kept == surface)
+        })
+        .unwrap_or_else(|| Self {
+            surface: surface
+                .u_count()
+                .checked_mul(surface.v_count())
+                .filter(|poles| *poles <= KEPT_SURFACE_POLES)
+                .map(|poles| (surface.clone(), poles)),
+            points: vec![None; nodes.len()],
+        })
     }
 
     /// Keep this grid of `surface` for the next search on it.
@@ -265,7 +273,7 @@ impl CoarseGrid {
         if self.surface.is_none() {
             return;
         }
-        let poles = poles_of(&self);
+        let poles = self.poles();
         COARSE_GRIDS.with(|grids| {
             let mut grids = grids.borrow_mut();
             if grids.poles + poles > KEPT_POLES {
@@ -274,18 +282,15 @@ impl CoarseGrid {
             }
             grids.poles += poles;
             if let Some(replaced) = grids.grids.insert(std::ptr::from_ref(surface).addr(), self) {
-                grids.poles -= poles_of(&replaced);
+                grids.poles -= replaced.poles();
             }
         });
     }
-}
 
-fn pole_count(surface: &NurbsSurface) -> usize {
-    surface.u_count().saturating_mul(surface.v_count())
-}
-
-fn poles_of(grid: &CoarseGrid) -> usize {
-    grid.surface.as_ref().map_or(0, pole_count)
+    /// The poles of the kept copy of the surface.
+    fn poles(&self) -> usize {
+        self.surface.as_ref().map_or(0, |(_, poles)| *poles)
+    }
 }
 
 /// A NURBS surface point at the parameters it was asked for, with the steps
