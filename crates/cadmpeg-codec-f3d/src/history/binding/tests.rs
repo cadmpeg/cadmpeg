@@ -470,11 +470,83 @@ fn shell_face_chain_change() {
 }
 
 #[test]
-fn uncovered_record_falls_back() {
+fn unreached_record_insertion_stays_incremental() {
     let a = fixture();
     let mut b = a.clone();
     b.insert(40, record(40, "unused", Vec::new()));
     let stats = compare_step(&a, &b, &Slots::from([40]), None);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn unreached_loop_deletion_stays_incremental() {
+    let mut a = fixture();
+    a.insert(40, refs(40, "loop", &[(4, 41), (5, 10)]));
+    a.insert(
+        41,
+        refs(41, "coedge", &[(3, 41), (4, 41), (6, 14), (8, 40)]),
+    );
+    let mut b = a.clone();
+    b.remove(&40);
+    b.remove(&41);
+    let stats = compare_step(&a, &b, &Slots::from([40, 41]), None);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn unreached_edge_on_a_walked_curve_falls_back() {
+    let a = fixture();
+    let mut b = a.clone();
+    b.insert(40, refs(40, "edge", &[(3, 15), (5, 15), (8, 17)]));
+    let stats = compare_step(&a, &b, &Slots::from([40]), None);
+    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+}
+
+#[test]
+fn unreached_record_with_a_subtype_reference_falls_back() {
+    let mut a = fixture();
+    a.get_mut(&11).unwrap().tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("example".into()),
+        Token::SubtypeClose,
+    ]
+    .into();
+    let mut b = a.clone();
+    b.insert(
+        40,
+        record(
+            40,
+            "unused",
+            vec![
+                Token::SubtypeOpen,
+                Token::Ident("ref".into()),
+                Token::Long(0),
+                Token::SubtypeClose,
+            ],
+        ),
+    );
+    let stats = compare_step(&a, &b, &Slots::from([40]), None);
+    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+}
+
+#[test]
+fn point_of_a_free_saved_edge_falls_back() {
+    let mut a = fixture();
+    a.extend([
+        (30, refs(30, "edge", &[(3, 31), (5, 31), (8, 17)])),
+        (31, refs(31, "vertex", &[(3, 30), (4, 32)])),
+        (
+            32,
+            record(
+                32,
+                "point",
+                vec![Token::Ref(-1), Token::Position([0.0, 0.0, 0.0])],
+            ),
+        ),
+    ]);
+    let mut b = a.clone();
+    b.get_mut(&32).unwrap().tokens = vec![Token::Ref(-1), Token::Position([1.0, 0.0, 0.0])].into();
+    let stats = compare_step(&a, &b, &Slots::from([32]), Some(40));
     assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
 }
 
