@@ -250,6 +250,8 @@ pub(crate) enum InventorLossCode {
     FeatureRevolveExtentNative,
     /// Fixed-angle revolutions retain an unresolved direction control.
     FeatureRevolveDirectionNative,
+    /// A fixed-angle revolve applies the most likely reading of its direction control.
+    FeatureRevolveDirectionAssumed,
     /// A projected revolve retains an unresolved Boolean control natively.
     FeatureRevolveControlUnresolved,
     /// Sweep construction controls have no exact neutral interpretation.
@@ -541,6 +543,7 @@ impl InventorLossCode {
             Self::FeatureDeleteFaceOperandsNative => "feature.delete-face-operands-native",
             Self::FeatureRevolveExtentNative => "feature.revolve-extent-native",
             Self::FeatureRevolveDirectionNative => "feature.revolve-direction-native",
+            Self::FeatureRevolveDirectionAssumed => "feature.revolve-direction-assumed",
             Self::FeatureRevolveControlUnresolved => "feature.revolve-control-unresolved",
             Self::FeatureSweepControlsUnresolved => "feature.sweep-controls-unresolved",
             Self::FeatureSweepPathNative => "feature.sweep-path-native",
@@ -720,6 +723,7 @@ impl InventorLossCode {
             | Self::FeatureDeleteFaceOperandsNative
             | Self::FeatureRevolveExtentNative
             | Self::FeatureRevolveDirectionNative
+            | Self::FeatureRevolveDirectionAssumed
             | Self::FeatureRevolveControlUnresolved
             | Self::FeatureSweepControlsUnresolved
             | Self::FeatureSweepPathNative
@@ -946,6 +950,7 @@ mod tests {
                 "feature.work-plane-frame-native",
                 "feature.revolve-extent-native",
                 "feature.revolve-direction-native",
+                "feature.revolve-direction-assumed",
                 "feature.revolve-control-unresolved",
                 "feature.sweep-controls-unresolved",
                 "feature.sweep-path-native",
