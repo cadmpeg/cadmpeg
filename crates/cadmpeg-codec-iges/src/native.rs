@@ -55,7 +55,7 @@ impl ProductOccurrenceLimits {
 
 struct NativeCard<'a> {
     index: usize,
-    line: &'a ScannedLine,
+    line: &'a ScannedLine<'a>,
 }
 
 struct CardId(usize);
@@ -98,7 +98,7 @@ impl Serialize for NativeCard<'_> {
                     .ok_or_else(|| serde::ser::Error::custom("IGES card index exceeds usize"))?,
             ),
             offset: line.offset,
-            payload: NativeBytes::from(line.payload.as_slice()),
+            payload: NativeBytes::from(line.payload),
             line_ending: NativeBytes::from(line.line_ending()),
             section,
             sequence,
