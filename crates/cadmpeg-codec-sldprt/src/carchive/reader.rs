@@ -996,6 +996,9 @@ impl<'b> Reader<'b> {
         let at = self.p - 2;
         if w == 0xffff && self.at_stream_trailer(at) {
             // The eight bytes that end the stream are no object: the pointer is null and the stream is read.
+            // Their owner is open item EV-24, so the reading is reported as an assumption.
+            self.layout_assumptions
+                .push("stream: assume the eight-byte end trailer".into());
             self.p = self.b.len();
             return Ok(Ptr::Null);
         }

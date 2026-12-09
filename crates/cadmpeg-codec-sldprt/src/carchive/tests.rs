@@ -1917,6 +1917,10 @@ fn the_eight_byte_trailer_ends_the_walk_after_zero_bytes() {
     rest.extend(STREAM_TRAILER);
     let walk = walk_with(&stream(2, &rest), &DecodePolicy::desktop());
     assert_eq!(walk.status, Status::End);
+    assert_eq!(
+        walk.layout_assumptions,
+        ["stream: assume the eight-byte end trailer"]
+    );
     assert_eq!(walk.tops, 13);
 }
 
@@ -1924,6 +1928,10 @@ fn the_eight_byte_trailer_ends_the_walk_after_zero_bytes() {
 fn the_eight_byte_trailer_ends_the_walk_directly_after_the_header() {
     let walk = walk_with(&stream(2, &STREAM_TRAILER), &DecodePolicy::desktop());
     assert_eq!(walk.status, Status::End);
+    assert_eq!(
+        walk.layout_assumptions,
+        ["stream: assume the eight-byte end trailer"]
+    );
     assert_eq!(walk.tops, 1);
 }
 
