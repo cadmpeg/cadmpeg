@@ -2891,7 +2891,7 @@ one index:
 
 A null-loop typed FACE and a loop-bearing compact FACE of one transmit index
 are one FACE, not a pair under rules 2 and 3: the typed record supplies
-ownership and the compact record supplies the frame (§7.5).
+ownership and the compact record supplies the frame (§7.1).
 
 The format has no field that gives precedence between two records of one
 section. An unresolved FACE is withheld and gives the loss
