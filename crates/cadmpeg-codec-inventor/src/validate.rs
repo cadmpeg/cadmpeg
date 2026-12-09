@@ -2128,9 +2128,21 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
             .iter()
             .fold(HashMap::<&str, u64>::new(), |mut counts, record| {
                 *counts.entry(record.token.as_str()).or_default() += 1;
+                let type_count = types_by_token
+                    .get(record.token.as_str())
+                    .map_or(0, HashSet::len);
+                if crate::records::selector_reading(record.selector(), type_count).index()
+                    != record.type_index()
+                {
+                    findings.push(finding(
+                        Check::NativeLinks,
+                        "Inventor RSe record type index does not follow its selector".into(),
+                        Some(record.id.clone()),
+                    ));
+                }
                 if !type_keys.contains(&(
                     record.token.as_str(),
-                    u32::from(record.type_index()),
+                    record.type_index(),
                     record.type_id.as_str(),
                 )) {
                     findings.push(finding(

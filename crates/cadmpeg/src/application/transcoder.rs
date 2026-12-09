@@ -468,12 +468,18 @@ pub(crate) fn prepare(
         .path()
         .filter(|_| format == Format::Cadir)
         .and_then(PayloadSpool::beside);
+    let readers = if format == Format::Cadir {
+        loader::DigestReaders::Any
+    } else {
+        loader::DigestReaders::Writer(target.encoder.id())
+    };
     let loaded = loader::load_artifact_spooled(
         inputs,
         source.path,
         &source.options,
         source.forced,
         spool.as_ref(),
+        readers,
     )?;
 
     let validation = match validate_loaded(

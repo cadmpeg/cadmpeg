@@ -638,12 +638,9 @@ fn main() -> ExitCode {
                 },
                 report: report.0.as_ref(),
                 forced: input_args.input_format,
-                options: decode.options_for(
-                    cadmpeg_core::decode::DecodeDemand::at(
-                        cadmpeg_core::decode::DecodeDepth::Geometry,
-                    )
-                    .without(cadmpeg_core::decode::Product::ContentDigest),
-                ),
+                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
+                    cadmpeg_core::decode::DecodeDepth::Geometry,
+                )),
                 profile: decode.limits.work_profile(),
                 reject_empty,
             },

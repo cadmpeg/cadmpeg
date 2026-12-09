@@ -410,13 +410,7 @@ macro_rules! model_write_value {
         if $model.procedural_surfaces.is_empty() {
             Vec::new()
         } else {
-            let owners =
-                crate::hash::procedural_owners($model.surfaces.iter().filter_map(|carrier| {
-                    carrier
-                        .geometry
-                        .procedural_construction()
-                        .map(|construction| (construction.as_str(), &carrier.id))
-                }));
+            let owners = $model.procedural_surface_owners();
             $model
                 .procedural_surfaces
                 .iter()
@@ -431,13 +425,7 @@ macro_rules! model_write_value {
         if $model.procedural_curves.is_empty() {
             Vec::new()
         } else {
-            let owners =
-                crate::hash::procedural_owners($model.curves.iter().filter_map(|carrier| {
-                    carrier
-                        .geometry
-                        .procedural_construction()
-                        .map(|construction| (construction.as_str(), &carrier.id))
-                }));
+            let owners = $model.procedural_curve_owners();
             $model
                 .procedural_curves
                 .iter()
@@ -2185,6 +2173,26 @@ impl ProceduralCarrierError {
     }
 }
 
+/// Procedural construction identities mapped to their unique owning carrier.
+pub struct ProceduralOwners<'a, Id> {
+    owners: crate::hash::ProceduralOwners<'a, Id>,
+}
+
+impl<'a, Id> ProceduralOwners<'a, Id> {
+    fn collect(carriers: impl Iterator<Item = (&'a str, &'a Id)>) -> Self {
+        Self {
+            owners: crate::hash::procedural_owners(carriers),
+        }
+    }
+
+    /// Returns the unique carrier that owns `construction`, absent when more
+    /// than one carrier claims it.
+    #[must_use]
+    pub fn get(&self, construction: &str) -> Option<&'a Id> {
+        self.owners.get(construction)
+    }
+}
+
 impl Topology {
     /// Adds `surface`, a cage that the source holds as an object of its own,
     /// with the body, region, and shell that hold it (§5.6): the shell's
@@ -2248,6 +2256,28 @@ impl Topology {
             .filter(|curve| curve.geometry.procedural_construction() == Some(construction));
         let owner = &owners.next()?.id;
         owners.next().is_none().then_some(owner)
+    }
+
+    /// Returns the unique owning surface of every procedural surface construction.
+    ///
+    /// Each lookup equals [`Model::procedural_surface_owner`].
+    #[must_use]
+    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, SurfaceId> {
+        ProceduralOwners::collect(self.surfaces.iter().filter_map(|surface| {
+            let construction = surface.geometry.procedural_construction()?;
+            Some((construction.as_str(), &surface.id))
+        }))
+    }
+
+    /// Returns the unique owning curve of every procedural curve construction.
+    ///
+    /// Each lookup equals [`Model::procedural_curve_owner`].
+    #[must_use]
+    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, CurveId> {
+        ProceduralOwners::collect(self.curves.iter().filter_map(|curve| {
+            let construction = curve.geometry.procedural_construction()?;
+            Some((construction.as_str(), &curve.id))
+        }))
     }
 
     /// Attach a procedural surface to its owning carrier.

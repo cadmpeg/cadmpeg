@@ -792,11 +792,30 @@ impl Annotations {
                 return Err(AnnotationIdentityCollision { id: id.to_string() });
             }
         }
-        self.provenance.append(&mut other.provenance);
-        self.exactness.append(&mut other.exactness);
+        merge_disjoint(&mut self.provenance, &mut other.provenance);
+        merge_disjoint(&mut self.exactness, &mut other.exactness);
         Ok(())
     }
 }
+
+/// Moves every entry of `other` into `target`; the key sets are disjoint.
+///
+/// A small table joins a large one by insertion, at O(m log n), in place of
+/// the O(n + m) rebuild of `BTreeMap::append`.
+pub(crate) fn merge_disjoint<K: Ord, V>(target: &mut BTreeMap<K, V>, other: &mut BTreeMap<K, V>) {
+    if other
+        .len()
+        .checked_mul(MERGE_REBUILD_RATIO)
+        .is_some_and(|scaled| scaled < target.len())
+    {
+        target.extend(std::mem::take(other));
+    } else {
+        target.append(other);
+    }
+}
+
+/// The target-to-appended size ratio above which a merge inserts entries.
+const MERGE_REBUILD_RATIO: usize = 8;
 
 #[cfg(test)]
 mod tests {

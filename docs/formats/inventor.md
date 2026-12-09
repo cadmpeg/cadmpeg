@@ -66,7 +66,7 @@ items[count]
 span u32
 ```
 
-`span` equals `4 + count * item_size`. Section 1 items are 4-byte block descriptors. Bit 31 states that the corresponding bulk block is stored; bits 0 through 30 give its payload length. Section 2 items are 10 bytes. Section 3 items are 28 bytes. Section 4 items are 28-byte type descriptors. A type descriptor contains a 16-byte type identifier and two `(u16, u32)` field pairs. The section 4 count is not limited to 256; descriptors at index 256 and later have no record selector that addresses them.
+`span` equals `4 + count * item_size`. Section 1 items are 4-byte block descriptors. Bit 31 states that the corresponding bulk block is stored; bits 0 through 30 give its payload length. Section 2 items are 10 bytes. Section 3 items are 28 bytes. Section 4 items are 28-byte type descriptors. A type descriptor contains a 16-byte type identifier and two `(u16, u32)` field pairs. The section 4 count is not limited to 256; a record selector addresses descriptors at index 256 and later through its page ([§4](#4-rse-bulk-stream-and-records)).
 
 Sections 5 through 11 use backward framing. The eight bytes before a section payload contain a u32 span to the previous payload and a u32 discriminator. The section chain joins the section 4 footer exactly. The reverse-section header stores `previous_span:u32` followed by `discriminator:u32`. Layout: [metadata reverse header](../layouts/inventor.md#meta_reverse_header). The previous span includes the preceding discriminator and payload. Sections 5 and 6 carry opaque u32 discriminators and bounded byte payloads. Section 11 has a 72-byte payload. The 16-byte terminal identifier follows section 11.
 
@@ -87,7 +87,7 @@ trailing_payload_len u32
 versioned_trailer bytes[]
 ```
 
-The selector low byte indexes the section 4 type table, so a record selects one of the first 256 type descriptors. `trailing_payload_len` is zero or equals `block.payload_len`. Segment major versions above 18 have an extended trailer. Its presence byte selects an empty trailer or a typed property and reference list. After all records, the expanded stream has a u32 `0xffffffff` marker and a retained trailer. The stream is exhausted exactly.
+Selector bits 8 through 15 are a page from 1, and bits 16 through 31 are zero. The type index in the section 4 type table is `(page - 1) * 256` plus the selector low byte, so page 1 selects descriptors 0 through 255 and page 2 selects descriptors from 256. `trailing_payload_len` is zero or equals `block.payload_len`. Segment major versions above 18 have an extended trailer. Its presence byte selects an empty trailer or a typed property and reference list. After all records, the expanded stream has a u32 `0xffffffff` marker and a retained trailer. The stream is exhausted exactly.
 
 A record reference selects a record in the same segment. Bit 31 is a reference qualifier, and bits 0 through 30 are a one-based record index. Qualified and unqualified references use the same index arithmetic. Index 0 is null. In segment major versions 15 and below, the index counts the stored records of the segment in block order: index `n` selects the `n`-th record whose block descriptor has the stored bit. A block without the stored bit has no index, and an index above the stored-record count selects no record. In segment major versions 16 and later, the index minus one is the block ordinal of the record. The two rules select the same record when every block of the segment is stored. The segment major version is the major version of the segment's registry entry.
 

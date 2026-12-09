@@ -11,29 +11,25 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::DecodeDepth;
 use crate::text::NonBlankString;
 
-/// A product of a decode that a consumer may not read, so a decoder or the
-/// decode wrapper may skip it.
+/// A product of a decode that a consumer may not read, so a decoder may skip
+/// it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Product {
     /// The per-state models of a design's evaluations. A decode below
     /// [`DecodeDepth::Design`] holds none.
     StoredStates,
-    /// The SHA-256 of the document's canonical JSON, which the decode wrapper
-    /// records in the sidecar.
-    ContentDigest,
 }
 
 impl Product {
     /// Every product, in declaration order.
-    pub const ALL: [Self; 2] = [Self::StoredStates, Self::ContentDigest];
+    pub const ALL: [Self; 1] = [Self::StoredStates];
 
     /// The wire name of this product.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::StoredStates => "stored_states",
-            Self::ContentDigest => "content_digest",
         }
     }
 
@@ -49,14 +45,12 @@ impl Product {
     const fn depth(self) -> DecodeDepth {
         match self {
             Self::StoredStates => DecodeDepth::Design,
-            Self::ContentDigest => DecodeDepth::Container,
         }
     }
 
     const fn bit(self) -> u8 {
         match self {
             Self::StoredStates => 1,
-            Self::ContentDigest => 2,
         }
     }
 }
@@ -207,15 +201,41 @@ impl JsonSchema for Omitted {
 }
 
 /// The products a document does not hold because its decode skipped them,
-/// sorted by name.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+/// sorted by name. A document that omits nothing writes no list, so the
+/// wire list is never empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
-pub struct Omissions(
-    #[serde(with = "crate::distinct_keys::set")]
-    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<Omitted>"))]
-    BTreeSet<Omitted>,
-);
+pub struct Omissions(#[serde(with = "crate::distinct_keys::set")] BTreeSet<Omitted>);
+
+impl<'de> Deserialize<'de> for Omissions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let omitted = crate::distinct_keys::set::deserialize(deserializer)?;
+        if BTreeSet::is_empty(&omitted) {
+            return Err(serde::de::Error::custom(
+                "an empty omission list is written as no member",
+            ));
+        }
+        Ok(Self(omitted))
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for Omissions {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Omissions".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "The products a document does not hold because its decode skipped \
+                them, sorted by name. A document that omits nothing writes no list.",
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "items": generator.subschema_for::<Omitted>(),
+        })
+    }
+}
 
 impl Omissions {
     /// No omission.
@@ -272,12 +292,10 @@ mod tests {
     #[test]
     fn a_depth_demand_wants_every_product_its_depth_holds() {
         assert!(DecodeDemand::everything().wants(Product::StoredStates));
-        assert!(DecodeDemand::everything().wants(Product::ContentDigest));
         assert_eq!(DecodeDemand::default(), DecodeDemand::everything());
         let geometry = DecodeDemand::at(DecodeDepth::Geometry);
         assert!(!geometry.wants(Product::StoredStates));
-        assert!(geometry.wants(Product::ContentDigest));
-        assert!(DecodeDemand::at(DecodeDepth::Container).wants(Product::ContentDigest));
+        assert!(!DecodeDemand::at(DecodeDepth::Container).wants(Product::StoredStates));
         assert_eq!(DecodeDemand::from(DecodeDepth::Geometry), geometry);
     }
 
@@ -286,7 +304,10 @@ mod tests {
         let demand = DecodeDemand::everything().without(Product::StoredStates);
         assert_eq!(demand.depth(), DecodeDepth::Design);
         assert!(!demand.wants(Product::StoredStates));
-        assert!(demand.wants(Product::ContentDigest));
+        assert_eq!(
+            DecodeDemand::at(DecodeDepth::Design).without(Product::StoredStates),
+            demand
+        );
         assert_eq!(demand.without(Product::StoredStates), demand);
         assert_ne!(demand, DecodeDemand::everything());
     }
@@ -308,7 +329,12 @@ mod tests {
             |omitted| matches!(omitted, Omitted::Unknown(name) if name.as_str() == "display_meshes")
         ));
         assert_eq!(serde_json::to_string(&read).expect("omissions write"), wire);
-        for refused in [r#"["stored_states","display_meshes"]"#, r#"[" "]"#, r"[1]"] {
+        for refused in [
+            r#"["stored_states","display_meshes"]"#,
+            r#"[" "]"#,
+            r"[1]",
+            "[]",
+        ] {
             assert!(
                 serde_json::from_str::<Omissions>(refused).is_err(),
                 "{refused}"
