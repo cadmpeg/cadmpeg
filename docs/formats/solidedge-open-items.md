@@ -54,6 +54,6 @@
 
 **Question.** Which class relationship does the finite declaration relation word select?
 
-**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three.
+**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three. In assembly documents the word is finite on the `JAsmRefPlane` and `ReferencePlaneObject` declarations once the document holds a user reference plane, and `0xFFFF` before; a second plane, another template or an added face style leaves it unchanged. Its value there equals the index of the `Style Manager` declaration, which has the same index in every such document.
 
-**Need.** Save the same part before and after a change to a class relationship. Compare the relation word, class GUIDs and compact links.
+**Need.** A document whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index.
