@@ -4888,37 +4888,54 @@ fn standard_limit_curve_bindings(
         Vec::<StandardLimitCurveBinding>::new(),
         "catia_limit_curve_edge_rows",
     )?;
-    for (curve, points) in curve_points.iter().enumerate() {
-        for (edge, support) in supports.iter().enumerate() {
+    let edge_faces = supports
+        .iter()
+        .map(|support| {
             if !matches!(
                 support.geometry,
                 crate::families::standard::records::StandardCurveGeometry::Bspline
             ) {
-                continue;
+                return None;
             }
+            let [first, second] = support.faces.map(|face| {
+                face_surface(ir, bindings, surface_indices, face).map(|surface| (face, surface))
+            });
+            Some([first?, second?])
+        })
+        .collect::<Vec<_>>();
+    let mut point_on_face = HashMap::new();
+    for (curve, points) in curve_points.iter().enumerate() {
+        let mut midpoints = HashMap::new();
+        for (edge, faces) in edge_faces.iter().enumerate() {
+            let Some(faces) = faces else {
+                continue;
+            };
             let mut candidates = Vec::new();
             for (point, parameter) in points.iter().copied() {
-                let res = {
-                    let position = ir.geometry.points[point].position().get();
-                    let mut all_faces = true;
-                    for face in support.faces {
-                        let Some(surface) = face_surface(ir, bindings, surface_indices, face)
-                        else {
-                            all_faces = false;
-                            break;
-                        };
-                        if !matches!(
-                            surface.geometry,
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-                        ) && !point_on_surface(ctx, position, &surface.geometry)?
-                        {
-                            all_faces = false;
-                            break;
-                        }
+                let mut all_faces = true;
+                for &(face, surface) in faces {
+                    if matches!(
+                        surface.geometry,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+                    ) {
+                        continue;
                     }
-                    all_faces
-                };
-                if res {
+                    let on_face = match point_on_face.entry((face, point)) {
+                        std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            *entry.insert(point_on_surface(
+                                ctx,
+                                ir.geometry.points[point].position().get(),
+                                &surface.geometry,
+                            )?)
+                        }
+                    };
+                    if !on_face {
+                        all_faces = false;
+                        break;
+                    }
+                }
+                if all_faces {
                     candidates.push((point, parameter));
                 }
             }
@@ -4927,37 +4944,18 @@ fn standard_limit_curve_bindings(
             else {
                 continue;
             };
-            let Some(parameter) = FiniteReal::new(start_parameter.midpoint(end_parameter))
-                .and_then(|parameter| {
-                    cadmpeg_ir::eval::map_nurbs_curve_parameter(&curves[curve], parameter)
-                })
-            else {
-                continue;
-            };
-            let midpoint = match cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                    ctx,
-                    &curves[curve],
-                    parameter.get(),
+            let midpoint = match midpoints.entry((start, end)) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(
+                    limit_curve_midpoint(ctx, &curves[curve], start_parameter, end_parameter)?,
                 ),
-            )? {
-                Ok(point) => point,
-                Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(limit.into());
-                }
-                Err(
-                    cadmpeg_ir::eval::EvaluationFailure::NoValue
-                    | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
-                    | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted,
-                ) => continue,
+            };
+            let Some(midpoint) = midpoint else {
+                continue;
             };
             let mut checked_surface = false;
             let mut agrees = true;
-            for face in support.faces {
-                let Some(surface) = face_surface(ir, bindings, surface_indices, face) else {
-                    agrees = false;
-                    break;
-                };
+            for &(_, surface) in faces {
                 if matches!(
                     surface.geometry,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
@@ -4965,7 +4963,7 @@ fn standard_limit_curve_bindings(
                     continue;
                 }
                 checked_surface = true;
-                if !point_on_surface(ctx, midpoint.get(), &surface.geometry)? {
+                if !point_on_surface(ctx, midpoint, &surface.geometry)? {
                     agrees = false;
                     break;
                 }
@@ -4980,6 +4978,34 @@ fn standard_limit_curve_bindings(
         }
     }
     Ok(edge_curves)
+}
+
+/// The point of `curve` midway between two parameters, or `None` when the
+/// curve has no finite value there.
+fn limit_curve_midpoint(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    start: f64,
+    end: f64,
+) -> Result<Option<cadmpeg_ir::math::Point3>, CodecError> {
+    let Some(parameter) = FiniteReal::new(start.midpoint(end))
+        .and_then(|parameter| cadmpeg_ir::eval::map_nurbs_curve_parameter(curve, parameter))
+    else {
+        return Ok(None);
+    };
+    match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+        ctx,
+        curve,
+        parameter.get(),
+    ))? {
+        Ok(point) => Ok(Some(point.get())),
+        Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(
+            cadmpeg_ir::eval::EvaluationFailure::NoValue
+            | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
+            | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted,
+        ) => Ok(None),
+    }
 }
 
 fn resolve_standard_limit_curve_binding(
