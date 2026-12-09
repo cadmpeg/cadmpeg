@@ -1316,17 +1316,9 @@ impl<'a> Read<'a> {
         let Some(secondary) = selection.secondary() else {
             return match self.work_plane(scope, selection) {
                 Some(plane) => self.datum(plane).map(|pick| pick.target),
-                None => Some(PickTarget::Principal {
-                    entity: match self.origin(scope, selection)? {
-                        OriginEntity::Axis(0) => PrincipalEntity::XAxis,
-                        OriginEntity::Axis(1) => PrincipalEntity::YAxis,
-                        OriginEntity::Axis(_) => PrincipalEntity::ZAxis,
-                        OriginEntity::Plane(0) => PrincipalEntity::XyPlane,
-                        OriginEntity::Plane(1) => PrincipalEntity::XzPlane,
-                        OriginEntity::Plane(_) => PrincipalEntity::YzPlane,
-                    },
-                    container: None,
-                }),
+                None => Some(principal(
+                    self.origin_entity(scope, selection.primary_identity)?,
+                )),
             };
         };
         let owner = u32::try_from(selection.primary_identity).ok()?;
@@ -1361,17 +1353,31 @@ impl<'a> Read<'a> {
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
     }
 
-    /// The origin entity that `selection` names, where the stream stores one
-    /// component.
-    fn origin(
+    /// The pick of the operand at `record` of `scope`, which names the origin
+    /// `entity`.
+    pub(super) fn origin_pick(
         &self,
         scope: &'a DesignParameterScope,
-        selection: &DesignEntitySelectionOperand,
+        record: u32,
+        entity: OriginEntity,
+    ) -> Picked {
+        Picked {
+            witness: self.witness(scope, record),
+            ..named(principal(entity), record)
+        }
+    }
+
+    /// The origin entity whose entity identity is `identity` in the stream of
+    /// `scope`.
+    pub(super) fn origin_entity(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
     ) -> Option<OriginEntity> {
         self.index
             .origins
             .get(native_stream(&scope.id)?)?
-            .get(&selection.primary_identity)
+            .get(&identity)
             .copied()
     }
 
@@ -1409,7 +1415,8 @@ impl<'a> Read<'a> {
         if let Some(plane) = self.work_plane(scope, selection) {
             return super::datum::work_plane(plane);
         }
-        let OriginEntity::Plane(ordinal) = self.origin(scope, selection)? else {
+        let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
+        else {
             return None;
         };
         let [x, y, z] = [
@@ -1698,6 +1705,21 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
+}
+
+/// The principal entity of the origin `entity`.
+fn principal(entity: OriginEntity) -> PickTarget {
+    PickTarget::Principal {
+        entity: match entity {
+            OriginEntity::Axis(0) => PrincipalEntity::XAxis,
+            OriginEntity::Axis(1) => PrincipalEntity::YAxis,
+            OriginEntity::Axis(_) => PrincipalEntity::ZAxis,
+            OriginEntity::Plane(0) => PrincipalEntity::XyPlane,
+            OriginEntity::Plane(1) => PrincipalEntity::XzPlane,
+            OriginEntity::Plane(_) => PrincipalEntity::YzPlane,
+        },
+        container: None,
+    }
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
