@@ -76,7 +76,7 @@ def cross_crate_reads(test: unittest.TestCase) -> tuple[set, set]:
 class ScopeTests(unittest.TestCase):
     def test_rust_gates_cancel_with_the_workflow_and_fail_closed(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        for job in ('static', 'lint', 'test', 'features', 'fuzz', 'msrv', 'cross-platform', 'audit'):
+        for job in ('static', 'lint', 'test', 'features', 'fuzz', 'msrv', 'wasm32', 'cross-platform', 'audit'):
             with self.subTest(job=job):
                 match = re.search(rf'^  {re.escape(job)}:\n(?P<body>.*?)(?=^  [a-z][a-z-]*:\n|\Z)',
                                   workflow, re.MULTILINE | re.DOTALL)
@@ -126,6 +126,34 @@ class ScopeTests(unittest.TestCase):
         result = command(['check'], ['cadmpeg', 'cadmpeg-registry'], codecs=['freecad', 'inventor'])
         self.assertIn('--no-default-features', result)
         self.assertIn('cadmpeg/fcstd,cadmpeg-registry/fcstd,cadmpeg/inventor,cadmpeg-registry/inventor', result)
+
+    def test_wasm32_gate_excludes_host_only_crates_on_full_and_scoped_runs(self):
+        full = command(['check', '--target', 'wasm32-unknown-unknown', '--lib'], [], full=True)
+        self.assertEqual(full, [
+            'cargo', 'check', '-q', '--workspace',
+            '--exclude', 'cadmpeg',
+            '--exclude', 'cadmpeg-layout-tables',
+            '--exclude', 'cadmpeg-test-support',
+            '--target', 'wasm32-unknown-unknown', '--lib',
+        ])
+        scoped = command(
+            ['check', '--target', 'wasm32-unknown-unknown', '--lib'],
+            ['cadmpeg', 'cadmpeg-codec-step', 'cadmpeg-registry'],
+            codecs=['step'],
+        )
+        self.assertEqual(scoped, [
+            'cargo', 'check', '-q',
+            '-p', 'cadmpeg-codec-step', '-p', 'cadmpeg-registry',
+            '--no-default-features', '--features', 'cadmpeg-registry/step',
+            '--target', 'wasm32-unknown-unknown', '--lib',
+        ])
+
+    def test_wasm32_gate_skips_when_only_host_only_crates_selected(self):
+        with patch.dict('os.environ', {'CI_PACKAGES': '["cadmpeg", "cadmpeg-layout-tables"]', 'CI_FULL': 'false'}), \
+                patch('sys.argv', ['ci_cargo.py', 'check', '--target', 'wasm32-unknown-unknown', '--lib']), \
+                patch('scripts.ci_cargo.subprocess.run') as run:
+            self.assertEqual(cargo_main(), 0)
+            run.assert_not_called()
 
     def test_documentation_source_scan_requires_only_prose(self):
         self.assertTrue(select(ROOT, ['docs/formats/f3d.md'])['prose_only'])

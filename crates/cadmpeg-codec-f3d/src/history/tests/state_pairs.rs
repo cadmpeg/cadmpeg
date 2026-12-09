@@ -781,7 +781,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
 #[test]
 fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
     let record = |index, name: &str, revision_id| AsmHistoryRecord {
-        id: format!("record-{index}-{name}"),
+        id: format!("record-{index}-{name}").into(),
         parent: "state".into(),
         revision_id,
         byte_offset: 0,

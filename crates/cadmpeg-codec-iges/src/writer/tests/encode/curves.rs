@@ -92,7 +92,8 @@ fn transformed_nurbs_overflow_is_refused_without_changing_the_source() {
 }
 
 /// The Type 126 closed flag (PROP2) states whether the curve starts and ends
-/// at one point over the parameter range that the entity states.
+/// at one point over the parameter range that the entity states, within the
+/// Global minimum resolution.
 #[test]
 fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
     let radius = cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("a radius");
@@ -118,19 +119,93 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
         ([domain[0], domain[0].midpoint(domain[1])], "0"),
         ([domain[0].midpoint(domain[1]), domain[1]], "0"),
     ] {
-        let entity = crate::writer::encode_nurbs(
+        let mut entities = [crate::writer::encode_nurbs(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &circle,
             cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range"),
             "circle",
         )
-        .expect("the curve is written");
+        .expect("the curve is written")];
+        crate::writer::state_spline_claims(&mut entities, cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+            .expect("the claims are stated");
+        let [entity] = entities;
         let parameters = String::from_utf8(entity.parameter_body).expect("ASCII parameters");
         assert_eq!(entity.type_code, 126);
         assert_eq!(
             parameters.split(',').nth(3),
             Some(closed),
             "range {range:?}: {parameters}"
+        );
+    }
+}
+
+fn spline_entity(body: &str, claims: Option<Vec<Point3>>) -> crate::writer::Entity {
+    crate::writer::Entity {
+        type_code: 126,
+        form: 0,
+        label: "NURBS",
+        status: crate::writer::EntityStatus::Independent,
+        parameter_body: body.as_bytes().to_vec(),
+        transform: None,
+        restates: Vec::new(),
+        spline_claims: claims.map(|control_points| crate::writer::SplineClaims {
+            control_points,
+            endpoint_distance: Some(1.0),
+        }),
+    }
+}
+
+/// A control point whose distance from the first is not finite leaves the
+/// control points without a plane, so `PROP1` is 0 with zero normal fields.
+#[test]
+fn control_points_beyond_the_finite_range_define_no_plane() {
+    let mut entities = [spline_entity(
+        "3,1,@PLANAR@,@CLOSED@,1,0,@NORMAL@;",
+        Some(vec![
+            Point3::new(-1.0e308, 0.0, 0.0),
+            Point3::new(1.0e308, 0.0, 0.0),
+            Point3::new(-1.0e308, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ]),
+    )];
+    crate::writer::state_spline_claims(&mut entities, cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+        .expect("the claims are stated");
+    let [entity] = entities;
+    assert_eq!(
+        String::from_utf8(entity.parameter_body).expect("ASCII parameters"),
+        "3,1,0,0,1,0,0,0,0;"
+    );
+}
+
+/// The writer refuses a Type 126 body that does not hold each claim once, and
+/// any body that keeps a claim it did not state.
+#[test]
+fn an_unstated_spline_claim_is_refused() {
+    let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
+    for (name, entity) in [
+        (
+            "missing claim",
+            spline_entity("1,1,@PLANAR@,1,0,@NORMAL@;", Some(points.clone())),
+        ),
+        (
+            "repeated claim",
+            spline_entity("1,1,@PLANAR@,@CLOSED@,@CLOSED@,@NORMAL@;", Some(points)),
+        ),
+        (
+            "claim without values",
+            spline_entity("1,1,@PLANAR@,@CLOSED@,1,0,@NORMAL@;", None),
+        ),
+    ] {
+        let mut entities = [entity];
+        assert!(
+            matches!(
+                crate::writer::state_spline_claims(
+                    &mut entities,
+                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE
+                ),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ),
+            "{name}"
         );
     }
 }

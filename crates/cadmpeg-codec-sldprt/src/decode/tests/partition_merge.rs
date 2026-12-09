@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::loss::SldprtLossCode;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
@@ -761,6 +762,59 @@ fn partition_point_coordinates_win_over_complete_deltas_records() {
         .expect("partition point");
 
     assert_eq!(point.position().get().x, 0.0);
+}
+
+fn face_record_ambiguity_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::TopologyFaceRecordAmbiguous.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn conflicting_partition_face_records_have_one_counted_loss() {
+    let mut partition = triangle_body();
+    partition.extend(bridge(10, 20, 101));
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&partition)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(result.ir().geometry.faces.is_empty());
+    let losses = face_record_ambiguity_losses(&result);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].starts_with("1 referenced FACE"));
+}
+
+#[test]
+fn repeated_identical_face_record_has_no_face_loss() {
+    let mut partition = triangle_body();
+    partition.extend(bridge(10, 20, 100));
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&partition)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(face_record_ambiguity_losses(&result).is_empty());
+}
+
+#[test]
+fn history_face_record_under_a_partition_face_has_no_face_loss() {
+    let deltas = bridge(10, 20, 101);
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), &deltas)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(face_record_ambiguity_losses(&result).is_empty());
 }
 
 #[test]

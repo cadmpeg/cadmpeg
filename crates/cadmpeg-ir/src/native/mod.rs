@@ -594,6 +594,18 @@ impl NativeRecord {
         depth: usize,
     ) -> Result<Self, NativeConvertError> {
         let id = crate::ids::Identity::new(id).map_err(NativeConvertError::InvalidIdentity)?;
+        Self::from_canonical_identity(ctx, id, json, depth)
+    }
+
+    /// [`Self::from_canonical_flat`] for an identity the caller already
+    /// holds: the record shares its text instead of copying it.
+    #[inline]
+    pub fn from_canonical_identity(
+        ctx: &DecodeContext<'_>,
+        id: crate::ids::Identity,
+        json: String,
+        depth: usize,
+    ) -> Result<Self, NativeConvertError> {
         if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
             return Err(NativeConvertError::NonObject);
         }

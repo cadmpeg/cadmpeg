@@ -209,6 +209,18 @@ impl Identity {
         }
     }
 
+    /// Admit shared text without copying it, so the identity and every other
+    /// holder of `text` keep one allocation.
+    pub fn from_shared(text: Arc<str>) -> Result<Self, IdentityError> {
+        if is_valid_identity(&text) {
+            Ok(Self(text))
+        } else {
+            Err(IdentityError::InvalidId {
+                value: text.as_ref().to_owned(),
+            })
+        }
+    }
+
     /// Borrow the identity string.
     #[must_use]
     #[inline]
