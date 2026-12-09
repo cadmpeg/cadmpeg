@@ -408,7 +408,7 @@ fn a_geometry_decode_charges_the_design_only_for_a_feature_that_a_view_shows() {
             .decode(
                 &mut Cursor::new(archive(&document)),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                    demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
                     ..DecodeOptions::default()
                 },
             )

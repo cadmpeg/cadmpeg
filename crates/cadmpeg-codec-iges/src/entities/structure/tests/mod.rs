@@ -501,7 +501,7 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
         .find(|entity| entity.id() == "iges:entity:directory#3")
         .unwrap();
     assert_eq!(
-        member.fields().unwrap()["parameters"]
+        crate::test_support::native_parameters(&result, member)
             .as_array()
             .unwrap()
             .len(),

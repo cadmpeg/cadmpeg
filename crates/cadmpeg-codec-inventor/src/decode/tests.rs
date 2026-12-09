@@ -140,7 +140,7 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
         "{native_findings:#?}"
     );
     let options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let container_only = EditableDecodeResult::from(
@@ -197,12 +197,12 @@ fn design_records_project_from_design_depth() {
         &acis_sphere_kernel_stream(21_800),
         &crate::design::ratio_parameter_records(),
     );
-    let decode = |depth| {
+    let decode = |depth: DecodeDepth| {
         InventorCodec
             .decode(
                 &mut std::io::Cursor::new(&source),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -281,12 +281,12 @@ fn drawing_records_are_delivered_at_geometry_depth() {
         &acis_sphere_kernel_stream(21_800),
         &[([0x71; 16], vec![0_u8; 8])],
     );
-    let decode = |depth| {
+    let decode = |depth: DecodeDepth| {
         InventorCodec
             .decode(
                 &mut std::io::Cursor::new(&source),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

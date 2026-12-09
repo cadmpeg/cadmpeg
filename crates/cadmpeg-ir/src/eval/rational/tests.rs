@@ -351,3 +351,91 @@ fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
         }
     }
 }
+
+/// The sum under a work slice of `budget` steps, and the budget it leaves:
+/// its remainder, or `None` once exhausted.
+fn budgeted(
+    budget: usize,
+    sum: impl Fn(&Scratch<'_, '_>) -> Result<Option<Lanes>, EvaluationRefusal>,
+) -> (Result<Option<Lanes>, EvaluationRefusal>, Option<usize>) {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let parent = cadmpeg_core::decode::WorkBudget::new(budget);
+    let result = EvaluationAdmission::Decode(&ctx)
+        .within_work_slice(&parent, |admission| {
+            Ok::<_, crate::eval::EvaluationFailure<()>>(sum(&Scratch::new(admission)))
+        })
+        .expect("no session refusal");
+    ctx.finish_session().expect("the session finishes");
+    (result, (!parent.exhausted()).then(|| parent.remaining()))
+}
+
+/// A degree-one surface over a three by four pole grid.
+fn grid_surface(
+    coordinates: &[f64],
+    weights: Option<&[f64]>,
+) -> Option<crate::geometry::nurbs::NurbsSurface> {
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    let point = |i: usize, j: usize| {
+        let at = 3 * (4 * i + j);
+        crate::math::Point3::new(coordinates[at], coordinates[at + 1], coordinates[at + 2])
+    };
+    let points = (0..3)
+        .map(|i| (0..4).map(|j| point(i, j)).collect())
+        .collect();
+    let weights =
+        weights.map(|weights| (0..3).map(|i| weights[4 * i..4 * i + 4].to_vec()).collect());
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0], false),
+        NurbsSurfaceLanes::new(points, weights),
+        false,
+    )
+    .ok()
+}
+
+fn any_nonzero() -> impl Strategy<Value = f64> {
+    any_real().prop_filter("a nonzero weight", |value| *value != 0.0)
+}
+
+proptest! {
+    #[test]
+    fn grid_sum_sums_and_charges_as_separate_traversals(
+        coordinates in proptest::collection::vec(any_real(), 36),
+        weights in proptest::option::of(proptest::collection::vec(any_nonzero(), 12)),
+        first in (0_usize..4, 0_usize..5),
+        u_values in proptest::collection::vec(any_blend(), 0..4),
+        v_values in proptest::collection::vec(any_blend(), 0..5),
+    ) {
+        let Some(surface) = grid_surface(&coordinates, weights.as_deref()) else {
+            return Ok(());
+        };
+        let first = [first.0, first.1];
+        let values = [&u_values[..], &v_values[..]];
+        let terms = || crate::eval::LocalPoleTerms {
+            surface: &surface,
+            first,
+            values,
+            at: [0, 0],
+        };
+        let grid = |scratch: &Scratch<'_, '_>| {
+            match Homogeneous::grid_sum(scratch, surface.pole_grid(), first, values) {
+                Some(sum) => Ok(Some(lanes(sum))),
+                None => Homogeneous::sum(scratch, terms()).map(|sum| sum.map(lanes)),
+            }
+        };
+        let separate = |scratch: &Scratch<'_, '_>| {
+            separate_traversals::sum(scratch, terms()).map(|sum| sum.map(lanes))
+        };
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let unbudgeted = Scratch::new(&ctx);
+        prop_assert_eq!(grid(&unbudgeted), separate(&unbudgeted));
+        ctx.finish_session().expect("the session finishes");
+
+        let unlimited = 1 << 20;
+        let (_, remaining) = budgeted(unlimited, separate);
+        let charged = unlimited - remaining.expect("an unlimited budget remains");
+        for budget in (0..=charged + 1).chain([unlimited]) {
+            prop_assert_eq!(budgeted(budget, grid), budgeted(budget, separate), "budget {}", budget);
+        }
+    }
+}

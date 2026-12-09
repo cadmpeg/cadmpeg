@@ -465,6 +465,11 @@ pub(crate) const NAVIGATOR_GUID: [u8; 16] = [
 /// The bytes after the frame of a navigator object that lists the three base
 /// planes `planes` and then `features`.
 pub(crate) fn navigator_body(planes: [u32; 3], features: &[u32]) -> Vec<u8> {
+    navigator_body_last(planes, features, features.last().copied().unwrap_or(0))
+}
+
+/// As [`navigator_body`], with the last-feature identifier `last`.
+pub(crate) fn navigator_body_last(planes: [u32; 3], features: &[u32], last: u32) -> Vec<u8> {
     let mut body = 0_u32.to_le_bytes().to_vec();
     body.extend_from_slice(&NAVIGATOR_GUID);
     let word = |body: &mut Vec<u8>, value: u32| body.extend_from_slice(&value.to_le_bytes());
@@ -481,7 +486,7 @@ pub(crate) fn navigator_body(planes: [u32; 3], features: &[u32]) -> Vec<u8> {
         word(&mut body, value);
     }
     word(&mut body, 7);
-    word(&mut body, features.last().copied().unwrap_or(0));
+    word(&mut body, last);
     word(
         &mut body,
         u32::try_from(planes.len() + features.len()).unwrap(),
@@ -497,8 +502,14 @@ pub(crate) fn navigator_body(planes: [u32; 3], features: &[u32]) -> Vec<u8> {
 /// The bytes after the frame of a `CLSID_JMPart` object with function name
 /// `function`.
 pub(crate) fn part_body(function: &str) -> Vec<u8> {
+    part_body_state(function, 0)
+}
+
+/// As [`part_body`], with the state word `state` at object offset 8.
+pub(crate) fn part_body_state(function: &str, state: u32) -> Vec<u8> {
     // The frame is 8 bytes; the counted block starts at object offset 132.
     let mut body = vec![0_u8; 132 - 8];
+    body[..4].copy_from_slice(&state.to_le_bytes());
     body.extend_from_slice(&6_u32.to_le_bytes());
     body.extend_from_slice(&[0xee; 6]);
     body.extend_from_slice(&u32::try_from(function.len() + 1).unwrap().to_le_bytes());
@@ -507,12 +518,31 @@ pub(crate) fn part_body(function: &str) -> Vec<u8> {
     body
 }
 
+/// The bytes after the frame of a `CLSID_JMFeatureGroup` object that lists
+/// `members`, each pair led by `marker`.
+fn folder_body(members: &[u32], marker: u32) -> Vec<u8> {
+    let mut body = u32::try_from(members.len()).unwrap().to_le_bytes().to_vec();
+    for member in members {
+        body.extend_from_slice(&marker.to_le_bytes());
+        body.extend_from_slice(&member.to_le_bytes());
+    }
+    body
+}
+
 /// One feature of [`feature_document`].
 pub(crate) enum Feature<'a> {
     /// A `CLSID_JMPart` with this function name.
     Part(&'a str),
-    /// A `CLSID_JMGroup`.
+    /// A `CLSID_JMPart` with this function name and state word.
+    PartState(&'a str, u32),
+    /// A `CLSID_JMGroup` whose object ends before its suppressed state.
     Group,
+    /// A `CLSID_JMGroup` with this `u32` suppressed state.
+    GroupState(u32),
+    /// A `CLSID_JMFeatureGroup` that lists these member object identifiers.
+    Folder(&'a [u32]),
+    /// A `CLSID_JMFeatureGroup` whose pairs carry the marker 2.
+    FolderBadMarker(&'a [u32]),
     /// An object of this other class.
     Other(&'a str),
 }
@@ -521,12 +551,46 @@ pub(crate) enum Feature<'a> {
 /// features and a navigator that lists them in order. Every object's form is
 /// its declaration index, since the compact table is empty.
 pub(crate) fn feature_document(features: &[Feature<'_>]) -> Vec<u8> {
+    feature_document_last(features, None)
+}
+
+/// As [`feature_document`], with the navigator's last-feature identifier
+/// `last` when given.
+pub(crate) fn feature_document_last(features: &[Feature<'_>], last: Option<u32>) -> Vec<u8> {
+    feature_document_named(features, last, &[])
+}
+
+/// A `PartsLiteData` stream of `names`, each a name record of the object
+/// identifier and its name (§4.3). The records follow a leading word and an
+/// unrelated record, as the stream stores other data around them.
+pub(crate) fn names_stream(names: &[(u32, &str)]) -> Vec<u8> {
+    let mut bytes = vec![7, 0, 0, 0, 0xAA, 0xBB, 0xCC];
+    for (id, name) in names {
+        let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+        for unit in units {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes.extend_from_slice(&id.to_le_bytes());
+        bytes.extend_from_slice(&[0x1A, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    bytes
+}
+
+/// As [`feature_document_last`], with a `PartsLiteData` stream of `names`
+/// when it is not empty.
+pub(crate) fn feature_document_named(
+    features: &[Feature<'_>],
+    last: Option<u32>,
+    names: &[(u32, &str)],
+) -> Vec<u8> {
     let mut classes = vec![
         "ReferencePlaneObject",
         "CLSID_JMPart",
         "CLSID_JMGroup",
         "CLSID_JMPartOwner",
         "FeatureNavigatorObject",
+        "CLSID_JMFeatureGroup",
     ];
     let mut objects = Vec::new();
     for id in 1..=3 {
@@ -543,7 +607,11 @@ pub(crate) fn feature_document(features: &[Feature<'_>]) -> Vec<u8> {
         listed.push(id);
         let (form, body) = match feature {
             Feature::Part(function) => (1, part_body(function)),
-            Feature::Group => (2, vec![0; 8]),
+            Feature::PartState(function, state) => (1, part_body_state(function, *state)),
+            Feature::Group => (2, vec![0; 4]),
+            Feature::GroupState(state) => (2, [1_u32.to_le_bytes(), state.to_le_bytes()].concat()),
+            Feature::Folder(members) => (5, folder_body(members, 1)),
+            Feature::FolderBadMarker(members) => (5, folder_body(members, 2)),
             Feature::Other(class) => {
                 classes.push(class);
                 (u16::try_from(classes.len() - 1).unwrap(), vec![0; 8])
@@ -566,15 +634,23 @@ pub(crate) fn feature_document(features: &[Feature<'_>]) -> Vec<u8> {
         id: 5000,
         form: 4,
         flags: 0,
-        body: navigator_body([1, 2, 3], &listed),
+        body: navigator_body_last(
+            [1, 2, 3],
+            &listed,
+            last.unwrap_or(listed.last().copied().unwrap_or(0)),
+        ),
     });
     objects.sort_by_key(|object| object.id);
     let (cluster, map) = cluster_and_map(&objects);
-    document(&[
+    let mut streams = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
         ("PSMtypetable", type_table(&classes, &[])),
-    ])
+    ];
+    if !names.is_empty() {
+        streams.push(("PartsLiteData", names_stream(names)));
+    }
+    document(&streams)
 }
 
 /// A member of a synthetic profile.
@@ -1476,6 +1552,11 @@ pub(crate) fn role_partition_with_identifier(
     bytes
 }
 
+/// A `PartsLiteData` body entry (`solidedge.md` §7.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §9.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §10.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §11.2) with the given flag
+/// A `PartsLiteData` body entry (`solidedge.md` §12.2) with the given flag
 /// A `PartsLiteData` body entry (`solidedge.md` §13.2) with the given flag
 /// word, entry kind, body identifier and feature name.
 pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {

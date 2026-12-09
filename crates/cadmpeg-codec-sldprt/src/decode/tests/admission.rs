@@ -79,7 +79,7 @@ fn active_site_copy_refuses_retained_limit() {
     let body = triangle_body();
     let source = sldprt_with_body(&body);
     let mut options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let error = cadmpeg_test_support::refusal::resource_limit_at(
@@ -204,7 +204,7 @@ fn whole_source_copy_refuses_retained_limit_before_unknown_record() {
 
     let source = outer_header();
     let mut options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_retained_bytes =
@@ -330,7 +330,7 @@ fn decode_keeps_container_stream_and_model_entity_admission_additive() {
 fn strict_accepts_operator_requested_container_only() {
     let fixture = synthetic_sldprt();
     let mut options = strict_options();
-    options.depth = cadmpeg_core::decode::DecodeDepth::Container;
+    options.demand = cadmpeg_core::decode::DecodeDepth::Container.into();
     SldprtCodec
         .decode(&mut Cursor::new(fixture), &options)
         .expect("strict container-only decode is accepted");
@@ -352,7 +352,7 @@ fn a_container_decode_states_no_model_record() {
             .decode(
                 &mut Cursor::new(&fixture),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -537,7 +537,7 @@ fn untyped_marks(
     depth: cadmpeg_core::decode::DecodeDepth,
 ) -> Vec<(String, Vec<ArenaClass>)> {
     let options = DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..DecodeOptions::default()
     };
     let result = SldprtCodec
