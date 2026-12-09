@@ -135,8 +135,8 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
-    /// Elliptical sketch curves keep their tail unread and are read as
-    /// profile geometry.
+    /// Elliptical sketch curves without the tail form that states their
+    /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,

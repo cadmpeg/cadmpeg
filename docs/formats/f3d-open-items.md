@@ -1137,9 +1137,9 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What do the fields after the thirteen f64 values of an elliptical sketch curve (`FF23079A-D99C-47AB-940E-2F4E18F022AB`, version `2`) encode, and which of them marks construction geometry?
 
-**Known.** `f3d.md` §3.1 gives the thirteen values. A run of nullable references follows them: each slot is one zero byte or an 11-byte marked reference, and a zero slot can lie between two references. In a full ellipse with its two axis lines, two of the references name those lines. The decoder reads no tail field and reads each elliptical curve as profile geometry with `sketch.ellipse-construction-assumed`.
+**Known.** `f3d.md` §3.1 gives the thirteen values, the slot run after them, and the construction lane that follows five slots with three references, seven zero bytes, the lane, and a byte `1`. The decoder reads the lane of that form. It reads an elliptical curve whose tail has another form as profile geometry with `sketch.ellipse-construction-assumed`. Other forms occur after five slots with three references: in one, the fourth and fifth of the seven bytes are `1`; in another, the first and the fourth are `1`.
 
-**Need.** Saves of one ellipse and one elliptical arc, each as profile and as construction geometry, would name the record each slot refers to and locate the construction flag.
+**Need.** Saves of an ellipse and an elliptical arc in the other tail forms, each as profile and as construction geometry, would locate the construction flag of those forms. The record that each slot names, other than the two axis lines of a full ellipse, and the fields after the byte `1` are not known.
 
 ### DR-917. Variable fields of a sketch dimension frame
 
