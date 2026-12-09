@@ -34,11 +34,11 @@
 
 ### DR-1017. Group feature kind and feature operands
 
-**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, and where does a feature store its profile, extent and direction?
+**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where does a feature store its extent and direction?
 
-**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2.
+**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** Mirror and pattern documents that differ in one parameter, and extrude documents that differ only in depth or direction.
+**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save extrude documents with only depth or direction changed. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 ### DR-1097. Body role values and the position of body records
 

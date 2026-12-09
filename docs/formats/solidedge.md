@@ -362,8 +362,7 @@ A `CLSID_JProfile` object stores the sketch frame:
 | 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
 
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
-point origin + x·`B` + y·(`A` × `B`). The plane is a `ReferencePlaneObject`.
-The origin, `A` and `B` of the profile equal those of its plane.
+point origin + x·`B` + y·(`A` × `B`).
 
 A `CLSID_JProfile2d` object lists the profile members. The `u32` at object
 offset 8 is the member count `n`, and `n` `u32` member identifiers follow
