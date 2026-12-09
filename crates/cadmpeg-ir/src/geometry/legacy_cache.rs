@@ -128,19 +128,150 @@ impl From<NonNegativeReal> for FitTolerance {
 
 /// Fit contract of a solved cache that the construction states itself, used by
 /// constructions with no revision-gated [`RevisionCacheForm`].
+///
+/// A stated tolerance, when present, is less than the effective tolerance.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "LegacyCacheWire", into = "LegacyCacheWire")]
 pub struct LegacyCache {
-    /// Fit tolerance of the solved cache.
-    pub fit_tolerance: FitTolerance,
+    fit_tolerance: FitTolerance,
+    stated_fit_tolerance: Option<FitTolerance>,
+}
+
+/// Fit contract of a solved cache that the construction states itself, used by
+/// constructions with no revision-gated [`RevisionCacheForm`].
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "LegacyCache"))]
+#[serde(deny_unknown_fields)]
+struct LegacyCacheWire {
+    /// Effective fit tolerance of the solved cache.
+    fit_tolerance: FitTolerance,
+    /// Fit tolerance the source record states, present when a completed
+    /// carrier raised the effective tolerance above it. It is less than
+    /// `fit_tolerance`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_stated_fit_tolerance"
+    )]
+    stated_fit_tolerance: Option<FitTolerance>,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_stated_fit_tolerance,
+    FitTolerance,
+    "stated_fit_tolerance"
+);
+
+impl From<LegacyCache> for LegacyCacheWire {
+    fn from(value: LegacyCache) -> Self {
+        Self {
+            fit_tolerance: value.fit_tolerance,
+            stated_fit_tolerance: value.stated_fit_tolerance,
+        }
+    }
+}
+
+impl TryFrom<LegacyCacheWire> for LegacyCache {
+    type Error = CacheContractError;
+
+    fn try_from(wire: LegacyCacheWire) -> Result<Self, Self::Error> {
+        match wire.stated_fit_tolerance {
+            Some(stated) => Self::with_stated(wire.fit_tolerance, stated),
+            None => Ok(Self::new(wire.fit_tolerance)),
+        }
+    }
+}
+
+impl crate::one_zero::OneZero for LegacyCache {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.fit_tolerance);
+        crate::one_zero::OneZero::one_zero(&mut self.stated_fit_tolerance);
+    }
 }
 
 impl LegacyCache {
     /// A legacy cache with this fit tolerance.
     #[must_use]
     pub const fn new(fit_tolerance: FitTolerance) -> Self {
-        Self { fit_tolerance }
+        Self {
+            fit_tolerance,
+            stated_fit_tolerance: None,
+        }
+    }
+
+    /// A legacy cache whose effective tolerance a completed carrier raised
+    /// above the tolerance the source record states.
+    ///
+    /// The stated tolerance must be less than the effective one.
+    pub fn with_stated(
+        fit_tolerance: FitTolerance,
+        stated: FitTolerance,
+    ) -> Result<Self, CacheContractError> {
+        if stated.get() < fit_tolerance.get() {
+            Ok(Self {
+                fit_tolerance,
+                stated_fit_tolerance: Some(stated),
+            })
+        } else {
+            Err(CacheContractError::StatedAboveEffective {
+                stated: stated.get(),
+                effective: fit_tolerance.get(),
+            })
+        }
+    }
+
+    /// The effective fit tolerance of the solved cache.
+    #[must_use]
+    pub const fn fit_tolerance(&self) -> FitTolerance {
+        self.fit_tolerance
+    }
+
+    /// The fit tolerance the source record states, present only when it is
+    /// less than the effective tolerance.
+    #[must_use]
+    pub const fn stated_fit_tolerance(&self) -> Option<FitTolerance> {
+        self.stated_fit_tolerance
+    }
+
+    /// The fit tolerance the source record states.
+    #[must_use]
+    pub const fn stated(&self) -> FitTolerance {
+        match self.stated_fit_tolerance {
+            Some(stated) => stated,
+            None => self.fit_tolerance,
+        }
+    }
+
+    /// Raise the effective tolerance to `value`, keeping the stated one.
+    pub(super) fn raise(&mut self, value: FitTolerance) {
+        if value.get() > self.fit_tolerance.get() {
+            self.stated_fit_tolerance = Some(self.stated());
+            self.fit_tolerance = value;
+        }
+    }
+
+    /// Scale the effective and the stated tolerance. A stated tolerance that
+    /// rounds to the scaled effective one is no longer stated separately.
+    pub(super) fn scaled(
+        self,
+        scale: crate::scalar::PositiveReal,
+    ) -> Result<Self, CacheContractError> {
+        let scale_one = |value: FitTolerance| {
+            value
+                .scaled(scale)
+                .ok_or_else(|| CacheContractError::InvalidValue {
+                    value: value.get() * scale.get(),
+                })
+        };
+        let fit_tolerance = scale_one(self.fit_tolerance)?;
+        match self.stated_fit_tolerance.map(scale_one).transpose()? {
+            Some(stated) if stated.get() < fit_tolerance.get() => {
+                Self::with_stated(fit_tolerance, stated)
+            }
+            _ => Ok(Self::new(fit_tolerance)),
+        }
     }
 
     /// A legacy cache stating an admissible fit tolerance.
@@ -270,6 +401,15 @@ pub enum CacheContractError {
     /// The construction's layout states no solved-cache tolerance.
     #[error("{0}")]
     Layout(&'static str),
+    /// A legacy cache states a source tolerance that is not less than its
+    /// effective tolerance.
+    #[error("stated_fit_tolerance {stated} must be less than fit_tolerance {effective}")]
+    StatedAboveEffective {
+        /// Rejected stated tolerance.
+        stated: f64,
+        /// Effective tolerance of the cache.
+        effective: f64,
+    },
 }
 
 impl From<CacheContractError> for cadmpeg_core::CodecError {
@@ -342,13 +482,7 @@ impl LegacyCacheSlot<'_> {
             Self::Required(cache) => Some(&mut **cache),
         };
         if let Some(cache) = cache {
-            let value = cache.fit_tolerance;
-            cache.fit_tolerance =
-                value
-                    .scaled(scale)
-                    .ok_or_else(|| CacheContractError::InvalidValue {
-                        value: value.get() * scale.get(),
-                    })?;
+            *cache = cache.scaled(scale)?;
         }
         Ok(())
     }

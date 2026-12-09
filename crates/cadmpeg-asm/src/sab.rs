@@ -111,6 +111,18 @@ pub(crate) fn scan_history_boundary(
     }
 }
 
+/// Whether a record name chain is the history-section wrapper of a
+/// construction-history archive: `End-of-ASM-History-Section` on the ASM
+/// branch or `End-of-ACIS-History-Section` on the ACIS branch.
+fn history_section_chain(parts: &[String]) -> bool {
+    matches!(parts, [end, of, branch, history, section]
+        if end == "End"
+            && of == "of"
+            && (branch == "ASM" || branch == "ACIS")
+            && history == "History"
+            && section == "Section")
+}
+
 /// A decoded SAB token. The codec assigns typed values to the payload it
 /// consumes; framing preserves every token so record boundaries stay exact.
 #[derive(Debug, Clone, PartialEq)]
@@ -478,11 +490,36 @@ fn windows_1252(byte: u8) -> char {
     }
 }
 
+/// Class identifier of the untagged naming block (asm.md §2.5).
+const UNTAGGED_NAMING_CLASS_ID: [u8; 16] = [
+    0x08, 0xac, 0x26, 0xae, 0x33, 0xcd, 0xd3, 0x11, 0xb5, 0x89, 0x00, 0x90, 0x27, 0x07, 0xc6, 0xf2,
+];
+
+/// Whether the untagged naming block of asm.md §2.5 starts at `pos`: a zero
+/// `u32` and the exact class identifier. Byte `0x00` is not a tag, so a stream
+/// that frames without this rule has no block at an item position.
+fn untagged_naming_block_at(bytes: &[u8], pos: usize) -> bool {
+    use crate::layout::acis_untagged_naming_block as block;
+    let Some(tail) = bytes.get(pos..) else {
+        return false;
+    };
+    View::u32_le_at(tail, block::ZERO) == Some(0)
+        && tail.get(block::CLASS_ID..block::LEN) == Some(&UNTAGGED_NAMING_CLASS_ID[..])
+}
+
+/// Read the token at `pos`. An untagged naming block (asm.md §2.5) at `pos`
+/// is not a token: the token starts after the block, and the returned end
+/// includes the block.
 pub(crate) fn lex(
     bytes: &[u8],
     pos: usize,
     ref_width: RefWidth,
 ) -> Result<(Lexed<'_>, usize), StreamError> {
+    let pos = if untagged_naming_block_at(bytes, pos) {
+        pos + crate::layout::acis_untagged_naming_block::LEN
+    } else {
+        pos
+    };
     let err = |reason: &str| StreamError {
         format: StreamFormat::Binary,
         offset: pos,
@@ -894,12 +931,7 @@ fn frame_impl(
                 Lexed::Ident(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
                     let identifier = identifier.as_str();
-                    if payload_start
-                        && name_parts
-                            .iter()
-                            .map(String::as_str)
-                            .eq(["End", "of", "ASM", "History", "Section"])
-                    {
+                    if payload_start && history_section_chain(&name_parts) {
                         embedded_history_parts.push(identifier.to_owned());
                         embedded_history_name = Some(embedded_history_parts.join("-"));
                     }
@@ -910,12 +942,7 @@ fn frame_impl(
                 Lexed::SubIdent(identifier) => {
                     let identifier = names.resolve(identifier, token_offset)?;
                     let identifier = identifier.as_str();
-                    if payload_start
-                        && name_parts
-                            .iter()
-                            .map(String::as_str)
-                            .eq(["End", "of", "ASM", "History", "Section"])
-                    {
+                    if payload_start && history_section_chain(&name_parts) {
                         embedded_history_parts.push(identifier.to_owned());
                     } else {
                         payload_start = false;
@@ -1282,6 +1309,35 @@ mod tests {
     }
 
     #[test]
+    fn acis_history_marker_dispatches_its_embedded_edge_record() {
+        let mut bytes = Vec::new();
+        for part in ["End", "of", "ACIS", "History"] {
+            bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
+            bytes.extend_from_slice(part.as_bytes());
+        }
+        bytes.extend_from_slice(&[0x0d, 7]);
+        bytes.extend_from_slice(b"Section");
+        let edge_offset = bytes.len();
+        bytes.extend_from_slice(&[0x0d, 4]);
+        bytes.extend_from_slice(b"edge");
+        for reference in [4i64, -1, 5, 6, 7, 8] {
+            bytes.push(0x0c);
+            bytes.extend_from_slice(&reference.to_le_bytes());
+        }
+        bytes.push(0x11);
+
+        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].name, "edge");
+        assert_eq!(records[0].ref_at(0), Some(4));
+        assert_eq!(records[0].ref_at(5), Some(8));
+
+        bytes.splice(edge_offset..edge_offset, [0x02, 0]);
+        let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
+        assert_eq!(records[0].name, "End-of-ACIS-History-Section");
+    }
+
+    #[test]
     fn history_marker_dispatches_its_embedded_body_record() {
         let mut bytes = Vec::new();
         for part in ["End", "of", "ASM", "History"] {
@@ -1445,6 +1501,78 @@ mod tests {
                 .expect_err("unbalanced subtype scope");
             assert_eq!(error.offset, tail_offset + bad_token_index);
         }
+    }
+
+    fn untagged_naming_block() -> Vec<u8> {
+        let mut block = vec![0; crate::layout::acis_untagged_naming_block::LEN];
+        block[crate::layout::acis_untagged_naming_block::CLASS_ID..]
+            .copy_from_slice(&super::UNTAGGED_NAMING_CLASS_ID);
+        block
+    }
+
+    fn naming_attribute_with_block(block: &[u8]) -> (Vec<u8>, usize) {
+        let mut bytes = vec![0x0e, 18];
+        bytes.extend_from_slice(b"NMx_Matched_Entity");
+        bytes.extend_from_slice(&[0x0e, 14]);
+        bytes.extend_from_slice(b"NamingMatching");
+        bytes.extend_from_slice(&[0x0d, 6]);
+        bytes.extend_from_slice(b"attrib");
+        for value in [3i32, -1] {
+            bytes.push(0x04);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let block_offset = bytes.len();
+        bytes.extend_from_slice(block);
+        for value in [7i32, 1] {
+            bytes.push(0x04);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0x11);
+        bytes.extend_from_slice(&[0x0d, 4]);
+        bytes.extend_from_slice(b"face");
+        bytes.push(0x11);
+        (bytes, block_offset)
+    }
+
+    #[test]
+    fn untagged_naming_block_is_skipped_between_payload_tokens() {
+        let (bytes, block_offset) = naming_attribute_with_block(&untagged_naming_block());
+        let records = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect("block frames");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].name, "NMx_Matched_Entity-NamingMatching-attrib");
+        assert_eq!(
+            &records[0].tokens[..],
+            [
+                Token::Long(3),
+                Token::Long(-1),
+                Token::Long(7),
+                Token::Long(1)
+            ]
+        );
+        assert_eq!(records[0].len, records[1].offset);
+        assert_eq!(records[1].name, "face");
+        let (offset, token) =
+            payload_token(&bytes, &records[0], RefWidth::Four, 3).expect("token after block");
+        assert_eq!(token, Token::Long(1));
+        assert_eq!(
+            offset,
+            block_offset + crate::layout::acis_untagged_naming_block::LEN + 5
+        );
+    }
+
+    #[test]
+    fn incomplete_untagged_naming_block_is_malformed_at_its_first_byte() {
+        let mut altered = untagged_naming_block();
+        altered[crate::layout::acis_untagged_naming_block::LEN - 1] ^= 1;
+        let (bytes, block_offset) = naming_attribute_with_block(&altered);
+        let error = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect_err("altered block");
+        assert_eq!(error.offset, block_offset);
+
+        let mut nonzero = untagged_naming_block();
+        nonzero[crate::layout::acis_untagged_naming_block::ZERO + 1] = 1;
+        let (bytes, block_offset) = naming_attribute_with_block(&nonzero);
+        let error = frame(&bytes, 0, bytes.len(), RefWidth::Four).expect_err("nonzero prefix");
+        assert_eq!(error.offset, block_offset);
     }
 
     #[test]

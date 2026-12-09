@@ -61,6 +61,7 @@ fn decode(bytes: &[u8], max_retained_bytes: u64) -> Result<Decoded, String> {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     let retained_bytes = available - ctx.retained_bytes_available();
     if let Some(refusal) = ctx.resource_refusal() {

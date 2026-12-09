@@ -680,12 +680,15 @@ fn synthesize(
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
+    let resolved = placement::resolve_placed_surfaces(lowering.ir.as_ref());
     let mut range_losses = Vec::new();
-    let ranged = state_open_edge_ranges(ctx, lowering.ir.as_ref(), &mut range_losses)?;
+    let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
-    let admitted = |surface: &str| !brep || dissimilar.contains(surface);
+    let reversed = reversed_torus_supports(ranged.as_ref());
+    let admitted =
+        |surface: &str| !brep || dissimilar.contains(surface) || reversed.contains(surface);
     let stated = exact::state_pcurves(ctx, ranged.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
@@ -1281,6 +1284,24 @@ fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
         return Err(naming(body)(CodecError::NotImplemented(message)));
     }
     Ok(())
+}
+
+/// Each torus support whose parameter frame is reversed. Type 198 states
+/// the standard frame only, so the writer restates these supports as rational
+/// B-spline surfaces in their stated parameters.
+fn reversed_torus_supports(ir: &CadIr) -> BTreeSet<&str> {
+    ir.geometry
+        .surfaces
+        .iter()
+        .filter(|surface| {
+            matches!(
+                &surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
+                    if torus.parameter_frame_reversed()
+            )
+        })
+        .map(|surface| surface.id.as_str())
+        .collect()
 }
 
 fn is_analytic_surface(surface: &Surface) -> bool {
@@ -6704,6 +6725,11 @@ fn surface_entities(
                     "IGES torus radii must satisfy 0 < minor < major".into(),
                 ));
             }
+            if torus_surface.parameter_frame_reversed() {
+                return Err(CodecError::NotImplemented(
+                    "IGES Type 198 states no reversed torus parameter frame".into(),
+                ));
+            }
             let (mut entities, location, axis, reference) =
                 pointer_surface_support(base_index, torus_surface.center(), torus_surface.frame())?;
             let surface = Entity {
@@ -6727,6 +6753,14 @@ fn surface_entities(
             };
             entities.push(surface);
             Ok(entities)
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let reason = placement::restated_placed_surface(placed.basis(), *placed.transform())
+                .err()
+                .unwrap_or("is not restated before encoding");
+            Err(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode a placed surface that {reason}"
+            )))
         }
         other => Err(CodecError::NotImplemented(format!(
             "IGES semantic writer does not encode surface geometry {other:?}"

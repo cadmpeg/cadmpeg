@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::bytes::local_reference_target;
 use crate::layout::{
     joint_origin_direct_carrier_369 as short, joint_origin_direct_carrier_391 as long,
-    joint_origin_direct_carrier_412 as extended, joint_origin_scope_carrier_separation,
+    joint_origin_direct_carrier_399 as current, joint_origin_direct_carrier_412 as extended,
+    joint_origin_scope_carrier_separation,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
@@ -32,12 +33,13 @@ pub(crate) struct DirectJointOriginCarrier {
     pub(crate) matrix: usize,
     pub(crate) scope_backlink: usize,
     pub(crate) construction_reference: usize,
-    pub(crate) reference_suffix: [u8; 4],
+    pub(crate) reference_suffix: &'static [u8],
+    prefix_marker: Option<usize>,
     version: u32,
 }
 
 impl DirectJointOriginCarrier {
-    pub(crate) fn for_scope(scope: &DesignParameterScope) -> Option<[Self; 3]> {
+    pub(crate) fn for_scope(scope: &DesignParameterScope) -> Option<[Self; 4]> {
         if scope.kind() != DesignFeatureKind::JointOrigin {
             return None;
         }
@@ -55,7 +57,8 @@ impl DirectJointOriginCarrier {
             matrix: short::MATRIX,
             scope_backlink: short::SCOPE_BACKLINK,
             construction_reference: short::CONSTRUCTION_REFERENCE,
-            reference_suffix: short::ZERO_AFTER_REFERENCE_VALUE,
+            reference_suffix: &short::ZERO_AFTER_REFERENCE_VALUE,
+            prefix_marker: None,
             version: 6,
         };
         let long = Self {
@@ -71,10 +74,22 @@ impl DirectJointOriginCarrier {
             matrix: extended::MATRIX,
             scope_backlink: extended::SCOPE_BACKLINK,
             construction_reference: extended::CONSTRUCTION_REFERENCE,
-            reference_suffix: extended::REFERENCE_SUFFIX_VALUE,
+            reference_suffix: &extended::REFERENCE_SUFFIX_VALUE,
+            prefix_marker: None,
             version: 8,
         };
-        Some([short, long, extended])
+        let current = Self {
+            record_index,
+            start,
+            length: current::LEN,
+            matrix: current::MATRIX,
+            scope_backlink: current::SCOPE_BACKLINK,
+            construction_reference: current::CONSTRUCTION_REFERENCE,
+            reference_suffix: &current::REFERENCE_SUFFIX_VALUE,
+            prefix_marker: Some(current::PREFIX_MARKER),
+            version: 16,
+        };
+        Some([short, long, extended, current])
     }
 
     pub(crate) fn has_registered_types(
@@ -101,10 +116,12 @@ impl DirectJointOriginCarrier {
     ) -> Option<u32> {
         let reference_offset = self.construction_reference - short::ZERO_PREFIX;
         let suffix_offset = reference_offset + scope_backlink.len();
+        let marker = self.prefix_marker.map(|at| at - short::ZERO_PREFIX);
         if prefix
             .get(..reference_offset)?
             .iter()
-            .any(|byte| *byte != 0)
+            .enumerate()
+            .any(|(at, byte)| *byte != u8::from(marker == Some(at)))
             || prefix.get(suffix_offset..)? != self.reference_suffix
             || local_reference_target(scope_backlink, 0, false) != Some(scope_record_index)
         {
