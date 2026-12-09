@@ -888,22 +888,26 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 default `radius`. With `isVariable` false, `radius` is the constant radius of
 the edge set.
 
-With `isVariable` true, `vertexSettings` is an array whose items each state
-`vertex` (a query that names one edge end vertex), `vertexRadius`,
-`vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
+With `isVariable` true, `vertexSettings` is an array whose items state
+`vertex` (a query that names one edge end vertex) and `vertexRadius`, and can
+state `vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
 `vertexFlipAsymmetric`. The reader decodes the circular variable form: `RADIUS`
 control, `smoothTransition`, `tangentPropagation`, `isAsymmetric`, and
 `vertexFlipAsymmetric` false, empty `pointOnEdgeSettings`, and a literal
 `vertexRadius` in each item. `vertexOtherRadius`, `variableMagnitude`, and
-`variableRho` act only on asymmetric or conic sections and are inactive in this
-form. A stored edge states its start and end vertex ids, in the direction of
-the edge. Each selected edge makes one set. An item gives its `vertexRadius` to
-every end of a selected edge that the item's vertex names. An end that no item
-names takes `radius`. The radius runs linearly between the two ends. An edge
-with no end that an item names keeps the constant `radius`. The reader refuses
-a vertex that is not an end of a selected edge, two items that name one vertex,
-an edge without two distinct end vertex ids, a `vertexRadius` formula, and every
-parameter outside this form. The history replay refuses a variable fillet.
+`variableRho` act only on asymmetric or conic sections; the reader does not read
+them in this form. A stored edge states its start and end vertex ids, in the
+direction of the edge. Each selected edge makes one set. An item gives its
+`vertexRadius` to every end of a selected edge that the item's vertex names.
+A false `smoothTransition` states a linear radius between the two ends. An edge
+with no end that an item names keeps the constant `radius`. An end that no item
+names, on an edge whose other end an item names, takes `radius` and charges
+`history.fillet-end-radius-assumed`. The reader refuses a vertex that is not an
+end of a selected edge, two items that name one vertex, an edge without two
+distinct end vertex ids, a `vertexRadius` formula, and an item parameter outside
+this form. A feature parameter outside this form charges
+`history.parameter-not-projected`. The history replay refuses a variable
+fillet.
 
 `deleteBodies` stores its body query in `entities`. The
 `compositePartOption` value `DELETE` removes the selected bodies;

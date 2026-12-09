@@ -616,8 +616,8 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
-                if let Some(assumed) = assumed {
-                    note(notes, OnshapeLossCode::ChamferSideAssumed, name, assumed);
+                if let Some((code, assumed)) = assumed {
+                    note(notes, code, name, assumed);
                 }
                 operation
             }
