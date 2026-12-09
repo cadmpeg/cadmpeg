@@ -436,6 +436,58 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
 }
 
 #[test]
+fn a_region_selection_inside_another_region_is_a_face_of_its_own() {
+    let (sketch, entities) = square_with_hole();
+    let bodies = [profile_body((0.0, 0.0))];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let index = index(&bodies, &links, &entities);
+    let profile = index
+        .material_marked(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            &[false, false],
+        )
+        .expect("resolved profile");
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    assert_eq!(
+        regions.as_slice(),
+        [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
+    );
+}
+
+#[test]
+fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
+    let (sketch, entities) = square_with_hole();
+    let bodies = [profile_body((0.0, 0.0))];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let index = index(&bodies, &links, &entities);
+    let profile = index
+        .material_marked(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            &[false, true],
+        )
+        .expect("resolved profile");
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
+    // An inner loop that no region selection encloses has no region.
+    assert!(index
+        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[21], &[true])
+        .is_none());
+    assert!(index
+        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[20, 21], &[false])
+        .is_none());
+}
+
+#[test]
 fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let (sketch, entities) = square_with_hole();
     let bodies = [profile_body((0.0, 0.0))];

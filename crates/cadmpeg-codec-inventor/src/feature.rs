@@ -3288,11 +3288,17 @@ fn project_thread(
     Some(Ok(()))
 }
 
+/// Content-header flag of a profile selection that starts a region. A
+/// selection without it is an inner loop of the region selection before it.
+const PROFILE_SELECTION_REGION: u32 = 0x8000_0000;
+
 /// The profile selections of a boundary patch and the one planar sketch that
 /// the feature label names.
 struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
+    /// Per selection: whether it is an inner loop of the region before it.
+    inner: Vec<bool>,
     sketch: &'a crate::sketch::PmDcSketch,
     sketch_id: cadmpeg_ir::design::ids::SketchId,
 }
@@ -3320,6 +3326,7 @@ impl<'a> BoundaryProfile<'a> {
         }
         let mut selections = Vec::new();
         let mut links = Vec::new();
+        let mut inner = Vec::new();
         for reference in boundary.references() {
             let property = resolve_property(
                 source.identity.segment_token.as_str(),
@@ -3339,6 +3346,7 @@ impl<'a> BoundaryProfile<'a> {
             }
             selections.push(property.id());
             links.push(ordinal);
+            inner.push(property.header.flags & PROFILE_SELECTION_REGION == 0);
         }
         if selections.is_empty() || label.participants.references().len() != 1 {
             return None;
@@ -3356,6 +3364,7 @@ impl<'a> BoundaryProfile<'a> {
         Some(Self {
             selections,
             links,
+            inner,
             sketch,
             sketch_id,
         })
@@ -3378,12 +3387,24 @@ impl<'a> BoundaryProfile<'a> {
             .sketches_by_id
             .get(self.sketch_id.as_str())
             .and_then(|neutral| {
-                index.profiles.material(
-                    self.sketch.identity.segment_token.as_str(),
-                    self.sketch.identity.record_ordinal,
-                    neutral,
-                    &self.links,
-                )
+                let token = self.sketch.identity.segment_token.as_str();
+                let ordinal = self.sketch.identity.record_ordinal;
+                let marked = if self.inner.first() == Some(&false) {
+                    index.profiles.material_marked(
+                        token,
+                        ordinal,
+                        neutral,
+                        &self.links,
+                        &self.inner,
+                    )
+                } else {
+                    None
+                };
+                marked.or_else(|| {
+                    index
+                        .profiles
+                        .material(token, ordinal, neutral, &self.links)
+                })
             })
             .unwrap_or_else(|| self.selection())
     }
