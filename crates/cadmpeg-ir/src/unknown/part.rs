@@ -176,7 +176,7 @@ impl GivenUpRecord {
             &mut self.dropped,
             records
                 .into_iter()
-                .map(|record| record.into().into_string()),
+                .map(|record| record.into().as_str().to_owned()),
         );
         self
     }
@@ -200,7 +200,7 @@ impl GivenUpRecord {
             self.marked.get_or_insert_with(Vec::new),
             records
                 .into_iter()
-                .map(|record| record.into().into_string()),
+                .map(|record| record.into().as_str().to_owned()),
         );
         self
     }
@@ -330,7 +330,7 @@ pub fn map_give_up(
             for list in [&mut tail.dropped].into_iter().chain(tail.marked.as_mut()) {
                 let mapped = list
                     .iter()
-                    .map(|entry| id(entry).map(Identity::into_string))
+                    .map(|entry| id(entry).map(|id| id.as_str().to_owned()))
                     .collect::<Result<Vec<_>, _>>()?;
                 list.clear();
                 join_sorted(list, mapped);

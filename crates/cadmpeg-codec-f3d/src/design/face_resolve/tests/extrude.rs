@@ -182,7 +182,7 @@ fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
 fn target_plane_operand(candidates: &[i64]) -> DesignFaceOperand {
     let candidate_faces = candidates
         .iter()
-        .map(|slot| face(*slot).into_string())
+        .map(|slot| face(*slot).as_str().to_owned())
         .collect::<Vec<_>>();
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:face-operand#200",

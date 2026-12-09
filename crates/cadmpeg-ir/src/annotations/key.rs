@@ -120,7 +120,7 @@ impl AnnotationKey {
 impl From<Identity> for AnnotationKey {
     /// The key of the top-level entity `id`.
     fn from(id: Identity) -> Self {
-        Self(id.into_string())
+        Self(id.as_str().to_owned())
     }
 }
 
