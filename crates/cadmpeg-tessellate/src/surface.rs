@@ -19,7 +19,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::face::Refusal;
@@ -78,9 +78,9 @@ pub(crate) struct Carrier<'t, 'ir> {
     /// The swept directrix of a procedural carrier with no bounded domain.
     sweep: Option<Sweep<'ir>>,
     /// Surface points already evaluated, by the bits of their parameters.
-    points: RefCell<HashMap<[u64; 2], Option<Point3>>>,
+    points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
     /// Surface partials already evaluated, by the bits of their parameters.
-    partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>>>,
+    partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
 }
 
 /// The cache key of the parameters `uv`.
@@ -156,8 +156,8 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             apex: None,
             pole_circles: Vec::new(),
             sweep: None,
-            points: RefCell::new(HashMap::new()),
-            partials: RefCell::new(HashMap::new()),
+            points: RefCell::new(HashMap::default()),
+            partials: RefCell::new(HashMap::default()),
         };
         match solved.map(basis) {
             Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
