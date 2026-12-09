@@ -370,9 +370,9 @@ fn container_id() -> ContainerId {
 
 /// The features of a timeline and the folders over them.
 struct Timeline {
-    objects: Vec<u32>,
     features: Vec<Feature>,
     folders: Vec<Folder>,
+    objects: Vec<u32>,
 }
 
 /// The index run of a folder's members among the timeline features: every
