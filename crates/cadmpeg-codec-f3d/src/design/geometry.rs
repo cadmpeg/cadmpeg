@@ -121,6 +121,7 @@ pub(crate) struct ProfileGeometryWork {
     body_circle_rings_assumed_selections: Cell<usize>,
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
+    shared_arrangements: RefCell<Option<SharedArrangements>>,
     entity_index: RefCell<Option<EntityIndexCache>>,
 }
 
@@ -137,12 +138,39 @@ struct EntityIndexCache {
 /// the arrangement work its build charged.
 struct ArrangementReuse {
     key: ArrangementKey,
-    built: Option<(Option<Rc<Vec<SketchArrangementFace>>>, usize)>,
+    built: Option<ArrangementBuild>,
 }
+
+/// The faces of one arrangement build, and the arrangement work it charged.
+type ArrangementBuild = (Option<Rc<Vec<SketchArrangementFace>>>, usize);
 
 /// The addresses of a sketch and of its entity slice, the slice length, and
 /// the bits of a tolerance.
 type ArrangementKey = (usize, usize, usize, u64);
+
+/// The arrangements that [`ProfileGeometryWork::reusing_arrangement`] calls
+/// inside one [`ProfileGeometryWork::sharing_arrangements`] call left
+/// reusable, for keys of the sketches and entities that call holds borrowed.
+struct SharedArrangements {
+    /// The addresses the borrowed sketches occupy.
+    sketches: std::ops::Range<usize>,
+    /// The address and length of the borrowed entity slice.
+    entities: (usize, usize),
+    built: HashMap<ArrangementKey, ArrangementBuild>,
+    /// The endpoint scale of the borrowed entities, once a profile loop
+    /// needs it.
+    scale: Cell<Option<f64>>,
+}
+
+impl SharedArrangements {
+    /// Whether `key` names a sketch of the borrowed sketches over the
+    /// borrowed entities, so that it names the same arrangement for as long
+    /// as the call lasts.
+    fn holds(&self, key: ArrangementKey) -> bool {
+        let (sketch, entities, len, _) = key;
+        self.sketches.contains(&sketch) && self.entities == (entities, len)
+    }
+}
 
 /// The key of `sketch`, `entities`, and `tolerance`. The scope that holds a
 /// key keeps the sketch and the slice borrowed, so an equal key names the
@@ -226,6 +254,7 @@ impl ProfileGeometryWork {
             body_circle_rings_assumed_selections: Cell::new(0),
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
+            shared_arrangements: RefCell::new(None),
             entity_index: RefCell::new(None),
         }
     }
@@ -237,6 +266,16 @@ impl ProfileGeometryWork {
         entities: &'a [crate::design::sketches::SketchEntity],
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
+        entities.get(self.entity_index(entities, id)?)
+    }
+
+    /// The index of the first entity of `entities` with `id`, from the index
+    /// that [`Self::find_entity`] caches.
+    fn entity_index(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        id: &cadmpeg_ir::design::ids::SketchEntityId,
+    ) -> Option<usize> {
         let first_id = entities.first()?.id().as_str();
         let last_id = entities.last()?.id().as_str();
         let ptr = entities.as_ptr().addr();
@@ -249,10 +288,7 @@ impl ProfileGeometryWork {
                     && cache.first_id == first_id
                     && cache.last_id == last_id
                 {
-                    return cache
-                        .by_id
-                        .get(id.as_str())
-                        .and_then(|&index| entities.get(index));
+                    return cache.by_id.get(id.as_str()).copied();
                 }
             }
         }
@@ -262,9 +298,7 @@ impl ProfileGeometryWork {
                 .entry(entity.id().as_str().to_owned())
                 .or_insert(index);
         }
-        let result = by_id
-            .get(id.as_str())
-            .and_then(|&index| entities.get(index));
+        let result = by_id.get(id.as_str()).copied();
         *self.entity_index.borrow_mut() = Some(EntityIndexCache {
             ptr,
             len,
@@ -288,7 +322,9 @@ impl ProfileGeometryWork {
     }
 
     /// Run `run` with one shared build of the arrangement of `sketch` and
-    /// `entities` at `tolerance` for the region lookups inside it.
+    /// `entities` at `tolerance` for the region lookups inside it. Inside a
+    /// [`Self::sharing_arrangements`] call that holds the sketch and the
+    /// entities, the build is shared with the other calls for the same key.
     pub(super) fn reusing_arrangement<T>(
         &self,
         sketch: &crate::design::sketches::Sketch,
@@ -296,13 +332,77 @@ impl ProfileGeometryWork {
         tolerance: f64,
         run: impl FnOnce() -> T,
     ) -> T {
-        let outer = self.arrangement_reuse.replace(Some(ArrangementReuse {
-            key: arrangement_key(sketch, entities, tolerance),
-            built: None,
+        let key = arrangement_key(sketch, entities, tolerance);
+        let built = self
+            .shared_arrangements
+            .borrow()
+            .as_ref()
+            .filter(|shared| shared.holds(key))
+            .and_then(|shared| shared.built.get(&key).cloned());
+        let outer = self
+            .arrangement_reuse
+            .replace(Some(ArrangementReuse { key, built }));
+        let result = run();
+        let reuse = self.arrangement_reuse.replace(outer);
+        if let (
+            Some(shared),
+            Some(ArrangementReuse {
+                built: Some(built), ..
+            }),
+        ) = (self.shared_arrangements.borrow_mut().as_mut(), reuse)
+        {
+            if shared.holds(key) {
+                shared.built.insert(key, built);
+            }
+        }
+        result
+    }
+
+    /// Run `run` with the arrangement builds that
+    /// [`Self::reusing_arrangement`] shares across its calls for sketches of
+    /// `sketches` over `entities`. Each later call charges the work and
+    /// takes the faces of the first build as a call inside one shared build
+    /// does, so every lookup charges, sets, and returns what its own build
+    /// would.
+    pub(crate) fn sharing_arrangements<T>(
+        &self,
+        sketches: &[crate::design::sketches::Sketch],
+        entities: &[crate::design::sketches::SketchEntity],
+        run: impl FnOnce() -> T,
+    ) -> T {
+        let range = sketches.as_ptr_range();
+        let outer = self.shared_arrangements.replace(Some(SharedArrangements {
+            sketches: range.start.addr()..range.end.addr(),
+            entities: (entities.as_ptr().addr(), entities.len()),
+            built: HashMap::new(),
+            scale: Cell::new(None),
         }));
         let result = run();
-        self.arrangement_reuse.replace(outer);
+        self.shared_arrangements.replace(outer);
         result
+    }
+
+    /// The endpoint scale `compute` gives for `entities`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds `entities`, it is
+    /// computed once for the call.
+    fn entity_scale(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        compute: impl FnOnce() -> Result<f64, CodecError>,
+    ) -> Result<f64, CodecError> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return compute();
+        };
+        if let Some(scale) = shared.scale.get() {
+            return Ok(scale);
+        }
+        let scale = compute()?;
+        shared.scale.set(Some(scale));
+        Ok(scale)
     }
 
     /// The faces `build` makes for `key`. Inside a
@@ -841,6 +941,9 @@ impl ProfileGeometryWork {
 struct SketchArrangementEdge {
     nodes: [usize; 2],
     boundary: crate::design::profiles::SketchProfileBoundaryUse,
+    /// The index of the boundary curve in the entities the arrangement was
+    /// built from.
+    entity: usize,
     polyline: Vec<Point2>,
     /// Curves of coincident edges merged into this edge, each with its
     /// direction along the edge from its first node to its second.
@@ -1164,6 +1267,9 @@ enum ExcludedIsland {
 
 struct SketchArrangementFace {
     ring: ArrangementRing,
+    /// The index of the curve of each `ring.boundary` use in the entities
+    /// the arrangement was built from.
+    boundary_entities: Vec<usize>,
     polyline: Vec<Point2>,
     /// The outer walk of each arrangement component that lies inside the
     /// face and inside no smaller face. `None` when such a component has no
@@ -1215,8 +1321,8 @@ pub(super) fn arrangement_region_containing_points(
         let mut matches = true;
         for point in points {
             let mut on_boundary = false;
-            for use_ in &face.ring.boundary {
-                if point_on_profile_boundary_use(*point, use_, entities, tolerance, work) {
+            for (use_, &entity) in face.ring.boundary.iter().zip(&face.boundary_entities) {
+                if point_on_profile_boundary_use(*point, use_, &entities[entity], tolerance) {
                     on_boundary = true;
                     break;
                 }
@@ -1252,8 +1358,8 @@ pub(super) fn arrangement_region_containing_points(
         let mut assumed_in = false;
         for point in points {
             let mut on_boundary = false;
-            for use_ in &face.ring.boundary {
-                if point_on_profile_boundary_use(*point, use_, entities, tolerance, work) {
+            for (use_, &entity) in face.ring.boundary.iter().zip(&face.boundary_entities) {
+                if point_on_profile_boundary_use(*point, use_, &entities[entity], tolerance) {
                     on_boundary = true;
                     break;
                 }
@@ -2666,7 +2772,7 @@ fn sketch_arrangement_faces_with_nodes(
     let all_curves = !matches!(mode, ArrangementMode::ProfileLoops);
     let intersection_count = nodes.len();
     let mut endpoint_nodes = HashSet::new();
-    let mut pending = Vec::<SketchProfileBoundaryUse>::new();
+    let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
     let mut candidate_uses = Vec::new();
     if all_curves || sketch.profiles.is_empty() {
@@ -2696,9 +2802,10 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     for use_ in candidate_uses {
-        let entity = geometric!(entities.iter().find(|entity| entity.id() == &use_.entity));
+        let index = geometric!(work.entity_index(entities, &use_.entity));
+        let entity = &entities[index];
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
-            circles.push((use_, center.get(), radius));
+            circles.push((use_, index, center.get(), radius));
             continue;
         }
         let range = geometric!(sketch_geometry_parameter_range(&entity.geometry));
@@ -2709,16 +2816,20 @@ fn sketch_arrangement_faces_with_nodes(
             endpoint_nodes.insert(arrangement_node(&mut nodes, point, tolerance));
         }
         let id = entity.id().clone();
-        pending.push(SketchProfileBoundaryUse {
-            entity: id,
-            parameter_range: geometric!(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).ok()
-            ),
-            reversed: use_.reversed,
-        });
+        pending.push((
+            SketchProfileBoundaryUse {
+                entity: id,
+                parameter_range: geometric!(
+                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
+                        .ok()
+                ),
+                reversed: use_.reversed,
+            },
+            index,
+        ));
     }
     let mut synthetic_nodes = Vec::new();
-    for (use_, center, radius) in circles {
+    for (use_, curve, center, radius) in circles {
         if radius.get() <= tolerance {
             return Ok(None);
         }
@@ -2756,21 +2867,22 @@ fn sketch_arrangement_faces_with_nodes(
             }
             let range = [start, end];
             let id = use_.entity.clone();
-            pending.push(SketchProfileBoundaryUse {
-                entity: id,
-                parameter_range: geometric!(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
-                        .ok()
-                ),
-                reversed: use_.reversed,
-            });
+            pending.push((
+                SketchProfileBoundaryUse {
+                    entity: id,
+                    parameter_range: geometric!(
+                        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
+                            .ok()
+                    ),
+                    reversed: use_.reversed,
+                },
+                curve,
+            ));
         }
     }
     let mut split_pending = Vec::new();
-    for boundary in pending {
-        let entity = geometric!(entities
-            .iter()
-            .find(|entity| entity.id() == &boundary.entity));
+    for (boundary, index) in pending {
+        let entity = &entities[index];
         let parameters = geometric!(arrangement_split_parameters(
             &entity.geometry,
             boundary.parameter_range.endpoints(),
@@ -2797,17 +2909,19 @@ fn sketch_arrangement_faces_with_nodes(
                     reversed: boundary.reversed,
                 },
                 polyline,
+                index,
             ));
         }
     }
     let mut edges = Vec::<SketchArrangementEdge>::new();
-    for (boundary, polyline) in split_pending {
+    for (boundary, polyline, entity) in split_pending {
         let edge = SketchArrangementEdge {
             nodes: [
                 arrangement_node(&mut nodes, *geometric!(polyline.first()), tolerance),
                 arrangement_node(&mut nodes, *geometric!(polyline.last()), tolerance),
             ],
             boundary,
+            entity,
             polyline,
             coincident: Vec::new(),
         };
@@ -2986,6 +3100,7 @@ fn sketch_arrangement_faces_with_nodes(
             let start = (edge_index, reversed);
             let mut current = start;
             let mut boundary = Vec::new();
+            let mut boundary_entities = Vec::new();
             let mut runs = Vec::<ArrangementFragment>::new();
             let mut polyline = Vec::new();
             let mut pieces = Vec::new();
@@ -3052,6 +3167,7 @@ fn sketch_arrangement_faces_with_nodes(
                     }),
                 }
                 boundary.push(use_);
+                boundary_entities.push(edge.entity);
                 if reverse {
                     for point in edge.polyline.iter().rev().take(edge.polyline.len() - 1) {
                         polyline.push(*point);
@@ -3108,6 +3224,7 @@ fn sketch_arrangement_faces_with_nodes(
             if area > tolerance * tolerance {
                 faces.push(SketchArrangementFace {
                     ring,
+                    boundary_entities,
                     polyline,
                     holes: Some(Vec::new()),
                     excluded_island: ExcludedIsland::Absent,
@@ -4568,16 +4685,14 @@ pub(super) fn sketch_geometry_point(
     })
 }
 
+/// Whether `point` lies on the part of `entity`, the curve of `use_`, that
+/// the use's parameter interval bounds.
 fn point_on_profile_boundary_use(
     point: Point2,
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
-    entities: &[crate::design::sketches::SketchEntity],
+    entity: &crate::design::sketches::SketchEntity,
     tolerance: f64,
-    work: &ProfileGeometryWork,
 ) -> bool {
-    let Some(entity) = work.find_entity(entities, &use_.entity) else {
-        return false;
-    };
     if !point_on_sketch_entity(point, entity, tolerance) {
         return false;
     }
@@ -4728,8 +4843,9 @@ pub(super) fn region_containing_points(
     use crate::design::profiles::SketchProfileRegion;
 
     let mut boundaries = Vec::new();
+    let sources = ProfileEntities::new(entities);
     for profile in &sketch.profiles {
-        let Some(boundary) = profile_boundary(profile, entities, tolerance, work, ctx)? else {
+        let Some(boundary) = profile_boundary(profile, &sources, tolerance, work, ctx)? else {
             return Ok(None);
         };
         boundaries.push(boundary);
@@ -4850,6 +4966,7 @@ pub(super) fn profile_loops_are_independent(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let mut boundaries = Vec::new();
+    let sources = ProfileEntities::new(entities);
     for profile in profiles {
         let Ok(index) = usize::try_from(*profile) else {
             return Ok(false);
@@ -4857,7 +4974,7 @@ pub(super) fn profile_loops_are_independent(
         let Some(profile) = sketch.profiles.get(index) else {
             return Ok(false);
         };
-        let Some(boundary) = profile_boundary(profile, entities, tolerance, work, ctx)? else {
+        let Some(boundary) = profile_boundary(profile, &sources, tolerance, work, ctx)? else {
             return Ok(false);
         };
         boundaries.push(boundary);
@@ -5385,7 +5502,13 @@ pub(super) fn profile_loop_contains_points(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<bool>>, CodecError> {
-    let boundary = geometric!(profile_boundary(profile, entities, tolerance, work, ctx)?);
+    let boundary = geometric!(profile_boundary(
+        profile,
+        &ProfileEntities::new(entities),
+        tolerance,
+        work,
+        ctx
+    )?);
     Ok(Some(
         points
             .iter()
@@ -5396,11 +5519,12 @@ pub(super) fn profile_loop_contains_points(
 
 fn profile_boundary(
     profile: &[crate::design::sketches::SketchEntityUse],
-    entities: &[crate::design::sketches::SketchEntity],
+    sources: &ProfileEntities<'_>,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<ProfileBoundary>, CodecError> {
+    let entities = sources.entities;
     if let [use_] = profile {
         let entity = geometric!(work.find_entity(entities, &use_.entity));
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
@@ -5417,26 +5541,61 @@ fn profile_boundary(
         return Ok(Some(ProfileBoundary::CircularArcLoop(arc_loop)));
     }
     Ok(
-        certified_profile_loop(profile, entities, tolerance, work, ctx)?
+        certified_profile_loop(profile, sources, tolerance, work, ctx)?
             .map(ProfileBoundary::CertifiedLoop),
     )
 }
 
+/// The entities that profile loops are read from, with the scale of their
+/// endpoints computed once, on first use.
+struct ProfileEntities<'a> {
+    entities: &'a [crate::design::sketches::SketchEntity],
+    scale: Cell<Option<f64>>,
+}
+
+impl<'a> ProfileEntities<'a> {
+    fn new(entities: &'a [crate::design::sketches::SketchEntity]) -> Self {
+        Self {
+            entities,
+            scale: Cell::new(None),
+        }
+    }
+
+    /// The largest endpoint coordinate magnitude of the entities, and at
+    /// least 1.
+    fn scale(
+        &self,
+        work: &ProfileGeometryWork,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<f64, CodecError> {
+        if let Some(scale) = self.scale.get() {
+            return Ok(scale);
+        }
+        let scale = work.entity_scale(self.entities, || {
+            let mut scale = 1.0_f64;
+            for entity in self.entities {
+                if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
+                    for point in ends {
+                        scale = scale.max(point.u.abs()).max(point.v.abs());
+                    }
+                }
+            }
+            Ok(scale)
+        })?;
+        self.scale.set(Some(scale));
+        Ok(scale)
+    }
+}
+
 fn certified_profile_loop(
     profile: &[crate::design::sketches::SketchEntityUse],
-    entities: &[crate::design::sketches::SketchEntity],
+    sources: &ProfileEntities<'_>,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<CertifiedProfileLoop>, CodecError> {
-    let mut scale = 1.0_f64;
-    for entity in entities {
-        if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
-            for point in ends {
-                scale = scale.max(point.u.abs()).max(point.v.abs());
-            }
-        }
-    }
+    let entities = sources.entities;
+    let scale = sources.scale(work, ctx)?;
     // The tube need only separate the selected point and peer boundaries; it
     // is not a geometric approximation exposed by the codec.  A square-root
     // scale keeps the conservative tube practical while exact boundary tests
@@ -5445,7 +5604,7 @@ fn certified_profile_loop(
     let mut pieces = Vec::new();
     let mut previous_end = None;
     for use_ in profile {
-        let entity = geometric!(entities.iter().find(|entity| entity.id() == &use_.entity));
+        let entity = geometric!(work.find_entity(entities, &use_.entity));
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
         } else {

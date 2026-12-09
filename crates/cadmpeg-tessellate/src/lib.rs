@@ -19,6 +19,7 @@
 //! assert_eq!(mesh.triangles.len(), 2);
 //! ```
 
+mod ahead;
 mod boundary;
 mod count;
 mod domain;
@@ -30,6 +31,8 @@ mod surface;
 mod triangulate;
 
 pub use face::{CoedgeTrace, FaceMesh, Refusal};
+
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::FaceId;
@@ -72,6 +75,7 @@ pub struct Tessellator<'ir> {
     edges: boundary::EdgeCache,
     admission: EvaluationAdmission<'ir, 'ir>,
     schedule: cadmpeg_core::parallelism::Schedule,
+    ahead: ahead::Ahead,
 }
 
 impl<'ir> Tessellator<'ir> {
@@ -85,6 +89,7 @@ impl<'ir> Tessellator<'ir> {
             edges: boundary::EdgeCache::default(),
             admission: EvaluationAdmission::Standard,
             schedule: cadmpeg_core::parallelism::Schedule::default(),
+            ahead: ahead::Ahead::default(),
         }
     }
 
@@ -122,27 +127,140 @@ impl<'ir> Tessellator<'ir> {
 
     /// The mesh of each of `faces`, in order, as [`Self::face`] gives it.
     /// The faces mesh on [`cadmpeg_core::parallelism`] threads.
+    ///
+    /// A face that [`Self::mesh_ahead`] meshed under the options and edge
+    /// samples this call uses is taken from there.
     pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
         self.sample_edges(faces);
+        let early = faces
+            .iter()
+            .map(|face| {
+                let (inputs, mesh) = self.ahead.faces.remove(face.as_str())?;
+                let live = ahead::FaceInputs::read(&self.index, self.options, face, |edge| {
+                    self.edges.get(edge)
+                });
+                (live.as_ref() == Some(&inputs)).then_some(mesh)
+            })
+            .collect();
         let scope = self.scope();
-        ordered::map(self.schedule, self.admission, faces, |admission, face| {
-            face::tessellate(face::Scope { admission, ..scope }, face)
-        })
+        ahead::take_or_run(
+            self.schedule,
+            self.admission,
+            faces,
+            early,
+            |admission, face| face::tessellate(face::Scope { admission, ..scope }, face),
+        )
     }
 
-    /// Samples each edge of `faces` that has no samples yet.
+    /// Meshes the faces of `batches`, each batch under its options, on
+    /// worker threads, before the [`Self::faces`] calls that ask for them.
+    /// The edges of the batches are sampled first, each under the options
+    /// of the first batch that has it.
+    ///
+    /// A later call takes a face meshed here when it meshes the face under
+    /// the same options and edge samples and, within a write session, the
+    /// session admits the face's evaluations at that call. Otherwise the
+    /// call meshes the face itself, so every result is the one the call
+    /// gives without this one. Each call drops what the previous call
+    /// meshed and no later call took.
+    pub fn mesh_ahead(&mut self, batches: &[(&[&FaceId], Options)]) {
+        self.ahead = ahead::Ahead::default();
+        let index = &self.index;
+        let mut seen = HashSet::new();
+        let edges: Vec<_> = batches
+            .iter()
+            .flat_map(|(faces, options)| {
+                faces
+                    .iter()
+                    .flat_map(|face| face::boundary_edges(index, face))
+                    .map(|edge| (edge, [options.chord, options.angle]))
+            })
+            .filter(|(edge, _)| self.edges.get(&edge.id).is_none() && seen.insert(&edge.id))
+            .collect();
+        let sampled = ahead::run(
+            self.schedule,
+            self.admission,
+            &edges,
+            |admission, (edge, [chord, angle])| {
+                boundary::samples(index, admission, *chord, *angle, edge)
+            },
+        );
+        let mut early = ahead::Ahead {
+            edges: edges
+                .iter()
+                .zip(sampled)
+                .map(|((edge, limits), sampled)| (edge.id.as_str().to_owned(), (*limits, sampled)))
+                .collect(),
+            faces: HashMap::new(),
+        };
+        let known = |edge: &cadmpeg_ir::ids::EdgeId| {
+            self.edges.get(edge).or_else(|| early.edge(edge.as_str()))
+        };
+        let mut seen = HashSet::new();
+        let faces: Vec<_> = batches
+            .iter()
+            .flat_map(|(faces, options)| faces.iter().map(|face| (*face, *options)))
+            .filter(|(face, _)| seen.insert(*face))
+            .filter_map(|(face, options)| {
+                Some((face, ahead::FaceInputs::read(index, options, face, known)?))
+            })
+            .collect();
+        let mut view = boundary::EdgeCache::default();
+        for edge in faces
+            .iter()
+            .flat_map(|(face, _)| face::boundary_edges(index, face))
+        {
+            if let Some(sampled) = known(&edge.id) {
+                view.insert(&edge.id, sampled.clone());
+            }
+        }
+        let meshed = ahead::run(
+            self.schedule,
+            self.admission,
+            &faces,
+            |admission, (face, inputs)| {
+                let scope = face::Scope {
+                    index,
+                    options: inputs.options,
+                    admission,
+                    edges: &view,
+                };
+                face::tessellate(scope, face)
+            },
+        );
+        early.faces = faces
+            .into_iter()
+            .zip(meshed)
+            .map(|((face, inputs), mesh)| (face.as_str().to_owned(), (inputs, mesh)))
+            .collect();
+        self.ahead = early;
+    }
+
+    /// Samples each edge of `faces` that has no samples yet, taking the
+    /// samples [`Self::mesh_ahead`] took to the same limits.
     fn sample_edges(&mut self, faces: &[&FaceId]) {
         let index = &self.index;
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let edges: Vec<_> = faces
             .iter()
             .flat_map(|face| face::boundary_edges(index, face))
-            .filter(|edge| !self.edges.contains(&edge.id) && seen.insert(&edge.id))
+            .filter(|edge| self.edges.get(&edge.id).is_none() && seen.insert(&edge.id))
             .collect();
         let Options { chord, angle, .. } = self.options;
-        let sampled = ordered::map(self.schedule, self.admission, &edges, |admission, edge| {
-            boundary::samples(index, admission, chord, angle, edge)
-        });
+        let early = edges
+            .iter()
+            .map(|edge| {
+                let (limits, sampled) = self.ahead.edges.remove(edge.id.as_str())?;
+                (limits == [chord, angle]).then_some(sampled)
+            })
+            .collect();
+        let sampled = ahead::take_or_run(
+            self.schedule,
+            self.admission,
+            &edges,
+            early,
+            |admission, edge| boundary::samples(index, admission, chord, angle, edge),
+        );
         for (edge, sampled) in edges.iter().zip(sampled) {
             self.edges.insert(&edge.id, sampled);
         }

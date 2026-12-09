@@ -58,8 +58,33 @@ has another character, and the reason names `assembly.record-unsupported`. It
 gives up a Part Studio element that does not decode, and the reason names
 `assembly.reference-unresolved`; when the decode stops at a resource bound,
 the element charges `assembly.reference-unresolved` without a give-up.
-`external` entries store `documentId`, `elementId`, and `microversionId` for
-references into other documents.
+Each `external` entry stores `documentId`, `elementId`, optional
+`microversionId` and `versionId` for a reference into another document. One
+entry selects each distinct (document, element, version or microversion,
+configuration) state.
+
+The optional integer `external_format` selects external member semantics.
+Value 1 adds optional string `configuration` and member prefix `fetched`.
+The prefix is `external/<n>`, where zero-based `n` counts all entries in
+manifest order, including entries without `fetched`. A fetched prefix contains
+`features.json`, final `bodydetails.json` and `export.step`.
+
+A configuration is a map from parameter ID to value string. Its stored string
+is base64 of URL-encoded `id=value` pairs joined by `;`. Omission, the empty
+string and `default` select the empty map. Map equality ignores pair order
+and compares value strings directly, with no unit conversion.
+
+An assembly instance or `parts` record binds to a fetched entry when its
+`documentId`, `elementId` and configuration map equal the entry's values.
+Its `documentVersion` equals the entry's `versionId`; when the entry has no
+version, its `documentMicroversion` equals the entry's `microversionId`.
+The record's `partId` selects a final body under that prefix. External member
+admission uses the bounds in section 5. A missing member charges
+`external.member-missing`, and an identity mismatch charges
+`external.reference-mismatch`; each retains the unresolved reference. Entries
+without `fetched` retain a reference without geometry. Readers without format
+1 retain the prior bundle interpretation. Derived `importDerived` references
+resolve through nested `references/` bundles.
 
 | Member | Value |
 | --- | --- |
@@ -72,6 +97,9 @@ references into other documents.
 | `partstudios/<id>/export.step` | Final geometry in STEP Part 21 UTF-8 text |
 | `partstudios/<id>/configuration.json` | Configuration response |
 | `partstudios/<id>/variables.json` | Variable response |
+| `external/<n>/features.json` | Referenced Part Studio feature response |
+| `external/<n>/bodydetails.json` | Referenced Part Studio final body response |
+| `external/<n>/export.step` | Referenced Part Studio final geometry |
 
 The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists

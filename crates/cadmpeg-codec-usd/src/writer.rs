@@ -39,7 +39,7 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::design::selection::StepRef;
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -56,7 +56,10 @@ use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;
-use text::{asset, float, floats, point32, quoted, real, tuple, tuple32, Emitter, Names};
+use text::{
+    asset, float, floats, past_binary32, point32, push_floats, push_formatted, push_point32,
+    quoted, real, tuple, tuple32, Emitter, Names,
+};
 
 /// Name of the root prim.
 const ROOT: &str = "World";
@@ -430,6 +433,8 @@ struct Writer<'ir> {
     physics: physics::Plan,
     /// Meshes the faces of bodies with no tessellation.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
+    /// The bodies whose B-rep faces the tessellator meshed ahead.
+    ahead: brep_array::Ahead<'ir>,
     /// The identity index of the model.
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
@@ -626,6 +631,7 @@ impl<'ir> Writer<'ir> {
                 out
             },
             definition_meshes,
+            ahead: brep_array::Ahead::default(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
                 cadmpeg_tessellate::Options::default(),
@@ -753,7 +759,7 @@ impl<'ir> Writer<'ir> {
                                     ..
                                 }
                             );
-                            self.mesh(mesh, &name, None, &placement, &[]);
+                            self.mesh(mesh, &name, None, &placement, &[], None);
                         }
                     }
                 }
@@ -766,7 +772,7 @@ impl<'ir> Writer<'ir> {
                 for tessellation in &self.ir.model.tessellations {
                     if self.is_free_mesh(tessellation) {
                         let name = names.unique(&mesh_name(tessellation));
-                        self.mesh(tessellation, &name, None, &root, &[]);
+                        self.mesh(tessellation, &name, None, &root, &[], None);
                     }
                 }
                 self.free_geometry(&mut names);
@@ -790,9 +796,9 @@ impl<'ir> Writer<'ir> {
                 self.target_paths.insert(key, path.clone());
             }
         }
-        let (prims, unresolved) = physx::resolve(&prims, &self.target_paths);
-        let cut = text::cut_links(&prims, &finished.prims);
-        let prims = cut.text;
+        let (prims, unresolved) = physx::resolve(prims, &self.target_paths);
+        let cut = text::cut_links(prims, &finished.prims);
+        let mut prims = cut.text;
         self.unwritten.past_range_prims = finished.prims;
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
@@ -820,7 +826,8 @@ impl<'ir> Writer<'ir> {
         let header = header.finish();
         self.unwritten.past_range_values.extend(header.values);
         let holds_prims = !prims.trim().is_empty();
-        (header.text + &prims, holds_prims)
+        prims.insert_str(0, &header.text);
+        (prims, holds_prims)
     }
 
     /// The `Looks` scope with one material per appearance, under the root
@@ -1087,7 +1094,15 @@ impl<'ir> Writer<'ir> {
                     if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence"))
                         && (!has_binding || self.binding_path(&mesh.id.to_string()).is_none()) =>
                 {
-                    self.mesh(mesh, &name, None, &placement, &[]);
+                    let instance = OccurrencePath(
+                        path.iter()
+                            .map(|placed| PathStep {
+                                occurrence: StepRef::Occurrence(placed.id.clone()),
+                                configuration: None,
+                            })
+                            .collect(),
+                    );
+                    self.mesh(mesh, &name, None, &placement, &[], Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();
                     return;
@@ -1217,7 +1232,7 @@ impl<'ir> Writer<'ir> {
                 ),
                 ..Placement::default()
             };
-            self.mesh(mesh, &name, None, &placement, &[]);
+            self.mesh(mesh, &name, None, &placement, &[], None);
         }
     }
 
@@ -1584,13 +1599,13 @@ impl<'ir> Writer<'ir> {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(tessellation, name, Some(body), &placement, &[]);
+                self.mesh(tessellation, name, Some(body), &placement, &[], None);
             }
             Geometry::Meshed(tessellation, faces) => {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(&tessellation, name, Some(body), &placement, &faces);
+                self.mesh(&tessellation, name, Some(body), &placement, &faces, None);
             }
             Geometry::Patch(face, nurbs) => {
                 let mut placement = placement.clone();
@@ -1678,6 +1693,13 @@ impl<'ir> Writer<'ir> {
     /// its binary32 coordinates. A point that binary32 rounds is counted in
     /// that prim, and a point past the binary32 range leaves the prim out.
     fn point_text(&mut self, point: cadmpeg_ir::math::Point3) -> (String, [f32; 3]) {
+        let (scene, values) = self.scene_point(point);
+        (point32(&scene), values)
+    }
+
+    /// `point` in scene units, and rounded to binary32. Records the point
+    /// when binary32 rounds it.
+    fn scene_point(&mut self, point: cadmpeg_ir::math::Point3) -> ([f64; 3], [f32; 3]) {
         let scene = [point.x, point.y, point.z].map(|value| value / self.millimetres_per_unit);
         let values = scene.map(crate::text::value::round_f32);
         let pairs = || values.iter().zip(scene);
@@ -1687,7 +1709,7 @@ impl<'ir> Writer<'ir> {
         {
             self.out.rounded_point();
         }
-        (point32(&scene), values)
+        (scene, values)
     }
 
     fn extent(&mut self, bounds: Option<([f32; 3], [f32; 3])>) {
@@ -1721,6 +1743,9 @@ impl<'ir> Writer<'ir> {
         }
     }
 
+    /// Writes `tessellation` as a mesh prim. `instance` is the occurrence
+    /// the prim stands for when the mesh is written as that occurrence, so
+    /// the display color resolves the bindings made on it.
     fn mesh(
         &mut self,
         tessellation: &Tessellation,
@@ -1728,6 +1753,7 @@ impl<'ir> Writer<'ir> {
         body: Option<&Body>,
         placement: &Placement<'_>,
         faces: &[brep::FaceTriangles],
+        instance: Option<OccurrencePath>,
     ) {
         let binding = self
             .binding_path(&tessellation.id.to_string())
@@ -1736,25 +1762,21 @@ impl<'ir> Writer<'ir> {
         let mut points = Vec::new();
         let mut bounds: Option<([f32; 3], [f32; 3])> = None;
         for vertex in tessellation.vertices() {
-            let (text, values) = self.point_text(vertex.get());
-            points.push(text);
+            let (scene, values) = self.scene_point(vertex.get());
+            points.push(scene);
             bounds = Some(grow(bounds, values));
         }
         self.extent(bounds);
         let triangles = tessellation.triangles();
-        self.out.array(
-            "int[] faceVertexCounts",
-            &triangles.iter().map(|_| "3".to_owned()).collect::<Vec<_>>(),
-            "",
-        );
-        self.out.array(
+        self.out
+            .values("int[] faceVertexCounts", &triangles, "", |line, _| {
+                line.push('3');
+            });
+        self.out.values(
             "int[] faceVertexIndices",
-            &triangles
-                .iter()
-                .flatten()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
+            triangles.as_flattened(),
             "",
+            |line, index| push_formatted(line, format_args!("{index}")),
         );
         let normals = match tessellation.mesh() {
             TessellationMesh::ShadedList { .. } | TessellationMesh::ShadedStrips { .. } => {
@@ -1766,19 +1788,34 @@ impl<'ir> Writer<'ir> {
             TessellationMesh::List { .. } | TessellationMesh::Strips { .. } => None,
         };
         if let Some((normals, interpolation)) = normals {
-            let normals: Vec<String> = normals
+            let normals: Vec<[f64; 3]> = normals
                 .iter()
                 .map(|normal| {
                     let normal = normal.get();
-                    floats(&[normal.x, normal.y, normal.z])
+                    [normal.x, normal.y, normal.z]
                 })
                 .collect();
-            self.out.array("normal3f[] normals", &normals, " (");
+            if normals
+                .as_flattened()
+                .iter()
+                .any(|value| past_binary32(*value))
+            {
+                let texts: Vec<String> = normals.iter().map(|normal| floats(normal)).collect();
+                self.out.array("normal3f[] normals", &texts, " (");
+            } else {
+                self.out
+                    .values("normal3f[] normals", &normals, " (", |line, normal| {
+                        push_floats(line, &normal);
+                    });
+            }
             self.out
                 .line(&format!("    interpolation = {}", quoted(interpolation)));
             self.out.line(")");
         }
-        self.out.array("point3f[] points", &points, "");
+        self.out
+            .values("point3f[] points", &points, "", |line, point| {
+                push_point32(line, &point);
+            });
         if let Some(colors) = tessellation.colors() {
             let interpolation = match colors.addressing {
                 ColorAddressing::Vertex => "vertex",
@@ -1812,6 +1849,7 @@ impl<'ir> Writer<'ir> {
                 AppearanceTarget::Tessellation(tessellation.id.clone()),
             );
             target.state.clone_from(&tessellation.state);
+            target.path = instance;
             let effective = self.ir.effective_display_color(&target).ok().flatten();
             let own = match &tessellation.of {
                 Meshed::Definition { color, .. } => *color,
@@ -2265,7 +2303,7 @@ impl<'ir> Writer<'ir> {
                     continue;
                 }
                 ([], [], [mesh]) if mesh_named_as(mesh, &name) => {
-                    self.mesh(mesh, &name, None, &Placement::default(), &[]);
+                    self.mesh(mesh, &name, None, &Placement::default(), &[], None);
                     continue;
                 }
                 _ => {}
