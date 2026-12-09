@@ -25,7 +25,7 @@ use crate::process::state::ProcessState;
 use crate::report::check::{Check, Finding};
 use crate::schema::EntitySchema;
 use crate::topology::ChildLists;
-use state::{Closure, State};
+use state::{Checks, Closure, State};
 use state_topology::StateRules;
 use walk::{Bottom, Forest, Stored};
 
@@ -369,8 +369,10 @@ pub(super) fn check_resolved_states(
     );
     let closure = Closure {
         ctx,
-        topology: &topology,
-        ids,
+        checks: Some(Checks {
+            topology: &topology,
+            ids,
+        }),
     };
     let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
@@ -632,8 +634,10 @@ pub(in crate::validate) fn check_process_states<'a>(
     );
     let closure = Closure {
         ctx,
-        topology: &topology,
-        ids,
+        checks: Some(Checks {
+            topology: &topology,
+            ids,
+        }),
     };
     let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
