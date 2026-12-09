@@ -56,16 +56,45 @@ pub(super) fn recover_dummy_partner_edge(
         let (start, end) = incidence.ends(fin.refs[4], partner.refs[4]);
         return DummyRecovery::Admitted(start, end, *incidence);
     }
+    let forward_linked = incidence.forward_linked;
+    let dummy_stored = fin.refs[4] > 1;
     let dummy_vuse = fin_vertex_use(canonical, fin.refs[4], t);
-    let partner_vuse = fin_vertex_use(partner_attr, partner.refs[4], t);
+    // A vertex fin ring names the FINs that end at the VERTEX, so it can
+    // stand in only for a pointer that the slot role reads as an end: the
+    // pointer of a FIN in a forward-linked loop.
+    let partner_vuse = if partner.refs[4] > 1 || !forward_linked {
+        partner.refs[4]
+    } else {
+        fin_vertex_use(partner_attr, partner.refs[4], t)
+    };
     let corroborated = dummy_vuse > 1
         && partner_vuse > 1
-        && (dummy_vuse == ring_vuse
-            || (ring_vuse <= 1 && vertex_fin_ring_names(dummy_vuse, canonical, t)));
-    if !corroborated {
+        && if dummy_stored {
+            dummy_vuse == ring_vuse
+                || (ring_vuse <= 1 && vertex_fin_ring_names(dummy_vuse, canonical, t))
+        } else {
+            // The vertex that names the dummy is the dummy's end, which is
+            // the partner's start: the ring order supplies it in a
+            // forward-linked loop, and the partner's own pointer otherwise.
+            let expected = if forward_linked {
+                ring_vuse
+            } else {
+                incidence.own_vuse
+            };
+            dummy_vuse == expected || (ring_vuse <= 1 && forward_linked)
+        };
+    // The dummy's slot value, read as the partner's loop reads a FIN: its
+    // end in a forward-linked loop and its start otherwise. The start of
+    // the dummy is the partner's end, which only the ring order supplies.
+    let dummy_own = if dummy_stored || forward_linked {
+        dummy_vuse
+    } else {
+        ring_vuse
+    };
+    if !corroborated || dummy_own <= 1 {
         return DummyRecovery::Withheld;
     }
-    let (start, end) = incidence.ends(dummy_vuse, partner_vuse);
+    let (start, end) = incidence.ends(dummy_own, partner_vuse);
     DummyRecovery::Admitted(start, end, *incidence)
 }
 

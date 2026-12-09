@@ -504,30 +504,54 @@ fn null_nose_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
     body
 }
 
+fn decode_body(body: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap()
+}
+
+fn uncorroborated(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
+    super::given_up(
+        result,
+        &[
+            crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
+            crate::brep::graph::LOOP_FIN_UNREAD,
+        ],
+    )
+}
+
+/// The loop of fins 30, 31 and 32 linked forward: each `refs[2]` is the
+/// FIN whose `refs[3]` names it back, so every FIN's `refs[4]` is its end.
+fn forward_linked_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
+    let mut body = null_nose_dummy_body(ring);
+    for (fin, forward) in [(30, 32), (31, 30), (32, 31)] {
+        patch_fin_ref(&mut body, fin, 2, forward);
+    }
+    body
+}
+
 #[test]
 fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
+    // The loop is not forward linked: FIN 30 runs from vertex-use 50 to 51,
+    // so the dummy runs from 51 to 50 and ends at 50, the partner's own
+    // pointer. Naming the dummy at 50 corroborates it.
     for links in [&[][..], &[(31, 8, 33)][..]] {
         let first = if links.is_empty() { 33 } else { 31 };
-        let mut body = null_nose_dummy_body(&[(51, first)]);
+        let mut body = null_nose_dummy_body(&[(50, first)]);
         for &(fin, slot, value) in links {
             patch_fin_ref(&mut body, fin, slot, value);
         }
-        let result = SldprtCodec
-            .decode(
-                &mut Cursor::new(sldprt_with_body(&body)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode_body(&body);
 
         let [face] = &result.ir().geometry.faces[..] else {
             panic!("the face is kept");
         };
         assert!(!face.loops.is_partial());
         assert_eq!(result.ir().geometry.edges.len(), 3);
-        assert_eq!(
-            super::given_up(&result, &[crate::brep::graph::FIN_PARTNERS_UNCORROBORATED]),
-            0
-        );
+        assert_eq!(uncorroborated(&result), 0);
         assert!(cadmpeg_ir::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
@@ -536,30 +560,27 @@ fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
 
 #[test]
 fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
-    for ring in [&[(50, 33)][..], &[(50, 33), (51, 33)][..]] {
-        let body = null_nose_dummy_body(ring);
-        let result = SldprtCodec
-            .decode(
-                &mut Cursor::new(sldprt_with_body(&body)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+    // Naming the dummy at 51, the partner's end, would make both FINs end
+    // at one vertex-use. Two vertex fin rings naming it is ambiguous.
+    for ring in [&[(51, 33)][..], &[(50, 33), (51, 33)][..]] {
+        let result = decode_body(&null_nose_dummy_body(ring));
 
         let [face] = &result.ir().geometry.faces[..] else {
             panic!("the face is kept");
         };
         assert!(face.loops.is_partial());
-        assert_eq!(
-            super::given_up(
-                &result,
-                &[
-                    crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
-                    crate::brep::graph::LOOP_FIN_UNREAD,
-                ]
-            ),
-            1
-        );
+        assert_eq!(uncorroborated(&result), 1);
     }
+}
+
+#[test]
+fn forward_linked_dummy_partner_takes_the_vertex_fin_ring_at_the_partner_start() {
+    // FIN 30 ends at 50 and starts at the end of the previous FIN, 52, so
+    // the dummy ends at 52. Naming it at 50 would end both FINs together.
+    let admitted = decode_body(&forward_linked_dummy_body(&[(52, 33)]));
+    assert_eq!(uncorroborated(&admitted), 0);
+    let withheld = decode_body(&forward_linked_dummy_body(&[(50, 33)]));
+    assert_eq!(uncorroborated(&withheld), 1);
 }
 
 #[test]
