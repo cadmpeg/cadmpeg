@@ -26,25 +26,35 @@ use crate::transform::Transform;
 
 mod compared;
 
-/// What a reference check reads besides the state: the ids of every
-/// `Topology` of the document and the document's identities.
+/// What a walk reads besides the state.
 pub(super) struct Closure<'s, 'a, 'd, 'm> {
     pub(super) ctx: &'s DecodeContext<'d>,
+    /// What the checks of resolved states read. Without it, a state keeps
+    /// only its records and their referrers: no record's outside reference
+    /// ([`State::open`]) and no seeds of the region of a delta
+    /// ([`Applied`]).
+    pub(super) checks: Option<Checks<'s, 'a, 'm>>,
+}
+
+/// What a reference check reads besides the state: the ids of every
+/// `Topology` of the document and the document's identities.
+pub(super) struct Checks<'s, 'a, 'm> {
     pub(super) topology: &'s BTreeSet<&'a str>,
     pub(super) ids: &'s ModelIndex<'m>,
 }
 
-impl Closure<'_, '_, '_, '_> {
+impl Checks<'_, '_, '_> {
     /// The first id that `located` references and that `records` does not
     /// hold, where the id is a topology record of the document or no record
     /// of it.
     fn outside(
         &self,
+        ctx: &DecodeContext<'_>,
         located: Located<'_>,
         records: &Records<'_>,
     ) -> Result<Option<String>, CodecError> {
         let mut outside = None;
-        located.visit_references(self.ctx, &mut |target| {
+        located.visit_references(ctx, &mut |target| {
             if outside.is_none()
                 && super::leaves_state(
                     records.contains_key(target),
@@ -90,6 +100,10 @@ pub(super) struct Applied<'a> {
     /// The ids whose record the delta replaces or removes, with the base's
     /// record of each.
     pub(super) base: HashMap<&'a str, Option<Located<'a>>, FastBuildHasher>,
+    /// The ids that the base's records of `base` reference and the records of
+    /// the base that reference them; empty in a walk without
+    /// [`Closure::checks`].
+    seeds: Vec<String>,
 }
 
 /// A node of the reference graph of a state: a record, or an id that no
@@ -113,7 +127,7 @@ pub(super) struct State<'a> {
     pub(super) instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
     pub(super) poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
     /// Each record that references an id the state does not hold, with the
-    /// first such id.
+    /// first such id; empty in a walk without [`Closure::checks`].
     pub(super) open: BTreeMap<&'a str, String>,
     /// The name entries that name no record of the state in their arena.
     pub(super) unheld: BTreeSet<&'a EntityRef>,
@@ -135,9 +149,11 @@ impl<'a> State<'a> {
         for (&id, &located) in &records {
             state.refer(closure.ctx, id, located, true)?;
         }
-        for (&id, &located) in &records {
-            if let Some(target) = closure.outside(located, &records)? {
-                state.open.insert(id, target);
+        if let Some(checks) = &closure.checks {
+            for (&id, &located) in &records {
+                if let Some(target) = checks.outside(closure.ctx, located, &records)? {
+                    state.open.insert(id, target);
+                }
             }
         }
         state.records = records;
@@ -185,10 +201,23 @@ impl<'a> State<'a> {
         }
         let inserted = records(&delta.records);
         changed.extend(inserted.iter().map(|&(_, id, _)| id));
+        let mut seeds = Vec::new();
         let mut base = HashMap::with_hasher(FastBuildHasher::default());
         for &id in &changed {
-            base.entry(id)
-                .or_insert_with(|| self.records.get(id).copied());
+            let located = self.records.get(id).copied();
+            if base.insert(id, located).is_some() || closure.checks.is_none() {
+                continue;
+            }
+            seeds.push(id.to_owned());
+            if let Some(located) = located {
+                located.visit_references(closure.ctx, &mut |target| {
+                    seeds.push(target.to_owned());
+                    Ok(())
+                })?;
+            }
+            for referrer in self.referrers.get(&key(id)).into_iter().flatten() {
+                seeds.push((*referrer).to_owned());
+            }
         }
         for removed in &delta.removed {
             let (arena, id) = Arena::of_record(removed);
@@ -235,7 +264,9 @@ impl<'a> State<'a> {
         for (path, pose) in &delta.poses {
             self.change(Entry::Pose(path, pose.as_ref()));
         }
-        self.reopen(closure, base.keys().copied())?;
+        if let Some(checks) = &closure.checks {
+            self.reopen(closure.ctx, checks, base.keys().copied())?;
+        }
         let mut names: BTreeSet<&'a EntityRef> = delta.names.keys().collect();
         for id in base.keys() {
             names.extend(self.names_by_id.get(id).into_iter().flatten().copied());
@@ -246,14 +277,15 @@ impl<'a> State<'a> {
                 self.change(Entry::Unheld(entity, unheld));
             }
         }
-        Ok(Applied { base })
+        Ok(Applied { base, seeds })
     }
 
     /// Recomputes the first outside reference of each record in `changed`
     /// and of each record that references one of them.
     fn reopen(
         &mut self,
-        closure: &Closure<'_, 'a, '_, '_>,
+        ctx: &DecodeContext<'_>,
+        checks: &Checks<'_, 'a, '_>,
         changed: impl Iterator<Item = &'a str>,
     ) -> Result<(), CodecError> {
         let mut affected: HashSet<&'a str, FastBuildHasher> = HashSet::default();
@@ -263,7 +295,7 @@ impl<'a> State<'a> {
         }
         for id in affected {
             let outside = match self.records.get(id) {
-                Some(&located) => closure.outside(located, &self.records)?,
+                Some(&located) => checks.outside(ctx, located, &self.records)?,
                 None => None,
             };
             if self.open.get(id) != outside.as_ref() {
@@ -405,23 +437,7 @@ impl<'a> State<'a> {
             None => Node::Missing(key(id)),
         };
         let mut seen: HashSet<Node<'a>> = HashSet::new();
-        let mut pending: Vec<Node<'a>> = Vec::new();
-        for (&id, base) in &applied.base {
-            pending.push(node(id));
-            if let Some(base) = base {
-                base.visit_references(ctx, &mut |target| {
-                    pending.push(node(target));
-                    Ok(())
-                })?;
-            }
-            pending.extend(
-                self.referrers
-                    .get(&key(id))
-                    .into_iter()
-                    .flatten()
-                    .map(|&referrer| Node::Record(referrer)),
-            );
-        }
+        let mut pending: Vec<Node<'a>> = applied.seeds.iter().map(|id| node(id)).collect();
         while let Some(at) = pending.pop() {
             if !seen.insert(at) {
                 continue;

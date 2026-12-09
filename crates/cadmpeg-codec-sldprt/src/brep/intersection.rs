@@ -1504,6 +1504,34 @@ mod tests {
     }
 
     #[test]
+    fn chart_fields_count_from_the_byte_after_the_attr_cell() {
+        for attr in [4, WIDE] {
+            let mut bytes = composite(9, [2, 3, attr, 5, 6]);
+            let tag = bytes.len();
+            bytes.extend(chart(attr, &POINTS));
+            bytes.extend(term(5, POINTS[0]));
+            bytes.extend(term(6, POINTS[2]));
+            let fields = tag + 2 + 4 + cell(attr).len();
+            assert_eq!(
+                f64::from_be_bytes(bytes[fields + 36..fields + 44].try_into().unwrap()),
+                MISSING_PARAMETER
+            );
+            assert_eq!(
+                f64::from_be_bytes(bytes[fields + 44..fields + 52].try_into().unwrap()),
+                MISSING_PARAMETER
+            );
+            bytes[fields + 28..fields + 36].copy_from_slice(&7.5f64.to_be_bytes());
+            assert!(scan_intersection_carriers(&bytes, &mut Vec::new()).contains_key(&9));
+            for sentinel in [36, 44] {
+                let mut moved = bytes.clone();
+                moved[fields + sentinel..fields + sentinel + 8]
+                    .copy_from_slice(&7.5f64.to_be_bytes());
+                assert!(scan_intersection_carriers(&moved, &mut Vec::new()).is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn missing_chart_sentinels_reject_the_chart() {
         let mut bytes = composite(9, [2, 3, 4, 5, 6]);
         let mut bad = chart(4, &POINTS);

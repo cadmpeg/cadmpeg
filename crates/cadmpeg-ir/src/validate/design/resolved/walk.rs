@@ -214,8 +214,9 @@ impl<'a> Forest<'a> {
     /// record on such a chain, each after its base. `bottom` gives the state
     /// a chain ends on, `None` where it does not resolve. `visit` applies the
     /// record's delta to the state and checks it; the walk undoes the delta
-    /// once every record resting on it is visited, and drops the state of a
-    /// bottom once every record above it is visited.
+    /// once every record resting on it is visited, where a record on the
+    /// same bottom is still to be visited. The state of a bottom is dropped
+    /// with the deltas of its last chain applied.
     pub(super) fn walk(
         &self,
         ctx: &DecodeContext<'_>,
