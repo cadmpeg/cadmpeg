@@ -2067,6 +2067,43 @@ mod tests {
     }
 
     #[test]
+    fn nearest_on_a_curve_with_a_step_below_its_accuracy_converges() {
+        // The curve steps along itself by less than the cached spine's
+        // departure at the nearest parameter, so no parameter reaches the
+        // convergence tolerance.
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let spine = line(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
+            1.0,
+            &solved_spines,
+        );
+        let nearest = 0.0123;
+        let jump = 0.5 * super::SPINE_CACHE_TOLERANCE_MM;
+        let (_, foot, _) = geometry
+            .nearest_on(Point3::new(1000.0 * nearest, 3.0, 0.0), |s| {
+                let x = 1000.0 * s + if s < nearest { -jump } else { jump };
+                Some(Point3::new(x, 0.0, 0.0))
+            })
+            .unwrap();
+        let expected = Point3::new(1000.0 * nearest, 0.0, 0.0);
+        assert!(
+            foot.distance(expected) <= super::SPINE_CACHE_TOLERANCE_MM,
+            "{foot:?}"
+        );
+    }
+
+    #[test]
     fn a_spine_inversion_crosses_the_seam_of_a_closed_spine() {
         let parameter = parameter_past_the_seam(Point3::new(0.0, 0.0, 0.0));
         assert!((parameter - 2.0).abs() < EPS_PARAMETER_E6, "{parameter}");
