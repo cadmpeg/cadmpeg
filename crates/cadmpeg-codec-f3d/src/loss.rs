@@ -768,6 +768,8 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections read counted member pieces over the
     /// partition by the curves of each member list.
     FeatureProfilePiecePartitionAssumed,
+    /// Profile selections use a face bounded by every named curve and later curves.
+    FeatureProfileLaterCurveBoundaryAssumed,
     /// Extrude profile selections read a piece of a circle with a coincident
     /// twin over a partition with an assumed node at angle pi.
     FeatureProfileCoincidentCirclePieceAssumed,
@@ -1769,6 +1771,9 @@ impl F3dLossCode {
             Self::FeatureProfileCutRegionsAssumed => "feature.profile-cut-regions-assumed",
             Self::FeatureProfileIslandAbsenceAssumed => "feature.profile-island-absence-assumed",
             Self::FeatureProfilePiecePartitionAssumed => "feature.profile-piece-partition-assumed",
+            Self::FeatureProfileLaterCurveBoundaryAssumed => {
+                "feature.profile-later-curve-boundary-assumed"
+            }
             Self::FeatureProfileCoincidentCirclePieceAssumed => {
                 "feature.profile-coincident-circle-piece-assumed"
             }
@@ -2547,6 +2552,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCutRegionsAssumed
             | Self::FeatureProfileIslandAbsenceAssumed
             | Self::FeatureProfilePiecePartitionAssumed
+            | Self::FeatureProfileLaterCurveBoundaryAssumed
             | Self::FeatureProfileCoincidentCirclePieceAssumed
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
@@ -3116,6 +3122,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCutRegionsAssumed
             | Self::FeatureProfileIslandAbsenceAssumed
             | Self::FeatureProfilePiecePartitionAssumed
+            | Self::FeatureProfileLaterCurveBoundaryAssumed
             | Self::FeatureProfileCoincidentCirclePieceAssumed
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
@@ -3829,6 +3836,7 @@ mod tests {
                 "feature.profile-text-glyphs-native",
                 "feature.profile-island-absence-assumed",
                 "feature.profile-piece-partition-assumed",
+                "feature.profile-later-curve-boundary-assumed",
                 "feature.profile-coincident-circle-piece-assumed",
                 "feature.profile-polyline-side-assumed",
                 "feature.profile-cap-outline-assumed",
