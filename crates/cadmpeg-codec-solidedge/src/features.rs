@@ -687,10 +687,6 @@ pub(crate) fn project<'a>(
         return Ok(());
     }
     losses.extend(notes);
-    losses.push(SolidEdgeLossCode::FeatureOperandsPending.note(
-        "the operands of the features are not decoded; each feature states its operation family \
-         only",
-    ));
     let members: Vec<Member> = features
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
@@ -743,10 +739,6 @@ pub(crate) fn project<'a>(
              family only"
         )));
     }
-    losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(
-        "the rollback position and suppressed state of the features are not read; the timeline \
-         states no rollback position",
-    ));
     Ok(())
 }
 
