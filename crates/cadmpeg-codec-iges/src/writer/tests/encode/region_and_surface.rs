@@ -677,8 +677,8 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
                 record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)
             })
             .unwrap_or_else(|| panic!("{name}: missing Type 126 entity"));
-        let fields = entity.fields().unwrap();
-        let parameters = fields["parameters"].as_array().unwrap();
+        let parameters = crate::test_support::native_parameters(&decoded, entity);
+        let parameters = parameters.as_array().unwrap();
         for (index, expected_value) in expected.into_iter().enumerate() {
             assert_eq!(
                 parameters[index + 3]["value"]["value"].as_i64(),

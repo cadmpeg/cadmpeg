@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
 use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
+use cadmpeg_asm::history::FramedSpan;
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_asm::{acis_header, asm_header};
@@ -121,6 +122,8 @@ pub(crate) struct DecodedKernelCarrier {
     pub(crate) withheld: Vec<(u64, WithheldRecord)>,
     /// Framed records other than the `asmheader` record.
     pub(crate) model_records: usize,
+    /// The framed active records, when the solved-record limit bounded them.
+    pub(crate) active: Option<FramedSpan>,
 }
 
 fn parse_kernel_header(family: KernelFamily, bytes: &[u8]) -> Result<BinaryHeader, String> {
@@ -146,10 +149,11 @@ pub(crate) fn decode_kernel_carrier(
         cause: Cause::Unreadable,
         error,
     };
-    let records = frame_kernel_records(ctx, carrier, header).map_err(unreadable)?;
+    let framed = frame_kernel_records(ctx, carrier, header).map_err(unreadable)?;
+    let records = framed.records();
     let mut brep = decode_with_header(
         ctx,
-        &records,
+        records,
         carrier.bytes.window(),
         Some(&header.metadata),
         &carrier.record_stream(),
@@ -179,6 +183,10 @@ pub(crate) fn decode_kernel_carrier(
             .iter()
             .filter(|record| record.head() != "asmheader")
             .count(),
+        active: match framed {
+            KernelFrames::Solved(span) => Some(span),
+            KernelFrames::Whole(_) => None,
+        },
     })
 }
 
@@ -188,21 +196,38 @@ pub(crate) fn inspect_kernel_carrier(
     carrier: &ActiveCarrier<'_>,
     header: &BinaryHeader,
 ) -> Result<AsmBrep, CodecError> {
-    let records = frame_kernel_records(scratch, carrier, header)?;
+    let framed = frame_kernel_records(scratch, carrier, header)?;
     inspect_with_header(
         scratch,
-        &records,
+        framed.records(),
         Some(&header.metadata),
         &carrier.record_stream(),
         cadmpeg_asm::asm_format!("inventor"),
     )
 }
 
+/// The framed records of a carrier.
+enum KernelFrames {
+    /// The records up to the solved-record limit.
+    Solved(FramedSpan),
+    /// The records of the whole stream.
+    Whole(Vec<sab::Record>),
+}
+
+impl KernelFrames {
+    fn records(&self) -> &[sab::Record] {
+        match self {
+            Self::Solved(span) => &span.records,
+            Self::Whole(records) => records,
+        }
+    }
+}
+
 fn frame_kernel_records(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
     header: &BinaryHeader,
-) -> Result<Vec<sab::Record>, CodecError> {
+) -> Result<KernelFrames, CodecError> {
     let bytes = carrier.bytes.window();
     let (start, solved_limit) = match carrier.family {
         KernelFamily::Asm => (
@@ -226,8 +251,17 @@ fn frame_kernel_records(
     };
     let width = header.width;
     match solved_limit {
-        Some(limit) => sab::frame(ctx, bytes, start, limit, width, None),
-        None => sab::frame_history(ctx, bytes, start, bytes.len(), width, None),
+        Some(limit) => sab::frame(ctx, bytes, start, limit, width, None).map(|records| {
+            KernelFrames::Solved(FramedSpan {
+                start,
+                limit,
+                width,
+                records,
+            })
+        }),
+        None => {
+            sab::frame_history(ctx, bytes, start, bytes.len(), width, None).map(KernelFrames::Whole)
+        }
     }
     .map_err(|failure| {
         failure.into_codec_error(ctx, |error| {

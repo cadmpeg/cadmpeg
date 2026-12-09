@@ -432,6 +432,15 @@ fn finalize_result(
                     Ok((carried, projected_ends)) => {
                         projected.carried.extend(carried);
                         projected.line_endpoints += projected_ends;
+                        crate::design_v11::state_picks::resolve(
+                            &mut ir,
+                            &records,
+                            &scope.definition,
+                            &scopes,
+                            &projected.bound_move_faces,
+                            &mut projected.marks,
+                            &mut body.losses,
+                        )?;
                     }
                     Err(error) => body
                         .losses
