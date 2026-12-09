@@ -681,7 +681,7 @@ pub(crate) fn annotations(
         .iter()
         .zip(&root.annotations.entities)
     {
-        let Some(prefix) = pmi_id(&reference.id).map(PmiId::into_string) else {
+        let Some(prefix) = pmi_id(&reference.id).map(|id| id.as_str().to_owned()) else {
             continue;
         };
         for annotation in positions_by_prefix

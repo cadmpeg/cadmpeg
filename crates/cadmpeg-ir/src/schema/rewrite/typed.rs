@@ -121,7 +121,7 @@ impl<'ctx> IdentityMap<'ctx> {
     /// Replace an identity once and refuse invalid or colliding targets.
     pub fn identity(&mut self, source: &str) -> Result<String, CodecError> {
         self.identity_value(source)
-            .map(crate::ids::Identity::into_string)
+            .map(|target| target.as_str().to_owned())
     }
 
     pub(crate) fn identity_value(
