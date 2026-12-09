@@ -340,6 +340,12 @@ impl<'a> DecodeContext<'a> {
         self.enter_nested_limit(operation).map_err(Into::into)
     }
 
+    /// The nesting levels [`Self::enter_nested`] admits below the current
+    /// depth before it refuses. Reading it charges nothing.
+    pub fn nesting_headroom(&self) -> u64 {
+        self.budget.nesting_headroom()
+    }
+
     /// Enters one nesting level with a resource-only refusal.
     pub fn enter_nested_limit(
         &self,
