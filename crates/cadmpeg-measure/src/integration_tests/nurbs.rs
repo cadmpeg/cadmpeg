@@ -351,6 +351,84 @@ fn a_patch_with_fewer_u_spans_integrates_along_u() {
     }
 }
 
+/// The folded sheet `S(u, v) = (3u, 2v, z(u))` on `[0, 1]²`, linear in `v`
+/// and piecewise linear in `u` over ten spans, with `z = (10u)² / 20` at
+/// every `u` knot. Each span is a plane of its own slope, so `|N|` jumps
+/// at every `u` knot.
+fn folded_sheet(builder: &mut Builder) -> (SurfaceId, impl Fn(f64, f64) -> [f64; 3]) {
+    let spans = 10;
+    let fold = |i: f64| i * i / 20.0;
+    let mut u_knots = vec![0.0];
+    u_knots.extend((0..=spans).map(|i| f64::from(i) / f64::from(spans)));
+    u_knots.push(1.0);
+    let rows: Vec<Vec<([f64; 3], f64)>> = (0..=spans)
+        .map(|i| {
+            let (x, z) = (3.0 * f64::from(i) / f64::from(spans), fold(f64::from(i)));
+            vec![([x, 0.0, z], 1.0), ([x, 2.0, z], 1.0)]
+        })
+        .collect();
+    let surface = builder.nurbs((1, u_knots), (1, vec![0.0, 0.0, 1.0, 1.0]), &rows);
+    let point = move |u: f64, v: f64| {
+        let i = (u * 10.0).floor().min(9.0);
+        let z = fold(i) + (fold(i + 1.0) - fold(i)) * (u * 10.0 - i);
+        [3.0 * u, 2.0 * v, z]
+    };
+    (surface, point)
+}
+
+/// The triangle `u + v ≤ 1` of the folded sheet, bounded by line pcurves,
+/// crosses every `u` knot along its hypotenuse. The sheet's inner area
+/// integrals run along `v`, and the area integrand jumps wherever the
+/// hypotenuse crosses a `u` knot; panels that end at those crossings
+/// integrate it to rounding.
+#[test]
+fn an_area_across_u_knots_integrates_to_rounding() {
+    let mut builder = Builder::new();
+    let (surface, point) = folded_sheet(&mut builder);
+    let [a, b, c] =
+        [point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)].map(|corner| builder.vertex(corner));
+    let bottom: Vec<[f64; 3]> = (0..=10).map(|i| point(f64::from(i) / 10.0, 0.0)).collect();
+    let slant: Vec<[f64; 3]> = (0..=10)
+        .map(|k| point(1.0 - f64::from(k) / 10.0, f64::from(k) / 10.0))
+        .collect();
+    let ab = builder.polyline(&bottom, &a, &b);
+    let bc = builder.polyline(&slant, &b, &c);
+    let ca = builder.line(&c, &a);
+    let face = builder.face(
+        &surface,
+        Sense::Forward,
+        &[vec![
+            (ab, Sense::Forward),
+            (bc, Sense::Forward),
+            (ca, Sense::Forward),
+        ]],
+        true,
+    );
+    builder.line_pcurve(&face, [0, 0], [0.0, 0.0], [1.0, 0.0], [0.0, 1.0]);
+    builder.line_pcurve(&face, [0, 1], [1.0, 0.0], [-1.0, 1.0], [0.0, 1.0]);
+    builder.line_pcurve(&face, [0, 2], [0.0, 1.0], [0.0, -1.0], [0.0, 1.0]);
+    let report = measure(&builder.finish(BodyKind::Sheet), &faces());
+    // On span `i` the area element is `2 √(3² + z'²)` with `z' = i + 1/2`,
+    // over the part of the span below `v = 1 − u`.
+    let expected: f64 = (0..10)
+        .map(|i| {
+            let (low, high) = (f64::from(i) / 10.0, f64::from(i + 1) / 10.0);
+            let slope = f64::from(i) + 0.5;
+            2.0 * slope.hypot(3.0) * ((1.0 - low).powi(2) - (1.0 - high).powi(2)) / 2.0
+        })
+        .sum();
+    let area = only_face(&report).measures().area();
+    assert_measured(area, expected, expected);
+    let numeric = area
+        .measured()
+        .map(|measured| measured.numeric_error().get())
+        .expect("a measured area");
+    assert!(
+        numeric <= 1.0e-12 * expected,
+        "the area's error estimate is at rounding level"
+    );
+}
+
 /// The tetrahedron `A = (0,0,0)`, `B = (2,0,0)`, `C = (0,3,0)`,
 /// `D = (0,0,1)` whose base `ABC` lies on the uneven rectangle, reversed
 /// so that its normal points out, and whose other faces are planes. Its

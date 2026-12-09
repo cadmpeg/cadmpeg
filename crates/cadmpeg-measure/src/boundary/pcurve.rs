@@ -335,7 +335,8 @@ impl<'ir> UseFrame<'_, 'ir> {
         let (Some(a), Some(b)) = (soft(self.map(eval, a))?, soft(self.map(eval, b))?) else {
             return Ok(None);
         };
-        let near = |p: Point3, q: Point3| p.distance(q) <= self.alpha;
+        let reach = self.alpha.max(span.fit);
+        let near = |p: Point3, q: Point3| p.distance(q) <= reach;
         let forward = near(a, self.start) && near(b, self.end);
         let backward = near(b, self.start) && near(a, self.end);
         Ok(match (forward, backward) {

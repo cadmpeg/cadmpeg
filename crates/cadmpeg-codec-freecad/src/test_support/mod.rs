@@ -77,6 +77,23 @@ pub(crate) fn validate_native(
     })
 }
 
+/// The exact-shape payloads of a decoded document, parsed from its retained
+/// properties and entries as the decoder parses them.
+pub(crate) fn shape_payloads(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> Vec<crate::brep::ShapePayloadRecord> {
+    let native = ir.native.namespace("fcstd").expect("fcstd namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records");
+    let entries = native
+        .arena_as::<crate::native::EntryRecord>("entries")
+        .expect("entry records");
+    with_service_context(&[], |ctx| {
+        crate::brep::parse_payloads(ctx, &properties, &entries).expect("parse shape payloads")
+    })
+}
+
 pub(crate) fn with_service_context<T>(
     input: &[u8],
     use_context: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
