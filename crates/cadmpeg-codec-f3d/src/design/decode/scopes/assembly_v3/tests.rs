@@ -1025,3 +1025,55 @@ fn version_four_connectors_cover_identity_expansion_and_plain_references() {
         }
     }
 }
+
+#[test]
+fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
+    let (mut bytes, mut scope, owners, types) = versioned_fixture(4, 4, false, true, false, 0);
+    let guid = crate::bytes::lp_utf16_bytes(OTHER_GUID).unwrap();
+    for at in [
+        four_guid::FIRST_CONNECTOR_GUID,
+        four_guid::SECOND_CONNECTOR_GUID,
+    ] {
+        bytes.splice(at..at, guid.iter().copied());
+    }
+    scope
+        .try_edit(|draft| {
+            draft.frame_length += 152;
+            draft.paired_byte_offset += 152;
+            draft.reference_count_offset += 152;
+            draft.kind_offset += 152;
+            draft.feature_ordinal_offset += 152;
+            draft.reference_members = ReferenceRun::located(
+                draft
+                    .reference_members
+                    .values()
+                    .zip(draft.reference_members.offsets())
+                    .map(|(value, offset)| Located {
+                        value: *value,
+                        offset: offset + 152,
+                    })
+                    .collect(),
+            );
+        })
+        .unwrap();
+    assert_eq!(scope.frame_length(), u64_from_index(four_guid::LEN));
+    let grammar = parse(&bytes, &scope, &types).unwrap();
+    assert_eq!(grammar.frames[0].transform_offset, 54);
+    assert_eq!(grammar.frames[1].transform_offset, 276);
+    crate::test_support::with_decode_context(|ctx| {
+        let decoded = alignment(
+            ctx,
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            &scope,
+            &owners,
+            &types,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(valid_alignment(&scope, &decoded, &types, &owners));
+        assert!(decoded.operand_frames().is_some());
+    });
+    bytes[four_guid::FIRST_CONNECTOR_GUID] = 0;
+    assert!(parse(&bytes, &scope, &types).is_none());
+}

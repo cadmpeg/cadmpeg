@@ -65,15 +65,14 @@ pub(super) fn saved_offset_carriers(
     {
         face_surfaces.insert(xmt);
     }
+    let mut geometries = BTreeMap::new();
+    for surface in &ir.geometry.surfaces {
+        geometries.entry(&surface.id).or_insert(&surface.geometry);
+    }
     let mut candidates = Vec::new();
     for xmt in &face_surfaces {
         let candidate = surfaces_by_xmt.get(xmt).and_then(|id| {
-            let geometry = &ir
-                .geometry
-                .surfaces
-                .iter()
-                .find(|surface| &surface.id == id)?
-                .geometry;
+            let geometry = *geometries.get(id)?;
             matches!(
                 geometry,
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
@@ -91,6 +90,7 @@ pub(super) fn saved_offset_carriers(
     // cap the cache so a large offset roster cannot turn this optimization
     // into unbounded model-sized storage.
     let mut fit_cache = BTreeMap::<(&SurfaceId, &SurfaceId, u64, u64), Option<f64>>::new();
+    let mut samples = OffsetSamples::default();
     for offset in offsets
         .iter()
         .filter(|offset| !face_surfaces.contains(&offset.xmt))
@@ -98,13 +98,7 @@ pub(super) fn saved_offset_carriers(
         let Some(support_id) = surfaces_by_xmt.get(&offset.state.support()) else {
             continue;
         };
-        let Some(support) = ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| &surface.id == support_id)
-            .map(|surface| &surface.geometry)
-        else {
+        let Some(&support) = geometries.get(support_id) else {
             continue;
         };
         for (candidate_id, candidate) in &candidates {
@@ -121,10 +115,11 @@ pub(super) fn saved_offset_carriers(
                 fit
             } else {
                 let fit = certified_offset_cache_fit_with_budget(
-                    support,
-                    candidate,
+                    (support_id, support),
+                    (candidate_id, candidate),
                     offset.state.distance().get(),
                     NonNegativeLength::from(tolerance),
+                    &mut samples,
                     geometry_budget,
                 )?;
                 if fit_cache.len() < MAX_OFFSET_FIT_CACHE_ENTRIES {
@@ -156,11 +151,12 @@ pub(super) fn saved_offset_carriers(
     Ok(result)
 }
 
-fn certified_offset_cache_fit_with_budget(
-    support: &SurfaceGeometry,
-    candidate: &SurfaceGeometry,
+fn certified_offset_cache_fit_with_budget<'a>(
+    (support_id, support): (&'a SurfaceId, &SurfaceGeometry),
+    (candidate_id, candidate): (&'a SurfaceId, &SurfaceGeometry),
     distance: f64,
     tolerance: NonNegativeLength,
+    samples: &mut OffsetSamples<'a>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
     (|| -> Option<Result<f64, cadmpeg_core::decode::ResourceLimit>> {
@@ -216,7 +212,13 @@ fn certified_offset_cache_fit_with_budget(
                 return (maximum_error <= tolerance).then_some(Ok(maximum_error));
             }
         }
-        if match offset_candidate_sample_error(support, candidate, distance, geometry_budget) {
+        if match offset_candidate_sample_error(
+            (support_id, support),
+            (candidate_id, candidate),
+            distance,
+            samples,
+            geometry_budget,
+        ) {
             Ok(error) => error,
             Err(limit) => return Some(Err(limit)),
         }
@@ -239,36 +241,102 @@ fn certified_offset_cache_fit_with_budget(
     .transpose()
 }
 
-/// Return one certified lower bound for a same-parameter offset candidate.
-///
-/// A whole-patch offset relation must satisfy this pointwise relation at every
-/// parameter. A sample that already exceeds the requested tolerance therefore
-/// cannot be admitted and can be rejected before its derivative nets and
-/// subdivision queue are built.
-fn offset_candidate_sample_error(
+/// The midpoint of a support's active domain, with the support's point and
+/// oriented normal there.
+#[derive(Clone, Copy)]
+struct SupportSample {
+    u: f64,
+    v: f64,
+    point: Point3,
+    normal: Vector3,
+}
+
+/// The samples that [`offset_candidate_sample_error`] reads, kept for one
+/// offset roster. A support sample charges no work. A candidate point keeps
+/// the work its evaluation charged; reusing it charges that work again, so
+/// the budget is that of evaluating every pair.
+#[derive(Default)]
+pub(super) struct OffsetSamples<'a> {
+    supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
+    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), CandidatePoint>,
+}
+
+/// A candidate's point at a support's midpoint parameters, with the work its
+/// evaluation charged.
+#[derive(Clone, Copy)]
+struct CandidatePoint {
+    point: Option<cadmpeg_ir::units::FinitePoint3>,
+    work: usize,
+}
+
+impl<'a> OffsetSamples<'a> {
+    fn support(
+        &mut self,
+        (id, support): (&'a SurfaceId, &NurbsSurface),
+        geometry_budget: &GeometryWorkBudget<'_>,
+    ) -> Result<Option<SupportSample>, cadmpeg_core::decode::ResourceLimit> {
+        if let Some(sample) = self.supports.get(id) {
+            return Ok(*sample);
+        }
+        let sample = support_sample(support, geometry_budget)?;
+        self.supports.insert(id, sample);
+        Ok(sample)
+    }
+
+    fn candidate_point(
+        &mut self,
+        (id, candidate): (&'a SurfaceId, &NurbsSurface),
+        [u, v]: [f64; 2],
+        geometry_budget: &GeometryWorkBudget<'_>,
+    ) -> Result<Option<cadmpeg_ir::units::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
+        let key = (id, [u.to_bits(), v.to_bits()]);
+        if let Some(&CandidatePoint { point, work }) = self.candidates.get(&key) {
+            if !geometry_budget.exhausted()
+                && geometry_budget.remaining() >= work
+                && geometry_budget.charge_by(work)
+            {
+                return Ok(point);
+            }
+        }
+        let before = geometry_budget.consumed();
+        let point = finite_or_refusal(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                .within_work_slice(geometry_budget, |admission| {
+                    cadmpeg_ir::eval::decode::nurbs_surface_point(admission, candidate, u, v)
+                }),
+        )?;
+        if !geometry_budget.exhausted() {
+            self.candidates.insert(
+                key,
+                CandidatePoint {
+                    point,
+                    work: geometry_budget.consumed() - before,
+                },
+            );
+        }
+        Ok(point)
+    }
+}
+
+/// The midpoint sample of `support`, or `None` where its active domain is
+/// empty or its normal there does not orient.
+fn support_sample(
     support: &NurbsSurface,
-    candidate: &NurbsSurface,
-    distance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    (|| -> Option<Result<f64, cadmpeg_core::decode::ResourceLimit>> {
-        let active_domain = |surface: &NurbsSurface| {
-            let u_degree = usize::try_from(surface.u_degree()).ok()?;
-            let v_degree = usize::try_from(surface.v_degree()).ok()?;
-            let u_count = surface.u_count();
-            let v_count = surface.v_count();
-            Some([
-                [
-                    *surface.u_knots().get(u_degree)?,
-                    *surface.u_knots().get(u_count)?,
-                ],
-                [
-                    *surface.v_knots().get(v_degree)?,
-                    *surface.v_knots().get(v_count)?,
-                ],
-            ])
-        };
-        let [[u0, u1], [v0, v1]] = active_domain(support)?;
+) -> Result<Option<SupportSample>, cadmpeg_core::decode::ResourceLimit> {
+    (|| -> Option<Result<SupportSample, cadmpeg_core::decode::ResourceLimit>> {
+        let u_degree = usize::try_from(support.u_degree()).ok()?;
+        let v_degree = usize::try_from(support.v_degree()).ok()?;
+        let u_count = support.u_count();
+        let v_count = support.v_count();
+        let [u0, u1] = [
+            *support.u_knots().get(u_degree)?,
+            *support.u_knots().get(u_count)?,
+        ];
+        let [v0, v1] = [
+            *support.v_knots().get(v_degree)?,
+            *support.v_knots().get(v_count)?,
+        ];
         if !u0.is_finite()
             || !u1.is_finite()
             || !v0.is_finite()
@@ -280,34 +348,54 @@ fn offset_candidate_sample_error(
         }
         let u = u0 + (u1 - u0) * 0.5;
         let v = v0 + (v1 - v0) * 0.5;
-        let support_partials =
+        let partials =
             match finite_or_refusal(nurbs_surface_partials(geometry_budget.ctx, support, u, v)) {
                 Ok(Some(partials)) => partials,
                 Ok(None) => return None,
                 Err(limit) => return Some(Err(limit)),
             };
-        let normal = oriented_nurbs_normal(
-            support,
-            support_partials.du.cross(support_partials.dv.get()),
-        )?;
-        let candidate_point = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::decode::nurbs_surface_point(admission, candidate, u, v)
-                }),
-        ) {
-            Ok(Some(point)) => point,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let expected = Point3::new(
-            support_partials.point.x + distance * normal.x,
-            support_partials.point.y + distance * normal.y,
-            support_partials.point.z + distance * normal.z,
-        );
-        Some(Ok(Point3::distance(expected, candidate_point.get())))
+        let normal = oriented_nurbs_normal(support, partials.du.cross(partials.dv.get()))?;
+        Some(Ok(SupportSample {
+            u,
+            v,
+            point: partials.point.get(),
+            normal,
+        }))
     })()
     .transpose()
+}
+
+/// Return one certified lower bound for a same-parameter offset candidate.
+///
+/// A whole-patch offset relation must satisfy this pointwise relation at every
+/// parameter. A sample that already exceeds the requested tolerance therefore
+/// cannot be admitted and can be rejected before its derivative nets and
+/// subdivision queue are built.
+fn offset_candidate_sample_error<'a>(
+    support: (&'a SurfaceId, &NurbsSurface),
+    candidate: (&'a SurfaceId, &NurbsSurface),
+    distance: f64,
+    samples: &mut OffsetSamples<'a>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(SupportSample {
+        u,
+        v,
+        point,
+        normal,
+    }) = samples.support(support, geometry_budget)?
+    else {
+        return Ok(None);
+    };
+    let Some(candidate_point) = samples.candidate_point(candidate, [u, v], geometry_budget)? else {
+        return Ok(None);
+    };
+    let expected = Point3::new(
+        point.x + distance * normal.x,
+        point.y + distance * normal.y,
+        point.z + distance * normal.z,
+    );
+    Ok(Some(Point3::distance(expected, candidate_point.get())))
 }
 
 fn nurbs_active_domain(surface: &NurbsSurface) -> Option<[[u64; 2]; 2]> {
@@ -2557,7 +2645,7 @@ mod tests {
     use super::{
         certified_offset_cache_fit_with_budget, coarse_surface_sample_counts,
         offset_support_control_hull_excludes_point,
-        refine_offset_surface_parameters_with_index_and_budget,
+        refine_offset_surface_parameters_with_index_and_budget, OffsetSamples,
     };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -2824,12 +2912,17 @@ mod tests {
             let support = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support));
             let candidate = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(candidate));
             let budget = GeometryWorkBudget::from_context(geometry_ctx, 200);
+            let support_id = SurfaceId::mint("test:model:entity#synthetic:offset-support")
+                .expect("identity grammar");
+            let candidate_id = SurfaceId::mint("test:model:entity#synthetic:offset-candidate")
+                .expect("identity grammar");
 
             assert!(certified_offset_cache_fit_with_budget(
-                &support,
-                &candidate,
+                (&support_id, &support),
+                (&candidate_id, &candidate),
                 0.0,
                 NonNegativeLength::new(0.01).expect("nonnegative tolerance"),
+                &mut OffsetSamples::default(),
                 &budget,
             )
             .expect("evaluation stays within session limits")

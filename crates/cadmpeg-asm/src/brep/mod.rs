@@ -25,6 +25,7 @@ pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
 pub mod records;
+mod sheet_components;
 pub mod stats;
 mod subsets;
 use stats::Stats;
@@ -51,7 +52,10 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use self::annotations::{charge_annotation_records, emit_annotation_records, AnnotationRecord};
+use self::annotations::{
+    charge_annotation_records, emit_annotation_records, emit_unknown_annotation_records,
+    AnnotationRecord,
+};
 use self::attributes::attribute_owner;
 use self::emit::{
     count_other_records, emit_attributes, emit_carrier_records, emit_coedges, emit_containers,
@@ -310,6 +314,11 @@ impl<'de> Deserialize<'de> for AsmBrep {
 }
 
 impl AsmBrep {
+    /// Projects each disconnected sheet face component onto a separate shell.
+    pub fn split_disconnected_sheet_shells(&mut self, format: IdFormat) {
+        sheet_components::split_sheet_shells(self, format);
+    }
+
     /// Append a disjoint, already-qualified ASM graph. The record indices of
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
@@ -665,7 +674,9 @@ pub fn inspect_with_table(
     )
 }
 
-/// Inspect a materialized state with its source bytes and record locations.
+/// Inspect a materialized state with its source bytes. The graph keeps the
+/// source locations of its unknown records only, and the decode charges the
+/// annotation records of every other entity as the model decode builds them.
 pub fn inspect_with_source(
     scratch: &ScratchContext<'_>,
     records: &[Record],
@@ -847,7 +858,11 @@ fn decode_graph(
             count_other_records(&mut out, records, &reach, &emitted_attributes)?;
         }
         if source_bytes.is_some() {
-            if keep {
+            if matches!(purpose, Purpose::Inspect(_)) {
+                emit_unknown_annotation_records(
+                    ctx, &mut out, records, &by_index, &carriers, stream, format,
+                )?;
+            } else if keep {
                 emit_annotation_records(
                     ctx, &mut out, records, &by_index, &carriers, stream, format,
                 )?;

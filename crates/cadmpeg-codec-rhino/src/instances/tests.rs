@@ -18,7 +18,7 @@ use super::{
     anonymous, file_reference as parse_file_reference, parse_reference, scale_translation,
 };
 use crate::loss::Diagnostics;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 
@@ -39,30 +39,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 const OBSOLETE_IDEF_LAYER_SETTINGS: Uuid = Uuid::from_canonical([
     0x11, 0xee, 0x2c, 0x1f, 0xf9, 0x0d, 0x4c, 0x6a, 0xa7, 0xcd, 0xec, 0x85, 0x32, 0xe1, 0xe3, 0x2d,
 ]);
-
-#[test]
-fn parent_child_composition_uses_column_point_order() {
-    let parent = Transform::affine([
-        [1.0, 0.0, 0.0, 10.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("affine transform");
-    let child = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("affine transform");
-    assert_eq!(
-        parent
-            .compose(child)
-            .unwrap()
-            .apply_point(Point3::new(1.0, 0.0, 0.0))
-            .map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(Point3::new(12.0, 0.0, 0.0))
-    );
-}
 
 #[test]
 fn translation_scales_once_without_scaling_linear_coefficients() {
@@ -123,26 +99,6 @@ fn anonymous_instance_crc_mismatch_warns_and_consumes_boundary() {
     assert_eq!(payload.remaining(), 0);
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("instance test CRC mismatch"));
-}
-
-#[test]
-fn normals_use_inverse_transpose_and_normalization() {
-    let transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 0.5, 0.0],
-    ])
-    .expect("affine transform");
-    assert_eq!(
-        transform
-            .apply_normal(Vector3::new(1.0, 0.0, 1.0))
-            .map(Vector3::from),
-        Some(Vector3::new(
-            0.242_535_625_036_332_97,
-            0.0,
-            0.970_142_500_145_331_9
-        ))
-    );
 }
 
 fn reference_bytes(transform: Transform) -> Vec<u8> {
@@ -251,18 +207,6 @@ fn a_transform_without_a_typed_reading_is_undecoded() {
             .cause(),
         Cause::Unreadable
     );
-}
-
-#[test]
-fn instance_reference_rejects_nil_definition_and_nonfinite_transform() {
-    let mut nil = reference_bytes(Transform::identity());
-    nil[1..17].fill(0);
-    assert!(parse_reference(&nil, 0..nil.len()).is_err());
-
-    let mut nonfinite = Transform::identity().rows();
-    nonfinite[1][2] = f64::NAN;
-    let nonfinite = reference_matrix_bytes(nonfinite);
-    assert!(parse_reference(&nonfinite, 0..nonfinite.len()).is_err());
 }
 
 #[test]

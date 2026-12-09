@@ -636,6 +636,9 @@ pub(crate) struct Graph {
     /// The fields of each framed BODY node, by XMT, that hold a value the
     /// decode does not project.
     body_unprojected_fields: BTreeMap<u32, Vec<&'static str>>,
+    /// The child BODY nodes, in list order, of each BODY whose `child` list
+    /// reads as the parts of its regions, by XMT.
+    body_child_parts: BTreeMap<u32, Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

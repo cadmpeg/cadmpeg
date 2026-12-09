@@ -30,7 +30,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 const EPS_COMPOSITE_DEGENERATE: f64 = 1.0e-10;
@@ -242,20 +242,22 @@ struct CompositeEdge {
     param_range: Option<[f64; 2]>,
 }
 
+/// Curve positions, bounded edges by carrier, and vertex positions of one
+/// model. Every lookup is by identity, so each map hashes its ids.
 #[derive(Default)]
 pub(super) struct CompositeIndex {
-    curve_positions: BTreeMap<CurveId, usize>,
-    edges: BTreeMap<CurveId, Vec<CompositeEdge>>,
-    vertex_points: BTreeMap<VertexId, FinitePoint3>,
+    curve_positions: HashMap<CurveId, usize>,
+    edges: HashMap<CurveId, Vec<CompositeEdge>>,
+    vertex_points: HashMap<VertexId, FinitePoint3>,
 }
 
 impl CompositeIndex {
     pub(super) fn from_ir(ir: &CadIr) -> Self {
-        let mut curve_positions = BTreeMap::new();
+        let mut curve_positions = HashMap::with_capacity(ir.geometry.curves.len());
         for (position, curve) in ir.geometry.curves.iter().enumerate() {
             curve_positions.entry(curve.id.clone()).or_insert(position);
         }
-        let mut edges = BTreeMap::<CurveId, Vec<CompositeEdge>>::new();
+        let mut edges = HashMap::<CurveId, Vec<CompositeEdge>>::new();
         for edge in &ir.geometry.edges {
             if let (Some(curve), Some(ends)) = (edge.curve(), &edge.ends) {
                 edges.entry(curve.clone()).or_default().push(CompositeEdge {
@@ -265,11 +267,12 @@ impl CompositeIndex {
                 });
             }
         }
-        let mut points = BTreeMap::<PointId, FinitePoint3>::new();
+        let mut points = HashMap::<&PointId, FinitePoint3>::with_capacity(ir.geometry.points.len());
         for point in &ir.geometry.points {
-            points.entry(point.id.clone()).or_insert(point.position());
+            points.entry(&point.id).or_insert(point.position());
         }
-        let mut vertex_points = BTreeMap::<VertexId, FinitePoint3>::new();
+        let mut vertex_points =
+            HashMap::<VertexId, FinitePoint3>::with_capacity(ir.geometry.vertices.len());
         for vertex in &ir.geometry.vertices {
             if let Some(point) = points.get(&vertex.point).copied() {
                 vertex_points.entry(vertex.id.clone()).or_insert(point);
@@ -1868,34 +1871,47 @@ fn project_with_type_130_policy(
     sequences: &mut super::geometry::SourceSequences,
     only_type_130_children: bool,
 ) -> Result<WireProjectionOutcome, CodecError> {
+    let mut decoded = BTreeSet::new();
+    let mut losses = Vec::new();
+    let mut wire_edges = Vec::new();
+    if !directory
+        .iter()
+        .any(|entry| entry.entity_type == 102 && entry.form == 0)
+    {
+        return Ok(WireProjectionOutcome {
+            decoded,
+            losses,
+            wire_edges,
+        });
+    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
+    // Each policy pass projects only its own composites. A pass with none
+    // returns before indexing the document's curves, edges and vertices.
+    let composites = directory
+        .iter()
+        .filter(|entry| {
+            entry.entity_type == 102
+                && entry.form == 0
+                && has_type_130_child(entry.sequence, &entries, &records, global.global_table())
+                    == only_type_130_children
+        })
+        .collect::<Vec<_>>();
+    if composites.is_empty() {
+        return Ok(WireProjectionOutcome {
+            decoded,
+            losses,
+            wire_edges,
+        });
+    }
     // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
-    let mut decoded = BTreeSet::new();
-    let mut losses = Vec::new();
-    let mut wire_edges = Vec::new();
-
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();
 
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 102 && entry.form == 0)
-    {
-        if has_type_130_child(entry.sequence, &entries, &records, global.global_table())
-            != only_type_130_children
-        {
-            continue;
-        }
+    for entry in composites {
         let Some(use_flag) = entry
             .status
             .use_flag(global.global_table())

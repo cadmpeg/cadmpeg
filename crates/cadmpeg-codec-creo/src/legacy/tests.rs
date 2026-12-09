@@ -74,6 +74,25 @@ fn unknown_declaration_codes_retain_scope_identity() {
 }
 
 #[test]
+fn a_row_read_by_overlapping_scopes_keeps_the_parent_one_of_them_assigns() {
+    let data = b"@obj 1 0\n@val 2 1\n0 1 ->\n1 2 5\n";
+    let object = 18;
+    let value = 25;
+    let persistence = scan(data, [0..data.len(), 9..data.len()])
+        .expect("the fixture states every scope inside its own bytes");
+
+    // The second scope declares no object, so only the first assigns the
+    // value row a parent, and both readings of that row keep it.
+    let rows = &persistence.integer_values.rows;
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!((row.offset, row.parent), (value, Some(object)));
+    }
+    assert_eq!(persistence.objects.len(), 1);
+    assert_eq!(persistence.objects[0].offset, object);
+}
+
+#[test]
 fn scan_resolves_declarations_values_and_continuations() {
     let data = b"#P_OBJECT 6\n@root 1 0\n0 1 ->\n@matrix 2 2\n1 2 [2][2]\n\
                      $3FF,0\n$0,3FF\n#END_OF_UGC\n";

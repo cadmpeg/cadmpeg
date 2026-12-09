@@ -1776,3 +1776,35 @@ fn lanes_that_disagree_on_the_turn_state_no_sense() {
     );
     assert_eq!(revolution.properties.get("TurnSense"), None);
 }
+
+#[test]
+fn inherited_revolution_axis_keeps_its_turn_sense() {
+    use super::{RevolutionInput, TurnSense};
+    let axis = AxisValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        direction: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+    };
+    for sense in [None, Some(TurnSense::Stored), Some(TurnSense::Reversed)] {
+        let base = RevolutionInput {
+            profile: Some(8),
+            axis: Some(axis.clone()),
+            sense,
+            ..Default::default()
+        };
+        let mut own = RevolutionInput::default();
+        own.inherit(&base);
+        assert_eq!(own.profile, Some(8));
+        assert_eq!(own.sense, sense);
+        assert_eq!(own.turned_axis(), base.turned_axis());
+        let mut explicit = RevolutionInput {
+            profile: Some(9),
+            axis: Some(axis.clone()),
+            sense: Some(TurnSense::Stored),
+            ..Default::default()
+        };
+        explicit.inherit(&base);
+        assert_eq!(explicit.profile, Some(9));
+        assert_eq!(explicit.sense, Some(TurnSense::Stored));
+        assert_eq!(explicit.turned_axis(), Some(axis.clone()));
+    }
+}

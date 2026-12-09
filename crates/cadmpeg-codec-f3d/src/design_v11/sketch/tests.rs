@@ -16,8 +16,9 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, RadialMeasure,
-    SketchPlane, SketchRelation,
+    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPlane, SketchPolygon,
+    SketchRelation,
 };
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
@@ -26,13 +27,14 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 
+use super::super::states::{Tail, Tails};
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::{
-    NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
-    SketchEntity, SketchGeometry, SketchLocus, SketchNativeOperand, Sketches, SpatialSketch,
-    SpatialSketchConstraint, SpatialSketchConstraintDefinition, SpatialSketchEntity,
-    SpatialSketchGeometry,
+    NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchConstraint,
+    SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchLocus, SketchNativeOperand,
+    SketchOffsetPair, Sketches, SpatialSketch, SpatialSketchConstraint,
+    SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -372,11 +374,19 @@ fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
 }
 
 #[test]
-fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members() {
+fn unlisted_owners_join_the_first_timeline_or_stay_in_a_root_group() {
     const GROUP: &str = "f3d:design:container#sketches";
     let hold = |into: &mut super::timeline::Projected| {
         crate::test_support::with_decode_context(|ctx| {
-            super::hold(ctx, "", vec![unresolved_sketch(OWNER)], into)
+            super::hold(
+                ctx,
+                "",
+                vec![unresolved_sketch(OWNER)],
+                &[],
+                &Tails::new(),
+                into,
+                &mut Vec::new(),
+            )
         })
         .unwrap();
     };
@@ -411,12 +421,142 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
         placement: None,
     });
     hold(&mut beside);
+    assert_eq!(group(&beside), None);
+    assert_eq!(beside.containers.len(), 1);
+    let Container::Ordered { id, members, .. } = &beside.containers[0] else {
+        panic!("timeline")
+    };
+    assert_eq!(members, &[owner]);
+    assert_eq!(beside.roots(), vec![id.clone()]);
+}
+
+const FIRST: &str = "f3d:model:feature#extrude:1";
+const SECOND: &str = "f3d:model:feature#extrude:2";
+const HISTORY: &str = "history-a";
+
+fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
+    Tail {
+        state: Some(state),
+        previous: Some(state - 1),
+        flags: None,
+        history,
+    }
+}
+
+/// A timeline of two items, whose tails store the states 10 and 20 of one
+/// history, and the tails of those items and of the owner `owner`.
+fn two_items(owner: Option<Tail<'static>>) -> (super::timeline::Projected, Tails<'static>) {
+    let mut projected = super::timeline::Projected::default();
+    projected.containers.push(Container::Ordered {
+        name: None,
+        id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
+        kind: OrderedKind::Timeline,
+        members: [FIRST, SECOND]
+            .into_iter()
+            .map(|id| Member::Feature(FeatureId::mint(id).unwrap()))
+            .collect(),
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    let mut tails = Tails::new();
+    for (record, id, state) in [(1, FIRST, 10), (2, SECOND, 20)] {
+        projected
+            .items
+            .insert(FeatureId::mint(id).unwrap(), (STREAM.to_owned(), record));
+        projected.features.push(unresolved_sketch(id));
+        tails.insert((STREAM, record), tail(state, Some(HISTORY)));
+    }
+    tails.extend(owner.map(|owner| ((STREAM, 20), owner)));
+    (projected, tails)
+}
+
+fn held(tail: Option<Tail<'static>>) -> (Vec<String>, Vec<LossNote>) {
+    let (mut projected, tails) = two_items(tail);
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[sketch_feature()],
+            &tails,
+            &mut projected,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let Container::Ordered { members, .. } = &projected.containers[0] else {
+        panic!("expected timeline")
+    };
+    let order = members
+        .iter()
+        .map(|member| match member {
+            Member::Feature(id) => id.as_str().to_owned(),
+            Member::Container(id) => id.as_str().to_owned(),
+        })
+        .collect();
+    (order, losses)
+}
+
+#[test]
+fn an_unlisted_owner_takes_its_place_from_the_state_its_scope_tail_stores() {
+    let (order, losses) = held(Some(tail(15, Some(HISTORY))));
+    assert_eq!(order, [FIRST, OWNER, SECOND]);
+    assert!(losses.is_empty(), "{losses:#?}");
+
+    let (order, losses) = held(Some(tail(5, Some(HISTORY))));
+    assert_eq!(order, [OWNER, FIRST, SECOND]);
+    assert!(losses.is_empty(), "{losses:#?}");
+
+    let (order, losses) = held(Some(tail(25, Some(HISTORY))));
+    assert_eq!(order, [FIRST, SECOND, OWNER]);
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn a_synthesized_owner_beside_timeline_items_is_a_member_of_the_timeline_not_a_nested_group() {
+    let (mut projected, tails) = two_items(None);
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[],
+            &tails,
+            &mut projected,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let [Container::Ordered { id, members, .. }] = projected.containers.as_slice() else {
+        panic!("one ordered container: {:#?}", projected.containers);
+    };
     assert_eq!(
-        group(&beside),
-        Some((UnorderedKind::Group, BTreeSet::from([owner])))
+        members,
+        &[OWNER, FIRST, SECOND].map(|id| Member::Feature(FeatureId::mint(id).unwrap()))
     );
-    assert_eq!(beside.containers.len(), 2);
-    assert!(matches!(beside.containers[0], Container::Ordered { .. }));
+    assert_eq!(projected.roots(), vec![id.clone()]);
+    assert!(projected.features.iter().any(|f| f.id.as_str() == OWNER));
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+}
+
+#[test]
+fn an_unlisted_owner_whose_tail_names_no_listed_state_takes_the_first_place_with_a_loss() {
+    for owner in [
+        None,
+        Some(tail(15, Some("history-b"))),
+        Some(tail(15, None)),
+    ] {
+        let (order, losses) = held(owner);
+        assert_eq!(order, [OWNER, FIRST, SECOND]);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:#?}");
+        };
+        assert_eq!(loss.code, F3dLossCode::HistorySketchOwnerAssumed.kind());
+        assert!(loss.message.contains(OWNER), "{loss:#?}");
+    }
 }
 
 #[test]
@@ -591,6 +731,217 @@ fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter
             .any(|key| parameter.id.as_str() == parameter_id(key))
     })
     .collect()
+}
+
+/// The relations that [`model`] with the offsets `offsets` of the lines
+/// `a` and `b` to the lines `c` and `d` states, and its losses, where
+/// `width` is a design parameter of the scope.
+fn offsets(offsets: Vec<(&str, [bool; 2], Option<bool>)>) -> (Vec<Stated<Planar>>, Vec<LossNote>) {
+    let mut model = model();
+    for (key, v) in [("a", 0.0), ("b", 4.0), ("c", 2.0), ("d", 6.0)] {
+        model.entities.push(drawn(
+            key,
+            SketchGeometry::line(Point2::new(0.0, v), Point2::new(10.0, v)),
+        ));
+    }
+    for (key, reversed, negated) in offsets {
+        let pair = |source: &str, result: &str, source_reversed| SketchOffsetPair {
+            source: eid(source),
+            result: eid(result),
+            source_reversed,
+        };
+        model.constraints.push(related(
+            key,
+            SketchConstraintDefinition::Offset {
+                pairs: vec![pair("a", "c", reversed[0]), pair("b", "d", reversed[1])],
+                distance: Length::new(2.0).unwrap(),
+                parameter: negated.map(|negated| OffsetParameter {
+                    id: bind("width"),
+                    negated,
+                }),
+            },
+        ));
+    }
+    let parameters = in_scope(&["width"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &parameters),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    (out.constraints, losses)
+}
+
+fn offset_relation(constraints: &[Stated<Planar>], key: &str) -> SketchRelation<Planar> {
+    constraints
+        .iter()
+        .find(|candidate| candidate.id.as_str() == constraint(key))
+        .unwrap()
+        .relation
+        .clone()
+}
+
+fn offset_of(distance: Dimension<Length>) -> SketchRelation<Planar> {
+    SketchRelation::Offset(SketchOffset {
+        pairs: vec![[eid("a"), eid("c")], [eid("b"), eid("d")]],
+        distance,
+    })
+}
+
+#[test]
+fn an_offset_binds_its_parameter_with_the_sign_of_its_source_orientation() {
+    let width = bind("width");
+    let cases = [
+        ("forward", false, false, Dimension::Parameter(width.clone())),
+        ("against", false, true, Dimension::Negated(width.clone())),
+        ("reversed", true, false, Dimension::Negated(width.clone())),
+        ("both", true, true, Dimension::Parameter(width.clone())),
+    ];
+    let (constraints, losses) = offsets(
+        cases
+            .iter()
+            .map(|(key, reversed, negated, _)| (*key, [*reversed; 2], Some(*negated)))
+            .collect(),
+    );
+    for (key, _, _, distance) in cases {
+        assert_eq!(offset_relation(&constraints, key), offset_of(distance));
+        for code in [
+            F3dLossCode::DesignSketchRelationNative,
+            F3dLossCode::DesignSketchDimensionUnbound,
+        ] {
+            assert!(!names(&losses, code, &constraint(key)), "{losses:#?}");
+        }
+    }
+}
+
+#[test]
+fn an_offset_without_a_parameter_states_its_signed_distance() {
+    let (constraints, _) = offsets(vec![
+        ("forward", [false; 2], None),
+        ("reversed", [true; 2], None),
+    ]);
+    for (key, distance) in [("forward", 2.0), ("reversed", -2.0)] {
+        assert_eq!(
+            offset_relation(&constraints, key),
+            offset_of(Dimension::Literal(Length::new(distance).unwrap()))
+        );
+    }
+}
+
+#[test]
+fn an_offset_that_reverses_its_sources_unequally_states_its_native_pairs() {
+    let (constraints, losses) = offsets(vec![("mixed", [false, true], Some(false))]);
+    let SketchRelation::Native { kind, operands, .. } = offset_relation(&constraints, "mixed")
+    else {
+        panic!("a native relation: {constraints:#?}");
+    };
+    assert_eq!(kind.as_str(), "f3d:offset");
+    assert_eq!(
+        operands,
+        ["a", "c", "b", "d"]
+            .map(|key| Operand::Entity(eid(key)))
+            .to_vec()
+    );
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("mixed")
+    ));
+}
+
+#[test]
+fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center() {
+    let mut model = model();
+    let corners = [
+        ("q0", 0.0, 50.0),
+        ("q1", 10.0, 50.0),
+        ("q2", 10.0, 60.0),
+        ("q3", 0.0, 60.0),
+    ];
+    for (key, u, v) in corners {
+        model
+            .entities
+            .push(drawn(key, SketchGeometry::point(Point2::new(u, v))));
+    }
+    model
+        .entities
+        .push(drawn("q", SketchGeometry::point(Point2::new(5.0, 55.0))));
+    let corner = |key: &str| {
+        let (_, u, v) = corners.iter().find(|(name, ..)| *name == key).unwrap();
+        Point2::new(*u, *v)
+    };
+    for (key, start, end) in [
+        ("e0", "q0", "q1"),
+        ("e1", "q2", "q1"),
+        ("e2", "q2", "q3"),
+        ("e3", "q3", "q0"),
+    ] {
+        model
+            .entities
+            .push(drawn(key, SketchGeometry::line(corner(start), corner(end))));
+    }
+    let polygon = |members: &[&str]| SketchConstraintDefinition::Polygon {
+        entities: members.iter().map(|key| eid(key)).collect(),
+    };
+    model
+        .constraints
+        .push(related("square", polygon(&["q0", "q1", "q2", "q3", "q"])));
+    model
+        .constraints
+        .push(related("open", polygon(&["q0", "q1", "q3", "q2", "q"])));
+    model
+        .constraints
+        .push(related("led", polygon(&["q", "q0", "q1", "q2", "q3"])));
+    model
+        .constraints
+        .push(related("short", polygon(&["q0", "q1", "q"])));
+    model
+        .constraints
+        .push(related("centerless", polygon(&["q0", "q1", "q2", "q3"])));
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let relation = |key: &str| {
+        &out.constraints
+            .iter()
+            .find(|candidate| candidate.id.as_str() == constraint(key))
+            .unwrap()
+            .relation
+    };
+    assert_eq!(
+        relation("square"),
+        &SketchRelation::Polygon(SketchPolygon {
+            center: eid("q"),
+            edges: ["e0", "e1", "e2", "e3"].map(eid).to_vec(),
+            circle: None,
+            inscribed: None,
+        })
+    );
+    assert_eq!(relation("led"), relation("square"));
+    for key in ["open", "short", "centerless"] {
+        assert!(
+            matches!(relation(key), SketchRelation::Native { kind, .. } if kind.as_str() == "f3d:polygon"),
+            "{key}: {:#?}",
+            relation(key)
+        );
+    }
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("square")
+    ));
 }
 
 #[test]
@@ -1355,6 +1706,120 @@ fn the_design_point_keeps_the_stored_flag_lanes() {
             Dimension::Literal(cadmpeg_core::nonblank_literal!("0100000100000000"))
         ))
     );
+}
+
+#[test]
+fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
+    use cadmpeg_ir::design::ops::swept::Extrude;
+    use cadmpeg_ir::design::options::SolidOutput;
+    use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks, Selection};
+
+    let model = model();
+    let consumer = FeatureId::mint("f3d:model:feature#extrude").unwrap();
+    let mut projected = super::timeline::Projected::default();
+    let timeline = ContainerId::mint("f3d:design:container#profile-test").unwrap();
+    projected.containers.push(Container::Ordered {
+        name: None,
+        id: timeline.clone(),
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(consumer.clone())],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    let mut feature = unresolved_sketch(consumer.as_str());
+    feature.definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
+        profile: Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(
+                Members::new(vec![Picked {
+                    target: PickTarget::Sketch(SketchId::mint(SKETCH).unwrap()),
+                    context: None,
+                    native: None,
+                    domain: None,
+                    witness: None,
+                    resolved: None,
+                }])
+                .unwrap(),
+            ),
+            native: None,
+        },
+        loops: None,
+        direction: None,
+        origin: None,
+        span: None,
+        draft: None,
+        fit: None,
+        outside: None,
+        sheet_cut: None,
+        output: SolidOutput {
+            body: None,
+            boolean: None,
+        },
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    projected.features.push(feature);
+    crate::test_support::with_decode_context(|ctx| {
+        super::hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[],
+            &Tails::new(),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    let mut sketches = super::Sketches::default();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut projected.features,
+        &mut sketches,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.design.features = projected.features;
+    ir.design.containers = projected.containers;
+    ir.design.sketches = sketches.records;
+    ir.design.sketch_entities = sketches.entities;
+    ir.design
+        .scopes
+        .push(cadmpeg_ir::design::scope::DesignScope {
+            definition: ROOT.clone(),
+            roots: vec![timeline],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+    let mut unordered = ir.clone();
+    let Container::Ordered { members, .. } = &mut unordered.design.containers[0] else {
+        panic!("expected timeline")
+    };
+    let owner = members.remove(0);
+    let group = ContainerId::mint("f3d:design:container#unlisted-test").unwrap();
+    unordered.design.containers.push(Container::Unordered {
+        name: None,
+        id: group.clone(),
+        kind: UnorderedKind::Group,
+        members: BTreeSet::from([owner]),
+    });
+    unordered.design.scopes[0].roots.push(group);
+    let findings_of = |ir: &cadmpeg_ir::CadIr| {
+        cadmpeg_ir::validate::validate_neutral(ir)
+            .unwrap()
+            .findings
+            .iter()
+            .filter(|finding| finding.rule.as_str() == "design.pick-names-feature-does-not-depend")
+            .count()
+    };
+    assert_eq!(findings_of(&unordered), 1);
+    assert_eq!(findings_of(&ir), 0);
 }
 
 #[test]

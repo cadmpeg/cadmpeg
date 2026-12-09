@@ -60,6 +60,23 @@ fn parameter_is_count(
         || (matches!(name, "D1" | "D2") && node.role == Role::LinearPattern)
 }
 
+/// Relative tolerance within which a typed length equals the number its
+/// bare Keywords display shows.
+const BARE_DISPLAY_MATCH_TOLERANCE: f64 = 1.0e-12;
+
+/// Whether `parameter` holds the length its bare display reads in
+/// millimetres: a number Keywords shows with no unit, typed as a length
+/// before the record that states the length was read.
+fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter) -> bool {
+    let Some(crate::design_read::parameters::ParameterValue::Length(length)) = parameter.value
+    else {
+        return false;
+    };
+    crate::design_v11::bare_display_number(&parameter.expression).is_some_and(|number| {
+        (length.get() - number).abs() <= BARE_DISPLAY_MATCH_TOLERANCE * number.abs().max(1.0)
+    })
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -502,10 +519,11 @@ pub(crate) fn apply_to_parameters(
             if matches!(
                 semantic.subtype,
                 PmiDimensionSubtype::Linear | PmiDimensionSubtype::Ordinate
-            ) && matches!(
+            ) && (matches!(
                 parameter.value,
                 None | Some(ParameterValue::Real(_) | ParameterValue::Integer(_))
-            ) {
+            ) || typed_from_bare_display(parameter))
+            {
                 if let Some((displayed, length)) = crate::design_v11::displayed_length(
                     &parameter.expression,
                     record.value.get(),

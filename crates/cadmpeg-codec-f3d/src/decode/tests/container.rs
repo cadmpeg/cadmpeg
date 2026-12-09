@@ -99,7 +99,7 @@ fn a_text_only_carrier_without_geometry_is_reported_as_empty_not_absent() {
         .decode(
             &mut Cursor::new(archive),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -210,7 +210,7 @@ fn ambiguous_brep_selection_reports_the_streams_that_are_present() {
         .decode(
             &mut Cursor::new(archive),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -278,7 +278,7 @@ fn corrupt_kernel_carrier_is_reported_beside_valid_kernel_layer() {
         .decode(
             &mut Cursor::new(archive),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -367,7 +367,7 @@ fn docstruct_metadata_distinguishes_absent_and_empty_subtype() {
                 .decode(
                     &mut Cursor::new(&archive),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -671,6 +671,7 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         transform: Some(cadmpeg_ir::transform::Transform::identity()),
         suppressed: None,
         visible: None,
+        excluded_from_bom: None,
         representation: None,
         overrides: Vec::new(),
         name: None,

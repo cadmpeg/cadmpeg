@@ -31,7 +31,7 @@ use crate::{fast_map, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeArena, ResourceLimit};
+use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
@@ -45,9 +45,9 @@ use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::failure::{settle, Measure, Outcome};
 use crate::owners::Owners;
-use crate::parallel::in_parallel;
 use crate::report::{NormalReading, RegionRule, Witness, WitnessKind};
 use crate::tolerance::TANGENT_WITNESS_ANGLE;
+use crate::MIN_PARALLEL_ITEMS;
 
 /// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
@@ -177,29 +177,30 @@ impl<'ir> WitnessInput<'_, 'ir> {
             .flat_map(|face_id| self.asked_votes(faces, face_id))
             .filter(|(key, _, _)| !votes.contains_key(key) && asked.insert(*key))
             .collect();
-        let checkpoint = self.eval.ctx.checkpoint();
+        if jobs.len() < MIN_PARALLEL_ITEMS {
+            return;
+        }
         let index = self.eval.index;
         let (face_limit, edge_limit) = (self.pass.face_limit(), self.pass.edge_limit());
         let workers = cadmpeg_core::parallelism();
-        let Some(computed) = in_parallel(workers, &jobs, |(key, edge, sides)| {
-            let arena = DecodeArena::new();
-            let ctx = checkpoint.resume(&arena);
-            let pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
-            let slice = pass.face_slice();
-            let eval = Eval {
-                ctx: &ctx,
-                index,
-                work: &slice,
-            };
-            let (vote, units) = slice.charged(&ctx, || settle(edge_vote(&eval, edge, sides)));
-            Some(
-                vote.ok()
-                    .zip(units)
-                    .map(|(vote, units)| (*key, vote, units)),
-            )
-        }) else {
-            return;
-        };
+        let computed = self
+            .eval
+            .ctx
+            .fork_prefix(workers, &jobs, |ctx, (key, edge, sides)| {
+                let pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: &slice,
+                };
+                let (vote, units) = slice.charged(ctx, || settle(edge_vote(&eval, edge, sides)));
+                Some(
+                    vote.ok()
+                        .zip(units)
+                        .map(|(vote, units)| (*key, vote, units)),
+                )
+            });
         for (key, vote, units) in computed.into_iter().flatten() {
             votes.insert(key, (vote.unwrap_or_default(), units));
         }
@@ -215,7 +216,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
         let (Some(face), Some(result)) = (self.owners.face(face_id), faces.get(face_id)) else {
             return Vec::new();
         };
-        let (Some(chart), Some(boundary)) = (result.chart, face.loops.boundary()) else {
+        let (Some(chart), Some(boundary)) = (&result.chart, face.loops.boundary()) else {
             return Vec::new();
         };
         let mut asked = Vec::new();
@@ -234,18 +235,18 @@ impl<'ir> WitnessInput<'_, 'ir> {
                     continue;
                 };
                 let (Some(neighbour_chart), Some(edge)) =
-                    (neighbour.chart, self.edges.get(coedge.edge.as_str()))
+                    (&neighbour.chart, self.edges.get(coedge.edge.as_str()))
                 else {
                     continue;
                 };
                 let sides = [
                     (
-                        chart,
+                        chart.clone(),
                         result.alpha,
                         sign(result.row.orientation.declared_normal),
                     ),
                     (
-                        neighbour_chart,
+                        neighbour_chart.clone(),
                         neighbour.alpha,
                         sign(neighbour.row.orientation.declared_normal),
                     ),
@@ -412,9 +413,11 @@ impl<'ir> WitnessInput<'_, 'ir> {
         first: &FaceResult<'ir>,
         second: &FaceResult<'ir>,
     ) -> Result<Option<Vote>, ResourceLimit> {
-        let (Some(chart), Some(other), Some(edge)) =
-            (first.chart, second.chart, self.edges.get(key.0))
-        else {
+        let (Some(chart), Some(other), Some(edge)) = (
+            first.chart.clone(),
+            second.chart.clone(),
+            self.edges.get(key.0),
+        ) else {
             return Ok(None);
         };
         let slice = self.pass.face_slice();
@@ -540,7 +543,7 @@ fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir 
 
 /// Whether two faces rest on one sphere within their boundary allowances.
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
-    let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (first.chart, second.chart) else {
+    let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (&first.chart, &second.chart) else {
         return false;
     };
     let allowance = first.alpha.max(second.alpha);
@@ -562,9 +565,9 @@ fn shared_sphere_verdict(
         total += area.value().value.get();
         error += area.numeric_error().get() + area.model_uncertainty().get();
         alpha = alpha.max(result.alpha);
-        sphere = result.chart;
+        sphere = result.chart.as_ref();
     }
-    let Chart::Sphere(chart) = sphere? else {
+    let Some(Chart::Sphere(chart)) = sphere else {
         return None;
     };
     let whole = sphere?.closed_area()?;
@@ -618,10 +621,10 @@ fn edge_vote(
     let mut signs = Vec::new();
     for (position, t) in [t0.midpoint(*t1), *t0, *t1].into_iter().enumerate() {
         let point = curve.point(eval, t)?;
-        let [(chart, alpha, orientation), (other, other_alpha, other_orientation)] = *sides;
+        let [(chart, alpha, orientation), (other, other_alpha, other_orientation)] = sides;
         let (Some(n), Some(m)) = (
-            normal(eval, &chart, point, alpha, orientation)?,
-            normal(eval, &other, point, other_alpha, other_orientation)?,
+            normal(eval, chart, point, *alpha, *orientation)?,
+            normal(eval, other, point, *other_alpha, *other_orientation)?,
         ) else {
             if position == 0 {
                 return Ok(None);
