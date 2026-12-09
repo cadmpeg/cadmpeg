@@ -7,6 +7,7 @@ mod assembly;
 mod derived;
 mod design;
 pub(super) mod expression;
+pub(super) mod external;
 mod features;
 mod history;
 mod intersection;
@@ -600,15 +601,20 @@ fn studio_in(
         session.root,
         session.step_decoder,
     );
-    if !eid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    if !eid.starts_with("external/")
+        && !eid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
         return Err(Error::Decode(
             "Onshape element id cannot name a bundle folder; fetch a new bundle".into(),
         ));
     }
-    let prefix = format!("{folder}partstudios/{eid}");
+    let prefix = if eid.starts_with("external/") {
+        eid.to_owned()
+    } else {
+        format!("{folder}partstudios/{eid}")
+    };
     let history_path = format!("{prefix}/features.json");
     let (features, bar) = match bundle.json(&history_path) {
         Ok(response) => match rows(response, "features") {
@@ -894,7 +900,7 @@ fn studio_in(
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
-        let read = match (&mapped, thin_design.take()) {
+        let mut read = match (&mapped, thin_design.take()) {
             (Err(_), _) => design::Read::Refused,
             (Ok(_), Some(thin)) => design::Read::Thin(thin),
             (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
@@ -931,6 +937,11 @@ fn studio_in(
                         legacy = note.map(|note| design::Legacy { note, cause });
                     }
                 }
+            }
+        }
+        if features::is_custom(feature) && suppressed == Ok(false) {
+            if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
+                read = design::Read::Frozen(snapshot);
             }
         }
         if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
@@ -1051,14 +1062,14 @@ fn studio_in(
 /// Project the design layer of the Part Studio `ir` as one part. A thin
 /// extrude whose design feature the projection refuses keeps its family, and
 /// its note names the refusal.
-fn project_design(
+fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut Report,
     bar: &RollbackBar,
-    sources: &design::Sources<'_>,
+    sources: &design::Sources<'a>,
     history: &history::History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
     cadmpeg_ir::design::projection::project_layer(

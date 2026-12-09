@@ -338,101 +338,17 @@ const FOLLOWED: usize = 4;
 /// and a codec namespace.
 const KEYED: usize = 3;
 
-/// The bytes [`Measure`] holds before it reads them.
-const PENDING_BYTES: usize = 64 * 1024;
-
-/// What keeps the bytes [`Measure`] passes on, in memory.
-pub(crate) trait Sink {
-    fn take(&mut self, bytes: &[u8]);
-}
-
-impl Sink for Vec<u8> {
-    fn take(&mut self, bytes: &[u8]) {
-        self.extend_from_slice(bytes);
-    }
-}
-
-impl Sink for io::Sink {
-    fn take(&mut self, _bytes: &[u8]) {}
-}
-
-impl<S: Sink + ?Sized> Sink for &mut S {
-    fn take(&mut self, bytes: &[u8]) {
-        (**self).take(bytes);
-    }
-}
-
-/// Where [`Measure`] is in the lines of pretty JSON.
-#[derive(Debug, Clone, Copy)]
-enum Line {
-    /// Reading each delimiter of the line.
-    Read,
-    /// Passing over the rest of a line in which nothing the measure finds
-    /// can show.
-    Skip,
-    /// Counting the indentation that starts a line: the spaces so far.
-    Indent(usize),
-}
-
-/// A writer that passes a document's JSON on to a sink and finds the
-/// records past a bound in it.
-///
-/// A pretty JSON writer writes a few bytes at a time, so the measure holds
-/// what it is given and reads and passes it on in batches. A batch is read
-/// before an expression noted past its bound is charged, so each record is
-/// charged as a read of each write would charge it, and a stored native
-/// record's text, which [`note_balanced`] states, passes on unread.
-///
-/// Pretty JSON breaks a line only outside a string, and indents each line two
-/// spaces for each container open at its start, a closing bracket's own
-/// container excluded. The measure therefore reads the depth of each line
-/// from its indentation, and passes over a line that a record past a bound,
-/// the place of a record, or the end of an element or member cannot show in.
-pub(crate) struct Measure<S> {
-    inner: S,
-    /// Bytes written and not yet read and passed on: the first `held`.
-    pending: Box<[u8]>,
-    held: usize,
-    scan: Scan,
-    line: Line,
+/// The followed containers of a document being walked, and what the walk
+/// found past a bound in them. [`Measure`] reads them from pretty JSON text
+/// and [`probe`] from the serializer calls that write it.
+#[derive(Debug, Default)]
+struct Places {
+    /// The containers of the first [`FOLLOWED`] levels open at this point.
     levels: Vec<Level>,
-    /// The string being written is a key of the innermost level.
-    in_key: bool,
     found: Measured,
 }
 
-impl<S: Sink> Measure<S> {
-    /// Measures the JSON written to it and passes it on to `inner`.
-    pub(crate) fn new(inner: S) -> Self {
-        take_expression_past();
-        clear_balanced();
-        Self {
-            inner,
-            pending: std::iter::repeat_n(0, PENDING_BYTES).collect(),
-            held: 0,
-            scan: Scan::default(),
-            line: Line::Read,
-            levels: Vec::with_capacity(FOLLOWED),
-            in_key: false,
-            found: Measured::default(),
-        }
-    }
-
-    /// What the measure found.
-    pub(crate) fn finish(mut self) -> Measured {
-        self.pass_pending();
-        if take_expression_past() {
-            self.found
-                .outside
-                .entry(Outside {
-                    field: String::new(),
-                    entry: None,
-                })
-                .or_insert(Bound::Expression);
-        }
-        self.found
-    }
-
+impl Places {
     /// The level of the arena array whose elements are records, for the
     /// record being written: 3 in a home, 4 in a native namespace.
     fn record_level(&self) -> Option<usize> {
@@ -529,6 +445,120 @@ impl<S: Sink> Measure<S> {
             self.mark(Bound::Expression);
         }
     }
+}
+
+/// The bytes [`Measure`] holds before it reads them.
+const PENDING_BYTES: usize = 64 * 1024;
+
+/// What keeps the bytes [`Measure`] passes on, in memory.
+pub(crate) trait Sink {
+    fn take(&mut self, bytes: &[u8]);
+}
+
+impl Sink for Vec<u8> {
+    fn take(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+impl Sink for io::Sink {
+    fn take(&mut self, _bytes: &[u8]) {}
+}
+
+impl<S: Sink + ?Sized> Sink for &mut S {
+    fn take(&mut self, bytes: &[u8]) {
+        (**self).take(bytes);
+    }
+}
+
+/// Where [`Measure`] is in the lines of pretty JSON.
+#[derive(Debug, Clone, Copy)]
+enum Line {
+    /// Reading each delimiter of the line.
+    Read,
+    /// Passing over the rest of a line in which nothing the measure finds
+    /// can show.
+    Skip,
+    /// Counting the indentation that starts a line: the spaces so far.
+    Indent(usize),
+}
+
+/// A writer that passes a document's JSON on to a sink and finds the
+/// records past a bound in it.
+///
+/// A pretty JSON writer writes a few bytes at a time, so the measure holds
+/// what it is given and reads and passes it on in batches. A batch is read
+/// before an expression noted past its bound is charged, so each record is
+/// charged as a read of each write would charge it, and a stored native
+/// record's text, which [`note_balanced`] states, passes on unread.
+///
+/// Pretty JSON breaks a line only outside a string, and indents each line two
+/// spaces for each container open at its start, a closing bracket's own
+/// container excluded. The measure therefore reads the depth of each line
+/// from its indentation, and passes over a line that a record past a bound,
+/// the place of a record, or the end of an element or member cannot show in.
+pub(crate) struct Measure<S> {
+    inner: S,
+    /// Bytes written and not yet read and passed on: the first `held`.
+    pending: Box<[u8]>,
+    held: usize,
+    scan: Scan,
+    line: Line,
+    places: Places,
+    /// The string being written is a key of the innermost level.
+    in_key: bool,
+}
+
+impl<S: Sink> Measure<S> {
+    /// Measures the JSON written to it and passes it on to `inner`.
+    pub(crate) fn new(inner: S) -> Self {
+        take_expression_past();
+        clear_balanced();
+        Self {
+            inner,
+            pending: std::iter::repeat_n(0, PENDING_BYTES).collect(),
+            held: 0,
+            scan: Scan::default(),
+            line: Line::Read,
+            places: Places {
+                levels: Vec::with_capacity(FOLLOWED),
+                found: Measured::default(),
+            },
+            in_key: false,
+        }
+    }
+
+    /// What the measure found.
+    pub(crate) fn finish(mut self) -> Measured {
+        self.pass_pending();
+        if take_expression_past() {
+            self.places
+                .found
+                .outside
+                .entry(Outside {
+                    field: String::new(),
+                    entry: None,
+                })
+                .or_insert(Bound::Expression);
+        }
+        self.places.found
+    }
+
+    fn record_level(&self) -> Option<usize> {
+        self.places.record_level()
+    }
+
+    fn mark(&mut self, bound: Bound) {
+        self.places.mark(bound);
+    }
+
+    fn member_ends(&mut self, depth: usize) {
+        self.places.member_ends(depth);
+    }
+
+    fn element_ends(&mut self, depth: usize) {
+        self.places.element_ends(depth);
+    }
 
     /// Reads the bytes written and not yet read, and passes them on.
     fn pass_pending(&mut self) {
@@ -584,7 +614,7 @@ impl<S: Sink> Measure<S> {
                 if self.scan.escaped {
                     self.scan.escaped = false;
                     if self.in_key {
-                        if let Some(level) = self.levels.last_mut() {
+                        if let Some(level) = self.places.levels.last_mut() {
                             level.key.push(bytes[0]);
                         }
                     }
@@ -594,7 +624,7 @@ impl<S: Sink> Measure<S> {
                 match memchr::memchr2(b'"', b'\\', bytes) {
                     None => {
                         if self.in_key {
-                            if let Some(level) = self.levels.last_mut() {
+                            if let Some(level) = self.places.levels.last_mut() {
                                 level.key.extend_from_slice(bytes);
                             }
                         }
@@ -602,13 +632,13 @@ impl<S: Sink> Measure<S> {
                     }
                     Some(pos) => {
                         if self.in_key {
-                            if let Some(level) = self.levels.last_mut() {
+                            if let Some(level) = self.places.levels.last_mut() {
                                 level.key.extend_from_slice(&bytes[..pos]);
                             }
                         }
                         if bytes[pos] == b'\\' {
                             if self.in_key {
-                                if let Some(level) = self.levels.last_mut() {
+                                if let Some(level) = self.places.levels.last_mut() {
                                     level.key.push(b'\\');
                                     if pos + 1 < bytes.len() {
                                         level.key.push(bytes[pos + 1]);
@@ -694,11 +724,12 @@ impl<S: Sink> Measure<S> {
 
     fn outside_delim(&mut self, byte: u8) {
         self.scan.byte(byte);
-        let followed = self.levels.len() == self.scan.depth;
+        let followed = self.places.levels.len() == self.scan.depth;
         match byte {
             b'"' => {
-                let keyed = followed && self.levels.len() <= KEYED;
+                let keyed = followed && self.places.levels.len() <= KEYED;
                 if let Some(level) = self
+                    .places
                     .levels
                     .last_mut()
                     .filter(|level| keyed && level.expect_key)
@@ -712,8 +743,10 @@ impl<S: Sink> Measure<S> {
                 if self.scan.depth > MAX_DOCUMENT_DEPTH {
                     self.mark(Bound::Document);
                 }
-                if self.levels.len() + 1 == self.scan.depth && self.levels.len() < FOLLOWED {
-                    self.levels.push(Level {
+                if self.places.levels.len() + 1 == self.scan.depth
+                    && self.places.levels.len() < FOLLOWED
+                {
+                    self.places.levels.push(Level {
                         array: byte == b'[',
                         key: Vec::new(),
                         index: 0,
@@ -723,19 +756,19 @@ impl<S: Sink> Measure<S> {
             }
             b'}' | b']' => {
                 let closed = self.scan.depth + 1;
-                if self.levels.len() == closed {
+                if self.places.levels.len() == closed {
                     if byte == b']' {
                         self.element_ends(closed);
                     } else {
                         self.member_ends(closed);
                     }
-                    self.levels.pop();
+                    self.places.levels.pop();
                 }
             }
             b',' if followed => {
                 self.element_ends(self.scan.depth);
                 self.member_ends(self.scan.depth);
-                if let Some(level) = self.levels.last_mut() {
+                if let Some(level) = self.places.levels.last_mut() {
                     if level.array {
                         level.index += 1;
                     } else {
@@ -937,6 +970,8 @@ fn unstate(
     *ir = decoded;
     Ok(())
 }
+
+pub(crate) mod probe;
 
 #[cfg(test)]
 mod tests;

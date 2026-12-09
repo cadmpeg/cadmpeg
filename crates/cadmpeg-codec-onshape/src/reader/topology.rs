@@ -91,6 +91,8 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) start: [f64; 3],
     pub(in crate::reader) end: [f64; 3],
     pub(in crate::reader) tangent: [f64; 3],
+    /// The start and end vertex ids of the edge, where it states exactly two.
+    pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
 /// The stored state before one feature.
@@ -559,6 +561,17 @@ impl<'a> Inputs<'a> {
         Ok((self.parts(ordinal)?, self.parts(ordinal + 1)?))
     }
 
+    pub(in crate::reader) fn frozen(&self, ordinal: usize) -> Mapping<Value> {
+        let parts = self.solid_parts(ordinal)?;
+        if parts.is_empty() {
+            return Err("the custom feature rollback has no solid bodies".into());
+        }
+        self.bundle
+            .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
+            .cloned()
+            .map_err(|_| "the custom feature rollback is unreadable".into())
+    }
+
     pub(crate) fn parts(&self, ordinal: usize) -> Mapping<BTreeMap<String, Option<String>>> {
         if !self.indices.contains(&ordinal) {
             return Err(format!(
@@ -926,6 +939,17 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         start,
         end,
         tangent,
+        vertices: match edge
+            .get("vertices")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        {
+            Some([start, end]) => start
+                .as_str()
+                .zip(end.as_str())
+                .map(|(start, end)| [start.to_owned(), end.to_owned()]),
+            _ => None,
+        },
     })
 }
 

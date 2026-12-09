@@ -64,7 +64,6 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
     let center = [view.f64_le()?, view.f64_le()?];
-    let unmarked = view;
     let marked = match view.u8()? {
         0x05 if view.u8()? == 0x05 => true,
         0x0d => true,
@@ -78,10 +77,7 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
         }
         fit_circle(center, radius, range.endpoints())
     };
-    marked
-        .then(|| decode(view))
-        .flatten()
-        .or_else(|| decode(unmarked))
+    marked.then(|| decode(view)).flatten()
 }
 
 fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
@@ -432,7 +428,7 @@ fn explicit_domain_cubic(view: &mut View<'_>) -> Option<(PcurveGeometry, [f64; 2
 
 #[cfg(test)]
 mod tests {
-    use super::{owned_circle, sphere_circle, spline, CHART_FIT_ERROR};
+    use super::{owned_circle, plain_circle, sphere_circle, spline, CHART_FIT_ERROR};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
 
@@ -599,7 +595,12 @@ mod tests {
                 }
                 bytes.push(1);
                 bytes.extend(0.0_f64.to_le_bytes());
-                let (curve, range) = owned_circle(&bytes).expect("complete circle");
+                let decode = if marker.is_empty() {
+                    plain_circle
+                } else {
+                    owned_circle
+                };
+                let (curve, range) = decode(&bytes).expect("complete circle");
                 assert_eq!(range, [0.5, 2.5]);
                 for t in [0.5_f64, 1.5, 2.5] {
                     let point = pcurve_uv(EvaluationAdmission::Standard, &curve, t)
@@ -612,8 +613,33 @@ mod tests {
                     );
                 }
                 bytes.push(0);
-                assert!(owned_circle(&bytes).is_none());
+                assert!(decode(&bytes).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn owned_circle_requires_a_complete_marked_layout() {
+        let mut prefix = vec![5];
+        for value in [3.0_f64, -2.0] {
+            prefix.extend(value.to_le_bytes());
+        }
+        let mut tail = Vec::new();
+        for value in [2.0_f64, 0.5, 2.5] {
+            tail.extend(value.to_le_bytes());
+        }
+        tail.push(1);
+        tail.extend(0.0_f64.to_le_bytes());
+        let mut unmarked = prefix.clone();
+        unmarked.extend_from_slice(&tail);
+        assert!(owned_circle(&unmarked).is_none());
+        assert!(plain_circle(&unmarked).is_some());
+        for marker in [&[0x0d][..], &[0x05, 0x05][..]] {
+            let mut corrupt = prefix.clone();
+            let mut truncated_tail = tail.clone();
+            truncated_tail[..marker.len()].copy_from_slice(marker);
+            corrupt.extend(truncated_tail);
+            assert!(owned_circle(&corrupt).is_none());
         }
     }
 

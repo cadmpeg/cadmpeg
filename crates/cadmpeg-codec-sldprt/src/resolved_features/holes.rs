@@ -251,7 +251,7 @@ fn hole_profile_from_position_source<'a>(
     }
     let unique_position = || {
         let mut positions = history.features.iter().filter(|candidate| {
-            (candidate.source_value() == Some(source) || candidate.ordinal == source)
+            (candidate.source_value() == Some(source) || candidate.source_ordinal() == source)
                 && classify(candidate) == Some(FeatureClass::Sketch)
         });
         let position = positions.next()?;
@@ -376,12 +376,12 @@ fn hole_profile_from_position_source<'a>(
     }
     let position = unique_position()?;
     let adjacent_ordinals = [
-        position.ordinal.checked_sub(1),
-        position.ordinal.checked_add(1),
+        position.source_ordinal().checked_sub(1),
+        position.source_ordinal().checked_add(1),
     ];
     let mut first = None;
     for candidate in &history.features {
-        if !adjacent_ordinals.contains(&Some(candidate.ordinal))
+        if !adjacent_ordinals.contains(&Some(candidate.source_ordinal()))
             || candidate.id == position.id
             || classify(candidate) != Some(FeatureClass::Sketch)
             || !profile_matches(candidate)
@@ -453,8 +453,8 @@ fn hole_profile_from_child_order<'a>(
     history: &'a crate::records::FeatureHistory,
 ) -> Option<(&'a crate::records::Feature, u8)> {
     let (Some(first_ordinal), Some(second_ordinal)) = (
-        feature.ordinal.checked_add(1),
-        feature.ordinal.checked_add(2),
+        feature.source_ordinal().checked_add(1),
+        feature.source_ordinal().checked_add(2),
     ) else {
         return None;
     };
@@ -463,7 +463,7 @@ fn hole_profile_from_child_order<'a>(
         let mut children = history
             .features
             .iter()
-            .filter(|child| child.ordinal == ordinal);
+            .filter(|child| child.source_ordinal() == ordinal);
         let child = children.next()?;
         children.next().is_none().then_some(child)
     };
@@ -1286,6 +1286,7 @@ pub(crate) fn feature_object_byte_ranges<'a>(
     for (input_index, feature) in histories
         .iter()
         .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         .enumerate()
     {
         let Some(name) = names.of(feature) else {
@@ -1575,6 +1576,14 @@ pub(super) fn reference_support_frame_with_cache(
         resolved_support_component_frame(plane_frames, plane_index, [context_start, start, end])
     {
         return Some(SupportFrame::stored(frame));
+    }
+    if !plane_index.holds_plane_record(start, end) {
+        if let Some(frame) = payload
+            .get(start..end)
+            .and_then(super::reference_geometry::profile_face_plane_frame)
+        {
+            return Some(SupportFrame::stored(frame));
+        }
     }
     let reference = plane_index
         .profile_source_route(context_start, start, end)

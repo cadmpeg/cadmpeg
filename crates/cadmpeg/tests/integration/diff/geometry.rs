@@ -112,7 +112,8 @@ fn iges_implicit_outer_face_keeps_its_domain_in_step() {
 }
 
 /// The cylinder fixture moved by +1 mm in `x`: the four points of its axis
-/// placements and vertices shift.
+/// placements and vertices shift. The bodies pair by signature, and their
+/// box rows disagree.
 #[cfg(feature = "step")]
 #[test]
 fn geometry_diff_detects_moved_body() {
@@ -143,11 +144,16 @@ fn geometry_diff_detects_moved_body() {
     assert_eq!(code, Some(1));
     let comparison = &report["geometry"]["comparison"];
     assert_eq!(comparison["verdict"], "disagree");
-    assert_eq!(
-        comparison["unmatched_a"],
-        cadmpeg_core::json!(["step:data:body#71"])
-    );
-    assert_eq!(comparison["unmatched_b"].as_array().unwrap().len(), 1);
+    assert_eq!(comparison["unmatched_a"], cadmpeg_core::json!([]));
+    assert_eq!(comparison["unmatched_b"], cadmpeg_core::json!([]));
+    let pair = &comparison["pairs"][0];
+    assert_eq!(pair["a"], "step:data:body#71");
+    assert_eq!(pair["pairing"], "signature");
+    assert!(pair["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["quantity"] == "bbox.min.x" && row["agrees"] == false));
     let row = |quantity: &str| {
         comparison["document"]
             .as_array()
@@ -205,8 +211,12 @@ fn geometry_diff_detects_a_moved_signature_body() {
     assert_eq!(code, Some(1), "{report:#}");
     let comparison = &report["geometry"]["comparison"];
     assert_eq!(comparison["verdict"], "disagree");
-    assert_eq!(comparison["unmatched_a"].as_array().unwrap().len(), 1);
-    assert_eq!(comparison["unmatched_b"].as_array().unwrap().len(), 1);
+    assert_eq!(comparison["pairs"][0]["pairing"], "signature");
+    assert!(comparison["pairs"][0]["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["quantity"] == "signature.vertex_box.min.x" && row["agrees"] == false));
 }
 
 /// Each `FreeCAD` corpus file against itself. Identical documents give
@@ -307,6 +317,52 @@ fn geometry_diff_tsv() {
         .args(["--geometry", "--tsv", "--json"])
         .assert()
         .code(2);
+}
+
+/// A moved copy has no compatible partner; it pairs by signature, and each
+/// output marks the pair.
+#[test]
+fn geometry_diff_marks_signature_pairs() {
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::units::FiniteVector3;
+
+    let dir = tempdir().unwrap();
+    let ir = unit_cube().expect("unit cube fixture is admitted");
+    let mut moved = ir.clone();
+    let shift = FiniteVector3::new(Vector3::new(5.0, 0.0, 0.0)).expect("finite");
+    moved.geometry.bodies[0].transform = Some(Transform::identity().with_translation(shift));
+    let cube = fixture(dir.path(), "cube.cadir.json", &ir);
+    let moved = fixture(dir.path(), "moved.cadir.json", &moved);
+    let run = |extra: &[&str]| {
+        cadmpeg()
+            .args(["diff"])
+            .arg(&cube)
+            .arg(&moved)
+            .arg("--geometry")
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let text = run(&[]);
+    assert_eq!(text.status.code(), Some(1));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("  pair ") && line.ends_with(" (signature)")),
+        "{text}"
+    );
+    assert!(!text.contains("unmatched"), "{text}");
+    let tsv = String::from_utf8(run(&["--tsv"]).stdout).unwrap();
+    assert!(
+        tsv.lines()
+            .any(|line| line.split('\t').nth(2) == Some("signature_pair")),
+        "{tsv}"
+    );
+    let report: Value = json::from_slice(&run(&["--json"]).stdout).unwrap();
+    let comparison = &report["geometry"]["comparison"];
+    assert_eq!(comparison["verdict"], "disagree");
+    assert_eq!(comparison["pairs"][0]["pairing"], "signature");
 }
 
 #[test]

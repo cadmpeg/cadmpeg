@@ -272,7 +272,7 @@ fn omitted_feature_has_no_placement_or_suppression_annotation() {
             .source_fidelity
             .annotations
             .exactness()
-            .contains_key(&key));
+            .contains_key(key.as_str()));
     }
 }
 

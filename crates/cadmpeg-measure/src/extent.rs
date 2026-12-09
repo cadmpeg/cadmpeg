@@ -168,6 +168,7 @@ pub(crate) fn parameter_ranges(
     boundary_parameter_ranges(eval, chart, resolved)
 }
 
+/// The ranges of `u` and `v` over the boundary pieces of a face.
 pub(crate) fn boundary_parameter_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,

@@ -321,9 +321,6 @@ impl Carrier<'_> {
 
     pub(super) fn rolling_boundary_gap(&self, u: f64, v: f64) -> Option<f64> {
         let (definition, _) = self.rolling_definition()?;
-        if let Some(end) = self.extended_rolling_span() {
-            return (0.0..=end).contains(&v).then_some(0.0);
-        }
         let [u, s] = self.point([u, v]);
         if let Some(end) = self.extended_rolling_span() {
             return (0.0..=end).contains(&s).then_some(0.0);

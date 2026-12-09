@@ -83,6 +83,12 @@ fn strip_with_chart(lower: f64, upper_error: f64, u: [f64; 2], left_control: u8)
     bytes
 }
 fn decode_strip(bytes: &[u8], run: impl FnOnce(Option<DecodedFace<'_>>)) {
+    decode_strip_with_notes(bytes, |face, _| run(face));
+}
+fn decode_strip_with_notes(
+    bytes: &[u8],
+    run: impl FnOnce(Option<DecodedFace<'_>>, Vec<cadmpeg_ir::report::loss::LossNote>),
+) {
     let records = consolidated_records(bytes);
     assert_eq!(records.len(), 15);
     let source = Source {
@@ -102,7 +108,7 @@ fn decode_strip(bytes: &[u8], run: impl FnOnce(Option<DecodedFace<'_>>)) {
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut notes = LaneRefusals::new();
-    run(source.decode(
+    let face = source.decode(
         &ir,
         5,
         Member {
@@ -111,7 +117,8 @@ fn decode_strip(bytes: &[u8], run: impl FnOnce(Option<DecodedFace<'_>>)) {
         },
         &carriers,
         &mut notes,
-    ));
+    );
+    run(face, notes.take_notes());
 }
 #[test]
 fn omitted_cylinder_coordinates_reach_a_face_with_nonzero_lower_limit() {
@@ -190,4 +197,101 @@ fn implicit_cylinder_line_rejects_unwitnessed_interval_extension() {
         let face = face.expect("decoded cylinder ring");
         assert!(face.patch(&CadIr::empty(), None).is_none());
     });
+}
+
+#[test]
+fn scalar_trim_interval_reports_the_substituted_carrier_bounds_once() {
+    let bytes = strip(2.0, 0.0);
+    let records = consolidated_records(&bytes);
+    let record = records[9].byte_offset();
+    decode_strip_with_notes(&bytes, |face, notes| {
+        assert!(face
+            .expect("cylinder strip")
+            .patch(&CadIr::empty(), None)
+            .is_some());
+        let inferred: Vec<_> = notes
+            .iter()
+            .filter(|note| {
+                note.code
+                    == crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds.kind()
+            })
+            .collect();
+        assert_eq!(inferred.len(), 1, "{notes:?}");
+        assert_eq!(inferred[0].message, format!("For scalar trim record at byte {record}, inferred the varying interval [2, 5] from the carrier bounds."));
+    });
+}
+
+#[test]
+fn scalar_plane_and_cylinder_trims_report_only_inferred_intervals() {
+    for plane in [false, true] {
+        for control in [0x0d, 0x0e, 0x01] {
+            let mut bytes = strip(2.0, 0.0);
+            let records = consolidated_records(&bytes);
+            let raw = records[9].payload().expect("scalar trim");
+            bytes[raw.start + 1] = control;
+            if control == 0x01 {
+                let mut payload = vec![5, control];
+                for value in [1.0_f64, 2.0, 5.0] {
+                    payload.extend(value.to_le_bytes());
+                }
+                let frame_start = records[9].range().expect("trim frame").start;
+                let frame_end = records[9].range().expect("trim frame").end;
+                let mut replacement = Vec::new();
+                frame(&mut replacement, 0x18, &payload);
+                bytes.splice(frame_start..frame_end, replacement);
+            }
+            let records = consolidated_records(&bytes);
+            let mut plane_bytes = vec![0xd4, 0xa0];
+            for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, -1.0, -4.0, 4.0, 2.0, 5.0] {
+                plane_bytes.extend(value.to_le_bytes());
+            }
+            let carrier = if plane {
+                Carrier::Plane(SpatialPlane::read(&plane_bytes).expect("bounded plane"))
+            } else {
+                Carrier::Cylinder(
+                    SpatialCylinder::read(payload(&bytes, &records[0]).expect("cylinder payload"))
+                        .expect("cylinder"),
+                )
+            };
+            let source = Source {
+                bytes: &bytes,
+                records: &records,
+                tensors: &BTreeMap::new(),
+                physical: Some,
+                resolve: |index: usize, reference: AllocationReference| {
+                    let value = usize::try_from(reference.value).ok()?;
+                    match reference.encoding {
+                        AllocationReferenceEncoding::OwnedChild => {
+                            index.checked_add(1)?.checked_add(value)
+                        }
+                        AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
+                        _ => None,
+                    }
+                },
+            };
+            let mut notes = LaneRefusals::new();
+            assert!(source
+                .trim(6, &[11, 15], &mut 0, &carrier, &mut notes, None)
+                .is_some());
+            let notes = notes.take_notes();
+            let inferred: Vec<_> = notes
+                .iter()
+                .filter(|note| {
+                    note.code
+                        == crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds.kind()
+                })
+                .collect();
+            assert_eq!(inferred.len(), usize::from(control != 0x01));
+            if control != 0x01 {
+                let bounds = if control == 0x0d {
+                    [2.0, 5.0]
+                } else if plane {
+                    [-4.0, 4.0]
+                } else {
+                    [0.0, 1.0]
+                };
+                assert_eq!(inferred[0].message, format!("For scalar trim record at byte {}, inferred the varying interval [{}, {}] from the carrier bounds.", records[9].byte_offset(), bounds[0], bounds[1]));
+            }
+        }
+    }
 }

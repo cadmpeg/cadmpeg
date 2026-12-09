@@ -29,7 +29,9 @@ use crate::families::b2::records::{
 };
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::nurbs::LaneRefusals;
-use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};
+use crate::wire::bytes::{
+    allocation_reference, compact_int, AllocationReference, AllocationReferenceEncoding,
+};
 use crate::wire::records::{
     owned_pcurve_from_record, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
     ConsolidatedRecord,
@@ -450,22 +452,21 @@ where
         let mut at = 1;
         let reference = allocation_reference(bytes, &mut at)?;
         let record = self.records.get((self.resolve)(support, reference)?)?;
-        for (families, classes) in [
-            (&[Family::B][..], &[0x30, 0x37][..]),
-            (&[Family::A], &[0x34]),
-            (&[Family::A, Family::B], &[0x20]),
-            (&[Family::A, Family::B], &[0x20]),
-            (&[Family::A], &[0x15]),
-            (&[Family::B], &[0x48]),
-            (&[Family::A], &[0x48]),
-        ] {
-            let reference = allocation_reference(bytes, &mut at)?;
-            let target = self.records.get((self.resolve)(support, reference)?)?;
-            if !families.contains(&target.family()) || !classes.contains(&target.class()) {
-                return None;
-            }
+        if reference.encoding != AllocationReferenceEncoding::BackwardDistance
+            || reference.value != 1
+            || (record.family(), record.class()) != (Family::A, 0x32)
+            || !crate::wire::records::records_are_contiguous(
+                self.records.get(support.checked_sub(1)?..=support)?,
+            )
+        {
+            return None;
         }
-        let [0x11, 0x09, 3 | 5, 3 | 5, zero @ .., 1, 5] = bytes.get(at..)? else {
+        for _ in 0..7 {
+            allocation_reference(bytes, &mut at)?;
+        }
+        let ([0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5]) =
+            bytes.get(at..)?
+        else {
             return None;
         };
         if zero != [0; 8] {
@@ -625,20 +626,8 @@ where
         if (result.family(), result.class()) != (Family::B, 0x2a) {
             return None;
         }
-        for expected in [
-            (Family::B, 0x30),
-            (Family::B, 0x37),
-            (Family::B, 0x04),
-            (Family::B, 0x18),
-            (Family::A, 0x15),
-            (Family::B, 0x48),
-            (Family::A, 0x48),
-        ] {
-            let reference = allocation_reference(bytes, &mut at)?;
-            let record = self.records.get((self.resolve)(support, reference)?)?;
-            if (record.family(), record.class()) != expected {
-                return None;
-            }
+        for _ in 0..7 {
+            allocation_reference(bytes, &mut at)?;
         }
         let [0x0d, 0x09, 3 | 5, 3 | 5, zero @ .., 5, 9] = bytes.get(at..)? else {
             return None;
@@ -789,10 +778,14 @@ where
         let (mut pcurve, mut range, source_range) = match self.records[p].class() {
             0x18 => {
                 let raw = payload(self.bytes, &records[0])?;
+                let mut inferred_interval = None;
                 let (points, source_range, alternative, symmetric) = uncompressed_line_pcurve(raw)
                     .or_else(|| {
                         let candidate = bounded_axis_line(raw, carrier)?;
                         bound_origin_alternative = candidate.2.is_some();
+                        if matches!(compact_line_control(self.bytes, &records[0])?, 0x0d | 0x0e) {
+                            inferred_interval = Some(candidate.1);
+                        }
                         Some(candidate)
                     })
                     .map(|(points, range, alternative)| (points, range, alternative, false))
@@ -814,6 +807,7 @@ where
                                         _ => return None,
                                     };
                                     let axis = usize::from(line.control & 3 == 1);
+                                    inferred_interval = Some(bounds[axis]);
                                     Some(bounds[axis].map(|varying| {
                                         if axis == 1 {
                                             [value.get(), varying]
@@ -838,6 +832,12 @@ where
                     .or_else(|| {
                         oblique_line(payload(self.bytes, &records[0])?, carrier.bounds()?)
                     })?;
+                if let Some(bounds) = inferred_interval {
+                    refusal.push_trim_interval_from_carrier_bounds(
+                        (self.physical)(records[0].byte_offset())?,
+                        bounds,
+                    );
+                }
                 let line = line_geometry(points)?;
                 alternate_line = alternative.and_then(line_geometry);
                 symmetric_line = symmetric;

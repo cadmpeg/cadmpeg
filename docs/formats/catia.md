@@ -1137,7 +1137,7 @@ stores origin XYZ and uses the implicit positive X and Y directions for
 U and V. Both selectors store no bounds. The latter ends after the origin
 and stores no direction fields. Selector `08 68 1d` stores origin XYZ
 followed by V's signed Y component; U is positive X. The stored component
-has magnitude one. Selector `d4 a0` stores origin XYZ, U's X and Z
+has magnitude one. This selector stores no bounds and ends after the signed V component. Selector `d4 a0` stores origin XYZ, U's X and Z
 components, and the four increasing bounds. U's Y component is zero.
 In the 74-byte `d4 a0` form, mask bit `80` supplies V's positive unit Y
 component. The 82-byte `d4 a0` form stores V's signed Y component between
@@ -2416,3 +2416,7 @@ record the unclosed graph only where the decoder gives up no face record.
 No CATIA code carries a strict floor (CADIR §3.2).
 
 ---
+
+## 14. Decode depth
+
+A geometry-depth decode, which the STEP, IGES, and Rhino writers request, reads the same native records as a design-depth decode and transfers the same neutral model. It stores in `native.catia` only the records that a `native_ref` of the model names, for example the `7C0B` value block (§7.4) of a display-color binding. A decode note gives the number of stored records and the number of records that the decode read. The losses that count native records state them as records that the CATIA source holds.

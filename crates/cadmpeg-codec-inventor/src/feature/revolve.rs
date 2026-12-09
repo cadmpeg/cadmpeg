@@ -127,8 +127,11 @@ pub(crate) struct Axis {
 pub(crate) struct Operands {
     pub(crate) axis: Axis,
     pub(crate) angle: PositiveAngle,
+    pub(crate) symmetric: bool,
     pub(crate) op: BodyBoolean,
     pub(crate) unresolved_control: bool,
+    /// The direction control applies a reading that no sample settles.
+    pub(crate) direction_assumed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,12 +287,7 @@ pub(crate) fn operands<'a>(
         }
         None
     } else {
-        let control =
-            enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?;
-        if !matches!(control, 0 | 1) {
-            return Err(NativeReason::Slot(5));
-        }
-        Some(control)
+        Some(enumeration(5, PmDcFeatureEnumFamily::Auxiliary, 3).ok_or(NativeReason::Slot(5))?)
     };
     for (slot, expected) in [(10, true), (12, false)] {
         if !matches!(&property(slot).ok_or(NativeReason::Slot(slot))?.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if *value == expected)
@@ -364,39 +362,44 @@ pub(crate) fn operands<'a>(
     let extent_type = super::extent_type_value(source.save_version_major);
     let extent_value =
         enumeration(3, PmDcFeatureEnumFamily::Extent, extent_type).ok_or(NativeReason::Slot(3))?;
-    let travel = match extent_value {
-        REVOLVE_EXTENT_FULL => std::f64::consts::TAU,
-        1 if control == Some(0) => angle_value.get(),
+    let travel = match (extent_value, control) {
+        (REVOLVE_EXTENT_FULL, Some(value)) if value > 1 => return Err(NativeReason::Slot(5)),
+        (REVOLVE_EXTENT_FULL, _) => std::f64::consts::TAU,
+        (1, Some(value)) if value > 2 => return Err(NativeReason::Direction(value)),
         // A full turn about the axis covers the same swept region in either
         // rotation direction.
-        1 if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
+        (1, _) if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
             std::f64::consts::TAU
         }
-        1 if source.save_version_major == 16
-            && control == Some(1)
-            && angle_value.get() < std::f64::consts::TAU =>
-        {
-            axis.direction = NonzeroVector3::from(
-                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-                    -span[0], -span[1], -span[2],
-                ))
-                .ok_or(NativeReason::Axis)?,
-            );
-            angle_value.get()
-        }
-        1 => {
-            return Err(control.map_or(NativeReason::Slot(5), NativeReason::Direction));
-        }
-        other => return Err(NativeReason::Extent(other)),
+        (1, Some(_)) => angle_value.get(),
+        (1, None) => return Err(NativeReason::Slot(5)),
+        (other, _) => return Err(NativeReason::Extent(other)),
     };
     let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
+    let full_turn = (travel - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE;
+    let direction_assumed = extent_value == 1
+        && !full_turn
+        && match control {
+            Some(1) => source.save_version_major != REVOLVE_REVERSE_SETTLED_MAJOR,
+            Some(2) => true,
+            _ => false,
+        };
+    if extent_value == 1 && control == Some(1) && !full_turn {
+        axis.direction =
+            NonzeroVector3::new(axis.direction.get().scale(-1.0)).ok_or(NativeReason::Axis)?;
+    }
     Ok(Operands {
         axis,
         angle,
+        symmetric: control == Some(2),
         op,
         unresolved_control,
+        direction_assumed,
     })
 }
+
+/// The segment major version at which slot-5 value 1 is a settled reversal.
+const REVOLVE_REVERSE_SETTLED_MAJOR: u8 = 16;
 
 /// The segment major version whose revolves store the 13-slot body form.
 const BODY_FORM_MAJOR: u8 = 10;

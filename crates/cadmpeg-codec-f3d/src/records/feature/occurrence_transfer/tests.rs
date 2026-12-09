@@ -48,6 +48,7 @@ fn intent_scope() -> DesignParameterScope {
         occurrence_record_index: Some(10),
         component_record_index: Some(11),
         source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
         target_owner_component_record_index: Some(3),
         source_transform: Some(SketchPlacementMatrix::IDENTITY),
         target_transform: Some(SketchPlacementMatrix::IDENTITY),
@@ -144,7 +145,7 @@ fn occurrence_transfer_intent_wire_keeps_unresolved_optionals_and_rejects_bad_in
         .remove("occurrence_transfer");
     changed["kind"] = "CutPaste".into();
     changed["occurrence_transfer_intent"]["mode"] = "reparent".into();
-    assert!(json::from_value::<DesignParameterScope>(changed).is_err());
+    assert!(json::from_value::<DesignParameterScope>(changed).is_ok());
 
     let mut unresolved = intent_scope();
     let intent = unresolved.occurrence_transfer_intent.as_mut().unwrap();
@@ -156,4 +157,29 @@ fn occurrence_transfer_intent_wire_keeps_unresolved_optionals_and_rejects_bad_in
     intent.target_transform = None;
     let unresolved_wire = json::to_value(unresolved).unwrap();
     assert!(json::from_value::<DesignParameterScope>(unresolved_wire).is_ok());
+}
+
+#[test]
+fn a_transfer_collection_key_is_absent_or_an_index_and_refuses_null() {
+    let scope = intent_scope();
+    let mut wire = json::to_value(&scope).unwrap();
+    assert!(wire["occurrence_transfer_intent"]
+        .get("target_owner_collection_record_index")
+        .is_none());
+    assert!(json::from_value::<DesignParameterScope>(wire.clone()).is_ok());
+    wire["occurrence_transfer_intent"]["target_owner_collection_record_index"] = 8.into();
+    let admitted: DesignParameterScope = json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        admitted
+            .occurrence_transfer_intent
+            .unwrap()
+            .target_owner_collection_record_index,
+        Some(8)
+    );
+    wire["occurrence_transfer_intent"]["target_owner_collection_record_index"] =
+        cadmpeg_core::json!(null);
+    let error = json::from_value::<DesignParameterScope>(wire).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("target_owner_collection_record_index"));
 }
