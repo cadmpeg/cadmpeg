@@ -87,11 +87,10 @@ fn wire_fields(wire: &serde_json::Value, names: &[&str]) -> serde_json::Value {
         .into()
 }
 
-const PARAMETER_WIRE_FIELDS: [&str; 5] = [
+const PARAMETER_WIRE_FIELDS: [&str; 4] = [
     "parameter_line_start",
     "parameter_line_end",
     "parameter_bytes",
-    "parameters",
     "comment",
 ];
 
@@ -121,7 +120,7 @@ fn residual_status_codes_keep_their_numeric_wire_fields() {
 }
 
 #[test]
-fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
+fn native_parameter_record_keeps_bytes_comment_and_line_wire_fields_without_tokens() {
     let record = crate::parameter::ParameterRecord::from_test_tokens(
         1,
         1..2,
@@ -143,14 +142,10 @@ fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
             "parameter_line_start": 1,
             "parameter_line_end": 2,
             "parameter_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(b"abc".as_slice()),
-            "parameters": [{
-                "start": 0,
-                "end": 1,
-                "value": {"kind": "string", "value": cadmpeg_ir::native::bytes::NativeBytes::from(b"d".as_slice())},
-            }],
             "comment": cadmpeg_ir::native::bytes::NativeBytes::from(b"e".as_slice()),
         })
     );
+    assert!(wire.get("parameters").is_none());
 }
 
 mod annotations;
@@ -199,7 +194,7 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
             .decode(
                 &mut Cursor::new(bytes.to_vec()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -367,7 +362,9 @@ fn decode_preserves_native_entities_and_graph() {
         Some(bytes.as_slice())
     );
     let native = result.ir().native.namespace("iges").unwrap();
-    assert_eq!(native.arenas()["cards"].len(), 7);
+    // Start, two Global, and Terminate cards; the entity record locates its
+    // Directory Entry and Parameter Data cards.
+    assert_eq!(native.arenas()["cards"].len(), 4);
     assert_eq!(native.arenas()["entities"].len(), 1);
     assert!(native.arenas()["colors"].is_empty());
     assert_eq!(native.arenas()["display_attributes"].len(), 1);
@@ -395,12 +392,12 @@ fn decode_preserves_native_entities_and_graph() {
 #[test]
 fn a_geometry_depth_decode_builds_no_native_arena() {
     let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();
-    let decode = |depth| {
+    let decode = |depth: cadmpeg_core::decode::DecodeDepth| {
         IgesCodec
             .decode(
                 &mut Cursor::new(bytes.as_slice()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -459,7 +456,6 @@ fn absent_native_parameter_record_keeps_empty_wire_fields() {
             "parameter_line_start": null,
             "parameter_line_end": null,
             "parameter_bytes": "",
-            "parameters": [],
             "comment": "",
         })
     );

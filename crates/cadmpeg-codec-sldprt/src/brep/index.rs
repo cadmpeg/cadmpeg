@@ -54,6 +54,9 @@ pub(super) type BlendMemo<'a, 'ctx> =
 /// Blends a rolling-ball support may nest within one another.
 // resource-cap: MAX_BLEND_NESTING = 4
 const MAX_BLEND_NESTING: usize = 3;
+/// Worker threads that refine the intersection charts of one carrier index.
+// resource-cap: MAX_CHART_WORKERS = N
+const MAX_CHART_WORKERS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct CarrierIndex {
@@ -70,6 +73,9 @@ pub(super) struct CarrierIndex {
     /// Compact curves whose records share one attribute and geometry but not
     /// one orientation marker (spec §7.2).
     marker_conflicts: HashSet<u32>,
+    /// Curve and surface identities whose records in one stream hold
+    /// differing geometry (open item GC-08).
+    duplicate_identities: HashSet<u32>,
     /// Blend-boundary records naming one side of a rolling-ball construction.
     blend_bounds: HashMap<u32, blend::BlendBoundCarrier>,
     /// Intersection records whose chart is absent, with their supports.
@@ -91,23 +97,39 @@ pub(super) struct CarrierIndex {
 }
 
 impl CarrierIndex {
+    /// Index `carrier`. It replaces an earlier carrier of its attribute, and
+    /// an earlier record of other geometry makes the attribute a duplicate
+    /// identity.
     pub(super) fn insert(&mut self, carrier: Carrier) {
         match carrier {
             Carrier::Curve(carrier) => {
                 if let Some(IndexedCurve::Exact(known)) = self.curves.get(&carrier.attr) {
-                    if known.geometry == carrier.geometry
-                        && known.marker_reversed != carrier.marker_reversed
-                    {
-                        self.marker_conflicts.insert(carrier.attr);
+                    if known.geometry == carrier.geometry {
+                        if known.marker_reversed != carrier.marker_reversed {
+                            self.marker_conflicts.insert(carrier.attr);
+                        }
+                    } else if known.offset != carrier.offset {
+                        self.duplicate_identities.insert(carrier.attr);
                     }
                 }
                 self.curves
                     .insert(carrier.attr, IndexedCurve::Exact(carrier));
             }
             Carrier::Surface(carrier) => {
+                if let Some(known) = self.surfaces.get(&carrier.attr) {
+                    if known.geometry != carrier.geometry && known.offset != carrier.offset {
+                        self.duplicate_identities.insert(carrier.attr);
+                    }
+                }
                 self.surfaces.insert(carrier.attr, carrier);
             }
         }
+    }
+
+    /// The number of curve and surface identities with records of differing
+    /// geometry in one stream.
+    pub(super) fn duplicate_identity_count(&self) -> usize {
+        self.duplicate_identities.len()
     }
 
     pub(super) fn curve(&self, attr: u32) -> Option<&IndexedCurve> {
@@ -338,65 +360,32 @@ impl CarrierIndex {
         let mut traced_curves = Vec::new();
         {
             let spines: HashSet<u32> = self.blends.values().map(|blend| blend.spine).collect();
-            // Attribute order makes the first refusal deterministic.
-            let mut charts = self.curves.iter().collect::<Vec<_>>();
-            charts.sort_unstable_by_key(|(attr, _)| **attr);
-            for (attr, curve) in charts {
-                let IndexedCurve::Derived(intersection) = curve else {
-                    continue;
-                };
-                // A blend's center solve reproduces its spine chart.
-                if spines.contains(attr) {
-                    continue;
-                }
-                let [first, second] = intersection.support_data.supports;
-                let ends = match &intersection.carrier.geometry {
-                    cadmpeg_ir::geometry::CurveGeometry::Solved(
-                        cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(stored),
-                    ) => nurbs_ends(stored),
-                    _ => None,
-                };
-                let ends = ends.as_ref().map_or(&[][..], |ends| &ends[..]);
-                let memo: BlendMemo<'_, '_> = RefCell::new(HashMap::new());
-                let blends = [
-                    self.blend_geometry(ctx, first, ends, &memo)?,
-                    self.blend_geometry(ctx, second, ends, &memo)?,
-                ];
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
-                }
-                let Some(supports) =
-                    self.chart_supports(intersection.support_data.supports, &blends)
-                else {
-                    continue;
-                };
-                let Some(tolerance) = intersection.support_data.fit_tolerance_mm else {
-                    continue;
-                };
-                if let Some(refined) = ReplaySolves::refine_chart(
-                    solves,
-                    ctx,
-                    &intersection.carrier.geometry,
-                    supports,
-                )? {
-                    // Accept a refinement whose ends and departure lie within
-                    // the stored chordal error.
-                    let reaches = match &intersection.carrier.geometry {
-                        cadmpeg_ir::geometry::CurveGeometry::Solved(
-                            cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(stored),
-                        ) => match (nurbs_ends(stored), nurbs_ends(&refined.curve)) {
-                            (Some(stored), Some(solved)) => {
-                                stored[0].distance(solved[0]) <= tolerance
-                                    && stored[1].distance(solved[1]) <= tolerance
-                            }
-                            _ => false,
-                        },
-                        _ => false,
-                    };
-                    if reaches && refined.chord_error_mm <= tolerance {
-                        refined_curves.push((*attr, refined));
+            // Attribute order makes the first refusal deterministic. A
+            // blend's center solve reproduces its spine chart.
+            let mut charts = self
+                .curves
+                .iter()
+                .filter_map(|(attr, curve)| match curve {
+                    IndexedCurve::Derived(intersection) if !spines.contains(attr) => {
+                        Some((*attr, intersection))
                     }
-                }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            charts.sort_unstable_by_key(|(attr, _)| *attr);
+            let refine = |ctx: &DecodeContext<'_>,
+                          &(attr, intersection): &(u32, &intersection::IntersectionCarrier)| {
+                Ok::<_, cadmpeg_core::CodecError>(
+                    self.refined_chart(ctx, solves, intersection)?
+                        .map(|refined| (attr, refined)),
+                )
+            };
+            let workers = cadmpeg_core::parallelism().min(MAX_CHART_WORKERS);
+            let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
+            let committed = forked.len();
+            refined_curves.extend(forked.into_iter().flatten());
+            for chart in charts.iter().skip(committed) {
+                refined_curves.extend(refine(ctx, chart)?);
             }
             for traced in &self.traced {
                 let [first, second] = traced.supports;
@@ -465,6 +454,62 @@ impl CarrierIndex {
             ));
         }
         Ok(())
+    }
+
+    /// The refinement of one intersection chart onto the exact
+    /// intersection of its supports, when its ends and departure lie within
+    /// the stored chordal error.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an evaluator's resource refusal.
+    fn refined_chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        solves: Option<&ReplaySolves>,
+        intersection: &intersection::IntersectionCarrier,
+    ) -> Result<Option<super::chart_refine::RefinedChart>, cadmpeg_core::CodecError> {
+        let [first, second] = intersection.support_data.supports;
+        let ends = match &intersection.carrier.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(stored),
+            ) => nurbs_ends(stored),
+            _ => None,
+        };
+        let ends = ends.as_ref().map_or(&[][..], |ends| &ends[..]);
+        let memo: BlendMemo<'_, '_> = RefCell::new(HashMap::new());
+        let blends = [
+            self.blend_geometry(ctx, first, ends, &memo)?,
+            self.blend_geometry(ctx, second, ends, &memo)?,
+        ];
+        for blend in memo.borrow().values().flatten() {
+            blend.reset_seed();
+        }
+        let Some(supports) = self.chart_supports(intersection.support_data.supports, &blends)
+        else {
+            return Ok(None);
+        };
+        let Some(tolerance) = intersection.support_data.fit_tolerance_mm else {
+            return Ok(None);
+        };
+        let Some(refined) =
+            ReplaySolves::refine_chart(solves, ctx, &intersection.carrier.geometry, supports)?
+        else {
+            return Ok(None);
+        };
+        let reaches = match &intersection.carrier.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(stored),
+            ) => match (nurbs_ends(stored), nurbs_ends(&refined.curve)) {
+                (Some(stored), Some(solved)) => {
+                    stored[0].distance(solved[0]) <= tolerance
+                        && stored[1].distance(solved[1]) <= tolerance
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        Ok((reaches && refined.chord_error_mm <= tolerance).then_some(refined))
     }
 
     /// The two supports of an intersection: a surface carrier, the pipe of a
@@ -673,6 +718,7 @@ impl CarrierIndex {
 
     pub(super) fn remove_attrs(&mut self, attrs: &HashSet<u32>) {
         let keep = |attr: &u32| !attrs.contains(attr);
+        self.duplicate_identities.retain(keep);
         self.curves.retain(|attr, _| keep(attr));
         self.surfaces.retain(|attr, _| keep(attr));
         self.sp_curves.retain(|attr, _| keep(attr));
@@ -691,6 +737,11 @@ impl CarrierIndex {
         for attr in other.marker_conflicts {
             if !self.curves.contains_key(&attr) {
                 self.marker_conflicts.insert(attr);
+            }
+        }
+        for attr in other.duplicate_identities {
+            if !self.curves.contains_key(&attr) && !self.surfaces.contains_key(&attr) {
+                self.duplicate_identities.insert(attr);
             }
         }
         merge_missing_map(&mut self.curves, other.curves);
@@ -727,8 +778,9 @@ fn merge_missing_map<K: Eq + Hash, V>(target: &mut HashMap<K, V>, source: HashMa
 }
 
 /// Scan the whole stream body for compact analytic carriers, keyed by attribute
-/// id. A later occurrence in one stream replaces an earlier occurrence at the
-/// same identity. Cross-stream precedence is applied by [`CarrierIndex::merge_missing`]:
+/// id. Of the records of one family and identity, the record at the largest
+/// byte offset is kept, and a B-spline record replaces a compact analytic
+/// record of its identity (open item GC-08). Cross-stream precedence is applied by [`CarrierIndex::merge_missing`]:
 /// the partition carrier remains authoritative and a deltas carrier fills only
 /// an absent identity.
 pub(super) fn scan_carriers(
@@ -857,16 +909,19 @@ fn scan_carriers_with_framing(
     }
     let scanned_splines = node_splines.is_none();
     let (curves, surfaces) = match node_splines {
-        Some(splines) => (splines.curves, splines.surfaces),
+        Some(splines) => (
+            splines.curves.into_values().collect(),
+            splines.surfaces.into_values().collect(),
+        ),
         None => (
-            spline::scan_curve_carriers(body, &mut lane_refusals),
-            spline::scan_surface_carriers(body, &mut lane_refusals),
+            spline::scan_curve_carrier_records(body, &mut lane_refusals),
+            spline::scan_surface_carrier_records(body, &mut lane_refusals),
         ),
     };
-    for carrier in curves.into_values() {
+    for carrier in curves {
         out.insert(Carrier::Curve(carrier));
     }
-    for carrier in surfaces.into_values() {
+    for carrier in surfaces {
         out.insert(Carrier::Surface(carrier));
     }
     out.remove_attrs(exclude);
@@ -1091,6 +1146,80 @@ mod tests {
         assert!(scan(&[circle(1.0, 0x2b), circle(1.0, 0x2d)]).marker_conflict(70));
         assert!(!scan(&[circle(1.0, 0x2b), circle(1.0, 0x2b)]).marker_conflict(70));
         assert!(!scan(&[circle(1.0, 0x2b), circle(2.0, 0x2d)]).marker_conflict(70));
+    }
+
+    #[test]
+    fn compact_records_of_one_identity_with_differing_geometry_are_a_duplicate() {
+        use crate::test_support::parasolid::circle_carrier;
+
+        let circle = |radius: f64, marker: u8| {
+            let mut bytes = circle_carrier(70, [0.0; 3], [0.0, 0.0, 1.0], radius);
+            bytes[18] = marker;
+            bytes
+        };
+        let scan = |records: &[Vec<u8>]| {
+            super::scan_carriers(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &records.concat(),
+            )
+            .expect("carrier scan")
+        };
+        let first = circle(1.0, 0x2b);
+        let index = scan(&[first.clone(), circle(2.0, 0x2b)]);
+        assert_eq!(index.duplicate_identity_count(), 1);
+        assert_eq!(
+            index.curve(70).expect("circle").carrier().offset,
+            first.len()
+        );
+        assert_eq!(
+            scan(&[circle(1.0, 0x2b), circle(1.0, 0x2b)]).duplicate_identity_count(),
+            0
+        );
+        assert_eq!(
+            scan(&[circle(1.0, 0x2b), circle(1.0, 0x2d)]).duplicate_identity_count(),
+            0
+        );
+        assert_eq!(scan(&[circle(1.0, 0x2b)]).duplicate_identity_count(), 0);
+    }
+
+    #[test]
+    fn the_later_b_spline_record_of_one_identity_supplies_the_carrier() {
+        use crate::test_support::parasolid::nurbs_curve_carrier;
+
+        let first = nurbs_curve_carrier(170, 10);
+        let mut second = nurbs_curve_carrier(170, 20);
+        let half = 0.5f64.to_be_bytes();
+        let at = second
+            .windows(8)
+            .position(|window| window == half)
+            .expect("control point coordinate");
+        second[at..at + 8].copy_from_slice(&0.25f64.to_be_bytes());
+        let index = super::scan_carriers(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &[first.clone(), second].concat(),
+        )
+        .expect("carrier scan");
+        assert_eq!(index.duplicate_identity_count(), 1);
+        assert_eq!(
+            index.curve(170).expect("B-spline").carrier().offset,
+            first.len()
+        );
+    }
+
+    #[test]
+    fn a_deltas_record_of_a_partition_identity_is_no_duplicate() {
+        use crate::test_support::parasolid::circle_carrier;
+
+        let scan = |radius: f64| {
+            super::scan_carriers(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &circle_carrier(70, [0.0; 3], [0.0, 0.0, 1.0], radius),
+            )
+            .expect("carrier scan")
+        };
+        let mut partition = scan(1.0);
+        partition.merge_missing(scan(2.0));
+        assert_eq!(partition.duplicate_identity_count(), 0);
     }
 
     /// A degree-one chart on supports 2 and 3 through `poles` in millimetres

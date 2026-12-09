@@ -49,6 +49,7 @@ use crate::eval::admission::ModelEvaluationPass;
 use crate::eval::decode::{curve_point, surface_point_solved};
 use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::index::identities::FastBuildHasher;
 use crate::index::ModelIndex;
 use crate::math::Point3;
 use crate::provenance::Exactness;
@@ -653,16 +654,18 @@ fn measure(
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
     let index = ModelIndex::new_model_only(ir);
     // Each vertex read from the source, with its position.
-    let vertices: HashMap<&str, Point3> = ir
-        .geometry
-        .vertices
-        .iter()
-        .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-        .filter_map(|vertex| {
-            let (position, _) = index.vertex_position(vertex.id.as_str())?;
-            Some((vertex.id.as_str(), *position))
-        })
-        .collect();
+    let mut vertices: HashMap<&str, Point3, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
+    vertices.extend(
+        ir.geometry
+            .vertices
+            .iter()
+            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
+            .filter_map(|vertex| {
+                let (position, _) = index.vertex_position(vertex.id.as_str())?;
+                Some((vertex.id.as_str(), *position))
+            }),
+    );
     let mut comparisons: Vec<VertexComparison<'_>> = Vec::new();
     let curve_ends = CurveEndComparisons::new(&index);
     for edge in &ir.geometry.edges {

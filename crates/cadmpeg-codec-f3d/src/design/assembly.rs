@@ -2102,7 +2102,9 @@ fn project_joint_origin_operand(
     crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
         .coordinate_system()?;
     Some(Operand::root(
-        crate::ids::neutral_feature_id(target_scope).into_string(),
+        crate::ids::neutral_feature_id(target_scope)
+            .as_str()
+            .to_owned(),
         Vec::new(),
     ))
 }

@@ -2,6 +2,7 @@
 //! Versioned `native.iges` physical cards and entity records.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeConvertError;
 
 use crate::card::{CardScan, ScannedLine, Section};
 
@@ -1869,7 +1870,6 @@ impl Serialize for NativeEntity<'_> {
             parameter_line_end: Option<u32>,
             parameter_line_start: Option<u32>,
             parameter_start: i64,
-            parameters: &'a [Token],
             property_links: &'a [String],
             references: &'a [ReferenceEdge],
             reserved: &'a [NativeBytes<[u8; 8]>; 2],
@@ -1905,7 +1905,6 @@ impl Serialize for NativeEntity<'_> {
             parameter_line_end: record.map(|record| record.line_range.end),
             parameter_line_start: record.map(|record| record.line_range.start),
             parameter_start: self.parameter_start,
-            parameters: record.map_or(&[], ParameterRecord::tokens),
             property_links: &self.property_links,
             references: &self.references,
             reserved: &self.reserved,
@@ -2142,6 +2141,51 @@ impl std::fmt::Display for ColonsAsUnderscores<'_> {
     }
 }
 
+/// Most records one fork of [`set_arena_forked`] serializes.
+const SERIALIZE_CHUNK: usize = 1024;
+
+/// [`NativeNamespace::set_arena_from`] of `records`, with chunks of records
+/// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so charges
+/// and refusals are those of serializing them in order. Each chunk is sorted
+/// stably by identity; a stable sort of the chunks joined in order gives the
+/// order a stable sort of all records gives. A refused record is reported
+/// at its ordinal among all `records`; a resource refusal reaches the caller
+/// as a [`CodecError::ResourceLimit`] through the arena wrapper.
+///
+/// [`NativeNamespace::set_arena_from`]: cadmpeg_ir::native::NativeNamespace::set_arena_from
+fn set_arena_forked<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+) -> Result<(), NativeConvertError> {
+    let chunks = records.chunks(SERIALIZE_CHUNK).collect::<Vec<_>>();
+    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
+        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
+    });
+    let mut arena = Vec::with_capacity(records.len());
+    for (index, chunk) in converted.into_iter().enumerate() {
+        let source = match chunk {
+            Ok(chunk) => {
+                arena.extend(chunk);
+                continue;
+            }
+            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
+                NativeConvertError::WriteRecord {
+                    ordinal: index * SERIALIZE_CHUNK + ordinal,
+                    source,
+                }
+            }
+            Err(source) => source,
+        };
+        return Err(NativeConvertError::Arena {
+            arena: name.to_owned(),
+            source: Box::new(source),
+        });
+    }
+    namespace.set_arena_records(name, arena)
+}
+
 fn collect_native_items<I, T>(
     entries: I,
     mut build: impl FnMut(I::Item) -> Result<T, CodecError>,
@@ -2164,6 +2208,27 @@ pub(crate) fn delivers_native_arenas(ctx: &DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry
 }
 
+/// The card records of every physical line outside the Directory Entry and
+/// Parameter Data sections, numbered by position among all physical lines.
+/// Each entity record locates its Directory Entry and Parameter Data cards,
+/// and the retained source image holds their bytes.
+fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {
+    scan.lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            !matches!(
+                line,
+                ScannedLine::Card {
+                    section: Section::Directory | Section::Parameter,
+                    ..
+                }
+            )
+        })
+        .map(|(index, line)| NativeCard { index, line })
+        .collect()
+}
+
 struct NativeInputIndexes<'a> {
     cards: Vec<NativeCard<'a>>,
     by_directory: BTreeMap<u32, &'a ParameterRecord>,
@@ -2175,21 +2240,9 @@ fn index_native_inputs<'a>(
     directory: &'a [DirectoryEntry],
     parameters: &'a [ParameterRecord],
 ) -> NativeInputIndexes<'a> {
-    let mut cards = Vec::new();
-    cards.extend(
-        scan.lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| NativeCard { index, line }),
-    );
-    let mut by_directory = BTreeMap::new();
-    for record in parameters {
-        by_directory.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let cards = native_cards(scan);
+    let by_directory = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     NativeInputIndexes {
         cards,
         by_directory,
@@ -2217,16 +2270,10 @@ pub(crate) fn store_physical_cards(
         cadmpeg_core::decode::u64_from_index(scan.lines.len()),
         "iges_native_entities",
     )?;
-    let cards = scan
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| NativeCard { index, line })
-        .collect::<Vec<_>>();
     if delivers_native_arenas(ctx) {
         ir.native
             .namespace_mut(cadmpeg_ir::codec_id!("iges"))
-            .set_arena_from(ctx, "cards", cards)?;
+            .set_arena_from(ctx, "cards", native_cards(scan))?;
     }
     Ok(NativeStoreResult {
         occurrence_expansion: ProductOccurrenceExpansion {
@@ -5739,13 +5786,13 @@ pub(crate) fn store(
     }
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("iges"));
     namespace.set_arena_from(ctx, "cards", cards)?;
-    namespace.set_arena_from(ctx, "entities", entities)?;
+    set_arena_forked(namespace, ctx, "entities", &entities)?;
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
     namespace.set_arena_from(ctx, "transformations", transforms)?;
     namespace.set_arena_from(ctx, "copious_data", copious_data)?;
     namespace.set_arena_from(ctx, "colors", colors)?;
-    namespace.set_arena_from(ctx, "display_attributes", display_attributes)?;
+    set_arena_forked(namespace, ctx, "display_attributes", &display_attributes)?;
     namespace.set_arena_from(ctx, "line_fonts", line_fonts)?;
     namespace.set_arena_from(ctx, "text_templates", text_templates)?;
     namespace.set_arena_from(ctx, "text_fonts", text_fonts)?;

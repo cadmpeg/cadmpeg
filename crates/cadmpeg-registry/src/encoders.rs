@@ -22,7 +22,7 @@ pub fn build_encoder(format: Format) -> Box<dyn Encoder> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, Product};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::FormatId;
@@ -65,18 +65,21 @@ mod tests {
         }
     }
 
-    /// Each encoder's decode request, pinned: a geometry writer that starts
-    /// reading a design arena must raise its request here, where review sees it.
+    /// Each encoder's decode demand, pinned: a geometry writer that starts
+    /// reading a design arena, or a writer that starts reading a product its
+    /// demand skips, must widen its demand here, where review sees it.
     #[test]
-    fn every_encoder_declares_its_decode_request() {
+    fn every_encoder_declares_its_decode_demand() {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" => DecodeDepth::Geometry,
-                "cadir" | "f3d" | "sldprt" | "fcstd" | "usd" | "solidcraft" => DecodeDepth::Design,
-                other => panic!("{other}: no pinned decode request"),
+                "step" | "iges" | "rhino" => DecodeDemand::at(DecodeDepth::Geometry),
+                "cadir" => DecodeDemand::everything(),
+                "f3d" | "sldprt" | "fcstd" | "solidcraft" => DecodeDemand::at(DecodeDepth::Design),
+                "usd" => DecodeDemand::at(DecodeDepth::Design).without(Product::StoredStates),
+                other => panic!("{other}: no pinned decode demand"),
             };
-            assert_eq!(encoder.request(), expected, "{}", encoder.id());
+            assert_eq!(encoder.demand(), expected, "{}", encoder.id());
         }
     }
 

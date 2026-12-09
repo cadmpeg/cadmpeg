@@ -138,6 +138,69 @@ fn a_line_edge_inside_a_wider_wrapper_range_takes_its_vertex_range() {
 }
 
 #[test]
+fn duplicate_line_records_keep_the_later_record_and_charge_the_assumption() {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let mut body = Vec::new();
+    body.extend(plane_carrier(
+        100,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    body.extend(line_carrier(70, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    body.extend(bridge(10, 20, 100));
+    body.extend(loop_head(20, 30, 10));
+    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
+    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
+    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
+    body.extend(edge_use(40, 70));
+    body.extend(edge_use(41, 0));
+    body.extend(edge_use(42, 0));
+    body.extend(vertex_use(50, 60));
+    body.extend(vertex_use(51, 61));
+    body.extend(vertex_use(52, 62));
+    body.extend(world_point(60, [0.0, 0.0, 0.0]));
+    body.extend(world_point(61, [1.0, 0.0, 0.0]));
+    body.extend(world_point(62, [0.0, 1.0, 0.0]));
+    crate::test_support::parasolid::complete_fixture_vertex_owners(&mut body);
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    let [curve] = &result.ir().geometry.curves[..] else {
+        panic!("one curve: {:?}", result.ir().geometry.curves);
+    };
+    match &curve.geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
+            assert_eq!(
+                *line_curve.direction().as_raw(),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+            );
+        }
+        other => panic!("expected line, got {other:?}"),
+    }
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::GeometryCarrierDuplicateAssumed.kind())
+        .collect::<Vec<_>>();
+    let [charge] = charges[..] else {
+        panic!("one loss states the assumption: {charges:#?}");
+    };
+    assert!(
+        charge.message.starts_with("1 curve or surface "),
+        "{}",
+        charge.message
+    );
+}
+
+#[test]
 fn edge_uses_decode_nurbs_curve() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
