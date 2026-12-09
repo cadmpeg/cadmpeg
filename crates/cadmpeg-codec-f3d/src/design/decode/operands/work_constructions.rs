@@ -6,6 +6,7 @@ use super::entity_selections::{
 };
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
+use crate::design::decode::placement_construction::work_planes::ANGLE_REF_TYPE;
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
@@ -171,6 +172,138 @@ pub(crate) fn bind_work_point_input_carriers(
                 .map_err(CodecError::Malformed)?;
     }
     Ok(())
+}
+
+/// Type of the tracked identity record that follows a selection's three
+/// nested records.
+const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
+
+/// Record, on the frame of each `WorkPlane` whose placement has `refType` 3,
+/// the persistent entity selections among its reference-table members, with
+/// the primary identity each selects, as `work_plane_input_selection` reads
+/// them. A frame with no such member keeps no list.
+pub(crate) fn bind_work_plane_input_selections(
+    scan: &ContainerScan,
+    scopes: &mut [DesignParameterScope],
+    headers: &[DesignRecordHeader],
+    types: &[crate::records::entity_header::SegmentType],
+    placements: &[crate::records::placement_construction::DesignPlacementConstruction],
+) -> Result<(), CodecError> {
+    let mut header_index = HashMap::new();
+    for header in headers {
+        let Some(stream) = native_stream(&header.id) else {
+            continue;
+        };
+        header_index.insert((stream, header.record_index), header);
+    }
+    for scope in scopes.iter_mut().filter(|scope| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::WorkPlane
+            && scope.work_plane_frame().is_some()
+            && crate::design::decode::placement_construction::work_planes::unique_placement(
+                scope, placements,
+            )
+            .is_some_and(|placement| placement.fields.ref_type.value == ANGLE_REF_TYPE)
+    }) {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let stream = stream.to_owned();
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, &stream)
+        else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let registrations = stream_registrations(types, &entry.name);
+        let selections = scope
+            .reference_members()
+            .values()
+            .filter_map(|record_index| {
+                work_plane_input_selection(
+                    bytes,
+                    &registrations,
+                    header_index.get(&(stream.as_str(), *record_index))?,
+                )
+            })
+            .collect::<Vec<_>>();
+        if let Some(frame) = scope.work_plane_frame_mut() {
+            frame.input_selections = (!selections.is_empty()).then_some(selections);
+        }
+    }
+    Ok(())
+}
+
+/// The type and version of each registration of each entity in the type table
+/// of the bulk stream `bulk_entry_name`.
+pub(crate) fn stream_registrations<'a>(
+    types: &'a [crate::records::entity_header::SegmentType],
+    bulk_entry_name: &str,
+) -> HashMap<u64, Vec<(&'a str, u32)>> {
+    let mut registrations = HashMap::<u64, Vec<(&str, u32)>>::new();
+    for design_type in types.iter().filter(|design_type| {
+        native_stream(design_type.id()).is_some_and(|scope| {
+            crate::design::decode::meta::meta_scope_matches_bulk(scope, bulk_entry_name)
+        })
+    }) {
+        for &entity in design_type.entities.values() {
+            registrations
+                .entry(entity)
+                .or_default()
+                .push((design_type.type_guid.as_str(), design_type.version));
+        }
+    }
+    registrations
+}
+
+/// Whether `registrations` lists `record` only as an entity selection of
+/// version 1 and its fourth record only as a tracked identity of version 0.
+pub(crate) fn registered_input_selection(
+    registrations: &HashMap<u64, Vec<(&str, u32)>>,
+    record: u32,
+) -> bool {
+    let registered = |record: u32, guid: &str, version: u32| {
+        matches!(
+            registrations.get(&u64::from(record)).map(Vec::as_slice),
+            Some([(registered, registered_version)])
+                if registered.eq_ignore_ascii_case(guid) && *registered_version == version
+        )
+    };
+    registered(
+        record,
+        crate::records::feature::path_features::pipe::PERSISTENT_GUID,
+        1,
+    ) && record
+        .checked_add(3)
+        .is_some_and(|identity| registered(identity, TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
+}
+
+/// The selection of the record that `header` opens, when
+/// `registered_input_selection` holds for it and its frame stores one
+/// identity and ends at the fifth record.
+pub(in crate::design::decode) fn work_plane_input_selection(
+    bytes: &[u8],
+    registrations: &HashMap<u64, Vec<(&str, u32)>>,
+    header: &DesignRecordHeader,
+) -> Option<crate::records::feature::scope::DesignWorkPlaneInputSelection> {
+    let record_index = header.record_index;
+    if !registered_input_selection(registrations, record_index) {
+        return None;
+    }
+    let frame = parse_entity_selection_frame(
+        bytes,
+        record_index,
+        header.byte_offset,
+        header.class_tag.as_str(),
+    )
+    .filter(|frame| {
+        frame.secondary.is_none() && Some(frame.next_record_index) == record_index.checked_add(4)
+    })?;
+    Some(
+        crate::records::feature::scope::DesignWorkPlaneInputSelection {
+            record_index,
+            primary_identity: frame.primary_identity,
+            primary_identity_offset: frame.primary_identity_offset,
+        },
+    )
 }
 
 /// Bind each vertex-rule input of a `Hole` location that is a direct

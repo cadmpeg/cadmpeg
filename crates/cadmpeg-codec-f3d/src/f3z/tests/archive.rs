@@ -401,7 +401,7 @@ fn f3z_container_only_records_the_outer_document_digest() {
     let decoded = crate::test_support::archive_session::decode(
         &mut Cursor::new(archive),
         &DecodeOptions {
-            depth: cadmpeg_core::decode::DecodeDepth::Container,
+            demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
             ..DecodeOptions::default()
         },
     )

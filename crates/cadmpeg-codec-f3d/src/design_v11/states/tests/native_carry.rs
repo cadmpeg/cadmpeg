@@ -40,6 +40,7 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
             helix_axes_assumed: 0,
             sequence: 0,
             dirty: None,
+            prior: None,
         }
     };
     let staged_text = u64::try_from(

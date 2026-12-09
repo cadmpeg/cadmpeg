@@ -7,6 +7,7 @@ mod assembly;
 mod derived;
 mod design;
 pub(super) mod expression;
+pub(super) mod external;
 mod features;
 mod history;
 mod intersection;
@@ -600,15 +601,20 @@ fn studio_in(
         session.root,
         session.step_decoder,
     );
-    if !eid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    if !eid.starts_with("external/")
+        && !eid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
         return Err(Error::Decode(
             "Onshape element id cannot name a bundle folder; fetch a new bundle".into(),
         ));
     }
-    let prefix = format!("{folder}partstudios/{eid}");
+    let prefix = if eid.starts_with("external/") {
+        eid.to_owned()
+    } else {
+        format!("{folder}partstudios/{eid}")
+    };
     let history_path = format!("{prefix}/features.json");
     let (features, bar) = match bundle.json(&history_path) {
         Ok(response) => match rows(response, "features") {
@@ -891,6 +897,20 @@ fn studio_in(
                 Ok(operation)
             })
         };
+        if dependencies.is_empty()
+            && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
+            && sweep::validate_record(feature).is_ok()
+        {
+            if let Ok(resolved) = features::validate_dependencies(
+                feature,
+                &Operation::Sweep,
+                ordinal,
+                &inputs,
+                &history,
+            ) {
+                dependencies = resolved;
+            }
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }

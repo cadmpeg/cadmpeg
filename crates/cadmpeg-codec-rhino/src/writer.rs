@@ -8,6 +8,7 @@ use std::io::{Seek, SeekFrom, Write};
 mod convert;
 mod exact;
 mod model;
+mod ordered;
 mod subd;
 pub(crate) mod target;
 use model::{
@@ -16,6 +17,7 @@ use model::{
 };
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::document::CadIr;
@@ -190,7 +192,7 @@ fn write_seekable(
     ctx: &DecodeContext<'_>,
     output: &mut dyn WriteSeek,
 ) -> Result<Written, CodecError> {
-    let mut plan = prepare_write(ir, version, unjoined, ctx)?;
+    let mut plan = prepare_write(ir, version, unjoined, ctx, Schedule::default())?;
     write_archive_prefix(ir.tolerances.linear.get(), plan.angular, version, output)?;
     let table_start = output.stream_position()?;
     output.write_all(&TCODE_OBJECT_TABLE.to_le_bytes())?;
@@ -379,17 +381,19 @@ impl<'a> TopologyIndex<'a> {
 /// One Brep scope for each shell of each Sheet or Solid body, or for each
 /// face of a shell whose region is in `unjoined`, and each body written as
 /// several Breps with the identities of its Breps. A carrier that several
-/// scopes use is copied into each.
+/// scopes use is copied into each. The scopes are built on the threads of
+/// `schedule`.
 fn brep_scopes(
     ir: &CadIr,
     unjoined: &BTreeSet<&str>,
+    schedule: Schedule,
 ) -> (Vec<BrepScope>, Vec<(String, Vec<String>)>) {
     use cadmpeg_ir::topology::BodyKind;
 
     let geometry = &ir.geometry;
     let regions_by_body = positions_by(&geometry.regions, |region| region.body.as_str());
     let index = TopologyIndex::new(ir);
-    let mut scopes = Vec::new();
+    let mut planned = Vec::new();
     let mut splits = Vec::new();
     for body in geometry
         .bodies
@@ -422,13 +426,19 @@ fn brep_scopes(
                 pieces.iter().map(|piece| piece.0.clone()).collect(),
             ));
         }
-        for (identity, region, shell, faces) in pieces {
-            scopes.push(brep_scope(
-                ir, &index, identity, body, region, shell, &faces,
-            ));
-        }
+        planned.extend(
+            pieces
+                .into_iter()
+                .map(|(identity, region, shell, faces)| (identity, body, region, shell, faces)),
+        );
     }
-    (scopes, splits)
+    let build = |at: usize| {
+        let (identity, body, region, shell, faces) = &planned[at];
+        brep_scope(ir, &index, identity.clone(), body, region, shell, faces)
+    };
+    let Ordered { serial, parallel } =
+        schedule.ordered(planned.len(), &build, || Some(()), |(), at| build(at));
+    (serial.into_iter().chain(parallel).collect(), splits)
 }
 
 /// The Brep scope of `faces`, which `shell` of `region` of `body` holds.
@@ -494,11 +504,13 @@ fn brep_scope(
         .iter()
         .map(|face| face.surface.as_str())
         .collect::<BTreeSet<_>>();
-    let radial = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), &coedge.radial_next))
-        .collect::<std::collections::HashMap<_, _>>();
+    let radial = |id: &str| {
+        index
+            .coedges_by_id
+            .get(id)
+            .and_then(|positions| positions.last())
+            .map(|position| &geometry.coedges[*position].radial_next)
+    };
 
     let mut scoped = CadIr::empty();
     scoped.tolerances = ir.tolerances;
@@ -523,7 +535,7 @@ fn brep_scope(
         .map(|coedge| {
             let mut next = &coedge.radial_next;
             for _ in 0..geometry.coedges.len() {
-                match radial.get(next.as_str()) {
+                match radial(next.as_str()) {
                     Some(following) if !coedges.contains(next.as_str()) => next = following,
                     _ => break,
                 }
@@ -653,6 +665,35 @@ fn brep_pieces(
     Ok((pieces, findings))
 }
 
+/// A Brep object record and the validation losses of its geometry.
+type BrepRecord = (Vec<u8>, Vec<LossNote>);
+
+/// The Breps one scope is written as, each with its object record or the
+/// reason it has none, and the scope's findings.
+struct ScopeWrite {
+    pieces: Vec<(BrepScope, Result<BrepRecord, CodecError>)>,
+    findings: convert::ScopeFindings,
+}
+
+/// The Breps of `scope` with their records ([`brep_pieces`], [`brep_record`]),
+/// through the first piece a resource limit refuses.
+fn scope_write(
+    ctx: &DecodeContext<'_>,
+    compounds: &convert::CompoundIndex<'_>,
+    scope: &BrepScope,
+    archive_version: RhinoArchiveVersion,
+) -> Result<ScopeWrite, CodecError> {
+    let (pieces, findings) = brep_pieces(ctx, compounds, scope)?;
+    let pieces = pieces
+        .into_iter()
+        .map(|piece| match brep_record(ctx, &piece, archive_version) {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            record => Ok((piece, record)),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(ScopeWrite { pieces, findings })
+}
+
 /// The faces of `ir`, in sets joined through shared edges, each set in
 /// arena order.
 fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
@@ -711,7 +752,7 @@ fn brep_record(
     ctx: &DecodeContext<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
-) -> Result<(Vec<u8>, Vec<LossNote>), CodecError> {
+) -> Result<BrepRecord, CodecError> {
     let placed;
     let mut dropped_tolerances = None;
     let ir = match scope.ir.geometry.bodies[0].transform {
@@ -1131,6 +1172,7 @@ fn prepare_write(
     archive_version: RhinoArchiveVersion,
     unjoined: &BTreeSet<&str>,
     ctx: &DecodeContext<'_>,
+    schedule: Schedule,
 ) -> Result<WritePlan, CodecError> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::topology::BodyKind;
@@ -1147,7 +1189,7 @@ fn prepare_write(
         ir.tolerances.angular.get()
     };
     let geometry = &ir.geometry;
-    let (breps, splits) = brep_scopes(ir, unjoined);
+    let (breps, splits) = brep_scopes(ir, unjoined, schedule);
     let mut held = BTreeSet::new();
     let mut topology_points = BTreeSet::new();
     let mut topology_curves = BTreeSet::new();
@@ -1180,8 +1222,14 @@ fn prepare_write(
     let mut cut_names = Vec::new();
     let mut written_carriers = BTreeSet::new();
     let mut parts = Vec::new();
-    for scope in &breps {
-        let (pieces, scope_findings) = brep_pieces(ctx, &compounds, scope)?;
+    let scope_writes = ordered::map_until_error(schedule, ctx, &breps, |ctx, scope| {
+        scope_write(ctx, &compounds, scope, archive_version)
+    });
+    for (scope, write) in breps.iter().zip(scope_writes) {
+        let ScopeWrite {
+            pieces,
+            findings: scope_findings,
+        } = write?;
         records.omitted.extend(scope_findings.dropped);
         let mut unjoined_edges = std::collections::BTreeMap::<_, Vec<&str>>::new();
         for (reason, edge) in &scope_findings.unjoined {
@@ -1207,13 +1255,12 @@ fn prepare_write(
                 scope.identity.clone(),
                 pieces
                     .iter()
-                    .map(|piece| piece.identity.clone())
+                    .map(|(piece, _)| piece.identity.clone())
                     .collect::<Vec<_>>(),
             ));
         }
         let first_written = written_pieces.len();
-        for piece in pieces {
-            let built = brep_record(ctx, &piece, archive_version);
+        for (piece, built) in pieces {
             let Some((record, findings)) = records.admit(&piece.identity, built)? else {
                 continue;
             };

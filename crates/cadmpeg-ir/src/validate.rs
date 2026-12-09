@@ -123,51 +123,465 @@ pub(crate) fn state_chain_refusal(
     )
 }
 
-/// Validate `ir` under the caller’s resource policy.
-fn validate_model(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ValidationReport, CodecError> {
-    let index = crate::index::ModelIndex::build(ir);
-    validate_model_with_index(ctx, ir, &index)
+/// The findings a validation run produces.
+#[derive(Clone, Copy)]
+enum Scope<'r> {
+    /// Every finding of every rule.
+    All,
+    /// Every finding `route` admits. A pass that reports none of the route's
+    /// rules does not run.
+    Route(&'r admit::Admission),
+    /// Whether `route` admits an Error finding. A pass that reports none of
+    /// the route's rules does not run, and the run stops after the first
+    /// pass that reports such a finding.
+    Verdict(&'r admit::Admission),
+}
+
+impl Scope<'_> {
+    fn runs(self, families: &[&str]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Route(route) | Self::Verdict(route) => {
+                families.iter().any(|family| route.lists_family(family))
+            }
+        }
+    }
+
+    fn decided(self, findings: &[Finding]) -> bool {
+        match self {
+            Self::All | Self::Route(_) => false,
+            Self::Verdict(route) => findings
+                .iter()
+                .any(|finding| finding.severity >= Severity::Error && route.admits(finding)),
+        }
+    }
+}
+
+/// The work of one validation pass. It may run more than once: a pass that
+/// ran on a worker thread runs again on the caller's context when its
+/// charges cannot be replayed there.
+type PassFn<'p> = Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p>;
+
+/// The work of a pass that may run on a worker thread.
+type SharedPassFn<'p> =
+    Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p>;
+
+/// Where a pass may run.
+enum Work<'p> {
+    /// On any thread.
+    Shared(SharedPassFn<'p>),
+    /// On the calling thread only.
+    Local(PassFn<'p>),
+}
+
+/// One validation pass, the rule families of the findings it reports
+/// outside the design and process layers, and the earlier passes' findings
+/// it reads.
+struct Pass<'p> {
+    families: &'static [&'static str],
+    reads: Option<fn(&Finding) -> bool>,
+    work: Work<'p>,
+}
+
+impl<'p> Pass<'p> {
+    fn new(
+        families: &'static [&'static str],
+        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p,
+    ) -> Self {
+        Self {
+            families,
+            reads: None,
+            work: Work::Shared(Box::new(run)),
+        }
+    }
+
+    /// A pass that charges nothing and cannot fail.
+    fn plain(
+        families: &'static [&'static str],
+        run: impl Fn(&mut Vec<Finding>) + Sync + 'p,
+    ) -> Self {
+        Self::new(families, move |_, findings| {
+            run(findings);
+            Ok(())
+        })
+    }
+
+    /// A pass that runs on the calling thread.
+    fn local(
+        families: &'static [&'static str],
+        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p,
+    ) -> Self {
+        Self {
+            families,
+            reads: None,
+            work: Work::Local(Box::new(run)),
+        }
+    }
+
+    /// This pass, reading the findings of earlier passes that `reads`
+    /// selects.
+    fn reading(self, reads: fn(&Finding) -> bool) -> Self {
+        Self {
+            reads: Some(reads),
+            ..self
+        }
+    }
+
+    /// Whether this pass reads one of `earlier`.
+    fn reads_any(&self, earlier: &[Finding]) -> bool {
+        self.reads.is_some_and(|reads| earlier.iter().any(reads))
+    }
+
+    fn run(&self, ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>) -> Result<(), CodecError> {
+        match &self.work {
+            Work::Shared(run) => run(ctx, findings),
+            Work::Local(run) => run(ctx, findings),
+        }
+    }
+}
+
+/// The rule families of [`check_topology_rules`].
+const TOPOLOGY_FAMILIES: &[&str] = &[
+    "topology",
+    "carriers_parameterization",
+    "validate",
+    "geometry_consistency",
+    "eval",
+];
+
+/// Whether `finding` belongs to one of `families` or to the design and
+/// process layers, which no admission route reads.
+fn reported_by(families: &[&str], finding: &Finding) -> bool {
+    let rule = finding.rule.as_str();
+    let family = rule.split_once('.').map_or(rule, |(family, _)| family);
+    matches!(finding.check, Check::Design | Check::Process) || families.contains(&family)
+}
+
+/// A pass run on its own context: its result, findings, and charges.
+type Detached = (
+    Result<(), CodecError>,
+    Vec<Finding>,
+    cadmpeg_core::decode::DecodeTrace,
+);
+
+fn run_detached(
+    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
+    run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
+) -> Detached {
+    let arena = DecodeArena::new();
+    let ctx = checkpoint.resume(&arena);
+    let mut findings = Vec::new();
+    let result = run(&ctx, &mut findings);
+    (result, findings, ctx.take_trace())
+}
+
+/// Run `passes` into `findings` as `scope` selects them, with the findings,
+/// charges and refusals of running them in order on `ctx`.
+///
+/// Passes start on `ctx` in order. Once the first have run for the serial
+/// span of [`Schedule`](cadmpeg_core::parallelism::Schedule), the rest run
+/// at once on worker threads, each on a context resumed from one checkpoint,
+/// and `ctx` accepts their charges in pass order. From the first pass that
+/// failed or whose charges `ctx` refuses, the passes run again on `ctx` in
+/// order, which reproduces the serial refusal. A pass that reads findings
+/// of earlier passes runs again on `ctx` when one of them reported such a
+/// finding.
+fn run_passes(
+    ctx: &DecodeContext<'_>,
+    scope: Scope<'_>,
+    passes: Vec<Pass<'_>>,
+    records: usize,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    let mut schedule = cadmpeg_core::parallelism::Schedule::default();
+    schedule.workers = schedule.workers.min(WORKERS);
+    if records >= EAGER_RECORDS {
+        schedule.serial_span = std::time::Duration::ZERO;
+    }
+    run_passes_on(ctx, scope, passes, findings, schedule)
+}
+
+/// The most worker threads one run of passes starts. One pass bounds a run's
+/// wall time, so more workers would only hold more passes' working memory at
+/// once.
+const WORKERS: usize = 4;
+
+/// The records of a document from which its passes start on worker threads
+/// without a serial span. The first pass of a larger document runs past the
+/// span on its own; the passes of a smaller one together take about as long.
+const EAGER_RECORDS: usize = 4096;
+
+/// The number of records of `ir`'s model arenas.
+fn record_count(ir: &CadIr) -> usize {
+    macro_rules! count_records {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            0 $(+ ir.$home.$field.len())*
+        };
+    }
+    crate::document::arena_registry!(count_records)
+}
+
+thread_local! {
+    /// The verdict of the run whose pass this worker thread runs, and that
+    /// pass's position in the run.
+    static RUNNING: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the pass running on this thread can no longer change its run's
+/// result: an earlier pass of the run decided its scope, so the run never
+/// reads this pass's findings.
+fn superseded() -> bool {
+    RUNNING.with(|running| {
+        running
+            .borrow()
+            .as_ref()
+            .is_some_and(|(decided, at)| decided.load(std::sync::atomic::Ordering::Relaxed) < *at)
+    })
+}
+
+/// [`run_passes`] on `schedule`.
+fn run_passes_on(
+    ctx: &DecodeContext<'_>,
+    scope: Scope<'_>,
+    passes: Vec<Pass<'_>>,
+    findings: &mut Vec<Finding>,
+    schedule: cadmpeg_core::parallelism::Schedule,
+) -> Result<(), CodecError> {
+    let passes: Vec<Pass<'_>> = passes
+        .into_iter()
+        .filter(|pass| scope.runs(pass.families))
+        .collect();
+    let started = std::time::Instant::now();
+    let mut next = 0;
+    while next < passes.len() && (schedule.workers < 2 || started.elapsed() < schedule.serial_span)
+    {
+        if run_serial(ctx, scope, &passes[next], findings)? {
+            return Ok(());
+        }
+        next += 1;
+    }
+    if next == passes.len() {
+        return Ok(());
+    }
+    let rest = &passes[next..];
+    let checkpoint = ctx.checkpoint();
+    let shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
+        .iter()
+        .enumerate()
+        .filter_map(|(at, pass)| match &pass.work {
+            Work::Shared(run) => Some((at, pass.reads.is_some(), run)),
+            Work::Local(_) => None,
+        })
+        .collect();
+    // The first pass whose own findings decide `scope`: later passes not yet
+    // started need not run.
+    let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+    let taken = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<Option<Detached>> =
+        std::iter::repeat_with(|| None).take(rest.len()).collect();
+    #[cfg(test)]
+    let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
+    std::thread::scope(|threads| {
+        let workers: Vec<_> = (0..schedule.workers.min(shared.len()))
+            .map(|_| {
+                threads.spawn(|| {
+                    #[cfg(test)]
+                    crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(cap));
+                    let mut ran = Vec::new();
+                    loop {
+                        let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(at, reads, run)) = shared.get(slot) else {
+                            break ran;
+                        };
+                        if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
+                            continue;
+                        }
+                        RUNNING.with(|running| {
+                            *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
+                        });
+                        let detached =
+                            run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
+                        RUNNING.with(|running| running.borrow_mut().take());
+                        // A pass that reads earlier findings ran without them.
+                        if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
+                            decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        ran.push((at, detached));
+                    }
+                })
+            })
+            .collect();
+        for (at, pass) in rest.iter().enumerate() {
+            if let Work::Local(run) = &pass.work {
+                if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
+                    results[at] = Some(run_detached(&checkpoint, |ctx, findings| {
+                        run(ctx, findings)
+                    }));
+                }
+            }
+        }
+        for worker in workers {
+            match worker.join() {
+                Ok(ran) => {
+                    for (at, detached) in ran {
+                        results[at] = Some(detached);
+                    }
+                }
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    for (at, result) in results.into_iter().enumerate() {
+        match result {
+            Some(_) if rest[at].reads_any(findings) => {
+                if run_serial(ctx, scope, &rest[at], findings)? {
+                    return Ok(());
+                }
+            }
+            Some((Ok(()), mut ran, trace)) if ctx.accept_trace(&trace) => {
+                check_families(&rest[at], &ran);
+                let decided = scope.decided(&ran);
+                findings.append(&mut ran);
+                if decided {
+                    return Ok(());
+                }
+            }
+            _ => {
+                for pass in &rest[at..] {
+                    if run_serial(ctx, scope, pass, findings)? {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Run `pass` on `ctx` into `findings`; whether its findings decide `scope`.
+fn run_serial(
+    ctx: &DecodeContext<'_>,
+    scope: Scope<'_>,
+    pass: &Pass<'_>,
+    findings: &mut Vec<Finding>,
+) -> Result<bool, CodecError> {
+    let start = findings.len();
+    pass.run(ctx, findings)?;
+    check_families(pass, &findings[start..]);
+    Ok(scope.decided(&findings[start..]))
+}
+
+fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
+    debug_assert!(
+        findings
+            .iter()
+            .all(|finding| reported_by(pass.families, finding)),
+        "a validation pass reported a rule outside its families {:?}: {:?}",
+        pass.families,
+        findings
+            .iter()
+            .find(|finding| !reported_by(pass.families, finding))
+    );
 }
 
 fn validate_model_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     ids: &crate::index::ModelIndex<'ir>,
+    scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
 
     let mut findings = Vec::new();
     let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
-    let state_records = std::rc::Rc::new(design::states::States::new(ir));
-    let doc_records = std::cell::OnceCell::new();
+    // Built by the first pass that reads stored states.
+    let state_records = std::sync::OnceLock::new();
+    let states = || -> &std::sync::Arc<design::states::States<'_>> {
+        state_records.get_or_init(|| std::sync::Arc::new(design::states::States::new(ir)))
+    };
+    let doc_records = std::sync::OnceLock::new();
+    let file_keys = products::decode_set::file_keys(ir);
 
     // The identity walk enumerates every entity id in the product document;
     // native links resolve against that set.
-    check_identity_and_order(ids, &products::decode_set::file_keys(ir), &mut findings)?;
-    check_tolerances(ir, &mut findings);
-    topology::check_references_with(ctx, ir, ids, &doc_records, &mut findings)?;
-    check_procedural_owners(ir, &mut findings);
-    check_evaluation_cycles(ctx, ir, ids, &mut findings)?;
-    check_pmi(ir, &mut findings);
-    check_topology_rules(ctx, ids, ids.native_view(), true, &mut findings)?;
-    check_native_links(ids.native_view(), ids, &mut findings);
-    geometry_payloads::check_tessellations_with(ids, &state_records, &mut findings);
-    products::check_products_with(ctx, ir, &design_records, &mut findings)?;
-    physics::check_physics(ir, &mut findings);
-    point_clouds::check_point_clouds(ir, &mut findings);
-    check_presentation(ids, &mut findings);
-    appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
-    native_links::check_native_links(ir, ids, &mut findings);
-    drawings::check_drawings(ir, ids, &mut findings);
-    referential_integrity::check_typed_references_with(
-        ctx,
-        ir,
-        ids,
-        &state_records,
-        &mut findings,
-    )?;
-    let matchers = design::matching::Matchers::shared(state_records);
-    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
+    let passes = vec![
+        Pass::new(&["identity_order", "products"], |_, findings| {
+            check_identity_and_order(ids, &file_keys, findings)
+        }),
+        Pass::plain(&["topology"], |findings| {
+            check_tolerances(ir, findings);
+        }),
+        Pass::new(&["topology"], |ctx, findings| {
+            topology::check_references_with(ctx, ir, ids, &doc_records, findings)
+        }),
+        Pass::plain(&["topology"], |findings| {
+            check_procedural_owners(ir, findings);
+        }),
+        Pass::new(&["evaluation_cycles"], |ctx, findings| {
+            check_evaluation_cycles(ctx, ir, ids, findings)
+        }),
+        Pass::plain(&["pmi"], |findings| {
+            check_pmi(ir, findings);
+        }),
+        Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
+            check_topology_rules(ctx, ids, ids.native_view(), true, scope, findings)
+        }),
+        Pass::plain(&["annotations_native"], |findings| {
+            check_native_links(ids.native_view(), ids, findings);
+        }),
+        Pass::plain(&["geometry_payloads"], |findings| {
+            geometry_payloads::check_tessellations_with(ids, states(), findings);
+        }),
+        Pass::local(&["products"], |ctx, findings| {
+            products::check_products_with(ctx, ir, &design_records, findings)
+        }),
+        Pass::plain(&["physics"], |findings| {
+            physics::check_physics(ir, findings);
+        }),
+        Pass::plain(&["point_clouds"], |findings| {
+            point_clouds::check_point_clouds(ir, findings);
+        }),
+        Pass::plain(&["presentation"], |findings| {
+            check_presentation(ids, findings);
+        }),
+        Pass::plain(&["appearance_attributes"], |findings| {
+            appearance_attributes::check_appearance_attributes_with(
+                ir,
+                ids,
+                &doc_records,
+                findings,
+            );
+        }),
+        Pass::plain(&["native_links"], |findings| {
+            native_links::check_native_links(ir, ids, findings);
+        }),
+        Pass::plain(&["drawings"], |findings| {
+            drawings::check_drawings(ir, ids, findings);
+        }),
+        // A typed reference that an earlier referential-integrity finding of
+        // its owner names is not reported again.
+        Pass::new(&["referential_integrity"], |ctx, findings| {
+            referential_integrity::check_typed_references_with(ctx, ir, ids, states(), findings)
+        })
+        .reading(|finding| finding.check == Check::ReferentialIntegrity),
+        Pass::local(&["products"], |ctx, findings| {
+            let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
+            process::check_design_and_process_with(
+                ctx,
+                std::rc::Rc::clone(&design_records),
+                ids,
+                &matchers,
+                findings,
+            )
+        })
+        // A dangling design reference that an earlier design Error of its
+        // record names, and a design finding equal to an earlier one, are not
+        // reported again.
+        .reading(|finding| finding.check == Check::Design),
+    ];
+    run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -183,40 +597,81 @@ fn validate_model_with_index<'ir>(
 /// `index` holds the topology as the geometry of its document; `reach` is
 /// the document whose records also reach carriers. With `caches`, each
 /// procedural curve is compared with its solved carrier (Caches, K2).
+/// `scope` selects the rules as [`run_passes`] does.
 fn check_topology_rules(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
     reach: crate::native::view::NativeView<'_>,
     caches: bool,
+    scope: Scope<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir();
-    check_coedge_pairing(ir, findings)?;
-    check_child_list_reciprocity(ir, findings);
-    check_closed_edges(ir, findings);
-    check_shell_connectivity(index, findings);
-    check_loopless_faces(index, findings);
-    check_solid_edge_uses(index, findings);
-    check_partial_topology(ir, findings);
-    check_wire_topology(ir, findings);
-    if reach.ir.fragment {
-        record_finding(findings, Check::FragmentSkipped, Severity::Info, None,
-            crate::rule!("validate.skipped-carrier-reachability-document-wide-ownership", "skipped carrier_reachability: document-wide ownership requires a complete document"));
-    } else {
-        check_carrier_reachability(ctx, reach, &ir.geometry, findings)?;
-    }
-    check_parameter_domains(ctx, ir, findings)?;
-    check_surface_curve_fit_home(ir, findings);
-    check_edge_endpoint_consistency(ctx, index, findings)?;
-    let evaluations = crate::eval::admission::ModelEvaluationPass::new();
-    check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
-    if caches {
-        check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
-    }
-    evaluations.report(findings);
-    check_topology_tolerances(ir, findings);
-    check_subdivision_schemes(&ir.geometry, findings);
-    Ok(())
+    let passes = vec![
+        Pass::new(&["topology"], move |_, findings| {
+            check_coedge_pairing(ir, findings)
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_child_list_reciprocity(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_closed_edges(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_shell_connectivity(index, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_loopless_faces(index, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_solid_edge_uses(index, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_partial_topology(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_wire_topology(ir, findings);
+        }),
+        Pass::new(
+            &["carriers_parameterization", "validate"],
+            move |ctx, findings| {
+                if reach.ir.fragment {
+                    record_finding(findings, Check::FragmentSkipped, Severity::Info, None,
+                    crate::rule!("validate.skipped-carrier-reachability-document-wide-ownership", "skipped carrier_reachability: document-wide ownership requires a complete document"));
+                    Ok(())
+                } else {
+                    check_carrier_reachability(ctx, reach, &ir.geometry, findings)
+                }
+            },
+        ),
+        Pass::new(&["carriers_parameterization"], move |ctx, findings| {
+            check_parameter_domains(ctx, ir, findings)
+        }),
+        Pass::plain(&["geometry_consistency"], move |findings| {
+            check_surface_curve_fit_home(ir, findings);
+        }),
+        Pass::new(&["geometry_consistency"], move |ctx, findings| {
+            check_edge_endpoint_consistency(ctx, index, findings)
+        }),
+        // The pcurve and procedural support comparisons share one allowance
+        // of model evaluations.
+        Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
+            let evaluations = crate::eval::admission::ModelEvaluationPass::new();
+            check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
+            if caches && !superseded() {
+                check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
+            }
+            evaluations.report(findings);
+            Ok(())
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_topology_tolerances(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_subdivision_schemes(&ir.geometry, findings);
+        }),
+    ];
+    run_passes(ctx, scope, passes, record_count(ir), findings)
 }
 
 /// `finding` on a record of a topology that the record `holder` holds, as a
@@ -276,9 +731,10 @@ fn validate_model_with_annotations(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
+    scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, &index)?;
+    let mut report = validate_model_with_index(ctx, ir, &index, scope)?;
     validate_annotations(
         ctx,
         &index,
@@ -296,7 +752,7 @@ pub fn validate_neutral_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-        validate_model_with_index(ctx, ir, &index)
+        validate_model_with_index(ctx, ir, &index, Scope::All)
     })
 }
 
@@ -310,7 +766,8 @@ pub fn validate_neutral_for_decode(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
-    validate_model(ctx, ir)
+    let index = crate::index::ModelIndex::build(ir);
+    validate_model_with_index(ctx, ir, &index, Scope::All)
 }
 
 /// Validate an application-owned model together with borrowed annotations.
@@ -318,7 +775,7 @@ pub fn validate_neutral_with_annotations(
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
 ) -> Result<ValidationReport, CodecError> {
-    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations))
+    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations, Scope::All))
 }
 
 /// Validate an application-owned model together with its decode-time source sidecar.
@@ -338,7 +795,7 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     source_fidelity: &SourceFidelity,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, &index)?;
+    let mut report = validate_model_with_index(ctx, ir, &index, Scope::All)?;
     validate_annotations(
         ctx,
         &index,
@@ -417,5 +874,109 @@ mod caller_policy_tests {
                 matches!(result, Err(CodecError::ResourceLimit(limit)) if limit.dimension == ResourceDimension::RecursionDepth && limit.limit == 0)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod pass_tests {
+    use super::{run_passes_on, Pass, Scope};
+    use crate::report::check::{Check, Finding};
+    use crate::report::Severity;
+    use crate::validate::admit::Admission;
+    use cadmpeg_core::decode::test_support::ResourceUsage;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_core::CodecError;
+    use std::time::Duration;
+
+    const PASSES: u64 = 12;
+
+    /// Passes that each charge ten entities and report one finding; pass 3
+    /// reports an Error, pass 5 runs on the calling thread, and passes 5 and
+    /// 8 report how many findings came before theirs.
+    fn passes() -> Vec<Pass<'static>> {
+        (0..PASSES)
+            .map(|at| {
+                let reads = at == 5 || at == 8;
+                let run = move |ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>| {
+                    ctx.charge_entities(10, "test validation pass")?;
+                    let message = if reads {
+                        format!("pass {at} after {}", findings.len())
+                    } else {
+                        format!("pass {at}")
+                    };
+                    super::record_finding(
+                        findings,
+                        Check::ReferentialIntegrity,
+                        if at == 3 {
+                            Severity::Error
+                        } else {
+                            Severity::Info
+                        },
+                        Some(&format!("test:model:point#{at}")),
+                        crate::rule!("test.pass", "{message}"),
+                    );
+                    Ok(())
+                };
+                let pass = if at == 5 {
+                    Pass::local(&["test"], run)
+                } else {
+                    Pass::new(&["test"], run)
+                };
+                if reads {
+                    pass.reading(|finding| finding.check == Check::ReferentialIntegrity)
+                } else {
+                    pass
+                }
+            })
+            .collect()
+    }
+
+    fn run(
+        scope: Scope<'_>,
+        max_entities: u64,
+        schedule: Schedule,
+    ) -> (Result<(), CodecError>, Vec<Finding>, ResourceUsage) {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = max_entities;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut findings = Vec::new();
+        let result = run_passes_on(&ctx, scope, passes(), &mut findings, schedule);
+        (result, findings, ctx.usage())
+    }
+
+    /// Passes run on worker threads report the findings, charges and
+    /// refusal of the serial run, in its order.
+    #[test]
+    fn parallel_passes_match_the_serial_run() {
+        const RULES: &[crate::report::check::RuleName] = &[crate::rule_name!("test.pass")];
+        const ROUTE: &Admission = &Admission::new(RULES, false);
+        let serial = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 1,
+        };
+        let parallel = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        for scope in [Scope::All, Scope::Verdict(ROUTE)] {
+            // Enough for every pass, then a refusal at the sixth.
+            for max_entities in [10 * PASSES, 55] {
+                let (serial_result, serial_findings, serial_usage) =
+                    run(scope, max_entities, serial);
+                let (parallel_result, parallel_findings, parallel_usage) =
+                    run(scope, max_entities, parallel);
+                assert_eq!(format!("{serial_result:?}"), format!("{parallel_result:?}"));
+                assert_eq!(serial_findings, parallel_findings);
+                assert_eq!(serial_usage, parallel_usage);
+            }
+        }
+        let (result, findings, _) = run(Scope::All, 55, serial);
+        assert!(matches!(result, Err(CodecError::ResourceLimit(_))));
+        assert_eq!(findings.len(), 5);
+        let (result, findings, _) = run(Scope::Verdict(ROUTE), 10 * PASSES, parallel);
+        assert!(result.is_ok());
+        assert_eq!(findings.len(), 4, "a verdict stops after the deciding pass");
     }
 }

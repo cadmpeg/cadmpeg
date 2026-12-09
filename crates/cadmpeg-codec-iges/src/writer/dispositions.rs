@@ -14,10 +14,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::codec::write::{NativeDisposition, NativeDispositions};
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::{NativeNamespace, NativeRecord};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
-use serde_json::Value;
+
+use crate::parameter::{Token, TokenValue};
 
 use super::{DirectoryColor, Entity, Presentation, Synthesis};
 use crate::entities::geometry::SourceObjectId;
@@ -239,7 +241,9 @@ struct Sources<'a> {
     /// The type and Parameter Data of each entity whose pointers the
     /// resolver walks: boundaries, trimmed surfaces, loops, and analytic
     /// surfaces.
-    pointers: BTreeMap<u32, (i64, Vec<Value>)>,
+    pointers: BTreeMap<u32, (i64, Vec<Token>)>,
+    /// The Type 110 lines whose two endpoints are the same point.
+    degenerate_lines: BTreeSet<u32>,
     /// The native entity records that state no Directory sequence.
     unsequenced: Vec<&'a NativeRecord>,
     /// The source sequence of each neutral curve, surface, and point that
@@ -253,22 +257,24 @@ impl<'a> Sources<'a> {
     fn new(ir: &'a CadIr, namespace: &'a NativeNamespace) -> Self {
         let mut records = BTreeMap::new();
         let mut pointers = BTreeMap::new();
+        let mut degenerate_lines = BTreeSet::new();
         let mut unsequenced = Vec::new();
+        let global = super::source_global::source_global_bytes(ir)
+            .and_then(|bytes| crate::global::resolved(&bytes));
         for record in namespace.arenas().get("entities").into_iter().flatten() {
             let Some(sequence) = directory_sequence(record) else {
                 unsequenced.push(record);
                 continue;
             };
             records.insert(sequence, record);
-            if let Some(entity_type @ (141..=144 | 190..=198 | 508)) = entity_type(record) {
-                let parameters = record
-                    .field("parameters")
-                    .and_then(|value| match value {
-                        Value::Array(parameters) => Some(parameters),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                pointers.insert(sequence, (entity_type, parameters));
+            match entity_type(record) {
+                Some(entity_type @ (141..=144 | 190..=198 | 508)) => {
+                    pointers.insert(sequence, (entity_type, parameters(record, global.as_ref())));
+                }
+                Some(110) if degenerate_line(&parameters(record, global.as_ref())) => {
+                    degenerate_lines.insert(sequence);
+                }
+                _ => {}
             }
         }
         let object = |source: &Option<cadmpeg_ir::SourceObjectAssociation>| {
@@ -300,6 +306,7 @@ impl<'a> Sources<'a> {
         Self {
             records,
             pointers,
+            degenerate_lines,
             unsequenced,
             objects,
             name_properties: name_property_owners(namespace),
@@ -592,6 +599,8 @@ struct Reasons {
     faces: bool,
     /// Whether the output writes faces as trimmed surfaces with no shell.
     shells_as_sheets: bool,
+    /// The Type 110 lines whose two endpoints are the same point.
+    degenerate_lines: BTreeSet<u32>,
 }
 
 impl Reasons {
@@ -646,6 +655,7 @@ impl Reasons {
                 .iter()
                 .any(|entity| matches!(entity.type_code, 143 | 144))
                 && !entities.iter().any(|entity| entity.type_code == 514),
+            degenerate_lines: sources.degenerate_lines.clone(),
         }
     }
 
@@ -670,7 +680,7 @@ impl Reasons {
             {
                 if record.field("use_flag").and_then(|value| value.as_i64()) == Some(5) {
                     UNCARRIED_PCURVE
-                } else if degenerate_native_line(record) {
+                } else if self.degenerate_lines.contains(&sequence) {
                     DEGENERATE_LINE
                 } else if self.curves.contains(&sequence) {
                     WITHHELD_CURVE
@@ -981,15 +991,15 @@ fn directory_sequence(record: &NativeRecord) -> Option<u32> {
 
 /// Parameter `index` of a record's Parameter Data (the entity type is
 /// parameter 0), when it is an integer.
-fn integer(parameters: &[Value], index: usize) -> Option<i64> {
-    let value = parameters.get(index)?.get("value")?;
-    (value.get("kind")?.as_str()? == "integer")
-        .then(|| value.get("value")?.as_i64())
-        .flatten()
+fn integer(parameters: &[Token], index: usize) -> Option<i64> {
+    match parameters.get(index)?.value {
+        TokenValue::Integer(value) => Some(value),
+        _ => None,
+    }
 }
 
 /// Parameter `index` of a record's Parameter Data as a Directory pointer.
-fn pointer(parameters: &[Value], index: usize) -> Option<u32> {
+fn pointer(parameters: &[Token], index: usize) -> Option<u32> {
     integer(parameters, index)
         .filter(|sequence| *sequence > 0)
         .and_then(|sequence| u32::try_from(sequence).ok())
@@ -1003,7 +1013,7 @@ struct AnalyticPointers {
     directions: Vec<u32>,
 }
 
-fn analytic_surface_pointers(entity_type: i64, record: &[Value]) -> Option<AnalyticPointers> {
+fn analytic_surface_pointers(entity_type: i64, record: &[Token]) -> Option<AnalyticPointers> {
     // The parameter index of each Type 123 pointer.
     let directions: &[usize] = match entity_type {
         190 => &[2, 3],
@@ -1105,23 +1115,30 @@ fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u
     owners
 }
 
-fn degenerate_native_line(record: &NativeRecord) -> bool {
-    if entity_type(record) != Some(110) {
-        return false;
-    }
-    let Some(parameters) = record
-        .field("parameters")
-        .and_then(|value| value.as_array().cloned())
-    else {
-        return false;
+/// The Parameter Data tokens of a native entity record, read from its
+/// `parameter_bytes` as the decoder read them under the source Global
+/// context. Empty when the record or the context does not tokenize.
+fn parameters(record: &NativeRecord, global: Option<&crate::global::ResolvedGlobal>) -> Vec<Token> {
+    let Some(global) = global else {
+        return Vec::new();
     };
+    record
+        .field("parameter_bytes")
+        .and_then(|value| <NativeBytes as serde::Deserialize>::deserialize(value).ok())
+        .and_then(|bytes| crate::parameter::reread(&bytes, global))
+        .unwrap_or_default()
+}
+
+/// Whether the Type 110 `parameters` state two equal endpoints.
+fn degenerate_line(parameters: &[Token]) -> bool {
     let mut endpoints = [0.0; 6];
     for (slot, parameter) in parameters.iter().skip(1).take(6).enumerate() {
-        let Some(number) = parameter
-            .get("value")
-            .and_then(|value| value.get("value"))
-            .and_then(serde_json::Value::as_f64)
-        else {
+        let number = match &parameter.value {
+            TokenValue::Integer(value) => cadmpeg_core::convert::f64_from_i64(*value),
+            TokenValue::Real(value) => Some(value.get()),
+            _ => None,
+        };
+        let Some(number) = number else {
             return false;
         };
         endpoints[slot] = number;

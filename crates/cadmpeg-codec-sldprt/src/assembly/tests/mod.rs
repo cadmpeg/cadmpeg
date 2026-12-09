@@ -80,7 +80,7 @@ fn synthetic_scan(
 ) -> ContainerScan<'static> {
     ContainerScan {
         source_image: &[],
-        version: 0,
+        version: None,
         blocks,
         directory: Vec::new(),
         cache_cells: Vec::new(),

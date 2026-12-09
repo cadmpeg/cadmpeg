@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level `.sldprt` decoding.
 //!
-//! [`decode`] scans the outer [`crate::container`], groups related Parasolid
+//! [`decode_without_digests`] scans the outer [`crate::container`], groups related Parasolid
 //! `partition` and `deltas` streams, and preserves the native active site when
 //! one is identified. Other sites are merged with qualified identities; when
 //! no active site is identified, every site is merged with qualified
@@ -68,13 +68,29 @@ struct DecodedBrep {
     solves: ReplaySolves,
 }
 
-/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
+/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics,
+/// without the codec digests of the patch path ([`record_digests`]).
 ///
 /// The function reads and retains the complete source image. Container framing
 /// or I/O failures return [`CodecError`]; unsupported model records are reported
 /// through the decode body when a partial result can be represented.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    decode_inner(ctx, root, true)
+pub(crate) fn decode_without_digests(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    let mut scan = container::scan(ctx, root)?;
+    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan))?;
+    Ok(decoded)
+}
+
+/// Records the codec digests of the patch path (`docs/formats/sldprt.md`
+/// §12) for the document `decoded` holds.
+pub(crate) fn record_digests(
+    ctx: &DecodeContext<'_>,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    stamp_local_digests(ctx, &mut decoded.ir)?;
+    crate::codec_digests::move_to_sidecar(decoded)
 }
 
 /// Decodes a written SLDPRT byte slice under `limits` for read-back
@@ -94,9 +110,9 @@ pub(crate) fn decode_for_read_back(
         &mut cursor,
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     )?;
-    let result = decode_inner(&ctx, root, false)
+    let result = decode_without_digests(&ctx, root)
         .map_err(Into::into)
         .and_then(|decoded| {
             cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
@@ -110,22 +126,12 @@ pub(crate) fn decode_for_read_back(
     result
 }
 
-fn decode_inner(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
-    stamp_digests: bool,
-) -> Result<Decoded, CodecError> {
-    let mut scan = container::scan(ctx, root)?;
-    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan), stamp_digests)?;
-    Ok(decoded)
-}
-
 /// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
     source: &crate::writer::RetainedImage<'_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scanned(ctx, ScannedPart::Retained(source), false)
+    decode_scanned(ctx, ScannedPart::Retained(source))
 }
 
 enum ScannedPart<'s, 'a> {
@@ -156,7 +162,6 @@ impl ScannedPart<'_, '_> {
 fn decode_scanned(
     ctx: &DecodeContext<'_>,
     scan: ScannedPart<'_, '_>,
-    stamp_digests: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
@@ -209,9 +214,6 @@ fn decode_scanned(
         }
         let root = root.id.clone();
         decoded.ir.display_unresolved_meshes(&root);
-    }
-    if stamp_digests {
-        stamp_local_digests(ctx, &mut decoded.ir)?;
     }
     crate::codec_digests::move_to_sidecar(&mut decoded)?;
     Ok((decoded, read))
@@ -1860,6 +1862,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .append(&mut source.stats.surface_solver_capped);
     target.stats.source_entity_records += source.stats.source_entity_records;
     target.stats.unresolved_face_colors += source.stats.unresolved_face_colors;
+    target.stats.unresolved_topology_faces += source.stats.unresolved_topology_faces;
     target.stats.unresolved_topology_points += source.stats.unresolved_topology_points;
     target.stats.unresolved_topology_loops += source.stats.unresolved_topology_loops;
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
@@ -3518,10 +3521,12 @@ fn source_meta(
     header: Option<&StreamHeader>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     if let Some(site) = container::select_active_parasolid_site(scan) {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -3663,6 +3668,11 @@ fn append_topology_record_losses(
         )));
     }
     for (count, code, family) in [
+        (
+            stats.unresolved_topology_faces,
+            SldprtLossCode::TopologyFaceRecordAmbiguous,
+            "FACE",
+        ),
         (
             stats.unresolved_topology_points,
             SldprtLossCode::GeometryPointRecordAmbiguous,
@@ -3866,10 +3876,12 @@ fn unprojected_source_meta(
     unknowns: &mut Vec<UnknownRecord>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     add_solidworks_xml_metadata(scan, &mut attributes)?;
 
     if let Some(site) = container::select_active_parasolid_site(scan) {

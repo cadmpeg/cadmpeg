@@ -461,14 +461,21 @@ pub(super) fn bind_face_selection(
             continue;
         }
         let previous_candidates = &operand.preceding_candidate_faces;
-        let candidate = match previous_candidates.as_slice() {
-            [face] => face,
-            _ => {
-                let [face] = operand.changed_candidate_faces.as_slice() else {
-                    return;
-                };
-                face
+        let candidate = match (
+            previous_candidates.as_slice(),
+            operand.changed_candidate_faces.as_slice(),
+        ) {
+            ([face], _) | (_, [face]) => face,
+            _ if !operand.resolved_face_slots.is_empty() => {
+                for slot in &operand.resolved_face_slots {
+                    let resolved = crate::ids::brep_face_id(*slot);
+                    if !faces.contains(&resolved) {
+                        faces.push(resolved);
+                    }
+                }
+                continue;
             }
+            _ => return,
         };
         if termination {
             let referenced: HashSet<_> = operand
@@ -2811,12 +2818,15 @@ fn historical_identity_edges(
     candidates
 }
 
+/// Refs of historical entities, in a set with the fast deterministic hasher.
+type HistoricalRefs = HashSet<i64, cadmpeg_ir::index::FastBuildHasher>;
+
 fn historical_identity_faces(
     kind: AsmHistoricalEntityKind,
     entity_ref: i64,
     topology: &AsmHistoricalTopology,
-) -> HashSet<i64> {
-    let mut carriers = HashSet::new();
+) -> HistoricalRefs {
+    let mut carriers = HistoricalRefs::default();
     match kind {
         AsmHistoricalEntityKind::Face => {
             carriers.insert(entity_ref);
@@ -2836,7 +2846,7 @@ fn historical_identity_faces(
             }
         }
         AsmHistoricalEntityKind::Pcurve => {
-            let mut coedges = HashSet::new();
+            let mut coedges = HistoricalRefs::default();
             for coedge in topology
                 .coedge_pcurves
                 .iter()
@@ -2876,9 +2886,9 @@ fn historical_identity_faces(
         | AsmHistoricalEntityKind::Edge
         | AsmHistoricalEntityKind::Vertex
         | AsmHistoricalEntityKind::Point
-        | AsmHistoricalEntityKind::Curve => return HashSet::new(),
+        | AsmHistoricalEntityKind::Curve => return HistoricalRefs::default(),
     }
-    let mut faces = HashSet::new();
+    let mut faces = HistoricalRefs::default();
     for face in topology
         .face_loops
         .iter()
@@ -2894,3 +2904,6 @@ fn historical_identity_faces(
     }
     faces
 }
+
+#[cfg(test)]
+mod tests;

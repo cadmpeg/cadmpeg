@@ -38,6 +38,7 @@ pub(super) enum OnshapeLossCode {
     DesignOperationUnresolved,
     DesignParameterUnprojected,
     ChamferSideAssumed,
+    FilletEndRadiusAssumed,
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
@@ -48,6 +49,8 @@ pub(super) enum OnshapeLossCode {
     StepUnreadable,
     StepTextUnavailable,
     RollbackUnread,
+    ExternalMemberMissing,
+    ExternalReferenceMismatch,
     AssemblyReferenceUnresolved,
     AssemblyRecordUnsupported,
     AssemblyRecordRepeated,
@@ -97,6 +100,7 @@ impl OnshapeLossCode {
             Self::DesignOperationUnresolved => "history.design-operation-unresolved",
             Self::DesignParameterUnprojected => "history.parameter-not-projected",
             Self::ChamferSideAssumed => "history.chamfer-side-assumed",
+            Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
@@ -107,6 +111,8 @@ impl OnshapeLossCode {
             Self::StepUnreadable => "step.unreadable",
             Self::StepTextUnavailable => "step.source-text-unavailable",
             Self::RollbackUnread => "history.rollback-unread",
+            Self::ExternalMemberMissing => "external.member-missing",
+            Self::ExternalReferenceMismatch => "external.reference-mismatch",
             Self::AssemblyReferenceUnresolved => "assembly.reference-unresolved",
             Self::AssemblyRecordUnsupported => "assembly.record-unsupported",
             Self::AssemblyRecordRepeated => "assembly.record-repeated",
@@ -146,5 +152,22 @@ impl OnshapeLossCode {
             ),
             message,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::ExternalMemberMissing.code(),
+            "external.member-missing"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExternalReferenceMismatch.code(),
+            "external.reference-mismatch"
+        );
     }
 }

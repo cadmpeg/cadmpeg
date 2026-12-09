@@ -58,8 +58,33 @@ has another character, and the reason names `assembly.record-unsupported`. It
 gives up a Part Studio element that does not decode, and the reason names
 `assembly.reference-unresolved`; when the decode stops at a resource bound,
 the element charges `assembly.reference-unresolved` without a give-up.
-`external` entries store `documentId`, `elementId`, and `microversionId` for
-references into other documents.
+Each `external` entry stores `documentId`, `elementId`, optional
+`microversionId` and `versionId` for a reference into another document. One
+entry selects each distinct (document, element, version or microversion,
+configuration) state.
+
+The optional integer `external_format` selects external member semantics.
+Value 1 adds optional string `configuration` and member prefix `fetched`.
+The prefix is `external/<n>`, where zero-based `n` counts all entries in
+manifest order, including entries without `fetched`. A fetched prefix contains
+`features.json`, final `bodydetails.json` and `export.step`.
+
+A configuration is a map from parameter ID to value string. Its stored string
+is base64 of URL-encoded `id=value` pairs joined by `;`. Omission, the empty
+string and `default` select the empty map. Map equality ignores pair order
+and compares value strings directly, with no unit conversion.
+
+An assembly instance or `parts` record binds to a fetched entry when its
+`documentId`, `elementId` and configuration map equal the entry's values.
+Its `documentVersion` equals the entry's `versionId`; when the entry has no
+version, its `documentMicroversion` equals the entry's `microversionId`.
+The record's `partId` selects a final body under that prefix. External member
+admission uses the bounds in section 5. A missing member charges
+`external.member-missing`, and an identity mismatch charges
+`external.reference-mismatch`; each retains the unresolved reference. Entries
+without `fetched` retain a reference without geometry. Readers without format
+1 retain the prior bundle interpretation. Derived `importDerived` references
+resolve through nested `references/` bundles.
 
 | Member | Value |
 | --- | --- |
@@ -72,6 +97,9 @@ references into other documents.
 | `partstudios/<id>/export.step` | Final geometry in STEP Part 21 UTF-8 text |
 | `partstudios/<id>/configuration.json` | Configuration response |
 | `partstudios/<id>/variables.json` | Variable response |
+| `external/<n>/features.json` | Referenced Part Studio feature response |
+| `external/<n>/bodydetails.json` | Referenced Part Studio final body response |
+| `external/<n>/export.step` | Referenced Part Studio final geometry |
 
 The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists
@@ -883,6 +911,32 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 
 ### Solid feature parameter forms
 
+`fillet` stores its edge query in `entities`, with `filletType` `EDGE`,
+`crossSection` `CIRCULAR`, `blendControlType` `RADIUS` or `WIDTH`, and the
+default `radius`. With `isVariable` false, `radius` is the constant radius of
+the edge set.
+
+With `isVariable` true, `vertexSettings` is an array whose items state
+`vertex` (a query that names one edge end vertex) and `vertexRadius`, and can
+state `vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
+`vertexFlipAsymmetric`. The reader decodes the circular variable form: `RADIUS`
+control, `smoothTransition`, `tangentPropagation`, `isAsymmetric`, and
+`vertexFlipAsymmetric` false, empty `pointOnEdgeSettings`, and a literal
+`vertexRadius` in each item. `vertexOtherRadius`, `variableMagnitude`, and
+`variableRho` act only on asymmetric or conic sections; the reader does not read
+them in this form. A stored edge states its start and end vertex ids, in the
+direction of the edge. Each selected edge makes one set. An item gives its
+`vertexRadius` to every end of a selected edge that the item's vertex names.
+A false `smoothTransition` states a linear radius between the two ends. An edge
+with no end that an item names keeps the constant `radius`. An end that no item
+names, on an edge whose other end an item names, takes `radius` and charges
+`history.fillet-end-radius-assumed`. The reader refuses a vertex that is not an
+end of a selected edge, two items that name one vertex, an edge without two
+distinct end vertex ids, a `vertexRadius` formula, and an item parameter outside
+this form. A feature parameter outside this form charges
+`history.parameter-not-projected`. The history replay refuses a variable
+fillet.
+
 `deleteBodies` stores its body query in `entities`. The
 `compositePartOption` value `DELETE` removes the selected bodies;
 `DISSOLVE` is a distinct composite-part operation. `nonCompositeEntities`
@@ -930,6 +984,23 @@ and the pull-side convention are unresolved. A `rib` charges
 `rib.form-unsupported`, because the rib merge scope and the wall-side
 convention are unresolved. An `enclose` charges `enclose.cells-unresolved`,
 because the enclosed cells have no containing-point selections.
+
+A `helix` feature uses `axisType=AXIS` and `startType=START_POINT` to
+select an axis line and a start point. The axis direction sets the advance
+direction. `oppositeDirection` reverses that direction. The start point
+sets the radius and the axial origin. `pathType=TURNS_PITCH` stores
+`revolutions` and `helicalPitch`; their product gives the height.
+`TURNS` with `endType=HEIGHT` stores turns and height; height divided by
+turns gives pitch. `PITCH` with `endType=HEIGHT` stores pitch and height;
+height divided by pitch gives turns. `handedness=CW` turns clockwise when
+viewed from the start along the advance axis; it maps to IR `Hand::Right`.
+`CCW` maps to `Hand::Left`. The right-hand rule fixes the IR turn as the
+helix advances along its placement z axis.
+A following solid sweep can use this helix with its selected profile.
+The design IR stores the two driven quantities in the helical sweep law.
+The standalone feature retains its native parameters because the IR has
+no standalone helix operation. Surface and circle axes, angle starts,
+endpoint limits, radius changes, and round-up flags retain native forms.
 
 ## Sheet-metal controls
 

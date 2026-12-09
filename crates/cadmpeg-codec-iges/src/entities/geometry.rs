@@ -26,7 +26,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 // resource-cap: MAX_TRANSFORM_DEPTH = 4
@@ -358,13 +358,36 @@ fn base_geometry_line_font_valid(
 }
 
 #[derive(Clone, Copy)]
-enum ControlPointPlane {
-    Unique,
+pub(crate) enum ControlPointPlane {
+    /// The unit normal of the one plane that holds the control points.
+    Unique(Vector3),
     NonPlanar,
     NoUniquePlane,
 }
 
-fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
+/// The tolerance of a Type 126 planarity claim: the Global minimum resolution,
+/// or `64ε` times the largest distance of a control point from the first, and
+/// at least `64ε`, where that is larger. `None` where a distance is not finite:
+/// the control points then define no plane.
+pub(crate) fn spline_plane_tolerance(points: &[Point3], minimum_resolution: f64) -> Option<f64> {
+    let mut point_scale = 1.0_f64;
+    for point in points.iter().skip(1) {
+        let distance = point.distance(points[0]);
+        if !distance.is_finite() {
+            return None;
+        }
+        point_scale = point_scale.max(distance);
+    }
+    Some(minimum_resolution.max(point_scale * COMPUTATION_TOLERANCE))
+}
+
+/// Whether the active-range endpoints of a Type 126 curve coincide, which its
+/// `PROP2` states.
+pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) -> bool {
+    distance == 0.0 || distance < minimum_resolution
+}
+
+pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
     let Some(origin) = points.first().copied() else {
         return ControlPointPlane::NoUniquePlane;
     };
@@ -394,7 +417,7 @@ fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPoi
     {
         ControlPointPlane::NonPlanar
     } else {
-        ControlPointPlane::Unique
+        ControlPointPlane::Unique(normal)
     }
 }
 
@@ -1110,10 +1133,7 @@ fn consumed_support_sequences(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> BTreeSet<u32> {
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let entries = crate::directory::by_sequence(directory);
     let mut transform_sequences = BTreeSet::new();
     for entry in directory {
         if let Some(sequence) = positive_sequence(entry.transform).filter(|sequence| {
@@ -1454,6 +1474,18 @@ impl SourceSequences {
         self.points.get(id).copied()
     }
 
+    /// The points recorded from any of `sequences`.
+    fn points_at(&self, sequences: &BTreeSet<u32>) -> HashSet<&PointId> {
+        if sequences.is_empty() {
+            return HashSet::new();
+        }
+        self.points
+            .iter()
+            .filter(|(_, sequence)| sequences.contains(sequence))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// The Directory sequence this body is the neutral form of.
     pub(crate) fn body_neutral_form(&self, id: &BodyId) -> Option<u32> {
         self.body_neutral_forms.get(id).copied()
@@ -1540,14 +1572,8 @@ pub(crate) fn project_geometry(
         None
     };
     let directory = admitted_directory.as_deref().unwrap_or(directory);
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut boundary_vertex_derivations = Vec::new();
     let consumed = consumed_support_sequences(directory, &records);
@@ -2546,16 +2572,11 @@ pub(crate) fn project_geometry(
                 point[2].get() * factor,
             )
         }));
-        let point_scale = raw_control_points
-            .iter()
-            .skip(1)
-            .map(|point| point.distance(raw_control_points[0]))
-            .filter(|distance| distance.is_finite())
-            .fold(1.0, f64::max);
-        let plane_tolerance = global
-            .minimum_resolution_mm()
-            .max(point_scale * COMPUTATION_TOLERANCE);
-        let plane = classify_control_point_plane(&raw_control_points, plane_tolerance);
+        let plane_tolerance =
+            spline_plane_tolerance(&raw_control_points, global.minimum_resolution_mm());
+        let plane = plane_tolerance.map_or(ControlPointPlane::NoUniquePlane, |tolerance| {
+            classify_control_point_plane(&raw_control_points, tolerance)
+        });
         let planar = flags[0] == Some(1);
         let plane_claim_valid = if planar {
             let normal_start = range_start + 2;
@@ -2567,19 +2588,21 @@ pub(crate) fn project_geometry(
                 .filter(|normal| {
                     declared_unit_vector(record, normal_start, *normal, precision).is_some()
                 });
-            normal.is_some_and(|normal| {
-                let length = normal.norm();
-                length.is_finite()
-                    && length > 0.0
-                    && control_points_fit_plane(
-                        &raw_control_points,
-                        normal.scale(1.0 / length),
-                        plane_tolerance,
-                    )
-                    && !matches!(plane, ControlPointPlane::NonPlanar)
-            })
+            normal
+                .zip(plane_tolerance)
+                .is_some_and(|(normal, tolerance)| {
+                    let length = normal.norm();
+                    length.is_finite()
+                        && length > 0.0
+                        && control_points_fit_plane(
+                            &raw_control_points,
+                            normal.scale(1.0 / length),
+                            tolerance,
+                        )
+                        && !matches!(plane, ControlPointPlane::NonPlanar)
+                })
         } else {
-            !matches!(plane, ControlPointPlane::Unique)
+            !matches!(plane, ControlPointPlane::Unique(_))
         };
         if !plane_claim_valid {
             super::push_attributed_loss(&mut losses, entry,
@@ -2633,8 +2656,7 @@ pub(crate) fn project_geometry(
             continue;
         };
         let endpoint_distance = start.distance(end.get());
-        let resolution = global.minimum_resolution_mm();
-        let closed = endpoint_distance == 0.0 || endpoint_distance < resolution;
+        let closed = spline_endpoints_coincide(endpoint_distance, global.minimum_resolution_mm());
         if flags[1] != Some(i64::from(closed)) {
             super::push_attributed_loss(
                 &mut losses,
@@ -2837,16 +2859,20 @@ pub(crate) fn project_geometry(
         free_geometry::retain_independent(ir, &shell, &entries, &mut sequences);
     }
 
-    let mut vertex_points = BTreeSet::new();
-    for vertex in &ir.geometry.vertices {
-        vertex_points.insert(&vertex.point);
+    // A point recorded from an analytic surface's location stays only where
+    // a vertex stands on it; every other point stays.
+    let locations = sequences.points_at(&analytic_surface_locations);
+    if !locations.is_empty() {
+        let mut vertex_points = HashSet::new();
+        for vertex in &ir.geometry.vertices {
+            if locations.contains(&vertex.point) {
+                vertex_points.insert(&vertex.point);
+            }
+        }
+        ir.geometry
+            .points
+            .retain(|point| !locations.contains(&point.id) || vertex_points.contains(&point.id));
     }
-    ir.geometry.points.retain(|point| {
-        !sequences
-            .point(&point.id)
-            .is_some_and(|sequence| analytic_surface_locations.contains(&sequence))
-            || vertex_points.contains(&point.id)
-    });
 
     super::presentation::project(
         ir,

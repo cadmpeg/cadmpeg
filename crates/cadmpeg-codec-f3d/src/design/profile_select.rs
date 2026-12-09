@@ -165,9 +165,16 @@ pub(crate) fn bind_extrude_profile_selections(
     inputs: &ExtrudeBindInputs<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let mut losses = Vec::new();
-    for extrusion in extrusions {
-        bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
-    }
+    inputs.resolution.profile_work.sharing_arrangements(
+        inputs.sketches,
+        inputs.resolution.entities,
+        || {
+            for extrusion in extrusions {
+                bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
+            }
+            Ok::<(), CodecError>(())
+        },
+    )?;
     Ok(losses)
 }
 
@@ -3958,46 +3965,67 @@ pub(in crate::design) fn transition_inserted_profile_selection(
     Ok(Some(ResolvedProfileSelection::Regions(output)))
 }
 
+/// A map keyed by historical topology refs.
+type RefMap<V> = HashMap<i64, V, cadmpeg_ir::index::FastBuildHasher>;
+
 struct FacePointsIndex<'a> {
-    face_loops: HashMap<i64, &'a [i64]>,
-    loop_coedges: HashMap<i64, &'a [i64]>,
-    coedge_edge: HashMap<i64, i64>,
-    edge_vertices: HashMap<i64, (i64, i64)>,
-    vertex_point: HashMap<i64, i64>,
-    point_position: HashMap<i64, Point3>,
+    face_loops: RefMap<&'a [i64]>,
+    loop_coedges: RefMap<&'a [i64]>,
+    coedge_edge: RefMap<i64>,
+    edge_vertices: RefMap<(i64, i64)>,
+    vertex_point: RefMap<i64>,
+    point_position: RefMap<Point3>,
 }
 
 impl<'a> FacePointsIndex<'a> {
     fn new(topology: &'a crate::history_records::AsmHistoricalTopology) -> Self {
-        let mut face_loops = HashMap::with_capacity(topology.face_loops.len());
+        use cadmpeg_ir::index::FastBuildHasher;
+
+        let mut face_loops =
+            RefMap::with_capacity_and_hasher(topology.face_loops.len(), FastBuildHasher::default());
         for rel in &topology.face_loops {
             face_loops
                 .entry(rel.owner_ref)
                 .or_insert(rel.member_refs.as_slice());
         }
-        let mut loop_coedges = HashMap::with_capacity(topology.loop_coedges.len());
+        let mut loop_coedges = RefMap::with_capacity_and_hasher(
+            topology.loop_coedges.len(),
+            FastBuildHasher::default(),
+        );
         for rel in &topology.loop_coedges {
             loop_coedges
                 .entry(rel.owner_ref)
                 .or_insert(rel.member_refs.as_slice());
         }
-        let mut coedge_edge = HashMap::with_capacity(topology.coedge_topology.len());
+        let mut coedge_edge = RefMap::with_capacity_and_hasher(
+            topology.coedge_topology.len(),
+            FastBuildHasher::default(),
+        );
         for row in &topology.coedge_topology {
             coedge_edge.entry(row.coedge).or_insert(row.edge);
         }
-        let mut edge_vertices = HashMap::with_capacity(topology.edge_vertices.len());
+        let mut edge_vertices = RefMap::with_capacity_and_hasher(
+            topology.edge_vertices.len(),
+            FastBuildHasher::default(),
+        );
         for row in &topology.edge_vertices {
             edge_vertices
                 .entry(row.edge)
                 .or_insert((row.start_vertex, row.end_vertex));
         }
-        let mut vertex_point = HashMap::with_capacity(topology.vertex_points.len());
+        let mut vertex_point = RefMap::with_capacity_and_hasher(
+            topology.vertex_points.len(),
+            FastBuildHasher::default(),
+        );
         for binding in &topology.vertex_points {
             vertex_point
                 .entry(binding.entity)
                 .or_insert(binding.carrier);
         }
-        let mut point_position = HashMap::with_capacity(topology.point_positions.len());
+        let mut point_position = RefMap::with_capacity_and_hasher(
+            topology.point_positions.len(),
+            FastBuildHasher::default(),
+        );
         for row in &topology.point_positions {
             point_position.entry(row.point).or_insert(row.position);
         }
@@ -5652,12 +5680,12 @@ fn spatial_profile_member_entity<'a>(
     spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
 ) -> Option<&'a crate::design::sketches::SpatialSketchEntity> {
     let mut curves = curve_identities.iter().filter(|curve| {
-        native_stream(&curve.id) == Some(stream)
-            && curve.owner_reference == Some(owner_reference)
+        curve.owner_reference == Some(owner_reference)
             && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
             && member
                 .curve_secondary_id
                 .is_none_or(|secondary| curve.secondary_id == u64::from(secondary.get()))
+            && native_stream(&curve.id) == Some(stream)
     });
     let curve = curves.next()?;
     if curves.next().is_some() {
@@ -5684,12 +5712,12 @@ fn sketch_profile_member_entity<'a>(
     sketch_entities: &'a [crate::design::sketches::SketchEntity],
 ) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
     let mut curves = curve_identities.iter().filter(|curve| {
-        native_stream(&curve.id) == Some(stream)
-            && curve.owner_reference == Some(owner_reference)
+        curve.owner_reference == Some(owner_reference)
             && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
             && member
                 .curve_secondary_id
                 .is_none_or(|secondary| curve.secondary_id == u64::from(secondary.get()))
+            && native_stream(&curve.id) == Some(stream)
     });
     let curve = curves.next()?;
     if curves.next().is_some() {
@@ -6251,6 +6279,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                 )?;
                                 if selected.is_some() {
                                     return Ok((selected, false));
+                                }
+                                let later_curve = region_members::resolve_later_curve_boundary(
+                                    stream,
+                                    &profile,
+                                    source,
+                                    resolution.curve_identities,
+                                    resolution.sketch_entities,
+                                    scoped,
+                                )?;
+                                if later_curve.is_some() {
+                                    profile_work.finish_selection();
+                                    return Ok((later_curve, false));
                                 }
                                 let bridged = region_members::resolve_arc_bridges(
                                     stream,

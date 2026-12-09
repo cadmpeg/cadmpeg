@@ -276,6 +276,10 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
+    /// The class-index scan of a configuration's object stream did not reach
+    /// the map count its `ResolvedFeatures` stream states, so the archive walk
+    /// of the lane did not run.
+    FeatureInputClassMapUnreconciled,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
     FeatureArchiveLayoutAssumed,
@@ -347,6 +351,10 @@ pub(crate) enum SldprtLossCode {
     GeometryFaceSupportSurfaceUntyped,
     /// Different surface carrier categories claim one node index.
     GeometrySurfaceCarrierAmbiguous,
+    /// Records of one curve or surface identity in one stream hold differing
+    /// geometry; a B-spline record, else the record at the largest byte
+    /// offset, supplies the carrier.
+    GeometryCarrierDuplicateAssumed,
     /// Offset validity does not establish an exact construction.
     GeometryOffsetValidityUnresolved,
     /// Stored spun-profile bounds are ignored and the whole profile is revolved.
@@ -384,6 +392,9 @@ pub(crate) enum SldprtLossCode {
     GeometryIntersectionLayoutUnknown,
     /// A neutral carrier uses an approximate intersection or fitted cache.
     GeometryCarrierApproximated,
+    /// An intersection curve names a terminator record that its stream does
+    /// not hold; the chart endpoint stands for the exact end.
+    GeometryIntersectionTerminatorAbsent,
     /// Current face records carry conflicting or incoherent color bindings.
     AppearanceFaceColorUnresolved,
     /// Appearance assignments have no unambiguous `DisplayLists` target.
@@ -419,6 +430,8 @@ pub(crate) enum SldprtLossCode {
     TopologyFinPartnerUnresolved,
     /// Referenced LOOP records have conflicting complete frames.
     TopologyLoopRecordAmbiguous,
+    /// FACE records of one identity have conflicting complete frames.
+    TopologyFaceRecordAmbiguous,
     /// Referenced VERTEX records lack a complete owner-verified frame or IR-supported tolerance.
     TopologyVertexRecordUnresolved,
     /// A NURBS edge's vertex range is off its bound surface; no pcurve is derived.
@@ -886,6 +899,7 @@ impl SldprtLossCode {
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
@@ -911,6 +925,7 @@ impl SldprtLossCode {
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
             Self::GeometrySurfaceCarrierAmbiguous => "geometry.surface-carrier-ambiguous",
+            Self::GeometryCarrierDuplicateAssumed => "geometry.carrier-duplicate-assumed",
             Self::GeometryOffsetValidityUnresolved => "geometry.offset-validity-unresolved",
             Self::GeometrySpunProfileIntervalIgnored => "geometry.spun-profile-interval-ignored",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
@@ -929,6 +944,7 @@ impl SldprtLossCode {
             }
             Self::GeometryIntersectionLayoutUnknown => "geometry.intersection-layout-unknown",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
+            Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::AppearanceFaceColorUnresolved => "appearance.face-color-unresolved",
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
@@ -945,6 +961,7 @@ impl SldprtLossCode {
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
             Self::TopologyLoopRecordAmbiguous => "topology.loop-record-ambiguous",
+            Self::TopologyFaceRecordAmbiguous => "topology.face-record-ambiguous",
             Self::TopologyVertexRecordUnresolved => "topology.vertex-record-unresolved",
             Self::TopologyPcurveCarrierOffSurface => "topology.pcurve-carrier-off-surface",
             Self::GeometryParasolidNotTransferred => "geometry.parasolid-not-transferred",
@@ -1245,6 +1262,7 @@ impl SldprtLossCode {
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1284,6 +1302,7 @@ impl SldprtLossCode {
             | Self::GeometryConeHalfAngleIdentityRefused
             | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryCarrierApproximated
+            | Self::GeometryIntersectionTerminatorAbsent
             | Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
@@ -1300,6 +1319,7 @@ impl SldprtLossCode {
             | Self::TopologyFinRecordAmbiguous
             | Self::TopologyFinPartnerUnresolved
             | Self::TopologyLoopRecordAmbiguous
+            | Self::TopologyFaceRecordAmbiguous
             | Self::TopologyVertexRecordUnresolved
             | Self::TopologyPcurveCarrierOffSurface
             | Self::MaterialMetadataNotTransferred
@@ -1371,6 +1391,7 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
+            | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
@@ -1535,6 +1556,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
+            | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
@@ -1547,9 +1569,12 @@ impl SldprtLossCode {
             | Self::TopologyFinRecordAmbiguous
             | Self::TopologyFinPartnerUnresolved
             | Self::TopologyLoopRecordAmbiguous
+            | Self::TopologyFaceRecordAmbiguous
             | Self::TopologyVertexRecordUnresolved => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyPcurveCarrierOffSurface => LossTaxonomy::PcurveOmitted,
-            Self::GeometryCarrierApproximated => LossTaxonomy::ProceduralReduced,
+            Self::GeometryCarrierApproximated | Self::GeometryIntersectionTerminatorAbsent => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::GeometryBlendCacheUnsolved => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyGraphNotTransferred => LossTaxonomy::TopologyNotTransferred,
             Self::GeometryFaceSupportSurfaceUntyped
@@ -1670,6 +1695,7 @@ impl SldprtLossCode {
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1977,6 +2003,7 @@ mod tests {
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.input-class-map-unreconciled",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.archive-layout-assumed",
@@ -2003,6 +2030,7 @@ mod tests {
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
                 "geometry.surface-carrier-ambiguous",
+                "geometry.carrier-duplicate-assumed",
                 "geometry.offset-validity-unresolved",
                 "geometry.spun-profile-interval-ignored",
                 "geometry.blend-cache-unsolved",
@@ -2019,6 +2047,7 @@ mod tests {
                 "geometry.cone-half-angle-identity-refused",
                 "geometry.intersection-layout-unknown",
                 "geometry.carrier-approximated",
+                "geometry.intersection-terminator-absent",
                 "appearance.face-color-unresolved",
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
@@ -2035,6 +2064,7 @@ mod tests {
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
                 "topology.loop-record-ambiguous",
+                "topology.face-record-ambiguous",
                 "topology.vertex-record-unresolved",
                 "topology.pcurve-carrier-off-surface",
                 "geometry.parasolid-not-transferred",

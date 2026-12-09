@@ -199,7 +199,7 @@ pub(super) fn decode(
         .extend(drawings.into_iter().map(|(_, drawing)| drawing));
     Ok(StageOutcome {
         value: reader.outcome,
-        claims: reader.claims,
+        claims: reader.claims.into(),
         losses: reader.losses,
         notes: Vec::new(),
     })
