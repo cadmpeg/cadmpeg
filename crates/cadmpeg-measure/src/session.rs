@@ -7,6 +7,7 @@ mod findings;
 
 use crate::{fast_map, FastMap};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, ResourceLimit,
@@ -14,12 +15,13 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::strictness::{code_name, Strictness};
 use cadmpeg_ir::source_fidelity::SourceFidelity;
+use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::aggregate::{BoxUnion, ReadingSum};
 use crate::body::BodyInput;
-use crate::budget::{PassAllowance, WorkProfile};
+use crate::budget::{ItemBudget, ItemKind, PassAllowance, WorkProfile};
 use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::canonical::Carrier;
@@ -40,6 +42,7 @@ use crate::select::Selection;
 use crate::surface::SurfaceInput;
 use crate::value::{Quantity, Scalar, Unavailable, Unit};
 use crate::witness::WitnessInput;
+use crate::MIN_PARALLEL_ITEMS;
 
 /// The document a measurement pass reads.
 #[derive(Clone, Copy)]
@@ -547,20 +550,31 @@ impl<'ir> Measurer<'ir> {
             }
         }
 
+        let owners = &self.owners;
+        let index = &self.owners.index;
+        let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
+            .into_iter()
+            .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .collect();
+        let measured_edges = measured_in_order(
+            ctx,
+            &pass,
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
+            &needed_edges,
+            |ctx, slice, &(edge_id, edge)| {
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: slice,
+                };
+                let placement = placement_of(owners.edge_body(edge_id));
+                measure_edge(&eval, owners, edge, &placement, Work::Row)
+            },
+        )?;
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
             crate::fast_map_with_capacity(needed_edges.len());
-        for edge_id in &needed_edges {
-            let Some(edge) = self.owners.edge(edge_id) else {
-                continue;
-            };
-            let body = self.owners.edge_body(edge_id);
-            let slice = pass.edge_slice();
-            let eval = Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &slice,
-            };
-            let geometry = measure_edge(&eval, &self.owners, edge, &placement_of(body), Work::Row)?;
+        for (&(edge_id, _), (geometry, _)) in needed_edges.iter().zip(measured_edges) {
             edges.insert(edge_id, geometry);
         }
 
@@ -574,33 +588,45 @@ impl<'ir> Measurer<'ir> {
         for id in flux_bodies {
             flux_origins.insert(id, self.flux_origin(id, &edges, &placement_of(Some(id))));
         }
+        let needed_faces: Vec<(&'ir str, &'ir Face)> =
+            faces_by_inverted_boundary(owners, &needed_faces)
+                .into_iter()
+                .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
+                .collect();
+        let fidelity = self.input.fidelity;
+        let measured_faces = measured_in_order(
+            ctx,
+            &pass,
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
+            &needed_faces,
+            |ctx, slice, &(face_id, face)| {
+                let body = owners.face_body(face);
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: slice,
+                };
+                let input = FaceInput {
+                    work: if face_rows.contains(face_id) {
+                        Work::Row
+                    } else {
+                        Work::Body
+                    },
+                    owners,
+                    edges: &edges,
+                    fidelity,
+                    body,
+                    placement: placement_of(body),
+                    flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
+                };
+                input.measure(&eval, face)
+            },
+        )?;
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
             crate::fast_map_with_capacity(needed_faces.len());
-        for face_id in faces_by_inverted_boundary(&self.owners, &needed_faces) {
-            let Some(face) = self.owners.face(face_id) else {
-                continue;
-            };
-            let body = self.owners.face_body(face);
-            let slice = pass.face_slice();
-            let eval = Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &slice,
-            };
-            let input = FaceInput {
-                work: if face_rows.contains(face_id) {
-                    Work::Row
-                } else {
-                    Work::Body
-                },
-                owners: &self.owners,
-                edges: &edges,
-                fidelity: self.input.fidelity,
-                body,
-                placement: placement_of(body),
-                flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
-            };
-            faces.insert(face_id, input.measure(&eval, face)?);
+        for (&(face_id, _), (result, _)) in needed_faces.iter().zip(measured_faces) {
+            faces.insert(face_id, result);
         }
         let witness_slice = pass.face_slice();
         WitnessInput {
@@ -1152,6 +1178,59 @@ fn faces_by_inverted_boundary<'ir>(
             .map_or(0, |face| inverted_boundary_poles(owners, face))
     });
     order
+}
+
+/// `measure` of every item in order, each under the slice of `kind` it
+/// draws from `pass`, with whether that slice ran out.
+///
+/// While the work committed before an item leaves at least a full slice in
+/// the pass, the item's slice is full and its result does not depend on the
+/// items before it. Up to `workers` forks of the context therefore measure
+/// the items under copies of the pass and stop once their total work leaves
+/// less than a full slice; the results commit in item order
+/// ([`DecodeContext::fork_prefix`]), and the items after the committed ones
+/// are measured in order on this thread.
+fn measured_in_order<'i, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    kind: ItemKind,
+    workers: usize,
+    items: &'i [I],
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
+        let slice = pass.item_slice(kind);
+        let result = measure(ctx, &slice, item)?;
+        Ok((result, slice.exhausted()))
+    };
+    let mut measured = Vec::with_capacity(items.len());
+    let remaining = pass.remaining();
+    if let Some(spare) = remaining
+        .checked_sub(pass.limit(kind))
+        .filter(|_| items.len() >= MIN_PARALLEL_ITEMS)
+    {
+        let used = AtomicUsize::new(0);
+        let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
+        let forked = ctx.fork_prefix(workers, items, |ctx, item| {
+            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+            let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
+            let item_used = local_pass.used();
+            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
+                total.checked_add(item_used).filter(|total| *total <= spare)
+            })
+            .ok()?;
+            Some((result, slice_exhausted, item_used))
+        });
+        for (result, slice_exhausted, item_used) in forked {
+            // discarded-value: the forks left at least a full slice of the pass.
+            let _ = pass.charge_committed(item_used);
+            measured.push((result, slice_exhausted));
+        }
+    }
+    for item in &items[measured.len()..] {
+        measured.push(in_slice(ctx, pass, item)?);
+    }
+    Ok(measured)
 }
 
 /// The sum of one member quantity over the bodies that have it.

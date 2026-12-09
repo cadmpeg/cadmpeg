@@ -159,9 +159,43 @@ fn omitted_cylinder_coordinates_reach_a_face_with_nonzero_lower_limit() {
     }
 }
 #[test]
-fn omitted_cylinder_coordinates_reject_a_contradictory_upper_trim() {
+fn omitted_cylinder_coordinates_preserve_a_contradictory_upper_trim() {
     let bytes = strip(2.0, 0.2);
-    decode_strip(&bytes, |face| assert!(face.is_none()));
+    let records = consolidated_records(&bytes);
+    decode_strip(&bytes, |face| {
+        let face = face.expect("retain the decoded ring when restoration does not apply");
+        let endpoints = |trims: &[Trim]| {
+            trims
+                .iter()
+                .map(|trim| [trim.uv(0.0), trim.uv(1.0)])
+                .collect::<Vec<_>>()
+        };
+        let before = endpoints(&face.outer.trims);
+        let mut candidate = face.outer.trims.clone();
+        assert!(
+            restore_cylinder_lower_trim(&mut candidate, [2.0, 5.0], |trim| compact_line_control(
+                &bytes,
+                &records[trim.source]
+            ))
+            .is_none()
+        );
+        assert_eq!(endpoints(&candidate), before);
+        assert_eq!(face.outer.trims[2].uv(0.0), Some([1.0, 5.2]));
+        assert_eq!(face.outer.trims[0].uv(0.0), Some([0.0, 2.0]));
+        let patch = face
+            .patch(&CadIr::empty(), None)
+            .expect("unambiguous cylinder ring");
+        for uv in [[0.0, 2.0], [1.0 / 3.0, 2.0], [1.0 / 3.0, 5.2], [0.0, 5.2]] {
+            let expected = face.carrier.evaluate(uv).expect("native corner");
+            assert!(patch
+                .sides
+                .iter()
+                .flat_map(|side| side.vertices)
+                .any(|(_, point)| point.distance(expected) <= GAP_MM));
+        }
+        let (ir, _) = transfer(patch);
+        assert_eq!(ir.geometry.faces.len(), 1);
+    });
 }
 
 #[test]
@@ -294,4 +328,139 @@ fn scalar_plane_and_cylinder_trims_report_only_inferred_intervals() {
             }
         }
     }
+}
+
+fn replace_trim(bytes: &mut Vec<u8>, index: usize, payload: &[u8]) {
+    let records = consolidated_records(bytes);
+    let range = records[index].range().expect("trim frame");
+    let mut replacement = Vec::new();
+    frame(&mut replacement, 0x18, payload);
+    bytes.splice(range, replacement);
+}
+
+fn with_side_trim(bytes: &[u8], run: impl FnOnce(Trim)) {
+    let records = consolidated_records(bytes);
+    let source = Source {
+        bytes,
+        records: &records,
+        tensors: &BTreeMap::new(),
+        physical: Some,
+        resolve: |index: usize, reference: AllocationReference| {
+            let value = usize::try_from(reference.value).ok()?;
+            match reference.encoding {
+                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
+                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
+                _ => None,
+            }
+        },
+    };
+    let carrier = Carrier::Cylinder(
+        SpatialCylinder::read(payload(bytes, &records[0]).expect("cylinder payload"))
+            .expect("bounded cylinder"),
+    );
+    let trim = source
+        .trim(
+            6,
+            &[11, 15],
+            &mut 0,
+            &carrier,
+            &mut LaneRefusals::new(),
+            None,
+        )
+        .expect("bounded trim");
+    run(trim);
+}
+
+#[test]
+fn bounded_trim_controls_preserve_the_carrier_bound_reading() {
+    let cases: &[(u8, &[f64], LineEndpoints)] = &[
+        (0x11, &[2.0, 5.0], [[2.0, 2.0], [2.0, 5.0]]),
+        (0x15, &[4.5], [[2.0, 2.0], [2.0, 4.5]]),
+        (0x09, &[3.0, 3.0], [[3.0, 3.0], [3.0, 5.0]]),
+        (0x1e, &[], [[2.0, 2.0], [4.0, 2.0]]),
+        (0x0d, &[3.0], [[3.0, 2.0], [3.0, 5.0]]),
+        (0x0e, &[3.0], [[2.0, 3.0], [4.0, 3.0]]),
+    ];
+    for &(control, scalars, expected) in cases {
+        let mut bytes = strip_with_chart(2.0, 0.0, [2.0, 4.0], 0x1d);
+        let mut line = vec![5, control];
+        for value in scalars {
+            line.extend(value.to_le_bytes());
+        }
+        replace_trim(&mut bytes, 9, &line);
+        with_side_trim(&bytes, |trim| {
+            assert_eq!(
+                [trim.uv(0.0), trim.uv(1.0)],
+                expected.map(Some),
+                "control={control:x}"
+            );
+        });
+    }
+}
+
+#[test]
+fn bounded_trim_control_keeps_its_zero_origin_alternative() {
+    let mut bytes = strip_with_chart(2.0, 0.0, [-3.0, 3.0], 0x1d);
+    let mut line = vec![5, 0x11];
+    for value in [2.0_f64, 5.0] {
+        line.extend(value.to_le_bytes());
+    }
+    replace_trim(&mut bytes, 9, &line);
+    with_side_trim(&bytes, |trim| {
+        assert_eq!(trim.uv(0.0), Some([-3.0, 2.0]));
+        assert_eq!(trim.uv(1.0), Some([-3.0, 5.0]));
+        assert!(trim.bound_origin_alternative);
+        let alternate = PcurveGeometry::Line(trim.alternate_line.expect("zero-origin alternative"));
+        for (t, expected) in [(0.0, [0.0, 2.0]), (1.0, [0.0, 5.0])] {
+            let point = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &alternate, t)
+                .expect("alternate point")
+                .get();
+            assert_eq!([point.u, point.v], expected);
+        }
+    });
+}
+
+#[test]
+fn cylinder_ring_without_the_lower_restoration_pattern_still_reaches_a_face() {
+    let mut bytes = strip(2.0, 0.0);
+    let mut line = vec![5, 0x0e];
+    line.extend(2.0_f64.to_le_bytes());
+    replace_trim(&mut bytes, 7, &line);
+    decode_strip(&bytes, |face| {
+        let patch = face
+            .expect("ring without a 0x12 trim")
+            .patch(&CadIr::empty(), None)
+            .expect("closed cylinder strip");
+        assert_eq!(patch.sides.len(), 4);
+        let (ir, _) = transfer(patch);
+        assert_eq!(ir.geometry.faces.len(), 1);
+    });
+}
+
+#[test]
+fn cylinder_ring_with_a_short_side_keeps_the_ring_for_joint_validation() {
+    let mut bytes = strip(2.0, 0.0);
+    let mut line = vec![5, 0x01];
+    for value in [1.0_f64, 2.0, 4.998] {
+        line.extend(value.to_le_bytes());
+    }
+    replace_trim(&mut bytes, 9, &line);
+    decode_strip(&bytes, |face| {
+        let face = face.expect("decoded ring with a short axial side");
+        assert_eq!(face.outer.trims[1].uv(1.0), Some([1.0, 4.998]));
+        let patch = face
+            .patch(&CadIr::empty(), None)
+            .expect("unambiguous cylinder ring");
+        let expected = face
+            .carrier
+            .evaluate([1.0 / 3.0, 5.0])
+            .expect("upper corner");
+        assert!(patch
+            .sides
+            .iter()
+            .flat_map(|side| side.vertices)
+            .any(|(_, point)| point.distance(expected) <= GAP_MM));
+        let (ir, _) = transfer(patch);
+        assert_eq!(ir.geometry.faces.len(), 1);
+    });
 }

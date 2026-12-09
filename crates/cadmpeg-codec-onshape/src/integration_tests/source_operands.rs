@@ -792,7 +792,7 @@ fn shallow_part_studio_reports_omitted_design() {
         .decode(
             &mut std::io::Cursor::new(fixture("plate-fillet")),
             &DecodeOptions {
-                depth: DecodeDepth::Geometry,
+                demand: DecodeDepth::Geometry.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1080,6 +1080,7 @@ fn a_variable_fillet_states_the_radius_at_each_edge_end() {
     let (points, law) = station_radii(&operation);
     assert_eq!(points, [(0.0, 3.0), (1.0, 5.0)]);
     assert_eq!(law, json!({"kind":"linear"}));
+    assert!(!end_radius_assumed(&result));
     for key in [
         "isVariable",
         "vertexSettings",
@@ -1099,7 +1100,16 @@ fn a_variable_fillet_end_without_a_setting_takes_the_default_radius() {
     assert_eq!(operation["kind"], "fillet");
     let (points, _) = station_radii(&operation);
     assert_eq!(points, [(0.0, 1.0), (1.0, 5.0)]);
+    assert!(end_radius_assumed(&result));
     validate(result);
+}
+
+fn end_radius_assumed(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "history.fillet-end-radius-assumed")
 }
 
 #[test]

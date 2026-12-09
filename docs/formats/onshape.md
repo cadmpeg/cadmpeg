@@ -916,22 +916,26 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 default `radius`. With `isVariable` false, `radius` is the constant radius of
 the edge set.
 
-With `isVariable` true, `vertexSettings` is an array whose items each state
-`vertex` (a query that names one edge end vertex), `vertexRadius`,
-`vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
+With `isVariable` true, `vertexSettings` is an array whose items state
+`vertex` (a query that names one edge end vertex) and `vertexRadius`, and can
+state `vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
 `vertexFlipAsymmetric`. The reader decodes the circular variable form: `RADIUS`
 control, `smoothTransition`, `tangentPropagation`, `isAsymmetric`, and
 `vertexFlipAsymmetric` false, empty `pointOnEdgeSettings`, and a literal
 `vertexRadius` in each item. `vertexOtherRadius`, `variableMagnitude`, and
-`variableRho` act only on asymmetric or conic sections and are inactive in this
-form. A stored edge states its start and end vertex ids, in the direction of
-the edge. Each selected edge makes one set. An item gives its `vertexRadius` to
-every end of a selected edge that the item's vertex names. An end that no item
-names takes `radius`. The radius runs linearly between the two ends. An edge
-with no end that an item names keeps the constant `radius`. The reader refuses
-a vertex that is not an end of a selected edge, two items that name one vertex,
-an edge without two distinct end vertex ids, a `vertexRadius` formula, and every
-parameter outside this form. The history replay refuses a variable fillet.
+`variableRho` act only on asymmetric or conic sections; the reader does not read
+them in this form. A stored edge states its start and end vertex ids, in the
+direction of the edge. Each selected edge makes one set. An item gives its
+`vertexRadius` to every end of a selected edge that the item's vertex names.
+A false `smoothTransition` states a linear radius between the two ends. An edge
+with no end that an item names keeps the constant `radius`. An end that no item
+names, on an edge whose other end an item names, takes `radius` and charges
+`history.fillet-end-radius-assumed`. The reader refuses a vertex that is not an
+end of a selected edge, two items that name one vertex, an edge without two
+distinct end vertex ids, a `vertexRadius` formula, and an item parameter outside
+this form. A feature parameter outside this form charges
+`history.parameter-not-projected`. The history replay refuses a variable
+fillet.
 
 `deleteBodies` stores its body query in `entities`. The
 `compositePartOption` value `DELETE` removes the selected bodies;
@@ -980,6 +984,23 @@ and the pull-side convention are unresolved. A `rib` charges
 `rib.form-unsupported`, because the rib merge scope and the wall-side
 convention are unresolved. An `enclose` charges `enclose.cells-unresolved`,
 because the enclosed cells have no containing-point selections.
+
+A `helix` feature uses `axisType=AXIS` and `startType=START_POINT` to
+select an axis line and a start point. The axis direction sets the advance
+direction. `oppositeDirection` reverses that direction. The start point
+sets the radius and the axial origin. `pathType=TURNS_PITCH` stores
+`revolutions` and `helicalPitch`; their product gives the height.
+`TURNS` with `endType=HEIGHT` stores turns and height; height divided by
+turns gives pitch. `PITCH` with `endType=HEIGHT` stores pitch and height;
+height divided by pitch gives turns. `handedness=CW` turns clockwise when
+viewed from the start along the advance axis; it maps to IR `Hand::Right`.
+`CCW` maps to `Hand::Left`. The right-hand rule fixes the IR turn as the
+helix advances along its placement z axis.
+A following solid sweep can use this helix with its selected profile.
+The design IR stores the two driven quantities in the helical sweep law.
+The standalone feature retains its native parameters because the IR has
+no standalone helix operation. Surface and circle axes, angle starts,
+endpoint limits, radius changes, and round-up flags retain native forms.
 
 ## Sheet-metal controls
 

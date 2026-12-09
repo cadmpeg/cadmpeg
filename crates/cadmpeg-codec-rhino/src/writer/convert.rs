@@ -1851,6 +1851,9 @@ pub(super) fn convert_scope(
                 }
                 face_pcurves.push((coedge.id.as_str().to_owned(), pcurve));
             }
+            if let Some(reason) = projected.refusals.get(face.id.as_str()) {
+                return Err(reason.clone());
+            }
             let splines = face_pcurves
                 .iter()
                 .filter_map(|(_, pcurve)| match &pcurve.as_ref()?.form {

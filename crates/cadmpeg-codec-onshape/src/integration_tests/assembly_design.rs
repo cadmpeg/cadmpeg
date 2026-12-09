@@ -27,7 +27,7 @@ fn shallow_assembly_omits_design_and_reports_it_at_geometry_depth() {
             .decode(
                 &mut std::io::Cursor::new(bundle(root.clone())),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

@@ -91,6 +91,32 @@ fn a_folder_without_a_header_string_selects_a_60_byte_tail_before_a_name_object(
     assert_eq!(walk.tops, 2);
 }
 
+/// A `moFavoriteFolder_c` or `moMaterialFolder_c` with no tail: the next
+/// object's pointer follows the folder's name block at once, as in files of
+/// `swVersion` 9000.
+#[test]
+fn a_folder_with_no_tail_walks_on_to_the_next_object() {
+    for folder in ["moFavoriteFolder_c", "moMaterialFolder_c"] {
+        folder_with_no_tail_walks_on(folder);
+    }
+}
+
+fn folder_with_no_tail_walks_on(folder: &str) {
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(folder.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(folder.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend([0x01, 0x80]);
+    object.extend(name_body());
+    let walk = walk_version(&stream(2, &object), 9000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+    assert_eq!(classes, [folder, NODE_NAME, NODE_NAME]);
+}
+
 #[test]
 fn a_named_object_reaches_the_end_of_the_stream() {
     let mut object = vec![0x01, 0x80];
@@ -1906,4 +1932,28 @@ fn a_context_component_below_11000_reads_a_word_and_the_entity_object_in_place()
 fn a_context_component_from_11000_refuses_a_word_other_than_four_and_five() {
     let bytes = old_context_component(71);
     assert!(!read_context_component(&bytes, 17_000).0);
+}
+
+#[test]
+fn pattern_seeds_name_map_indices_through_positions() {
+    let lists = [super::reader::PatternSeedList {
+        at: 100,
+        seeds: vec![Some(7), Some(8), Some(9), None],
+        parameters: Vec::new(),
+        axis: Some(([0.0; 7], 1)),
+        other_sources: true,
+    }];
+    let positions = HashMap::from([(7, 20), (8, 30)]);
+    let names = HashMap::from([(100, "Pattern".into()), (20, "Seed".into())]);
+    let named = super::pattern_seeds(&lists, &positions, &names);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].at, 100);
+    assert_eq!(named[0].pattern.as_deref(), Some("Pattern"));
+    assert_eq!(named[0].seeds, vec![Some("Seed".into()), None, None, None]);
+    assert_eq!(named[0].axis, lists[0].axis);
+    assert!(named[0].other_sources);
+    assert!(named[0].parameters.is_empty());
+    let unnamed = super::pattern_seeds(&lists, &positions, &HashMap::new());
+    assert_eq!(unnamed[0].pattern, None);
+    assert_eq!(unnamed[0].seeds, vec![None; 4]);
 }

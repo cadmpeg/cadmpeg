@@ -225,7 +225,7 @@ fn undecoded_scene_streams_are_named() {
 #[test]
 fn container_depth_reads_no_records() {
     let options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let result = IronCadCodec
@@ -550,7 +550,7 @@ fn public_access_damage_is_one_give_up_with_its_pinned_floor() {
         );
     }
     let mut container_options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     container_options.strictness.pinned = true;
@@ -653,7 +653,7 @@ fn inventory_only_brep_leaves_room_for_a_damaged_sibling() {
     put_u32(fat, 12 * 4, END_CHAIN);
 
     let mut options = DecodeOptions {
-        depth: DecodeDepth::Container,
+        demand: DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let arena = DecodeArena::new();
@@ -707,7 +707,7 @@ fn a_broken_access_prefix_leaves_the_budget_for_the_scene_and_its_report() {
     prefix[SECTOR..3 * SECTOR].rotate_left(SECTOR);
     put_u32(&mut bytes, SECTOR + 3 * 128 + 120, 65 * 512);
     let mut options = DecodeOptions {
-        depth: DecodeDepth::Container,
+        demand: DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_retained_bytes = 64 * 1024;
