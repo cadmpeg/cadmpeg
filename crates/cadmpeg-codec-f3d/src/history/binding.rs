@@ -58,7 +58,6 @@ pub(super) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(super) type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 mod indexed;
-mod lookahead;
 pub(crate) mod transition_geometry;
 use indexed::IndexedTopology;
 
@@ -138,11 +137,8 @@ pub(crate) fn bind_with_cache_and_preframed(
         cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&serialized_records)
             .with_save_format_version(version);
     drop(serialized_records);
-    let mut binder = Binder::new(&archive, saved_limit, work);
-    binder.source_subtypes = Some(&source_subtypes);
-    binder.header = parsed_header.as_ref();
     let workers = cadmpeg_core::parallelism().min(6);
-    if workers > 1 && states.len() >= 8 {
+    if states.len() >= 8 {
         let env = ParallelBindEnv {
             archive: &archive,
             active_count,
@@ -155,24 +151,29 @@ pub(crate) fn bind_with_cache_and_preframed(
             workers,
             started,
         };
-        match plan_steps(states, &env) {
-            Planned::OverBudget(plans) => {
-                binder.lookahead = Some(lookahead::Lookahead::new(plans, workers));
+        let bound = match plan_steps(states, &env) {
+            // The serial walk would charge at least the planned work and
+            // drop every transition once the charge is refused.
+            Planned::OverBudget => {
+                work.exhaust();
+                Some(std::mem::take(&mut stats))
             }
-            planned => {
-                if let Some(parallel_stats) = try_bind_parallel(ctx, states, &env, planned) {
-                    drop(binder);
-                    return Ok((
-                        parallel_stats,
-                        Some(crate::history_records::CachedRecordArchive {
-                            archive,
-                            subtypes: source_subtypes,
-                        }),
-                    ));
-                }
-            }
+            planned if workers > 1 => try_bind_parallel(ctx, states, &env, planned),
+            _ => None,
+        };
+        if let Some(stats) = bound {
+            return Ok((
+                stats,
+                Some(crate::history_records::CachedRecordArchive {
+                    archive,
+                    subtypes: source_subtypes,
+                }),
+            ));
         }
     }
+    let mut binder = Binder::new(&archive, saved_limit, work);
+    binder.source_subtypes = Some(&source_subtypes);
+    binder.header = parsed_header.as_ref();
     let mut newer_index: Option<usize> = None;
     let mut current = IndexedTopology::default();
     let mut newer_versions = FastMap::default();
@@ -183,9 +184,6 @@ pub(crate) fn bind_with_cache_and_preframed(
         walk_entity_versions_hashed(states, active_count, &archived_ids, |ordinal, versions| {
             if !complete {
                 return;
-            }
-            if let Some(lookahead) = &mut binder.lookahead {
-                lookahead.advance();
             }
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
@@ -1160,9 +1158,8 @@ enum Planned<'a> {
         stats: Statistics,
         total_work: usize,
     },
-    /// The plans cost more than the work left. Holds the plans of the steps
-    /// before the step that takes the total past it.
-    OverBudget(Vec<ParallelStepPlan<'a>>),
+    /// The plans cost more than the work left.
+    OverBudget,
     /// A step has no plan.
     Unplanned,
 }
@@ -1270,10 +1267,7 @@ fn plan_steps<'a>(states: &[AsmDeltaState], env: &ParallelBindEnv<'a>) -> Planne
                 total_work,
             }
         }
-        _ => {
-            plans.pop();
-            Planned::OverBudget(plans)
-        }
+        _ => Planned::OverBudget,
     }
 }
 
@@ -1701,7 +1695,6 @@ fn decode_slots(
             work,
             subtypes,
         },
-        None,
         stats,
     )
 }
@@ -1718,7 +1711,6 @@ fn decode_ordered_slots(
     slots: &[i64],
     bytes: &[u8],
     env: &DecodeSlotsEnv<'_>,
-    lookahead: Option<&mut lookahead::Lookahead<'_>>,
     stats: &mut Statistics,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     let records = slots
@@ -1729,19 +1721,6 @@ fn decode_ordered_slots(
         return Ok(None);
     }
     stats.decoded_records += records.len();
-    if let (Some(lookahead), Some(subtypes)) = (lookahead, env.subtypes) {
-        if let Some(topology) = lookahead.take(
-            ctx,
-            &records,
-            &lookahead::DecodeInputs {
-                bytes,
-                header: env.header,
-                subtypes,
-            },
-        ) {
-            return Ok(Some(topology));
-        }
-    }
     let records: Vec<Record> = records.into_iter().cloned().collect();
     let result = match env.subtypes {
         Some(table) => {
@@ -1779,7 +1758,6 @@ struct Binder<'a> {
     source_subtypes: Option<&'a cadmpeg_asm::nurbs::toks::SubtypeTable>,
     definitions: Vec<Definition>,
     work: &'a WorkBudget,
-    lookahead: Option<lookahead::Lookahead<'a>>,
 }
 
 impl<'a> Binder<'a> {
@@ -1795,7 +1773,6 @@ impl<'a> Binder<'a> {
             subtype_table: None,
             source_subtypes: None,
             definitions: Vec::new(),
-            lookahead: None,
             archive,
             live: Live::new(),
             units: Units::default(),
@@ -2782,7 +2759,6 @@ impl<'a> Binder<'a> {
                 work: self.work,
                 subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
             },
-            self.lookahead.as_mut(),
             stats,
         )?
         else {
@@ -2841,7 +2817,6 @@ impl<'a> Binder<'a> {
                     work: self.work,
                     subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
                 },
-                self.lookahead.as_mut(),
                 stats,
             )?
             else {
@@ -2948,7 +2923,6 @@ impl<'a> Binder<'a> {
                 work: self.work,
                 subtypes: self.source_subtypes,
             },
-            self.lookahead.as_mut(),
             stats,
         )
     }
