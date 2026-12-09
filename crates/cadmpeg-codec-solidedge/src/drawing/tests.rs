@@ -456,7 +456,7 @@ fn dimension_types_units_and_reference_stride() {
         (261, PmiDimensionKind::Diameter, 0, 1000.0),
     ] {
         for count in [1u32, 2] {
-            let at = dh::LEN - shift + count as usize * dr::LEN;
+            let at = dh::LEN - shift + usize::try_from(count).expect("count") * dr::LEN;
             let mut body = vec![0; at + dv::LEN];
             body[dh::KIND..dh::KIND + 2].copy_from_slice(&selector.to_le_bytes());
             let n = dh::REFERENCE_COUNT - shift;
@@ -561,7 +561,13 @@ fn curve_owners_pair_counts_and_keep_direct_route() {
         .expect("types");
         let mut ir = CadIr::empty();
         let mut losses = Vec::new();
-        views(&cluster, &types, &Default::default(), &mut ir, &mut losses);
+        views(
+            &cluster,
+            &types,
+            &std::collections::BTreeMap::default(),
+            &mut ir,
+            &mut losses,
+        );
         let count: usize = ir
             .model
             .drawings
@@ -642,7 +648,13 @@ fn view_table_orientation_transfers_model_axes() {
         .expect("types");
         let mut ir = CadIr::empty();
         let mut losses = Vec::new();
-        views(&cluster, &types, &Default::default(), &mut ir, &mut losses);
+        views(
+            &cluster,
+            &types,
+            &std::collections::BTreeMap::default(),
+            &mut ir,
+            &mut losses,
+        );
         let DrawingDefinition::View(view) = &ir.model.drawings[0].definition else {
             panic!("view");
         };
