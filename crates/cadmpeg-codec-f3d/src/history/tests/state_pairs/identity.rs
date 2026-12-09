@@ -117,7 +117,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
         Some((AsmHistoricalEntityKind::Edge, 42, vec![5]))
     );
     let revision_change = |new_ref| AsmEntityChange {
-        id: format!("revision-700-to-{new_ref}"),
+        id: format!("revision-700-to-{new_ref}").into(),
         parent: "board".into(),
         byte_offset: 0,
         kind: AsmEntityChangeKind::Update {
@@ -128,7 +128,7 @@ fn design_identity_resolves_only_one_invariant_history_family() {
     let mut reconstructed_revision_history = history.clone();
     reconstructed_revision_history.states_mut()[0].bulletin_boards = vec![AsmBulletinBoard {
         id: "board".into(),
-        parent: reconstructed_revision_history.states()[0].id.clone(),
+        parent: reconstructed_revision_history.states()[0].id.clone().into(),
         byte_offset: 0,
         owner_ref: 0,
         number: 2,

@@ -29,7 +29,7 @@ fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
         partner_ref: None,
         owner_ref: 0,
         bulletin_boards: vec![AsmBulletinBoard {
-            id: format!("history:board#{state_id}"),
+            id: format!("history:board#{state_id}").into(),
             parent: "history".into(),
             byte_offset: 0,
             owner_ref: 0,
@@ -37,8 +37,8 @@ fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
             changes: changes
                 .into_iter()
                 .map(|kind| AsmEntityChange {
-                    id: String::new(),
-                    parent: String::new(),
+                    id: String::new().into(),
+                    parent: String::new().into(),
                     byte_offset: 0,
                     kind,
                 })
