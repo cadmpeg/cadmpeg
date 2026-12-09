@@ -245,15 +245,25 @@ fn type_scalars_from_archive(
             Vec::new(),
         ));
     };
-    let Some(map) = crate::archive::class_index_map(config, count, resolved, ctx)? else {
-        return Ok((
-            Vec::new(),
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        ));
+    let map = match crate::archive::class_index_scan(config, count, resolved, ctx)? {
+        Ok(map) => map,
+        Err(reached) => {
+            losses.push(
+                SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(
+                    "the class-index scan of {config_name} ended at map counter {reached} \
+                     where {section} states {count}, so its archive walk did not run and \
+                     its scalars keep no parameter class"
+                )),
+            );
+            return Ok((
+                Vec::new(),
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
     };
     let configuration = Some(ConfigurationMap::reconciled(count, &map));
     let Some(version) =
