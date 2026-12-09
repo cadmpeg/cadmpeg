@@ -41,6 +41,7 @@ use crate::reader::topology::InputState;
 
 mod dressup;
 mod face_edit;
+mod helix;
 mod patterns;
 pub(in crate::reader::design) mod picks;
 mod planes;
@@ -291,6 +292,7 @@ fn read<'a>(
                     .map_err(|refusal| unresolved(source, refusal));
             }
             Some("hole") => Some(dressup::hole(source, context)),
+            Some("helix") => Some(helix::standalone(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
@@ -1067,6 +1069,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "flipWall",
     ]);
     source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
+    if let Some(operation) = helix::sweep(source, context)? {
+        return Ok(operation);
+    }
     let (profile, mut path) =
         crate::reader::sweep::operands(source.record, "profiles", context.topology)?;
     if source.flag("pathOppositeDirection")? {

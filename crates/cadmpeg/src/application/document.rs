@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A CAD document together with its load origin.
 
+use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::hash::Rendering;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::source_fidelity::SidecarReport;
@@ -199,6 +200,17 @@ impl LoadedDocument {
             LoadOrigin::Neutral | LoadOrigin::Read { .. } => None,
             LoadOrigin::Decoded { report, .. } => Some(report),
             LoadOrigin::Restored { report, .. } => report.typed(),
+        }
+    }
+
+    /// The encode input of this document with its source fidelity. A
+    /// document decoded in this process is the one its decode returned:
+    /// nothing in a command changes a loaded document.
+    pub(crate) fn encode_input(&self) -> EncodeInput<'_> {
+        let input = EncodeInput::new(&self.ir, self.fidelity());
+        match self.origin {
+            LoadOrigin::Decoded { .. } => input.unedited(),
+            LoadOrigin::Neutral | LoadOrigin::Read { .. } | LoadOrigin::Restored { .. } => input,
         }
     }
 

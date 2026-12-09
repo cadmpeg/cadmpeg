@@ -42,7 +42,7 @@ mod writer;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -138,8 +138,17 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     );
     let attachments =
         arena!(namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments"));
-    let shape_payloads =
-        arena!(namespace.arena_as_for_decode::<brep::ShapePayloadRecord>(ctx, "shape_payloads"));
+    let shape_payloads = match brep::parse_payloads(ctx, &properties, &entries) {
+        Ok(payloads) => payloads,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            return Ok(vec![finding(
+                Check::PayloadIntegrity,
+                format!("FCStd exact-shape payloads do not parse: {error}"),
+                None,
+            )]);
+        }
+    };
     let carrier_census =
         arena!(namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census"));
 
@@ -916,7 +925,6 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "objects", &graph.objects)?;
             namespace.set_arena(ctx, "extensions", &graph.extensions)?;
             namespace.set_arena(ctx, "properties", &graph.properties)?;
-            namespace.set_arena(ctx, "shape_payloads", &shape_payloads)?;
             namespace.set_arena(
                 ctx,
                 "carrier_census",
@@ -1421,7 +1429,7 @@ impl EncoderBackend for FcstdCodec {
     const NAME: &'static str = "FCStd";
     /// Reads design records for retained-document patches and uses neutral
     /// topology when no `FCStd` graph is present.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

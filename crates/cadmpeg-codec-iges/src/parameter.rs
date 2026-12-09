@@ -3507,6 +3507,27 @@ fn tokenize_with_limits(
     }
 }
 
+/// The tokens of an entity's assembled Parameter Data `bytes`, read as the
+/// decoder read them under `global`. Every Parameter Data card contributes
+/// its 64 data columns, so a card boundary falls at each multiple of 64.
+/// `None` when the bytes do not tokenize, as for a quarantined record.
+pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>> {
+    let card_boundaries = (64..bytes.len())
+        .step_by(64)
+        .chain(std::iter::once(bytes.len()))
+        .collect::<Vec<_>>();
+    tokenize_with_limits(
+        bytes,
+        &card_boundaries,
+        global.parameter_delimiter,
+        global.record_delimiter,
+        global.global_table(),
+        global.numeric_limits(),
+    )
+    .ok()
+    .map(|(tokens, _)| tokens)
+}
+
 #[cfg(test)]
 fn tokenize(
     bytes: &[u8],
@@ -3605,16 +3626,74 @@ fn overlapping_ranges(declared: &BTreeMap<u32, Range<u32>>) -> BTreeSet<u32> {
     overlapping
 }
 
+/// The Parameter Data cards of one scan with their back-pointers, indexed by
+/// sequence. Framing makes each card's sequence its position in the section,
+/// counted from 1, so the cards are those numbered `1..=len`.
+struct ParameterCards<'s, 'a> {
+    lines: Vec<&'s PhysicalLine<'a>>,
+    back_pointers: Vec<Option<u32>>,
+}
+
+impl<'s, 'a> ParameterCards<'s, 'a> {
+    fn new(scan: &'s CardScan<'a>) -> Self {
+        let mut lines = Vec::new();
+        for (sequence, line) in scan.section(Section::Parameter) {
+            debug_assert_eq!(usize::try_from(sequence).ok(), Some(lines.len() + 1));
+            lines.push(line);
+        }
+        let back_pointers = lines.iter().map(|line| back_pointer(line)).collect();
+        Self {
+            lines,
+            back_pointers,
+        }
+    }
+
+    fn index(sequence: u32) -> Option<usize> {
+        usize::try_from(sequence).ok()?.checked_sub(1)
+    }
+
+    fn get(&self, sequence: u32) -> Option<&'s PhysicalLine<'a>> {
+        self.lines.get(Self::index(sequence)?).copied()
+    }
+
+    fn back_pointer(&self, sequence: u32) -> Option<u32> {
+        self.back_pointers
+            .get(Self::index(sequence)?)
+            .copied()
+            .flatten()
+    }
+
+    /// The sequences of the cards, `1..len + 1`, or `0..0` without cards.
+    fn census(&self) -> Result<Range<u32>, CodecError> {
+        if self.lines.is_empty() {
+            return Ok(0..0);
+        }
+        let end = u32::try_from(self.lines.len())
+            .ok()
+            .and_then(|len| len.checked_add(1))
+            .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?;
+        Ok(1..end)
+    }
+
+    /// Each card with its sequence and back-pointer, in sequence order.
+    fn iter(&self) -> impl Iterator<Item = (u32, &'s PhysicalLine<'a>, Option<u32>)> + '_ {
+        (1_u32..)
+            .zip(&self.lines)
+            .zip(&self.back_pointers)
+            .map(|((sequence, line), pointer)| (sequence, *line, *pointer))
+    }
+}
+
 struct OwnedParameterBytes {
     bytes: Vec<u8>,
     card_boundaries: Vec<usize>,
 }
 
-fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine<'_>>) -> OwnedParameterBytes {
-    let mut bytes = Vec::new();
-    let mut card_boundaries = Vec::new();
+fn owned_bytes(cards: &[u32], lines: &ParameterCards<'_, '_>) -> OwnedParameterBytes {
+    let mut bytes = Vec::with_capacity(cards.len().checked_mul(64).unwrap_or(0));
+    let mut card_boundaries = Vec::with_capacity(cards.len());
     for sequence in cards {
-        let Some(line) = lines.get(sequence) else {
+        let Some(line) = lines.get(*sequence) else {
             continue;
         };
         bytes.extend(line.payload.get(..64).unwrap_or_default());
@@ -3627,12 +3706,8 @@ fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine<'_>>) -> Owned
 }
 
 /// The source offset of `offset` inside the assembled 64-column card stream.
-fn stream_offset(
-    offset: usize,
-    cards: &[u32],
-    lines: &BTreeMap<u32, &PhysicalLine<'_>>,
-) -> Option<u64> {
-    let line = lines.get(cards.get(offset / 64)?)?;
+fn stream_offset(offset: usize, cards: &[u32], lines: &ParameterCards<'_, '_>) -> Option<u64> {
+    let line = lines.get(*cards.get(offset / 64)?)?;
     line.offset
         .checked_add(cadmpeg_core::decode::u64_from_index(offset % 64))
 }
@@ -3640,13 +3715,14 @@ fn stream_offset(
 fn quarantine(
     entry: &DirectoryEntry,
     cards: &[u32],
-    lines: &BTreeMap<u32, &PhysicalLine<'_>>,
+    lines: &ParameterCards<'_, '_>,
     defect: ParameterDefect,
     failing_offset: Option<usize>,
 ) -> Result<QuarantinedParameterRecord, CodecError> {
     let mut retained = cards
         .iter()
-        .filter_map(|sequence| lines.get(sequence).map(|line| (*sequence, *line)));
+        .filter_map(|sequence| lines.get(*sequence).map(|line| (*sequence, line)));
+
     let ownership = match retained.next() {
         Some((first, line)) => {
             let first_offset = line.offset;
@@ -3696,8 +3772,7 @@ struct Ownership<'a> {
 /// conflict between the two statements quarantines both entities.
 fn resolve_ownership<'a>(
     directory: &'a [DirectoryEntry],
-    lines: &BTreeMap<u32, &PhysicalLine<'_>>,
-    back_pointers: &BTreeMap<u32, Option<u32>>,
+    lines: &ParameterCards<'_, '_>,
     recoveries: &mut FramingRecoveries,
 ) -> Result<Vec<Ownership<'a>>, CodecError> {
     let mut typed = BTreeSet::new();
@@ -3708,31 +3783,21 @@ fn resolve_ownership<'a>(
             candidates.push(entry);
         }
     }
-    let census = match lines
-        .keys()
-        .next()
-        .copied()
-        .zip(lines.keys().next_back().copied())
-    {
-        Some((first, last)) => {
-            first
-                ..last
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?
-        }
-        None => 0..0,
+    let census = lines.census()?;
+    // The back-pointer runs serve only entries without a usable declared
+    // range, so the census is grouped by owner on first use.
+    let named_by = std::cell::OnceCell::<BTreeMap<u32, Vec<u32>>>::new();
+    let named_by = || {
+        named_by.get_or_init(|| {
+            let mut named_by = BTreeMap::<u32, Vec<u32>>::new();
+            for (sequence, _, pointer) in lines.iter() {
+                if let Some(owner) = pointer {
+                    named_by.entry(owner).or_default().push(sequence);
+                }
+            }
+            named_by
+        })
     };
-    let mut named_by = BTreeMap::<u32, Vec<u32>>::new();
-    for (sequence, pointer) in back_pointers {
-        if let Some(owner) = pointer {
-            if !named_by.contains_key(owner) {
-                named_by.insert(*owner, Vec::new());
-            }
-            if let Some(cards) = named_by.get_mut(owner) {
-                cards.push(*sequence);
-            }
-        }
-    }
     let mut declared = BTreeMap::<u32, Range<u32>>::new();
     let mut card_missing = BTreeSet::<u32>::new();
     for entry in &candidates {
@@ -3747,34 +3812,43 @@ fn resolve_ownership<'a>(
         }
     }
     let mut conflicted = overlapping_ranges(&declared);
-    let mut claimed = BTreeMap::new();
+    // Every usable declared range lies inside the census, so each claimed
+    // card has a slot.
+    let mut claimed = vec![None::<u32>; lines.lines.len()];
     for (sequence, range) in &declared {
         if conflicted.contains(sequence) {
             continue;
         }
         for card in range.clone() {
-            claimed.insert(card, *sequence);
+            if let Some(slot) = ParameterCards::index(card).and_then(|at| claimed.get_mut(at)) {
+                *slot = Some(*sequence);
+            }
         }
     }
-    for (card, owner) in &claimed {
-        match back_pointers.get(card).copied().flatten() {
-            Some(pointer) if pointer == *owner => {}
+    let claimed = || {
+        (1_u32..)
+            .zip(&claimed)
+            .filter_map(|(card, owner)| owner.map(|owner| (card, owner)))
+    };
+    for (card, owner) in claimed() {
+        match lines.back_pointer(card) {
+            Some(pointer) if pointer == owner => {}
             Some(pointer) if pointer % 2 == 1 && typed.contains(&pointer) => {
-                conflicted.insert(*owner);
+                conflicted.insert(owner);
                 conflicted.insert(pointer);
             }
             _ => {}
         }
     }
-    for (card, owner) in &claimed {
-        if conflicted.contains(owner) {
+    for (card, owner) in claimed() {
+        if conflicted.contains(&owner) {
             continue;
         }
-        let pointer = back_pointers.get(card).copied().flatten();
-        if pointer != Some(*owner) {
+        let pointer = lines.back_pointer(card);
+        if pointer != Some(owner) {
             recoveries.record(
                 (Section::Parameter, FramingDefect::ParameterOwner),
-                usize::try_from(*card).map_err(|_| {
+                usize::try_from(card).map_err(|_| {
                     CodecError::Malformed("IGES Parameter Data card index exceeds usize".into())
                 })?,
                 lines.get(card).map_or(0, |line| line.offset),
@@ -3786,7 +3860,13 @@ fn resolve_ownership<'a>(
     let mut resolved = Vec::new();
     for entry in candidates {
         let range = declared.get(&entry.sequence).cloned();
-        let run = || contiguous_run(named_by.get(&entry.sequence).map_or(&[][..], Vec::as_slice));
+        let run = || {
+            contiguous_run(
+                named_by()
+                    .get(&entry.sequence)
+                    .map_or(&[][..], Vec::as_slice),
+            )
+        };
         if conflicted.contains(&entry.sequence) {
             let cards = match range {
                 Some(range) => range_to_cards(range),
@@ -3817,7 +3897,7 @@ fn resolve_ownership<'a>(
                 usize::try_from(first).map_err(|_| {
                     CodecError::Malformed("IGES Parameter Data card index exceeds usize".into())
                 })?,
-                lines.get(&first).map_or(0, |line| line.offset),
+                lines.get(first).map_or(0, |line| line.offset),
                 format_args!(
                     "an unusable declared range for D{} (start {}, count {})",
                     entry.sequence, entry.parameter_start, entry.parameter_line_count
@@ -3855,20 +3935,86 @@ fn range_to_cards(range: Range<u32>) -> Vec<u32> {
     cards
 }
 
+/// One entity's Parameter Data, read or quarantined.
+enum Assembled {
+    Record(ParameterRecord),
+    Quarantined(QuarantinedParameterRecord),
+}
+
+/// Most entities one worker of [`assemble`] tokenizes at a time.
+const TOKENIZE_CHUNK: usize = 256;
+
+/// Reads the cards `owned` names as one entity's Parameter Data.
+fn assemble_owned(
+    owned: &Ownership<'_>,
+    lines: &ParameterCards<'_, '_>,
+    global: &ResolvedGlobal,
+) -> Result<Assembled, CodecError> {
+    let entry = owned.entry;
+    let quarantined = |defect, offset| {
+        quarantine(entry, &owned.cards, lines, defect, offset).map(Assembled::Quarantined)
+    };
+    if let Some(defect) = owned.quarantine {
+        return quarantined(defect, None);
+    }
+    let owned_bytes = owned_bytes(&owned.cards, lines);
+    let tokenized = if entry.entity_type == 306 {
+        tokenize_macro(
+            &owned_bytes.bytes,
+            global.parameter_delimiter,
+            global.record_delimiter,
+        )
+    } else {
+        tokenize_with_limits(
+            &owned_bytes.bytes,
+            &owned_bytes.card_boundaries,
+            global.parameter_delimiter,
+            global.record_delimiter,
+            global.global_table(),
+            global.numeric_limits(),
+        )
+    };
+    let (tokens, record_end) = match tokenized {
+        Ok(value) => value,
+        Err(TokenizeFailure::Error(error)) => return Err(error),
+        Err(TokenizeFailure::Defect(defect, offset)) => return quarantined(defect, Some(offset)),
+    };
+    if !matches!(tokens.first().map(|token| &token.value), Some(TokenValue::Integer(value)) if *value == entry.entity_type)
+    {
+        return quarantined(
+            ParameterDefect::EntityTypeTokenMismatch,
+            tokens.first().map(|token| token.span.start),
+        );
+    }
+    let line_start = owned.cards.first().copied().unwrap_or_default();
+    let line_end = match owned.cards.last() {
+        Some(last) => last
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?,
+        None => line_start,
+    };
+    let parameter_end = tokens.len();
+    Ok(Assembled::Record(ParameterRecord {
+        directory_sequence: entry.sequence,
+        line_range: line_start..line_end,
+        comment: owned_bytes
+            .bytes
+            .get(record_end..)
+            .unwrap_or_default()
+            .to_vec(),
+        bytes: owned_bytes.bytes,
+        tokens,
+        parameter_end,
+    }))
+}
+
 pub(crate) fn assemble(
     scan: &CardScan,
     directory: &[DirectoryEntry],
     quarantined_directory: &[QuarantinedDirectoryRecord],
     global: &ResolvedGlobal,
 ) -> Result<ParameterAssembly, CodecError> {
-    let mut lines = BTreeMap::new();
-    for (sequence, line) in scan.section(Section::Parameter) {
-        lines.insert(sequence, line);
-    }
-    let mut back_pointers = BTreeMap::new();
-    for (sequence, line) in &lines {
-        back_pointers.insert(*sequence, back_pointer(line));
-    }
+    let lines = ParameterCards::new(scan);
     let mut entries = BTreeMap::new();
     for entry in directory
         .iter()
@@ -3877,81 +4023,34 @@ pub(crate) fn assemble(
         entries.insert(entry.sequence, entry);
     }
     let mut recoveries = FramingRecoveries::default();
-    let ownership = resolve_ownership(directory, &lines, &back_pointers, &mut recoveries)?;
+    let ownership = resolve_ownership(directory, &lines, &mut recoveries)?;
+    // Each entity reads only its own cards, so chunks of entities tokenize
+    // on worker threads; the results join in entity order, and the first
+    // error in that order is the one a serial pass returns.
+    let chunks = ownership.chunks(TOKENIZE_CHUNK).collect::<Vec<_>>();
+    let chunk = |at: usize| -> Result<Vec<Assembled>, CodecError> {
+        chunks[at]
+            .iter()
+            .map(|owned| assemble_owned(owned, &lines, global))
+            .collect()
+    };
+    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+        chunks.len(),
+        &chunk,
+        || Some(()),
+        |(): &(), at| chunk(at),
+    );
     let mut records = Vec::new();
-    let mut trailing_pointer_analysis = BTreeMap::new();
     let mut quarantined = Vec::new();
-    for owned in &ownership {
-        let entry = owned.entry;
-        if let Some(defect) = owned.quarantine {
-            quarantined.push(quarantine(entry, &owned.cards, &lines, defect, None)?);
-            continue;
-        }
-        let owned_bytes = owned_bytes(&owned.cards, &lines);
-        let tokenized = if entry.entity_type == 306 {
-            tokenize_macro(
-                &owned_bytes.bytes,
-                global.parameter_delimiter,
-                global.record_delimiter,
-            )
-        } else {
-            tokenize_with_limits(
-                &owned_bytes.bytes,
-                &owned_bytes.card_boundaries,
-                global.parameter_delimiter,
-                global.record_delimiter,
-                global.global_table(),
-                global.numeric_limits(),
-            )
-        };
-        let (tokens, record_end) = match tokenized {
-            Ok(value) => value,
-            Err(TokenizeFailure::Error(error)) => return Err(error),
-            Err(TokenizeFailure::Defect(defect, offset)) => {
-                quarantined.push(quarantine(
-                    entry,
-                    &owned.cards,
-                    &lines,
-                    defect,
-                    Some(offset),
-                )?);
-                continue;
+    for assembled in ordered.serial.into_iter().chain(ordered.parallel) {
+        for assembled in assembled? {
+            match assembled {
+                Assembled::Record(record) => records.push(record),
+                Assembled::Quarantined(record) => quarantined.push(record),
             }
-        };
-        if !matches!(tokens.first().map(|token| &token.value), Some(TokenValue::Integer(value)) if *value == entry.entity_type)
-        {
-            quarantined.push(quarantine(
-                entry,
-                &owned.cards,
-                &lines,
-                ParameterDefect::EntityTypeTokenMismatch,
-                tokens.first().map(|token| token.span.start),
-            )?);
-            continue;
         }
-        let line_start = owned.cards.first().copied().unwrap_or_default();
-        let line_end = match owned.cards.last() {
-            Some(last) => last
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?,
-            None => line_start,
-        };
-        let parameter_end = tokens.len();
-        let record = ParameterRecord {
-            directory_sequence: entry.sequence,
-            line_range: line_start..line_end,
-            comment: owned_bytes
-                .bytes
-                .get(record_end..)
-                .unwrap_or_default()
-                .to_vec(),
-            bytes: owned_bytes.bytes,
-            tokens,
-            parameter_end,
-        };
-
-        records.push(record);
     }
+    let mut trailing_pointer_analysis = BTreeMap::new();
     {
         let mut record_by_directory = BTreeMap::new();
         for record in &records {
@@ -3976,27 +4075,26 @@ pub(crate) fn assemble(
             })
             .map_or(record.tokens.len(), |groups| groups.token_start);
     }
-    let mut accounted = BTreeSet::new();
+    let mut accounted = vec![false; lines.lines.len()];
     for sequence in ownership
         .iter()
         .flat_map(|owned| owned.cards.iter().copied())
     {
-        accounted.insert(sequence);
+        if let Some(slot) = ParameterCards::index(sequence).and_then(|at| accounted.get_mut(at)) {
+            *slot = true;
+        }
     }
     let mut quarantined_sequences = BTreeSet::new();
     for record in quarantined_directory {
         quarantined_sequences.insert(record.sequence);
     }
-    for (sequence, line) in &lines {
-        let pointer = back_pointers.get(sequence).copied().flatten();
-        if accounted.contains(sequence)
-            || pointer.is_some_and(|value| quarantined_sequences.contains(&value))
-        {
+    for ((sequence, line, pointer), accounted) in lines.iter().zip(&accounted) {
+        if *accounted || pointer.is_some_and(|value| quarantined_sequences.contains(&value)) {
             continue;
         }
         recoveries.record(
             (Section::Parameter, FramingDefect::UnclaimedParameterCard),
-            usize::try_from(*sequence).map_err(|_| {
+            usize::try_from(sequence).map_err(|_| {
                 CodecError::Malformed("IGES Parameter Data card index exceeds usize".into())
             })?,
             line.offset,
@@ -4010,6 +4108,16 @@ pub(crate) fn assemble(
         quarantined,
         recoveries,
     })
+}
+
+/// `records` keyed by their Directory Entry sequence; a later record of a
+/// repeated sequence replaces an earlier one. The map is built in bulk from
+/// the sorted keys.
+pub(crate) fn by_directory(records: &[ParameterRecord]) -> BTreeMap<u32, &ParameterRecord> {
+    records
+        .iter()
+        .map(|record| (record.directory_sequence, record))
+        .collect()
 }
 
 pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {

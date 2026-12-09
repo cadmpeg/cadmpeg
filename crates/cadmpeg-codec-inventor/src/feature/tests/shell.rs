@@ -79,9 +79,9 @@ fn generated_shell_with(
     thickness: f64,
     slot_count: usize,
     policy: DecodePolicy,
-    configure: impl FnOnce(&mut PmDcFeature, &mut [PmDcFeatureProperty], &mut [ReadParameter]),
+    configure: impl FnOnce(&mut PmDcFeature, &mut Vec<PmDcFeatureProperty>, &mut [ReadParameter]),
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
-    let mut properties = [
+    let mut properties = vec![
         test_property(
             1,
             PmDcFeaturePropertyKind::References {
@@ -137,7 +137,10 @@ fn shell_projects_thickness_native_faces_and_result_without_direction_defaults()
         let (operation, result) = generated_shell(faces, &[], 2.0, 10, DecodePolicy::service())
             .expect("shell candidate")
             .expect("shell projection");
-        let Operation::Shell { removed, thickness } = operation else {
+        let Operation::Shell {
+            removed, thickness, ..
+        } = operation
+        else {
             panic!("shell operation")
         };
         assert_eq!(thickness.get(), 2.0);
@@ -300,4 +303,61 @@ fn shell_charges_both_the_feature_and_its_result() {
         generated_shell(&[20], &[], 2.0, 10, policy),
         Some(Ok(_))
     ));
+}
+
+#[test]
+fn shell_direction_requires_a_complete_enumeration() {
+    for value in 0..=2u16 {
+        let mut bytes = content_at(1, 20, &[]);
+        bytes.extend_from_slice(&2i16.to_le_bytes());
+        bytes.extend_from_slice(&value.to_le_bytes());
+        parse(&bytes, |ctx, view| {
+            let property = crate::feature::parse_shell_direction(ctx, view, 20);
+            assert!(matches!(property.expect("direction").kind,
+                PmDcFeaturePropertyKind::Enumeration { family: crate::feature::PmDcFeatureEnumFamily::ShellDirection, type_value: 2, value: actual } if actual == value));
+        });
+        parse(&bytes[..bytes.len() - 1], |ctx, view| {
+            assert!(crate::feature::parse_shell_direction(ctx, view, 20).is_err());
+        });
+    }
+}
+
+#[test]
+fn shell_accepts_two_distinct_removed_faces() {
+    assert!(
+        generated_shell(&[20, 21], &[], 2.0, 10, DecodePolicy::service())
+            .expect("Shell candidate")
+            .is_ok()
+    );
+}
+
+#[test]
+fn shell_projects_override_parameters_from_the_active_list() {
+    for count in 0..=2 {
+        let (operation, _) = generated_shell_with(
+            &[20],
+            &(0..count).map(|i| 21 + i).collect::<Vec<_>>(),
+            2.0,
+            10,
+            DecodePolicy::service(),
+            |_, properties, _| {
+                for ordinal in 20..20 + count {
+                    properties.push(test_property(
+                        ordinal,
+                        PmDcFeaturePropertyKind::ThickenSelection {
+                            faces: reference(2),
+                            parameter: reference(11),
+                        },
+                    ));
+                }
+            },
+        )
+        .expect("candidate")
+        .expect("projection");
+        let Operation::Shell { overrides, .. } = operation else {
+            panic!("Shell");
+        };
+        assert_eq!(overrides.len(), usize::try_from(count).expect("test count"));
+        assert!(overrides.iter().all(|(_, value, _)| value.get() == 2.0));
+    }
 }

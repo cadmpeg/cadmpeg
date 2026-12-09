@@ -110,7 +110,7 @@ pub(crate) fn decode_for_read_back(
         &mut cursor,
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     )?;
     let result = decode_without_digests(&ctx, root)
         .map_err(Into::into)

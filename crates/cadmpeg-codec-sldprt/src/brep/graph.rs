@@ -3757,6 +3757,12 @@ fn decode_graph_inner(
             "Multiple surface carrier categories claim one node index; conflicting typed surfaces remain untransferred.",
         ));
     }
+    let duplicates = carriers.duplicate_identity_count();
+    if duplicates > 0 {
+        out.losses.push(crate::loss::SldprtLossCode::GeometryCarrierDuplicateAssumed.note(format!(
+            "{duplicates} curve or surface identity(ies) have records of differing geometry in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
+        )));
+    }
     let surface_reading_conflicts = carriers.surface_reading_conflicts();
     if !surface_reading_conflicts.is_empty() {
         let names: Vec<_> = surface_reading_conflicts
@@ -5408,7 +5414,7 @@ fn decode_graph_inner(
             })
             .map(|face| id_face(face.bridge_attr))
             .filter(|face| emitted_faces.contains_key(face.as_str()))
-            .map(cadmpeg_ir::ids::FaceId::into_string);
+            .map(|face| face.as_str().to_owned());
     }
     for (owner, values) in attrib::unique_payloads(entity_facts.face_payloads) {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
@@ -6565,8 +6571,8 @@ pub(super) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = super::inverse_cache::key(&(
-        nurbs,
         [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+        nurbs,
     ));
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)

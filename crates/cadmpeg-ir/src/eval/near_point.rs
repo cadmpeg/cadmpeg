@@ -5,8 +5,6 @@
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
 use super::pole_hull_bounds;
-#[cfg(test)]
-use super::tests;
 use super::{
     finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_local,
     nurbs_surface_partials_evaluation_cost, EvaluationFailure, NurbsSurfaceLocal, SurfacePartials,
@@ -18,7 +16,9 @@ use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::ResourceLimit;
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 /// [`super::nurbs_surface_parameter_near_point`], with the local evaluation
 /// at the candidate when it has one. `start` is a local evaluation that may
@@ -92,6 +92,7 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                         nodes.push((u, v));
                     }
                 }
+                let mut grid = CoarseGrid::take(surface, &nodes);
                 // A node whose lower bound exceeds the best distance found
                 // cannot be the first minimum, so it is not evaluated.
                 let bounds =
@@ -110,12 +111,15 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                     }
                     let (u, v) = nodes[index];
                     let at = FinitePoint2::from_coordinates(u, v);
-                    let Some((candidate, local)) = finite_or_refusal(nurbs_surface_point_keeping(
-                        admission, surface, at, None,
-                    ))?
+                    let known = grid.points[index];
+                    let Some((candidate, local)) =
+                        finite_or_refusal(nurbs_surface_point_paid(admission, surface, at, known))?
                     else {
                         return Ok(None);
                     };
+                    if let Some(local) = &local {
+                        grid.points[index] = Some(local.paid);
+                    }
                     let distance = candidate.distance(point);
                     if best.is_none_or(|(best_index, _, best_distance)| {
                         match distance.partial_cmp(&best_distance) {
@@ -128,6 +132,7 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                         accepted_local = local;
                     }
                 }
+                grid.keep(surface);
                 let Some((_, best, _)) = best else {
                     return Ok(None);
                 };
@@ -206,47 +211,106 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
     .or_else(EvaluationRefusal::absent)
 }
 
-/// A NURBS surface's local evaluation at the parameters it was asked for,
-/// with the steps it charged a counting work slice.
-pub(super) struct KeptLocal<'a> {
+/// The most poles of one surface whose coarse grid a thread keeps. A larger
+/// surface takes longer to compare than its grid takes to evaluate.
+const KEPT_SURFACE_POLES: usize = 1 << 12;
+/// The most poles of all the surfaces whose coarse grids a thread keeps.
+const KEPT_POLES: usize = 1 << 16;
+
+thread_local! {
+    static COARSE_GRIDS: RefCell<CoarseGrids> = const {
+        RefCell::new(CoarseGrids {
+            grids: BTreeMap::new(),
+            poles: 0,
+        })
+    };
+}
+
+/// The coarse grids one thread keeps, by the address of the surface each was
+/// last searched on.
+struct CoarseGrids {
+    grids: BTreeMap<usize, CoarseGrid>,
+    /// The poles of the surfaces in `grids`.
+    poles: usize,
+}
+
+/// A surface's points at the coarse start nodes, so that searches from no
+/// seed on one surface evaluate each node once.
+struct CoarseGrid {
+    /// A copy of the surface with its pole count, or `None` for a surface
+    /// too large to keep.
+    surface: Option<(NurbsSurface, usize)>,
+    /// By node index; `None` for a node not evaluated yet.
+    points: Vec<Option<PaidPoint>>,
+}
+
+impl CoarseGrid {
+    /// This thread's grid of `surface` at `nodes`, or an empty one.
+    fn take(surface: &NurbsSurface, nodes: &[(FiniteReal, FiniteReal)]) -> Self {
+        let kept = COARSE_GRIDS.with(|grids| {
+            let mut grids = grids.borrow_mut();
+            let grid = grids.grids.remove(&std::ptr::from_ref(surface).addr())?;
+            grids.poles -= grid.poles();
+            Some(grid)
+        });
+        kept.filter(|grid| {
+            grid.surface
+                .as_ref()
+                .is_some_and(|(kept, _)| kept == surface)
+        })
+        .unwrap_or_else(|| Self {
+            surface: surface
+                .u_count()
+                .checked_mul(surface.v_count())
+                .filter(|poles| *poles <= KEPT_SURFACE_POLES)
+                .map(|poles| (surface.clone(), poles)),
+            points: vec![None; nodes.len()],
+        })
+    }
+
+    /// Keep this grid of `surface` for the next search on it.
+    fn keep(self, surface: &NurbsSurface) {
+        if self.surface.is_none() {
+            return;
+        }
+        let poles = self.poles();
+        COARSE_GRIDS.with(|grids| {
+            let mut grids = grids.borrow_mut();
+            if grids.poles + poles > KEPT_POLES {
+                grids.grids.clear();
+                grids.poles = 0;
+            }
+            grids.poles += poles;
+            if let Some(replaced) = grids.grids.insert(std::ptr::from_ref(surface).addr(), self) {
+                grids.poles -= replaced.poles();
+            }
+        });
+    }
+
+    /// The poles of the kept copy of the surface.
+    fn poles(&self) -> usize {
+        self.surface.as_ref().map_or(0, |(_, poles)| *poles)
+    }
+}
+
+/// A NURBS surface point at the parameters it was asked for, with the steps
+/// its evaluation charged a counting work slice.
+#[derive(Clone, Copy)]
+pub(super) struct PaidPoint {
     at: [u64; 2],
-    local: Box<NurbsSurfaceLocal<'a>>,
+    point: FinitePoint3,
     /// `None` under an admission that counts no steps.
     work: Option<usize>,
 }
 
-impl<'a> KeptLocal<'a> {
-    fn evaluate(
-        scratch: &decode::Scratch<'_, '_>,
-        surface: &'a NurbsSurface,
-        at: FinitePoint2,
-    ) -> Result<Self, EvaluationFailure<Point3>> {
-        let before = scratch.admission.counted_work();
-        let local = Box::new(nurbs_surface_local(scratch, surface, at.u, at.v)?);
-        let work = before
-            .zip(scratch.admission.counted_work())
-            .map(|(before, after)| after - before);
-        Ok(Self {
-            at: [at.u.to_bits(), at.v.to_bits()],
-            local,
-            work,
-        })
-    }
-
-    /// Charge, in one step, what [`Self::evaluate`] at `at` would charge, when
+impl PaidPoint {
+    /// Charge, in one step, what the evaluation at `at` would charge, when
     /// this is that evaluation and the slice can pay each of its charges.
-    fn pay_again(
-        &self,
-        scratch: &decode::Scratch<'_, '_>,
-        surface: &NurbsSurface,
-        at: FinitePoint2,
-    ) -> bool {
-        #[cfg(test)]
-        if tests::RECOMPUTE_KEPT_LOCALS.get() {
+    fn pay_again(&self, scratch: &decode::Scratch<'_, '_>, at: FinitePoint2) -> bool {
+        if super::charges_each_step() {
             return false;
         }
-        if !std::ptr::eq(self.local.surface, surface)
-            || self.at != [at.u.to_bits(), at.v.to_bits()]
+        if self.at != [at.u.to_bits(), at.v.to_bits()]
             || self.work.is_some() != scratch.admission.counted_work().is_some()
         {
             return false;
@@ -260,10 +324,46 @@ impl<'a> KeptLocal<'a> {
         }
         true
     }
+}
 
-    fn point(&self) -> FinitePoint3 {
-        let [x, y, z] = self.local.point;
-        FinitePoint3::from_coordinates(x, y, z)
+/// A NURBS surface's local evaluation at the parameters it was asked for,
+/// with the steps it charged a counting work slice.
+pub(super) struct KeptLocal<'a> {
+    paid: PaidPoint,
+    local: Box<NurbsSurfaceLocal<'a>>,
+}
+
+impl<'a> KeptLocal<'a> {
+    fn evaluate(
+        scratch: &decode::Scratch<'_, '_>,
+        surface: &'a NurbsSurface,
+        at: FinitePoint2,
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let before = scratch.admission.counted_work();
+        let local = Box::new(nurbs_surface_local(scratch, surface, at.u, at.v)?);
+        let work = before
+            .zip(scratch.admission.counted_work())
+            .map(|(before, after)| after - before);
+        let [x, y, z] = local.point;
+        Ok(Self {
+            paid: PaidPoint {
+                at: [at.u.to_bits(), at.v.to_bits()],
+                point: FinitePoint3::from_coordinates(x, y, z),
+                work,
+            },
+            local,
+        })
+    }
+
+    /// Charge, in one step, what [`Self::evaluate`] at `at` would charge, when
+    /// this is that evaluation and the slice can pay each of its charges.
+    fn pay_again(
+        &self,
+        scratch: &decode::Scratch<'_, '_>,
+        surface: &NurbsSurface,
+        at: FinitePoint2,
+    ) -> bool {
+        std::ptr::eq(self.local.surface, surface) && self.paid.pay_again(scratch, at)
     }
 }
 
@@ -276,15 +376,28 @@ pub(super) fn nurbs_surface_point_keeping<'a>(
     at: FinitePoint2,
     known: Option<&KeptLocal<'a>>,
 ) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
+    let known = known
+        .filter(|known| std::ptr::eq(known.local.surface, surface))
+        .map(|known| known.paid);
+    nurbs_surface_point_paid(admission, surface, at, known)
+}
+
+/// [`nurbs_surface_point_keeping`], with `known` a point of `surface`.
+fn nurbs_surface_point_paid<'a>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &'a NurbsSurface,
+    at: FinitePoint2,
+    known: Option<PaidPoint>,
+) -> Result<(FinitePoint3, Option<KeptLocal<'a>>), EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
     let result = scratch
         .admission
         .independent_cost(nurbs_surface_evaluation_cost(surface))
         .and_then(
-            |()| match known.filter(|known| known.pay_again(&scratch, surface, at)) {
-                Some(known) => Ok((known.point(), None)),
+            |()| match known.filter(|known| known.pay_again(&scratch, at)) {
+                Some(known) => Ok((known.point, None)),
                 None => KeptLocal::evaluate(&scratch, surface, at)
-                    .map(|kept| (kept.point(), Some(kept))),
+                    .map(|kept| (kept.paid.point, Some(kept))),
             },
         );
     scratch.settle(result)

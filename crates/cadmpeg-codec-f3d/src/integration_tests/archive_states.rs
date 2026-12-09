@@ -4,8 +4,11 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::test_support::charged_at;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product, ResourceDimension,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 
@@ -51,6 +54,54 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
         .filter(|loss| loss.code.local_code() == "history.states-unread")
         .collect::<Vec<_>>();
     assert!(unread.is_empty(), "{unread:#?}");
+}
+
+#[test]
+fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
+    let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
+    let archive = f3z_archive("root.f3d", &[("root.f3d", document)]);
+    let options = DecodeOptions {
+        demand: DecodeDemand::everything().without(Product::StoredStates),
+        ..DecodeOptions::default()
+    };
+    for bytes in [document.as_slice(), archive.as_slice()] {
+        let full = decode(bytes);
+        let skipped = F3dCodec
+            .decode(&mut Cursor::new(bytes), &options)
+            .expect("decode the fixture without its stored states");
+        assert!(!full.ir().design.evaluations.is_empty());
+        assert!(full.ir().omitted().is_empty());
+        assert!(skipped.ir().design.evaluations.is_empty());
+        assert!(skipped.ir().omitted().contains(Product::StoredStates));
+        assert_eq!(
+            unbound(&skipped.ir().design.features),
+            unbound(&full.ir().design.features)
+        );
+        assert_eq!(skipped.ir().design.scopes, full.ir().design.scopes);
+        assert_eq!(skipped.ir().geometry, full.ir().geometry);
+        assert_eq!(skipped.ir().model, full.ir().model);
+    }
+}
+
+/// `features` with the entities each pick resolves to removed, since those
+/// are entities of the stored states.
+fn unbound(features: &[Feature]) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields.contains_key("target") {
+                    fields.remove("resolved");
+                }
+                fields.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value =
+        cadmpeg_core::serde_erase::json::to_value(features).expect("serialize the features");
+    strip(&mut value);
+    value
 }
 
 /// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
