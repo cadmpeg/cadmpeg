@@ -13,10 +13,9 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
         group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X21),
         group(3, 103, &[104], DesignOperandRole::BODIES_A),
     ]);
-    for (ordinal, record) in [101, 102].into_iter().enumerate() {
-        let identity = 800 + ordinal as u64;
+    for (ordinal, record, identity, y) in [(0_u8, 101, 800_u64, 0.0), (1, 102, 801, 1.0)] {
         let native_id = format!("{STREAM}:sketch-curve#{record}");
-        let mut wire = json::to_value(&entity(record, 600, None)).unwrap();
+        let mut wire = json::to_value(entity(record, 600, None)).unwrap();
         wire["primary_identity_offset"] = 29.into();
         wire["secondary_identity"] = identity.into();
         wire["secondary_identity_offset"] = 37.into();
@@ -49,8 +48,8 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
             id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),
             sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
             definition: EntityDefinition::Free(PlanarCurve::Line {
-                start: FinitePoint2::new(Point2::new(0.0, ordinal as f64)).unwrap(),
-                end: FinitePoint2::new(Point2::new(3.0, ordinal as f64)).unwrap(),
+                start: FinitePoint2::new(Point2::new(0.0, y)).unwrap(),
+                end: FinitePoint2::new(Point2::new(3.0, y)).unwrap(),
             }),
             roles: Vec::new(),
             construction: None,
