@@ -48,6 +48,7 @@ pub mod variable_blends;
 pub mod analytic;
 pub mod nurbs;
 pub mod pcurve;
+pub mod placement;
 pub mod sampled;
 pub mod scaling;
 
@@ -1105,6 +1106,12 @@ impl ProceduralCurve {
     #[must_use]
     pub fn cache_fit_tolerance(&self) -> Option<FitTolerance> {
         self.definition.cache_fit_tolerance()
+    }
+
+    /// Fit tolerance of the solved cache as the source record states it.
+    #[must_use]
+    pub fn stated_cache_fit_tolerance(&self) -> Option<FitTolerance> {
+        self.definition.stated_cache_fit_tolerance()
     }
 
     /// Change the effective fit tolerance without permitting a parameterized

@@ -2,10 +2,12 @@
 //! Design-history unit tests over synthesized `FCStd` archives.
 
 pub(crate) mod booleans_patterns;
+pub(crate) mod conic_angles;
 pub(crate) mod construction;
 mod first_feature;
 mod history;
 pub(crate) mod holes_extrude;
+mod legacy_picks;
 mod ordering;
 mod part_extrusion_direction;
 mod pocket_direction;
