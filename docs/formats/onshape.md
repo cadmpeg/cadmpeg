@@ -408,8 +408,10 @@ perpendicular to the selected line through the selected point.
 `CURVE_POINT` defines a plane perpendicular to a selected curve at a
 selected point. `angle` is an angle quantity; its default is zero degrees.
 `flipNormal` and `flipAlignment` default to false.
-`width` and `height` are display length quantities with defaults of
-0.15 metres.
+`width`, `height` and `size` are display length quantities; `width` and `height`
+default to 0.15 metres. They size the displayed plane and do not change its
+geometry. The datum keeps each stored display quantity as a source setting
+named by the parameter, and no loss is charged for it.
 
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.

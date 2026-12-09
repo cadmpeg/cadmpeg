@@ -1070,7 +1070,7 @@ fn offset_plane(
         }),
         link: None,
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings: planes::display_settings(source),
     })
 }
 
