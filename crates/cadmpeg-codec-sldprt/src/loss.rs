@@ -351,6 +351,10 @@ pub(crate) enum SldprtLossCode {
     GeometryFaceSupportSurfaceUntyped,
     /// Different surface carrier categories claim one node index.
     GeometrySurfaceCarrierAmbiguous,
+    /// Records of one curve or surface identity in one stream hold differing
+    /// geometry; a B-spline record, else the record at the largest byte
+    /// offset, supplies the carrier.
+    GeometryCarrierDuplicateAssumed,
     /// Offset validity does not establish an exact construction.
     GeometryOffsetValidityUnresolved,
     /// Stored spun-profile bounds are ignored and the whole profile is revolved.
@@ -916,6 +920,7 @@ impl SldprtLossCode {
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
             Self::GeometrySurfaceCarrierAmbiguous => "geometry.surface-carrier-ambiguous",
+            Self::GeometryCarrierDuplicateAssumed => "geometry.carrier-duplicate-assumed",
             Self::GeometryOffsetValidityUnresolved => "geometry.offset-validity-unresolved",
             Self::GeometrySpunProfileIntervalIgnored => "geometry.spun-profile-interval-ignored",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
@@ -1377,6 +1382,7 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
+            | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
@@ -1541,6 +1547,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
+            | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
@@ -2011,6 +2018,7 @@ mod tests {
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
                 "geometry.surface-carrier-ambiguous",
+                "geometry.carrier-duplicate-assumed",
                 "geometry.offset-validity-unresolved",
                 "geometry.spun-profile-interval-ignored",
                 "geometry.blend-cache-unsolved",
