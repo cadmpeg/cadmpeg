@@ -302,18 +302,18 @@ pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) active: [bool; FLUX],
 }
 
-/// A piece's breaks, with the parameters where it crosses a `v` knot when
-/// the inner integrals run along `u`: there the inner integral has a kink.
+/// A piece's breaks, with the parameters where it crosses a knot line of
+/// a NURBS chart. Across a knot line the surface, and with it the inner
+/// integral at the piece's point, loses smoothness, so the outer integrand
+/// has a kink there.
 pub(crate) fn outer_breaks(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
     piece: &Piece<'_>,
-    along_u: Option<f64>,
 ) -> Measure<Vec<f64>> {
     let mut breaks = piece.breaks();
-    if along_u.is_some() {
-        breaks.extend(piece.v_knot_crossings(eval, chart)?);
-    }
+    breaks.extend(piece.knot_crossings(eval, chart, 0)?);
+    breaks.extend(piece.knot_crossings(eval, chart, 1)?);
     Ok(breaks)
 }
 
@@ -656,7 +656,7 @@ impl FluxFrame<'_, '_> {
                 &LoopCut::breaks(
                     cut.as_ref(),
                     position,
-                    outer_breaks(eval, self.chart, piece, along_u)?,
+                    outer_breaks(eval, self.chart, piece)?,
                 ),
                 Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
             )?;
@@ -750,7 +750,7 @@ impl FluxFrame<'_, '_> {
                 &LoopCut::breaks(
                     cut.as_ref(),
                     position,
-                    outer_breaks(eval, self.chart, piece, along_u)?,
+                    outer_breaks(eval, self.chart, piece)?,
                 ),
                 target,
             )?;

@@ -1390,3 +1390,135 @@ fn a_pick_of_a_component_without_a_scope_and_no_stored_state_is_an_error() {
         "stores no state at its anchor",
     );
 }
+
+fn input_resolved_datum_operation(entity: &EntityRef) -> FeatureOperation {
+    let mut op: FeatureOperation = from(plane_datum(construction(vec![input(
+        "offset",
+        Some(named(input_anchor(), vec![principal("yz_plane")])),
+        Some(length(5.0)),
+    )])));
+    let FeatureOperation::Datum(datum) = &mut op else {
+        unreachable!();
+    };
+    let mut pick = current_pick(PickTarget::Native { within: None });
+    pick.native = Some(crate::design::names::NativeName {
+        codec: crate::design::names::CodecId::new("test").unwrap(),
+        value: crate::design::names::NativeNameValue::Text(
+            cadmpeg_core::text::NonBlankString::new(entity.id()).unwrap(),
+        ),
+    });
+    pick.resolved = Some(vec![entity.clone()]);
+    let selection = from(named(input_anchor(), vec![json::to_value(pick).unwrap()]));
+    datum.native_options.insert(
+        crate::codec_name!("test:pick"),
+        crate::design::options::NativeOption::Selection(selection),
+    );
+    op
+}
+
+#[test]
+fn an_input_pick_after_a_stateless_feature_resolves_in_the_prior_evaluation() {
+    let mut cube = crate::examples::unit_cube().unwrap();
+    let body_id = cube.geometry.bodies[0].id.clone();
+    let scope: crate::ids::ProductDefinitionId = id("product_definition", "part");
+    let extrude_a = feature(
+        "a",
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
+    );
+    let datum_b = feature(
+        "b",
+        plane_datum(construction(vec![input(
+            "coincident",
+            Some(named(input_anchor(), vec![principal("xy_plane")])),
+            None,
+        )])),
+    );
+    let mut datum_c = feature(
+        "c",
+        plane_datum(construction(vec![input(
+            "coincident",
+            Some(named(input_anchor(), vec![principal("xy_plane")])),
+            None,
+        )])),
+    );
+    datum_c.definition.operation =
+        input_resolved_datum_operation(&EntityRef::Body(body_id.clone()));
+
+    let mut ir = timeline(vec![extrude_a, datum_b, datum_c]);
+    ir.design
+        .evaluations
+        .push(crate::design::evaluation::Evaluation {
+            id: id("evaluation", "after-a"),
+            scope,
+            of: crate::design::refs::Evaluated::State(crate::design::refs::Position::After(
+                crate::design::refs::Member::Feature(id("feature", "a")),
+            )),
+            configuration: None,
+            status: EvaluationStatus::Current,
+            content: Some(crate::design::evaluation::StateContent {
+                base: crate::design::evaluation::StateBase::Empty,
+                delta: crate::design::evaluation::StateDelta {
+                    records: std::mem::take(&mut cube.geometry),
+                    ..crate::design::evaluation::StateDelta::default()
+                },
+            }),
+            native_ref: None,
+        });
+    assert_clean(&ir);
+
+    let mut wrong = ir.clone();
+    wrong.design.features[2].definition.operation =
+        input_resolved_datum_operation(&EntityRef::Body(id("body", "missing")));
+    assert_finding(
+        &wrong,
+        Check::Design,
+        Severity::Error,
+        "not a record of its anchored state",
+    );
+
+    let mut unstored = ir;
+    unstored.design.evaluations.clear();
+    assert_finding(
+        &unstored,
+        Check::Design,
+        Severity::Error,
+        "stores no state at its anchor",
+    );
+}
+
+#[test]
+fn an_input_pick_before_trailing_stateless_features_matches_current_state() {
+    let mut ir = named_cube();
+    let body_id = ir.geometry.bodies[0].id.clone();
+    ir.design.names = NameTable::default();
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude);
+    let mut datum_c = feature(
+        "c",
+        plane_datum(construction(vec![input(
+            "coincident",
+            Some(named(input_anchor(), vec![principal("xy_plane")])),
+            None,
+        )])),
+    );
+    datum_c.definition.operation = input_resolved_datum_operation(&EntityRef::Body(body_id));
+    ir.design.features.push(datum_c);
+    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+        unreachable!();
+    };
+    members.push(from(
+        json!({"kind": "feature", "value": key("feature", "c")}),
+    ));
+    ir.design.scopes[0].current[0].at =
+        from(json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "c")}}));
+    assert_clean(&ir);
+
+    ir.design.features[2].definition.operation =
+        input_resolved_datum_operation(&EntityRef::Body(id("body", "missing")));
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "not a record of its anchored state",
+    );
+}

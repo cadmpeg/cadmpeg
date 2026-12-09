@@ -209,9 +209,9 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportGroupFaceNotWritten.kind()));
 }
 
-/// A material bound to a `NurbsPatch` binds to the patch's face, and no loss says it was dropped.
+/// A material bound to a `NurbsPatch` binds to its occurrence.
 #[test]
-fn a_patch_material_binds_the_patch_face() {
+fn a_patch_material_binds_its_occurrence() {
     let text = r#"#usda 1.0
 def NurbsPatch "Sheet" (
     prepend apiSchemas = ["MaterialBindingAPI"]
@@ -242,13 +242,17 @@ def Scope "Looks"
 "#;
     let decoded = decode(text);
     let model = &decoded.ir().model;
-    let [face] = decoded.ir().geometry.faces.as_slice() else {
-        panic!("one face");
-    };
+    let occurrence = model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Sheet"))
+        .unwrap();
     let bound: Vec<_> = model
         .appearance_bindings
         .iter()
-        .filter(|binding| binding.target.entity == AppearanceTarget::Face(face.id.clone()))
+        .filter(|binding| {
+            binding.target.entity == AppearanceTarget::Occurrence(occurrence.id.clone())
+        })
         .filter_map(|binding| {
             model
                 .appearances
@@ -263,4 +267,20 @@ def Scope "Looks"
         .losses
         .iter()
         .any(|loss| loss.message.contains("material")));
+}
+
+#[test]
+fn preview_on_the_mesh_takes_priority_over_an_all_purpose_subset() {
+    let source = QUAD.replace(
+        "rel material:binding = </Looks/Grey>",
+        "rel material:binding:preview = </Looks/Grey>",
+    );
+    let result = decode(&source);
+    assert!(group_bindings(&result).is_empty());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::UsdLossCode::MaterialNotTransferred.kind()
+            && loss.message.contains("/M/Front")
+            && loss.message.contains("/Looks/Red")
+            && loss.message.contains("/Looks/Grey")
+    }));
 }

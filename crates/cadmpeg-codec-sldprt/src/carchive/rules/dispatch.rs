@@ -268,6 +268,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "sgCircularPattCntDim" => |r| sketch::pattcntdim(r),
         "sgDimEntityHelpData_c" => |r| sketch::dimentityhelp(r),
         "sgEllipseHandle" => |r| sketch::handle(r),
+        "sgParabolaHandle" => |r| sketch::handle(r),
         "sgEntHandle" => |r| sketch::enthandle(r),
         "sgExtEnt_c" => |r| sketch::extent(r),
         "sgLLDist" => |r| sketch::pntpntdist(r),
