@@ -1394,7 +1394,7 @@ fn restate_references(
 ) -> Result<(), CodecError> {
     let dropped = |id: &str| payload_of(id, |key| native.contains(key)).is_some();
     // The presentation records of a moved shape stay in the GUI document and
-    // the shape payload record: the validator resolves a model-class record's
+    // the shape's side entry: the validator resolves a model-class record's
     // target in the current geometry.
     let away = |id: &str| {
         payload_of(id, |key| {
@@ -1428,7 +1428,7 @@ fn restate_references(
     let tessellations = before - ir.model.tessellations.len();
     if bindings + tessellations > 0 {
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
-            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
+            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the side entries of their shapes"
         )));
     }
 
