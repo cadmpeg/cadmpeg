@@ -985,6 +985,9 @@ pub(super) fn plane_tool(
     ))))
 }
 
+/// Why the splitting tool that `picks` select does not state its surface: a
+/// member selects a Sketch curve (DR-1075), or names no face, Work Plane or
+/// Sketch curve.
 fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
     let count =
@@ -1007,6 +1010,7 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
+/// The projection of a tool group whose members all select Sketch curves (DR-1075).
 fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
     use cadmpeg_ir::design::selection::PickTarget;
     (!picks.is_empty()

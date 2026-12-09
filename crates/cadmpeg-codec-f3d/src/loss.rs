@@ -915,6 +915,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
     FeatureSplitToolFaceUnresolved,
+    /// A Split Body tool of Sketch curves is projected along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
