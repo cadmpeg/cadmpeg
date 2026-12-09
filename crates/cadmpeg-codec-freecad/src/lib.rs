@@ -138,8 +138,17 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     );
     let attachments =
         arena!(namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments"));
-    let shape_payloads =
-        arena!(namespace.arena_as_for_decode::<brep::ShapePayloadRecord>(ctx, "shape_payloads"));
+    let shape_payloads = match brep::parse_payloads(ctx, &properties, &entries) {
+        Ok(payloads) => payloads,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            return Ok(vec![finding(
+                Check::PayloadIntegrity,
+                format!("FCStd exact-shape payloads do not parse: {error}"),
+                None,
+            )]);
+        }
+    };
     let carrier_census =
         arena!(namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census"));
 
@@ -916,7 +925,6 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "objects", &graph.objects)?;
             namespace.set_arena(ctx, "extensions", &graph.extensions)?;
             namespace.set_arena(ctx, "properties", &graph.properties)?;
-            namespace.set_arena(ctx, "shape_payloads", &shape_payloads)?;
             namespace.set_arena(
                 ctx,
                 "carrier_census",
@@ -1375,16 +1383,6 @@ impl CodecBackend for FcstdCodec {
             cadmpeg_ir::products::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
-        // Only the FCStd writer reads this digest. Below `Full` it patches
-        // without one and reports the edits unverified, so the serialization and
-        // hash are not paid there.
-        if ctx.depth() == DecodeDepth::Design {
-            let digest = writer::target::uncarried_digest(ctx, &ir)?;
-            source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
-                digest,
-            );
-        }
         let mut body = {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
@@ -1405,6 +1403,24 @@ impl CodecBackend for FcstdCodec {
             body,
             source_fidelity,
         })
+    }
+
+    /// Only this codec's writer reads this digest. Below `Design` it patches
+    /// without one and reports the edits unverified, so the serialization
+    /// and hash are not paid there.
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        if ctx.depth() == DecodeDepth::Design {
+            let digest = writer::target::uncarried_digest(ctx, &decoded.ir)?;
+            decoded.source_fidelity.codec_digests.insert(
+                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
+                digest,
+            );
+        }
+        Ok(())
     }
 }
 

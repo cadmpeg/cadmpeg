@@ -14494,14 +14494,14 @@ name = "tail_word"
 offset = 82
 type = "u16"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "trailer"
 offset = 84
 type = "u32"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "record_id"
@@ -14581,21 +14581,21 @@ name = "tail_word"
 offset = 102
 type = "u16"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "trailer"
 offset = 104
 type = "u32"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record.field]]
 name = "record_id"
 offset = 108
 type = "u32"
 source = "spec"
-anchor = "All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
 
 [[record]]
 name = "sketch_line_record_legacy"

@@ -2,7 +2,7 @@
 //! Schema-aware STEP-to-IR decoding entry point.
 
 use crate::ids::kind;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -27,7 +27,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{self, Exchange, ParseDiagnostic, RawRecord, Value};
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
-use self::claims::{ClaimSets, SourceClaims};
+use self::claims::Claims;
 use self::closure_ids::ClosureIds;
 
 mod byte_classes;
@@ -87,19 +87,9 @@ impl Packaging {
 
 struct StageOutcome<T> {
     value: T,
-    claims: HashSet<u64>,
+    claims: Claims,
     losses: Vec<LossNote>,
     notes: Vec<String>,
-}
-
-/// Merge the smaller claim set into the larger one.
-fn merge_claims(target: &mut HashSet<u64>, mut source: HashSet<u64>) {
-    if source.len() > target.len() {
-        std::mem::swap(target, &mut source);
-    }
-    for claim in source {
-        target.insert(claim);
-    }
 }
 
 impl<T> std::ops::Deref for StageOutcome<T> {
@@ -121,7 +111,7 @@ struct StepDecodeSession<'ctx, 'arena> {
     matched: DialectMatch,
     source_attributes: BTreeMap<NonBlankString, String>,
     body: DecodeBody,
-    typed_records: ClaimSets,
+    typed_records: Claims,
     admitted_ir_entities: u64,
     ctx: &'ctx DecodeContext<'arena>,
 }
@@ -229,7 +219,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             matched: primary,
             source_attributes: attributes,
             body,
-            typed_records: ClaimSets::default(),
+            typed_records: Claims::default(),
             admitted_ir_entities: 0,
             ctx,
         }
@@ -249,7 +239,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
 
     fn absorb<T>(&mut self, outcome: &mut StageOutcome<T>) {
         self.typed_records
-            .admit(std::mem::take(&mut outcome.claims));
+            .append(std::mem::take(&mut outcome.claims));
 
         self.body.losses.append(&mut outcome.losses);
 
@@ -1018,7 +1008,7 @@ fn drop_with_lost_reference(
 fn give_up_instances(
     input: &[u8],
     exchange: &Exchange,
-    typed: &dyn SourceClaims,
+    typed: &Claims,
     statements: &[GivenUpPart],
     ctx: &DecodeContext<'_>,
 ) -> Result<(Vec<GivenUpPart>, Vec<LossNote>), CodecError> {
@@ -1130,7 +1120,7 @@ fn retain_unowned_carriers(
     exchange: &Exchange,
     ir: &mut CadIr,
     carrier_index: &index::CarrierIndex,
-    typed_records: &mut dyn SourceClaims,
+    typed_records: &mut Claims,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
@@ -1177,7 +1167,7 @@ fn retain_unowned_carriers(
             .get(&id)
             .and_then(|carrier| ir.geometry.points.get(carrier.index.0))
             .is_some_and(|point| point.source_object.is_some());
-        if !transferred && !referenced.get(&id).copied().unwrap_or_default() {
+        if !transferred && !referenced.get(id).unwrap_or_default() {
             typed_records.remove(id);
         }
     }
@@ -1202,7 +1192,7 @@ fn retain_unowned_carriers(
                 .map(|surface| surface.id.as_str()),
         )
         .filter_map(step_instance_id)
-        .filter(|id| exchange.records().contains_key(*id) && !referenced.contains_key(id));
+        .filter(|id| exchange.records().contains_key(*id) && !referenced.contains_key(*id));
     let mut unowned_direct_carriers = BTreeSet::new();
     for id in direct_carriers {
         unowned_direct_carriers.insert(id);
@@ -1348,8 +1338,8 @@ fn retain_unowned_carriers(
         };
         retains_carrier(carrier, &removed_closure, &protected)
     });
-    typed_records.retain(&mut |id| {
-        !unowned_pcurves.contains(id) && (!removed_closure.contains(*id) || protected.contains(*id))
+    typed_records.retain(|id| {
+        !unowned_pcurves.contains(&id) && (!removed_closure.contains(id) || protected.contains(id))
     });
     let protected_pcurves = unowned_pcurves
         .iter()
@@ -1470,14 +1460,65 @@ fn queue_closure_references(
     Ok(())
 }
 
-fn referenced_record_ids(
-    exchange: &Exchange,
+/// The referenced carriers and coordinates that retention reads, and for
+/// each whether a typed source references it as a coordinate.
+struct ReferencedRecords<'a> {
+    records: &'a crate::parse::Records,
+    /// One state per record position, in the `REFERENCE_*` bits.
+    states: Vec<u8>,
+    /// Referenced names that no record states.
+    unstated: BTreeMap<u64, bool>,
+}
+
+/// The record's inclusion was decided.
+const REFERENCE_DECIDED: u8 = 1;
+/// The record is an unowned carrier or an untransferred coordinate.
+const REFERENCE_INCLUDED: u8 = 2;
+/// The record is a `CARTESIAN_POINT`.
+const REFERENCE_COORDINATE: u8 = 4;
+/// A typed source references the coordinate.
+const REFERENCE_TRANSFERRED: u8 = 8;
+
+impl ReferencedRecords<'_> {
+    /// Whether `id` is referenced and kept, and if so whether a typed source
+    /// references it as a coordinate.
+    fn get(&self, id: u64) -> Option<bool> {
+        match self.records.position(id) {
+            Some(position) => {
+                let state = self.states[position];
+                (state & REFERENCE_INCLUDED != 0).then_some(state & REFERENCE_TRANSFERRED != 0)
+            }
+            None => self.unstated.get(&id).copied(),
+        }
+    }
+
+    fn contains_key(&self, id: u64) -> bool {
+        self.get(id).is_some()
+    }
+
+    /// The kept names in ascending order.
+    #[cfg(test)]
+    fn ids(&self) -> Vec<u64> {
+        let mut ids = self
+            .records
+            .keys()
+            .copied()
+            .filter(|&id| self.contains_key(id))
+            .chain(self.unstated.keys().copied())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    }
+}
+
+fn referenced_record_ids<'a>(
+    exchange: &'a Exchange,
     ir: &CadIr,
-    typed_records: &dyn SourceClaims,
+    typed_records: &Claims,
     carrier_index: &index::CarrierIndex,
     ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<u64, bool>, CodecError> {
-    let mut references = BTreeMap::new();
+) -> Result<ReferencedRecords<'a>, CodecError> {
+    let records = exchange.records();
     let include = |id: u64| {
         let point = carrier_index
             .points
@@ -1495,26 +1536,48 @@ fn referenced_record_ids(
                 .and_then(|index| ir.geometry.surfaces.get(index.0))
                 .is_some_and(|surface| surface.source_object.is_none())
             || (point.is_none_or(|point| point.source_object.is_none())
-                && exchange
-                    .records()
+                && records
                     .get(id)
                     .is_some_and(|record| record.partial("CARTESIAN_POINT").is_some()))
     };
-    for (&id, record) in exchange.records() {
+    let mut references = ReferencedRecords {
+        records,
+        states: ctx.alloc_filled(records.len(), 0_u8, "step retention reference states")?,
+        unstated: BTreeMap::new(),
+    };
+    let mut note = |id: u64, typed_source: bool| match records.position(id) {
+        Some(position) => {
+            let state = &mut references.states[position];
+            if *state & REFERENCE_DECIDED == 0 {
+                *state |= REFERENCE_DECIDED;
+                if include(id) {
+                    *state |= REFERENCE_INCLUDED;
+                }
+                if records.at(position).partial("CARTESIAN_POINT").is_some() {
+                    *state |= REFERENCE_COORDINATE;
+                }
+            }
+            if *state & REFERENCE_INCLUDED != 0
+                && typed_source
+                && *state & REFERENCE_COORDINATE != 0
+            {
+                *state |= REFERENCE_TRANSFERRED;
+            }
+        }
+        None => {
+            if include(id) {
+                references.unstated.entry(id).or_insert(false);
+            }
+        }
+    };
+    for (&id, record) in records {
         let typed_source = typed_records.contains(id);
         for parameter in record
             .partials
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            collect_source_references(
-                parameter,
-                exchange,
-                &include,
-                typed_source,
-                &mut references,
-                ctx,
-            )?;
+            collect_source_references(parameter, typed_source, &mut note, ctx)?;
         }
     }
     Ok(references)
@@ -1524,37 +1587,21 @@ fn referenced_record_ids(
 /// Reuse carrier positions to read existing model ownership without another index.
 fn collect_source_references(
     value: &Value,
-    exchange: &Exchange,
-    include: &impl Fn(u64) -> bool,
     typed_source: bool,
-    output: &mut BTreeMap<u64, bool>,
+    note: &mut impl FnMut(u64, bool),
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let _nested = ctx.enter_nested("step_reference_walk")?;
 
     match value {
-        Value::Reference(id) => {
-            if !include(*id) {
-                return Ok(());
-            }
-            let transferred = typed_source
-                && exchange
-                    .records()
-                    .get(*id)
-                    .is_some_and(|record| record.partial("CARTESIAN_POINT").is_some());
-
-            output
-                .entry(*id)
-                .and_modify(|previous| *previous |= transferred)
-                .or_insert(transferred);
-        }
+        Value::Reference(id) => note(*id, typed_source),
         Value::List(values) => {
             for value in values {
-                collect_source_references(value, exchange, include, typed_source, output, ctx)?;
+                collect_source_references(value, typed_source, note, ctx)?;
             }
         }
         Value::Typed(_, value) => {
-            collect_source_references(value, exchange, include, typed_source, output, ctx)?;
+            collect_source_references(value, typed_source, note, ctx)?;
         }
         _ => {}
     }
@@ -1640,7 +1687,7 @@ fn source_record_id(identity: &str) -> Option<u64> {
 fn byte_accounting(
     input: &[u8],
     exchange: &Exchange,
-    typed_records: &dyn SourceClaims,
+    typed_records: &Claims,
     header_spans: &[std::ops::Range<usize>],
     ctx: &DecodeContext<'_>,
 ) -> Result<ByteAccounting, CodecError> {
@@ -2010,7 +2057,7 @@ fn source_numeric_id(identity: &str, kind: &str) -> Option<u64> {
 
 fn inspect_opaque_offsets(
     exchange: &Exchange,
-    typed_records: &dyn SourceClaims,
+    typed_records: &Claims,
 ) -> std::collections::BTreeSet<usize> {
     let mut offsets = BTreeSet::new();
     for (id, record) in exchange.records() {

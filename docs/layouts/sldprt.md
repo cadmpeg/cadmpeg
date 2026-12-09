@@ -4049,8 +4049,8 @@ Parsed by:
 | 68 | 4 | `word` | `u32` | little | spec | two little-endian u16 endpoint indices at +64, a little-endian u32 |
 | 72 | 8 | `minus_one` | `f64` | little | spec | little-endian f64 `-1` at +72 |
 | 80 | 2 | `curve_type` | `u16` | little | spec | a little-endian u16 curve type at +80 · value `0` |
-| 82 | 2 | `tail_word` | `u16` | little | spec | All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
-| 84 | 4 | `trailer` | `u32` | little | spec | All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 82 | 2 | `tail_word` | `u16` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 84 | 4 | `trailer` | `u32` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
 | 88 | 4 | `record_id` | `u32` | little | spec | a little-endian u32 record identifier: 92 bytes for a line |
 
 ## `sketch_arc_record`
@@ -4072,9 +4072,9 @@ Parsed by:
 | 80 | 4 | `sense` | `i32` | little | spec | the sense at +80 and the centre index at +84 |
 | 84 | 2 | `center` | `u16` | little | spec | the sense at +80 and the centre index at +84 |
 | 86 | 16 | `minus_two` | `i32[4]` | little | spec | An arc then writes the little-endian u16 index of its centre point record and four little-endian i32 (`-2`) |
-| 102 | 2 | `tail_word` | `u16` | little | spec | All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
-| 104 | 4 | `trailer` | `u32` | little | spec | All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
-| 108 | 4 | `record_id` | `u32` | little | spec | All three end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 102 | 2 | `tail_word` | `u16` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 104 | 4 | `trailer` | `u32` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 108 | 4 | `record_id` | `u32` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
 
 ## `sketch_line_record_legacy`
 
