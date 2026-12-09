@@ -5,7 +5,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result as AnyResult};
-use cadmpeg_core::decode::{DecodeDepth, ResourceLimits};
+use cadmpeg_core::decode::{DecodeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
     target::TargetRequest, EncodeError, Encoder, ExportPlan, MissingStateForm, OutputNames, Outputs,
 };
@@ -47,10 +47,10 @@ pub(crate) struct ExportTarget {
 }
 
 impl ExportTarget {
-    /// The decode depth the selected encoder plans from.
+    /// What the selected encoder plans from.
     #[must_use]
-    pub(crate) fn request(&self) -> DecodeDepth {
-        self.encoder.request()
+    pub(crate) fn demand(&self) -> DecodeDemand {
+        self.encoder.demand()
     }
 }
 
