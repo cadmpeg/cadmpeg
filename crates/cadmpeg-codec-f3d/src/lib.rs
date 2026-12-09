@@ -119,7 +119,7 @@ mod xref;
 mod zip_write;
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -245,7 +245,7 @@ impl EncoderBackend for F3dCodec {
     const NAME: &'static str = "F3D";
     /// Patches the retained source, so it plans from the history and design
     /// records it rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

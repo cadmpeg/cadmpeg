@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for archive metadata without shape decoding. `FcstdCodec::inspect` returns ZIP entries and document version metadata.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for archive metadata without shape decoding. `FcstdCodec::inspect` returns ZIP entries and document version metadata.
 
 Semantic decode accepts `SchemaVersion` 2 (`Features`/`FeatureData`), 3, and 4 (`Objects`/`ObjectData`). An absent `FileVersion` defaults to `0`.
 

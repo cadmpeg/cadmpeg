@@ -194,7 +194,7 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
             .decode(
                 &mut Cursor::new(bytes.to_vec()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -392,12 +392,12 @@ fn decode_preserves_native_entities_and_graph() {
 #[test]
 fn a_geometry_depth_decode_builds_no_native_arena() {
     let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();
-    let decode = |depth| {
+    let decode = |depth: cadmpeg_core::decode::DecodeDepth| {
         IgesCodec
             .decode(
                 &mut Cursor::new(bytes.as_slice()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

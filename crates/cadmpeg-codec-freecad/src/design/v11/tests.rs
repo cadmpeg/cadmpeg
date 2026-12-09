@@ -47,7 +47,7 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
         .decode(
             &mut Cursor::new(bytes),
             &DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -150,7 +150,7 @@ fn reports_unstated_feature_outputs_at_decode() {
         .decode(
             &mut Cursor::new(CORE_OPERATIONS),
             &DecodeOptions {
-                depth: DecodeDepth::Design,
+                demand: DecodeDepth::Design.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -532,7 +532,7 @@ fn a_geometry_decode_states_the_root_and_no_design() {
         .decode(
             &mut Cursor::new(DESIGN_HISTORY),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
                 ..DecodeOptions::default()
             },
         )

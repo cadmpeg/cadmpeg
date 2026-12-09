@@ -792,7 +792,7 @@ fn shallow_part_studio_reports_omitted_design() {
         .decode(
             &mut std::io::Cursor::new(fixture("plate-fillet")),
             &DecodeOptions {
-                depth: DecodeDepth::Geometry,
+                demand: DecodeDepth::Geometry.into(),
                 ..DecodeOptions::default()
             },
         )
