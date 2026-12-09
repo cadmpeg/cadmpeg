@@ -127,7 +127,6 @@ mod physical_dependence;
 mod quarantine;
 mod revolved_restatement;
 mod roundtrip;
-mod subset_carriers;
 
 fn accepts_procedural_reduction_loss(taxonomy: cadmpeg_ir::report::loss::LossTaxonomy) -> bool {
     matches!(

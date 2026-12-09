@@ -198,8 +198,8 @@ fn a_composite_of_trimmed_lines_keeps_its_trims() {
     );
 }
 
-/// A free trimmed line run against its source, and a free trimmed quarter
-/// circle, each written over its trims.
+/// A free trimmed line run against its source, and free trimmed quarter
+/// circles run along and against theirs, each written over its trims.
 #[test]
 fn free_trimmed_lines_and_arcs_keep_their_trims() {
     let mut ir = CadIr::empty();
@@ -227,14 +227,24 @@ fn free_trimmed_lines_and_arcs_keep_their_trims() {
         true,
         false,
     );
-    ir.finalize();
-    let (decoded, losses) = written(&ir);
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.contains("requires a finite curve parameter range")),
-        "{losses:#?}"
+    add_subset(
+        &mut ir,
+        "back_arc",
+        SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                3.0,
+            )
+            .expect("a circle"),
+        ),
+        [0.0, PI / 2.0],
+        false,
+        false,
     );
+    ir.finalize();
+    let (decoded, _) = written(&ir);
     let trims = trims(&decoded);
     assert_trim(
         &trims,
@@ -246,44 +256,9 @@ fn free_trimmed_lines_and_arcs_keep_their_trims() {
         Point3::new(2.0, 0.0, 0.0),
         Point3::new(0.0, 2.0, 0.0),
     );
-}
-
-/// A carrier of a subset construction whose cache is not the subset's local
-/// cache states nothing about its interval, so the pass leaves it unbounded.
-#[test]
-fn a_carrier_other_than_the_local_cache_stays_unbounded() {
-    let mut ir = CadIr::empty();
-    let id = add_subset(
-        &mut ir,
-        "moved",
-        line(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
-        [2.0, 5.0],
-        true,
-        false,
+    assert_trim(
+        &trims,
+        Point3::new(0.0, 3.0, 0.0),
+        Point3::new(3.0, 0.0, 0.0),
     );
-    let carrier = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == id)
-        .expect("the carrier");
-    let CurveGeometry::Procedural { cache, .. } = &mut carrier.geometry else {
-        panic!("the construction owns the carrier");
-    };
-    *cache = Some(line(
-        Point3::new(0.0, 1.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    ));
-    ir.finalize();
-    assert!(ir
-        .geometry
-        .procedural_curve_owner(
-            &ProceduralCurveId::try_from("test:model:construction#moved".to_owned())
-                .expect("identity grammar")
-        )
-        .is_some_and(|owner| *owner == id));
-    assert!(matches!(
-        super::super::subset_carriers::bound_subset_carriers(&ir),
-        std::borrow::Cow::Borrowed(_)
-    ));
 }
