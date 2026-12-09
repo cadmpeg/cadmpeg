@@ -1137,7 +1137,7 @@ stores origin XYZ and uses the implicit positive X and Y directions for
 U and V. Both selectors store no bounds. The latter ends after the origin
 and stores no direction fields. Selector `08 68 1d` stores origin XYZ
 followed by V's signed Y component; U is positive X. The stored component
-has magnitude one. Selector `d4 a0` stores origin XYZ, U's X and Z
+has magnitude one. This selector stores no bounds and ends after the signed V component. Selector `d4 a0` stores origin XYZ, U's X and Z
 components, and the four increasing bounds. U's Y component is zero.
 In the 74-byte `d4 a0` form, mask bit `80` supplies V's positive unit Y
 component. The 82-byte `d4 a0` form stores V's signed Y component between

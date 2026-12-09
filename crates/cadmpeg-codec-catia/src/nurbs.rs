@@ -276,6 +276,18 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_trim_interval_from_carrier_bounds(
+        &mut self,
+        record: usize,
+        bounds: [f64; 2],
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds.note(format!(
+                "For scalar trim record at byte {record}, inferred the varying interval [{}, {}] from the carrier bounds.", bounds[0], bounds[1]
+            )),
+        );
+    }
+
     pub(crate) fn push_endpoint_station_reading_inferred(
         &mut self,
         record: usize,
