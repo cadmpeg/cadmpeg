@@ -1177,7 +1177,7 @@ fn retain_unowned_carriers(
             .get(&id)
             .and_then(|carrier| ir.geometry.points.get(carrier.index.0))
             .is_some_and(|point| point.source_object.is_some());
-        if !transferred && !referenced.get(&id).copied().unwrap_or_default() {
+        if !transferred && !referenced.get(id).unwrap_or_default() {
             typed_records.remove(id);
         }
     }
@@ -1202,7 +1202,7 @@ fn retain_unowned_carriers(
                 .map(|surface| surface.id.as_str()),
         )
         .filter_map(step_instance_id)
-        .filter(|id| exchange.records().contains_key(*id) && !referenced.contains_key(id));
+        .filter(|id| exchange.records().contains_key(*id) && !referenced.contains_key(*id));
     let mut unowned_direct_carriers = BTreeSet::new();
     for id in direct_carriers {
         unowned_direct_carriers.insert(id);
@@ -1470,14 +1470,65 @@ fn queue_closure_references(
     Ok(())
 }
 
-fn referenced_record_ids(
-    exchange: &Exchange,
+/// The referenced carriers and coordinates that retention reads, and for
+/// each whether a typed source references it as a coordinate.
+struct ReferencedRecords<'a> {
+    records: &'a crate::parse::Records,
+    /// One state per record position, in the `REFERENCE_*` bits.
+    states: Vec<u8>,
+    /// Referenced names that no record states.
+    unstated: BTreeMap<u64, bool>,
+}
+
+/// The record's inclusion was decided.
+const REFERENCE_DECIDED: u8 = 1;
+/// The record is an unowned carrier or an untransferred coordinate.
+const REFERENCE_INCLUDED: u8 = 2;
+/// The record is a `CARTESIAN_POINT`.
+const REFERENCE_COORDINATE: u8 = 4;
+/// A typed source references the coordinate.
+const REFERENCE_TRANSFERRED: u8 = 8;
+
+impl ReferencedRecords<'_> {
+    /// Whether `id` is referenced and kept, and if so whether a typed source
+    /// references it as a coordinate.
+    fn get(&self, id: u64) -> Option<bool> {
+        match self.records.position(id) {
+            Some(position) => {
+                let state = self.states[position];
+                (state & REFERENCE_INCLUDED != 0).then_some(state & REFERENCE_TRANSFERRED != 0)
+            }
+            None => self.unstated.get(&id).copied(),
+        }
+    }
+
+    fn contains_key(&self, id: u64) -> bool {
+        self.get(id).is_some()
+    }
+
+    /// The kept names in ascending order.
+    #[cfg(test)]
+    fn ids(&self) -> Vec<u64> {
+        let mut ids = self
+            .records
+            .keys()
+            .copied()
+            .filter(|&id| self.contains_key(id))
+            .chain(self.unstated.keys().copied())
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    }
+}
+
+fn referenced_record_ids<'a>(
+    exchange: &'a Exchange,
     ir: &CadIr,
     typed_records: &dyn SourceClaims,
     carrier_index: &index::CarrierIndex,
     ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<u64, bool>, CodecError> {
-    let mut references = BTreeMap::new();
+) -> Result<ReferencedRecords<'a>, CodecError> {
+    let records = exchange.records();
     let include = |id: u64| {
         let point = carrier_index
             .points
@@ -1495,26 +1546,48 @@ fn referenced_record_ids(
                 .and_then(|index| ir.geometry.surfaces.get(index.0))
                 .is_some_and(|surface| surface.source_object.is_none())
             || (point.is_none_or(|point| point.source_object.is_none())
-                && exchange
-                    .records()
+                && records
                     .get(id)
                     .is_some_and(|record| record.partial("CARTESIAN_POINT").is_some()))
     };
-    for (&id, record) in exchange.records() {
+    let mut references = ReferencedRecords {
+        records,
+        states: ctx.alloc_filled(records.len(), 0_u8, "step retention reference states")?,
+        unstated: BTreeMap::new(),
+    };
+    let mut note = |id: u64, typed_source: bool| match records.position(id) {
+        Some(position) => {
+            let state = &mut references.states[position];
+            if *state & REFERENCE_DECIDED == 0 {
+                *state |= REFERENCE_DECIDED;
+                if include(id) {
+                    *state |= REFERENCE_INCLUDED;
+                }
+                if records.at(position).partial("CARTESIAN_POINT").is_some() {
+                    *state |= REFERENCE_COORDINATE;
+                }
+            }
+            if *state & REFERENCE_INCLUDED != 0
+                && typed_source
+                && *state & REFERENCE_COORDINATE != 0
+            {
+                *state |= REFERENCE_TRANSFERRED;
+            }
+        }
+        None => {
+            if include(id) {
+                references.unstated.entry(id).or_insert(false);
+            }
+        }
+    };
+    for (&id, record) in records {
         let typed_source = typed_records.contains(id);
         for parameter in record
             .partials
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            collect_source_references(
-                parameter,
-                exchange,
-                &include,
-                typed_source,
-                &mut references,
-                ctx,
-            )?;
+            collect_source_references(parameter, typed_source, &mut note, ctx)?;
         }
     }
     Ok(references)
@@ -1524,37 +1597,21 @@ fn referenced_record_ids(
 /// Reuse carrier positions to read existing model ownership without another index.
 fn collect_source_references(
     value: &Value,
-    exchange: &Exchange,
-    include: &impl Fn(u64) -> bool,
     typed_source: bool,
-    output: &mut BTreeMap<u64, bool>,
+    note: &mut impl FnMut(u64, bool),
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let _nested = ctx.enter_nested("step_reference_walk")?;
 
     match value {
-        Value::Reference(id) => {
-            if !include(*id) {
-                return Ok(());
-            }
-            let transferred = typed_source
-                && exchange
-                    .records()
-                    .get(*id)
-                    .is_some_and(|record| record.partial("CARTESIAN_POINT").is_some());
-
-            output
-                .entry(*id)
-                .and_modify(|previous| *previous |= transferred)
-                .or_insert(transferred);
-        }
+        Value::Reference(id) => note(*id, typed_source),
         Value::List(values) => {
             for value in values {
-                collect_source_references(value, exchange, include, typed_source, output, ctx)?;
+                collect_source_references(value, typed_source, note, ctx)?;
             }
         }
         Value::Typed(_, value) => {
-            collect_source_references(value, exchange, include, typed_source, output, ctx)?;
+            collect_source_references(value, typed_source, note, ctx)?;
         }
         _ => {}
     }

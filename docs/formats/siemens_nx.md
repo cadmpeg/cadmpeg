@@ -975,12 +975,14 @@ ordinal, inflated offset, byte length, SHA-256, and tagged production. A map
 retains every ordered entry and its four terminal bytes. A PMARK retains every field.
 A section terminator retains the closed section's kind and start offset.
 Metadata spans do not overlap. Each definition is shared in memory and serialized
-once, including custom type name and description. Instances join their schema
-and retain identity, variable count, exact field ranges, and ordered typed values.
-Floating values are sixteen-digit lowercase IEEE-754 hexadecimal bit strings;
-nonfinite and subnormal physical values are preserved. Pointer value `1` is null,
-node identities exceed one, direct zero and an extended zero quotient are invalid,
-and the independent pointer status is `0` or `1`.
+once, including custom type name and description. An instance row joins its
+schema and retains its XMT, variable count, identity offset, and event range. It
+does not copy the field values: the retained inflated stream holds them, and
+extraction and source admission read them from it. Extraction reads floating
+values as their bit patterns, so nonfinite and subnormal physical values are
+preserved. Pointer value `1` is null, node identities exceed one, direct zero
+and an extended zero quotient are invalid, and the independent pointer status is
+`0` or `1`.
 
 Physical coverage is the sequential owned prefix. A declaration plus first
 instance contributes once; its schema metadata view does not add coverage.

@@ -1382,6 +1382,13 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
     );
+    assert!(typed.sketch_notes.iter().any(|note| {
+        note.code == SldprtLossCode::DesignSketchEntityNative.kind()
+            && note.message.contains("sldprt:sketch-text")
+            && note
+                .message
+                .contains("stored geometry has no resolved planar curve")
+    }));
     let text = typed
         .sketches
         .entities
