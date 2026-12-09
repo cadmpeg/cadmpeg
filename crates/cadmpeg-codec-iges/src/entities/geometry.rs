@@ -358,13 +358,32 @@ fn base_geometry_line_font_valid(
 }
 
 #[derive(Clone, Copy)]
-enum ControlPointPlane {
-    Unique,
+pub(crate) enum ControlPointPlane {
+    /// The unit normal of the one plane that holds the control points.
+    Unique(Vector3),
     NonPlanar,
     NoUniquePlane,
 }
 
-fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
+/// The tolerance of a Type 126 planarity claim: the Global minimum resolution,
+/// or the roundoff of the control-point coordinates where that is larger.
+pub(crate) fn spline_plane_tolerance(points: &[Point3], minimum_resolution: f64) -> f64 {
+    let point_scale = points
+        .iter()
+        .skip(1)
+        .map(|point| point.distance(points[0]))
+        .filter(|distance| distance.is_finite())
+        .fold(1.0, f64::max);
+    minimum_resolution.max(point_scale * COMPUTATION_TOLERANCE)
+}
+
+/// Whether the active-range endpoints of a Type 126 curve coincide, which its
+/// `PROP2` states.
+pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) -> bool {
+    distance == 0.0 || distance < minimum_resolution
+}
+
+pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
     let Some(origin) = points.first().copied() else {
         return ControlPointPlane::NoUniquePlane;
     };
@@ -394,7 +413,7 @@ fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPoi
     {
         ControlPointPlane::NonPlanar
     } else {
-        ControlPointPlane::Unique
+        ControlPointPlane::Unique(normal)
     }
 }
 
@@ -2549,15 +2568,8 @@ pub(crate) fn project_geometry(
                 point[2].get() * factor,
             )
         }));
-        let point_scale = raw_control_points
-            .iter()
-            .skip(1)
-            .map(|point| point.distance(raw_control_points[0]))
-            .filter(|distance| distance.is_finite())
-            .fold(1.0, f64::max);
-        let plane_tolerance = global
-            .minimum_resolution_mm()
-            .max(point_scale * COMPUTATION_TOLERANCE);
+        let plane_tolerance =
+            spline_plane_tolerance(&raw_control_points, global.minimum_resolution_mm());
         let plane = classify_control_point_plane(&raw_control_points, plane_tolerance);
         let planar = flags[0] == Some(1);
         let plane_claim_valid = if planar {
@@ -2582,7 +2594,7 @@ pub(crate) fn project_geometry(
                     && !matches!(plane, ControlPointPlane::NonPlanar)
             })
         } else {
-            !matches!(plane, ControlPointPlane::Unique)
+            !matches!(plane, ControlPointPlane::Unique(_))
         };
         if !plane_claim_valid {
             super::push_attributed_loss(&mut losses, entry,
@@ -2636,8 +2648,7 @@ pub(crate) fn project_geometry(
             continue;
         };
         let endpoint_distance = start.distance(end.get());
-        let resolution = global.minimum_resolution_mm();
-        let closed = endpoint_distance == 0.0 || endpoint_distance < resolution;
+        let closed = spline_endpoints_coincide(endpoint_distance, global.minimum_resolution_mm());
         if flags[1] != Some(i64::from(closed)) {
             super::push_attributed_loss(
                 &mut losses,

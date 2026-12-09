@@ -638,6 +638,40 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
             [0, 1, 1, 0],
         ),
         (
+            "planar-within-resolution",
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(2.0, 1.0, 0.001),
+                ],
+                None,
+                false,
+            )
+            .expect("valid planar-within-resolution NURBS"),
+            [1, 0, 1, 0],
+        ),
+        (
+            "closed-within-resolution",
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.001, 0.0, 0.0),
+                ],
+                None,
+                false,
+            )
+            .expect("valid closed-within-resolution NURBS"),
+            [1, 1, 1, 0],
+        ),
+        (
             "equal-weight-rational",
             NurbsCurve::from_lanes(
                 1,

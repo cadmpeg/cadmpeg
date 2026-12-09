@@ -7,7 +7,10 @@
 
 use crate::entities::affine_parameter_map;
 use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
-use crate::entities::geometry::curve_is_line;
+use crate::entities::geometry::{
+    classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
+    ControlPointPlane,
+};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -54,10 +57,6 @@ use records::{ModelRecords, TopologyIndex};
 const EPS_WRITE_POSITION: f64 = 1.0e-8;
 const EPS_WRITE_DEGENERATE: f64 = 1.0e-10;
 
-const NURBS_CLOSEDNESS_TOLERANCE: f64 = EPS_WRITE_DEGENERATE;
-// Roundoff guard for geometric plane classification. This is not serialized
-// as an IGES tolerance and never supplies a normal for a non-unique plane.
-const NURBS_PLANE_COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const WRITER_ENDPOINT_RELATIVE_TOLERANCE: f64 = EPS_WRITE_POSITION;
 #[derive(Clone, Copy)]
 enum EntityStatus {
@@ -541,6 +540,7 @@ fn append_color_definitions(
                         parameter_body: parameters.clone().into_bytes(),
                         transform: None,
                         restates: restates.iter().cloned().collect(),
+                        spline_claims: None,
                     });
                     index
                 });
@@ -621,6 +621,7 @@ fn append_name_properties(
             parameter_body: format!("1,{}H{name};", name.len()).into_bytes(),
             transform: None,
             restates,
+            spline_claims: None,
         });
         next_sequence = next_sequence.checked_add(2).ok_or_else(|| {
             CodecError::NotImplemented("IGES directory sequence overflows".into())
@@ -914,6 +915,7 @@ fn synthesize(
     if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
         losses.push(loss);
     }
+    state_spline_claims(&mut entities, minimum_resolution)?;
     let counts = entity_counts(&entities);
     let bytes = encode_file(
         &entities,
@@ -2575,6 +2577,7 @@ fn brep_entities(
                 parameter_body: parameters.into_bytes(),
                 transform: None,
                 restates: vertex_ids.clone(),
+                spline_claims: None,
             });
 
             let mut edge_ids = body_edge_ids.into_iter().collect::<Vec<_>>();
@@ -2616,6 +2619,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform: None,
                     restates: edge_ids.clone(),
+                    spline_claims: None,
                 });
                 Some(index)
             };
@@ -2760,6 +2764,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform: None,
                     restates: vec![loop_id.as_str().to_owned()],
+                    spline_claims: None,
                 });
                 loop_indices.insert(loop_id.as_str().to_owned(), index);
             }
@@ -2795,6 +2800,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform: None,
                     restates: vec![face_id.as_str().to_owned()],
+                    spline_claims: None,
                 });
                 presentations.insert(index, face_presentation(ir, face));
                 face_indices.insert(face_id.as_str().to_owned(), index);
@@ -2856,6 +2862,7 @@ fn brep_entities(
                         parameter_body: parameters.into_bytes(),
                         transform: None,
                         restates: vec![shell.id.as_str().to_owned()],
+                        spline_claims: None,
                     });
                     if body.kind == BodyKind::Sheet {
                         presentations.insert(index, body_presentation(ir, body));
@@ -2901,6 +2908,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform,
                     restates: vec![body.id.as_str().to_owned()],
+                    spline_claims: None,
                 });
                 presentations.insert(index, body_presentation(ir, body));
             }
@@ -3660,6 +3668,7 @@ fn topology_entities(
                 parameter_body: parameters.into_bytes(),
                 transform: None,
                 restates: vec![face.id.as_str().to_owned()],
+                spline_claims: None,
             });
             presentations.insert(index, trimmed_face_presentation(ir, body, face));
             Ok(())
@@ -4427,6 +4436,7 @@ fn boundary_entity(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -4570,6 +4580,7 @@ fn curve_on_surface_entity(
         .into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -4613,6 +4624,7 @@ fn push_composite_entity_with_reference_offset(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     });
     Ok(index)
 }
@@ -6024,6 +6036,7 @@ fn point_entity_with_status(position: FinitePoint3, status: EntityStatus) -> Ent
         parameter_body: format!("{},{},{};", number(x), number(y), number(z)).into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     }
 }
 
@@ -6041,6 +6054,7 @@ fn direction_entity(direction: Vector3) -> Result<Entity, CodecError> {
         parameter_body: format!("{},{},{};", number(x), number(y), number(z)).into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -6347,6 +6361,7 @@ fn extrusion_surface_entities(
         .into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     });
     Ok(entities)
 }
@@ -6561,6 +6576,7 @@ fn revolution_surface_entities(
             .into_bytes(),
             transform: None,
             restates: Vec::new(),
+            spline_claims: None,
         },
     ])
 }
@@ -6591,6 +6607,7 @@ fn surface_entities(
                     parameter_body: b"0,0,1,0,0,0,0,0,0;".to_vec(),
                     transform: Some(placement(origin, u_axis, v_axis)?),
                     restates: Vec::new(),
+                    spline_claims: None,
                 }]);
             }
             let (mut entities, location, axis, reference) =
@@ -6611,6 +6628,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             });
             Ok(entities)
         }
@@ -6639,6 +6657,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6680,6 +6699,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6713,6 +6733,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6750,6 +6771,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6884,6 +6906,7 @@ fn encode_nurbs_surface(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -7730,6 +7753,7 @@ fn append_unbounded_line(
         .into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     });
     restate(&mut entities[index..], curve_id.as_str());
     Ok(index)
@@ -8037,6 +8061,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Circle(circle_curve) => {
@@ -8072,6 +8097,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(center, reference, y_axis)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Ellipse(ellipse_curve) => {
@@ -8120,6 +8146,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(center, major, y_axis)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Parabola(parabola_curve) => {
@@ -8150,6 +8177,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(vertex, x_axis, major)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Hyperbola(hyperbola_curve) => {
@@ -8192,6 +8220,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(center, major, y_axis)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Nurbs(nurbs) => encode_nurbs(ctx, nurbs, range, "NURBS"),
@@ -8259,16 +8288,11 @@ fn encode_nurbs(
     let polynomial = weights
         .first()
         .is_some_and(|first| weights.iter().all(|weight| weight == first));
-    let control_points = nurbs.pole_rows().raw_points();
-    let plane_normal = nurbs_plane_normal(&control_points);
-    let planar = plane_normal.is_some();
-    let closed = nurbs_is_closed(ctx, nurbs, range.get())?;
+    let endpoint_distance = nurbs_endpoint_distance(ctx, nurbs, range.get())?;
     let k = control_count - 1;
     let mut parameters = format!(
-        "{k},{},{},{},{},{}",
+        "{k},{},{PLANAR_CLAIM},{CLOSED_CLAIM},{},{}",
         nurbs.degree(),
-        i32::from(planar),
-        i32::from(closed),
         i32::from(polynomial),
         i32::from(nurbs.periodic())
     );
@@ -8290,11 +8314,8 @@ fn encode_nurbs(
         parameters.push(',');
         parameters.push_str(&number(value));
     }
-    let normal = plane_normal.unwrap_or(Vector3::new(0.0, 0.0, 0.0));
-    for value in [normal.x, normal.y, normal.z] {
-        parameters.push(',');
-        parameters.push_str(&number(finite(value, "NURBS plane normal component")?));
-    }
+    parameters.push(',');
+    parameters.push_str(PLANE_NORMAL_CLAIM);
     parameters.push(';');
     let status = if label == "PCURVE" {
         EntityStatus::ParameterCurve
@@ -8309,72 +8330,59 @@ fn encode_nurbs(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: Some(SplineClaims {
+            control_points: nurbs.pole_rows().raw_points(),
+            endpoint_distance,
+        }),
     })
 }
 
-fn nurbs_plane_normal(points: &[Point3]) -> Option<Vector3> {
-    let origin = points.first().copied()?;
-    let distances = points
-        .iter()
-        .map(|point| point.distance(origin))
-        .collect::<Vec<_>>();
-    if distances.iter().any(|distance| !distance.is_finite()) {
-        return None;
+/// States the planarity and closure claims of each Type 126 entity by the
+/// rules the reader checks them with, under the Global minimum resolution of
+/// the file.
+fn state_spline_claims(entities: &mut [Entity], minimum_resolution: f64) -> Result<(), CodecError> {
+    for entity in entities {
+        let Some(claims) = entity.spline_claims.take() else {
+            continue;
+        };
+        let tolerance = spline_plane_tolerance(&claims.control_points, minimum_resolution);
+        let normal = match classify_control_point_plane(&claims.control_points, tolerance) {
+            ControlPointPlane::Unique(normal) => Some(normal),
+            ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
+        };
+        let closed = claims
+            .endpoint_distance
+            .is_some_and(|distance| spline_endpoints_coincide(distance, minimum_resolution));
+        let normal_fields = normal
+            .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
+            .into_iter()
+            .map(|value| finite(value, "NURBS plane normal component").map(number))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(",");
+        let body = std::str::from_utf8(&entity.parameter_body)
+            .map_err(|_| CodecError::Malformed("IGES Type 126 parameters are not ASCII".into()))?
+            .replacen(PLANAR_CLAIM, if normal.is_some() { "1" } else { "0" }, 1)
+            .replacen(CLOSED_CLAIM, if closed { "1" } else { "0" }, 1)
+            .replacen(PLANE_NORMAL_CLAIM, &normal_fields, 1);
+        entity.parameter_body = body.into_bytes();
     }
-    let scale = distances.into_iter().fold(1.0, f64::max);
-    let tolerance = NURBS_PLANE_COMPUTATION_TOLERANCE * scale;
-    let mut first_direction = None;
-    for point in points.iter().skip(1) {
-        let direction = point.vector_from(origin);
-        let length = direction.norm();
-        if !length.is_finite() {
-            return None;
-        }
-        if length > tolerance {
-            first_direction = Some(direction);
-            break;
-        }
-    }
-    let first_direction = first_direction?;
-    let normal_threshold = NURBS_PLANE_COMPUTATION_TOLERANCE * scale * first_direction.norm();
-    let mut normal = None;
-    for point in points.iter().skip(1) {
-        let candidate = first_direction.cross(point.vector_from(origin));
-        let length = candidate.norm();
-        if !length.is_finite() {
-            return None;
-        }
-        if length > normal_threshold {
-            normal = Some(candidate);
-            break;
-        }
-    }
-    let normal = normal?;
-    let normal_length = normal.norm();
-    if !normal_length.is_finite() || normal_length <= f64::EPSILON {
-        return None;
-    }
-    let unit_normal = normal.scale(1.0 / normal_length);
-    points
-        .iter()
-        .all(|point| unit_normal.dot(point.vector_from(origin)).abs() <= tolerance)
-        .then_some(unit_normal)
+    Ok(())
 }
 
-/// Whether `nurbs` starts and ends at one point over the parameter `range`
-/// that its Type 126 entity states.
-fn nurbs_is_closed(
+/// The distance between the points of `nurbs` at the ends of the parameter
+/// `range` that its Type 126 entity states; `None` where either is not finite.
+fn nurbs_endpoint_distance(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsCurve,
     range: [f64; 2],
-) -> Result<bool, CodecError> {
+) -> Result<Option<f64>, CodecError> {
     let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
         nurbs,
         range[0],
     ))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(end) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
@@ -8382,15 +8390,9 @@ fn nurbs_is_closed(
         range[1],
     ))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let scale = nurbs
-        .control_points()
-        .iter()
-        .map(|point| point.distance(start.get()))
-        .filter(|distance| distance.is_finite())
-        .fold(1.0, f64::max);
-    Ok(start.distance(end.get()) <= NURBS_CLOSEDNESS_TOLERANCE * scale)
+    Ok(Some(start.distance(end.get())))
 }
 
 fn flatten_curve(geometry: &SolvedCurveGeometry) -> Result<CurveGeometry, CodecError> {
@@ -8822,7 +8824,23 @@ struct Entity {
     transform: Option<Placement>,
     /// The ids of the neutral records this entity states.
     restates: Vec<String>,
+    /// What the planarity and closure claims of a Type 126 entity rest on,
+    /// until [`state_spline_claims`] states them.
+    spline_claims: Option<SplineClaims>,
 }
+
+/// The control points and the active-range endpoint distance of a Type 126
+/// entity. Its `PROP1`, `PROP2` and plane normal depend on the Global minimum
+/// resolution, which the writer fixes after it encodes the entities.
+#[derive(Clone)]
+struct SplineClaims {
+    control_points: Vec<Point3>,
+    endpoint_distance: Option<f64>,
+}
+
+const PLANAR_CLAIM: &str = "@PLANAR@";
+const CLOSED_CLAIM: &str = "@CLOSED@";
+const PLANE_NORMAL_CLAIM: &str = "@NORMAL@";
 
 impl Entity {
     fn parameter_text(&self) -> Vec<u8> {
@@ -8882,6 +8900,7 @@ fn encode_file(
                     parameter_body: format!("{transform_parameters};").into_bytes(),
                     transform: None,
                     restates: Vec::new(),
+                    spline_claims: None,
                 },
                 0_u32,
                 None,

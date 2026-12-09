@@ -92,7 +92,8 @@ fn transformed_nurbs_overflow_is_refused_without_changing_the_source() {
 }
 
 /// The Type 126 closed flag (PROP2) states whether the curve starts and ends
-/// at one point over the parameter range that the entity states.
+/// at one point over the parameter range that the entity states, within the
+/// Global minimum resolution.
 #[test]
 fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
     let radius = cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("a radius");
@@ -118,13 +119,16 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
         ([domain[0], domain[0].midpoint(domain[1])], "0"),
         ([domain[0].midpoint(domain[1]), domain[1]], "0"),
     ] {
-        let entity = crate::writer::encode_nurbs(
+        let mut entities = [crate::writer::encode_nurbs(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &circle,
             cadmpeg_ir::units::FiniteVector::new(range).expect("a finite range"),
             "circle",
         )
-        .expect("the curve is written");
+        .expect("the curve is written")];
+        crate::writer::state_spline_claims(&mut entities, cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+            .expect("the claims are stated");
+        let [entity] = entities;
         let parameters = String::from_utf8(entity.parameter_body).expect("ASCII parameters");
         assert_eq!(entity.type_code, 126);
         assert_eq!(
