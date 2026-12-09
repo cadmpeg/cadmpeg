@@ -393,91 +393,6 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
     assert!(threaded_hole_templates(&[label], &[record], &[unknown]).is_empty());
 }
 
-fn template_inputs(
-    value: &str,
-) -> (
-    crate::native::features::FeatureOperationLabel,
-    FeatureOperationRecord,
-    crate::native::features::FeaturePayloadString,
-) {
-    let label = crate::native::features::FeatureOperationLabel {
-        id: "operation#template".to_string(),
-        section_link: "section#0".to_string(),
-        ordinal: 0,
-        value: "SIMPLE HOLE".to_string(),
-        objects: crate::om::header_references::HeaderReferences([None; 4]),
-        stable_identity: None,
-        source_offset: 100,
-    };
-    let record = FeatureOperationRecord {
-        id: "record#template".to_string(),
-        operation_label: label.id.clone(),
-        ordinal: 0,
-        sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(b"a"),
-        payload_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(b"b"),
-        stable_identity: None,
-        core: None,
-        linked_face_payload: None,
-        span: crate::native::features::operation_record::OperationRecordSpan::new(90, 120, 40)
-            .unwrap(),
-    };
-    let string = crate::native::features::FeaturePayloadString {
-        id: "payload-string#template-0".to_string(),
-        operation_record: record.id.clone(),
-        ordinal: 0,
-        value: crate::payload_text::PayloadText::new(value.to_string()).unwrap(),
-        source_offset: 130,
-    };
-    (label, record, string)
-}
-
-#[derive(Clone, Copy)]
-enum TemplateRoute {
-    Simple,
-    Threaded,
-}
-
-fn assert_template_route_admits(value: &str, route: TemplateRoute) {
-    let (label, record, string) = template_inputs(value);
-    let call = |labels: &[crate::native::features::FeatureOperationLabel],
-                records: &[FeatureOperationRecord],
-                strings: &[crate::native::features::FeaturePayloadString]| {
-        match route {
-            TemplateRoute::Simple => crate::native::features::holes::feature_simple_hole_templates(
-                labels, records, strings,
-            )
-            .len(),
-            TemplateRoute::Threaded => {
-                crate::native::features::holes::feature_threaded_hole_templates(
-                    labels, records, strings,
-                )
-                .len()
-            }
-        }
-    };
-    let admitted = {
-        call(
-            std::slice::from_ref(&label),
-            std::slice::from_ref(&record),
-            std::slice::from_ref(&string),
-        )
-    };
-    assert_eq!(admitted, 1);
-}
-
-#[test]
-fn simple_hole_template_route_admits_one_template() {
-    assert_template_route_admits(
-        "Hole_GeneralHole_Simple_Through_StartChamfer_EndChamfer",
-        TemplateRoute::Simple,
-    );
-}
-
-#[test]
-fn threaded_hole_template_route_admits_one_template() {
-    assert_template_route_admits("Hole_ThreadedHole_M Profile_Blind", TemplateRoute::Threaded);
-}
-
 fn repeated_scalar_lane_container() -> crate::container::Container<'static> {
     let mut scalar = 25.4f64.to_be_bytes();
     scalar[0] -= 0x10;
@@ -653,7 +568,7 @@ fn simple_group_inputs() -> (
         .map(|label| FeatureSimpleHoleRepeatedScalarLane {
             id: format!("lane-{}", label.id),
             operation_label: label.id.clone(),
-            values: crate::om::nonempty::NonEmpty::new([crate::om::scalar::RepeatedScalar {
+            values: cadmpeg_core::nonempty::NonEmpty::new([crate::om::scalar::RepeatedScalar {
                 scalar,
                 witness_offsets: [1, 2],
             }])
@@ -711,7 +626,7 @@ fn nx_simple_hole_construction_groups_require_shared_four_block_identity() {
     let lane = |operation: &str| FeatureSimpleHoleRepeatedScalarLane {
         id: format!("lane-{operation}"),
         operation_label: operation.into(),
-        values: crate::om::nonempty::NonEmpty::new([crate::om::scalar::RepeatedScalar {
+        values: cadmpeg_core::nonempty::NonEmpty::new([crate::om::scalar::RepeatedScalar {
             scalar: {
                 let mut raw = 25.4_f64.to_be_bytes();
                 raw[0] -= 0x10;

@@ -60,6 +60,13 @@ class SpecWordingCheck(harness.FixtureCase):
         self.assertEqual(harness.statuses(results), ["WARN"])
         self.assertEqual(len(results[0].details), len(lines))
 
+    def test_progress_wording_in_an_open_item_file_warns(self) -> None:
+        path = "docs/formats/f3d-open-items/1-records/DR-90.md"
+        self.repo.commit({path: "### DR-90. Item\n\n**Question.** Not yet read.\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn(f"{path}:3:", results[0].details[0])
+
     def test_unchanged_progress_wording_does_not_warn(self) -> None:
         path = "docs/formats/f3d.md"
         self.repo.commit({path: "# F3D\nCurrently unknown.\n"})

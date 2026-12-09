@@ -1802,3 +1802,70 @@ fn worker_threads_mesh_a_batch_as_the_calling_thread_does() {
         assert_eq!(parallel, serial, "refused session: {refused}");
     }
 }
+
+/// Faces meshed ahead and then asked for batch by batch get the meshes and
+/// refusals of the same batches meshed on demand: asked under the options
+/// they were meshed ahead with or under others, with standard admission
+/// or within a write session, and in a session that a ceiling refuses
+/// between the two.
+#[test]
+fn faces_meshed_ahead_are_the_faces_meshed_on_demand() {
+    use std::time::Duration;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let faces: Vec<_> = cube.geometry.faces.iter().map(|face| &face.id).collect();
+    let (first, second) = faces.split_at(3);
+    let fine = Options::default();
+    let coarse = Options {
+        chord: 0.1,
+        angle: 0.5,
+        ..fine
+    };
+    let mesh = |ahead: bool, write: bool, refuse: bool, asked: [Options; 2]| {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let admission = if write {
+            EvaluationAdmission::Write(&ctx)
+        } else {
+            EvaluationAdmission::Standard
+        };
+        let mut tessellator = Tessellator::new(&cube, fine).within(admission);
+        tessellator.schedule = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        if ahead {
+            tessellator.mesh_ahead(&[(first, fine), (second, coarse)]);
+        }
+        if refuse {
+            assert!(ctx.charge_entities(1, "a record past the ceiling").is_err());
+        }
+        let mut meshes = Vec::new();
+        for (batch, options) in [first, second].into_iter().zip(asked) {
+            tessellator.set_options(options);
+            meshes.extend(tessellator.faces(batch));
+        }
+        meshes
+    };
+    for (write, refuse) in [(false, false), (true, false), (true, true)] {
+        for asked in [[fine, coarse], [coarse, fine]] {
+            let on_demand = mesh(false, write, refuse, asked);
+            assert_eq!(
+                on_demand.iter().filter(|mesh| mesh.is_ok()).count(),
+                if refuse { 0 } else { faces.len() }
+            );
+            assert_eq!(
+                mesh(true, write, refuse, asked),
+                on_demand,
+                "write session: {write}, refused: {refuse}, coarse first: {}",
+                asked[0] == coarse
+            );
+        }
+    }
+}

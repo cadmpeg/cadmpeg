@@ -543,6 +543,93 @@ pub(super) struct ResolveSingletonMeshEndpointCandidatesInputs<
     pub(super) candidate_gauge: Option<MeshCandidateGauge<'input8>>,
 }
 
+enum SingletonFaceSelection {
+    Selected {
+        selected: Vec<MeshFaceBoundaryAssignment>,
+        endpoint_labelled_directions: Vec<Vec<Vec<bool>>>,
+    },
+    NotUnique,
+    Rejected,
+    Exhausted,
+}
+
+fn select_unique_singleton_face_assignments(
+    assignments: &[Vec<MeshFaceBoundaryAssignment>],
+    edge_candidates: &[Vec<[usize; 2]>],
+    edge_direction_evidence: Option<&[bool]>,
+    quotient: Option<(&MeshQuotient, &WorkBudget)>,
+) -> Result<SingletonFaceSelection, CodecError> {
+    let mut selected = Vec::with_capacity(assignments.len());
+    let mut endpoint_labelled_directions = Vec::with_capacity(assignments.len());
+    let quotient = match quotient {
+        Some((quotient, budget)) => {
+            Some((quotient.assignment_option_search(edge_candidates)?, budget))
+        }
+        None => None,
+    };
+
+    for face in assignments {
+        let mut seen = HashSet::new();
+        let mut first = None;
+        let mut any_quotient_viable = false;
+        for assignment in face {
+            if let Some((search, budget)) = &quotient {
+                if !search.has_option(assignment, Some(budget))? {
+                    if budget.exhausted() {
+                        return Ok(SingletonFaceSelection::Exhausted);
+                    }
+                    continue;
+                }
+                if budget.exhausted() {
+                    return Ok(SingletonFaceSelection::Exhausted);
+                }
+            }
+            any_quotient_viable = true;
+            let mut directions = Vec::with_capacity(assignment.boundaries.len());
+            let mut valid = true;
+            for boundary in &assignment.boundaries {
+                let Some(row) = singleton_mesh_boundary_directions(
+                    boundary,
+                    edge_candidates,
+                    edge_direction_evidence,
+                ) else {
+                    valid = false;
+                    break;
+                };
+                directions.push(row);
+            }
+            if !valid {
+                continue;
+            }
+            let Some(signature) =
+                canonical_singleton_coordinate_cycles(assignment, &directions, edge_candidates)
+            else {
+                continue;
+            };
+            if !seen.insert(signature) {
+                continue;
+            }
+            if first.is_some() {
+                return Ok(SingletonFaceSelection::NotUnique);
+            }
+            first = Some((assignment.clone(), directions));
+        }
+        if !any_quotient_viable && quotient.is_some() {
+            return Ok(SingletonFaceSelection::Rejected);
+        }
+        let Some((assignment, directions)) = first else {
+            return Ok(SingletonFaceSelection::NotUnique);
+        };
+        selected.push(assignment);
+        endpoint_labelled_directions.push(directions);
+    }
+
+    Ok(SingletonFaceSelection::Selected {
+        selected,
+        endpoint_labelled_directions,
+    })
+}
+
 pub(super) fn resolve_singleton_mesh_endpoint_candidates(
     ctx: &DecodeContext<'_>,
     inputs: ResolveSingletonMeshEndpointCandidatesInputs<'_, '_, '_, '_, '_, '_, '_, '_>,
@@ -568,51 +655,18 @@ pub(super) fn resolve_singleton_mesh_endpoint_candidates(
         return Ok(None);
     }
 
-    let mut selected = Vec::new();
-    let mut endpoint_labelled_directions = Vec::new();
-
-    for face in assignments {
-        let mut seen = HashSet::new();
-        let mut first = None;
-        for assignment in face {
-            let mut directions = Vec::new();
-
-            let mut valid = true;
-            for boundary in &assignment.boundaries {
-                let Some(row) = singleton_mesh_boundary_directions(
-                    boundary,
-                    edge_candidates,
-                    edge_direction_evidence,
-                ) else {
-                    valid = false;
-                    break;
-                };
-                directions.push(row);
-            }
-            if !valid {
-                continue;
-            }
-            let Some(signature) =
-                canonical_singleton_coordinate_cycles(assignment, &directions, edge_candidates)
-            else {
-                continue;
-            };
-            if seen.contains(&signature) {
-                continue;
-            }
-
-            seen.insert(signature);
-            if first.is_some() {
-                return Ok(None);
-            }
-            first = Some((assignment.clone(), directions));
-        }
-        let Some((assignment, directions)) = first else {
-            return Ok(None);
-        };
-        selected.push(assignment);
-        endpoint_labelled_directions.push(directions);
-    }
+    let SingletonFaceSelection::Selected {
+        selected,
+        endpoint_labelled_directions,
+    } = select_unique_singleton_face_assignments(
+        assignments,
+        edge_candidates,
+        edge_direction_evidence,
+        None,
+    )?
+    else {
+        return Ok(None);
+    };
     if let Some(topology) = reconstruct_singleton_coordinate_topology(
         ctx,
         edge_rows,
@@ -678,6 +732,70 @@ pub(super) fn resolve_singleton_mesh_endpoint_candidates(
             candidate_gauge,
         },
     )
+}
+
+/// Fast `O(F + E)` singleton endpoint resolution validated directly against
+/// `quotient`, avoiding `O(E^2)` per-step quotient cloning when every edge
+/// already has a unique endpoint pair and every face has a unique closing
+/// coordinate cycle that satisfies `quotient`.
+fn try_fast_singleton_mesh_endpoint_resolution(
+    ctx: &DecodeContext<'_>,
+    inputs: ResolveSingletonMeshEndpointCandidatesInputs<'_, '_, '_, '_, '_, '_, '_, '_>,
+    quotient: &MeshQuotient,
+) -> Result<Option<MeshEndpointResolve>, CodecError> {
+    let ResolveSingletonMeshEndpointCandidatesInputs {
+        edge_rows,
+        vertex_points,
+        edge_candidates,
+        assignments,
+        port_identities,
+        edge_direction_evidence,
+        budget,
+        ..
+    } = inputs;
+
+    if edge_candidates.len() != edge_rows.len()
+        || port_identities.len() != edge_rows.len()
+        || edge_direction_evidence.is_some_and(|evidence| evidence.len() != edge_rows.len())
+        || edge_candidates
+            .iter()
+            .any(|candidates| candidates.len() != 1)
+    {
+        return Ok(None);
+    }
+
+    let (selected, endpoint_labelled_directions) = match select_unique_singleton_face_assignments(
+        assignments,
+        edge_candidates,
+        edge_direction_evidence,
+        Some((quotient, budget)),
+    )? {
+        SingletonFaceSelection::Selected {
+            selected,
+            endpoint_labelled_directions,
+        } => (selected, endpoint_labelled_directions),
+        SingletonFaceSelection::Rejected => {
+            return Ok(Some(MeshSolve::Failed(MeshCandidateFailure::Rejected(()))));
+        }
+        SingletonFaceSelection::Exhausted => {
+            return Ok(Some(MeshSolve::Failed(MeshCandidateFailure::Exhausted(()))));
+        }
+        SingletonFaceSelection::NotUnique => return Ok(None),
+    };
+
+    let Some(topology) = reconstruct_singleton_coordinate_topology(
+        ctx,
+        edge_rows,
+        vertex_points,
+        edge_candidates,
+        &selected,
+        &endpoint_labelled_directions,
+    )?
+    else {
+        return Ok(None);
+    };
+    let point_assignment = (0..vertex_points.len()).collect();
+    Ok(Some(MeshSolve::Solved((topology, point_assignment))))
 }
 
 // Endpoint materialization receives independent evidence, budgets, predicates,
@@ -748,6 +866,35 @@ pub(super) fn resolve_standard_mesh_endpoint_candidates(
     } = inputs;
 
     let mut edge_candidates = edge_candidates.to_vec();
+    if edge_candidates
+        .iter()
+        .all(|candidates| candidates.len() == 1)
+    {
+        let quotient = if let Some(prepared) = prepared_quotient {
+            Some(prepared.clone())
+        } else {
+            initial_mesh_quotient(&edge_candidates, vertex_points.len(), port_identities)?
+        };
+        let Some(quotient) = quotient else {
+            return Ok(MeshSolve::Failed(MeshCandidateFailure::Rejected(())));
+        };
+        if let Some(resolved) = try_fast_singleton_mesh_endpoint_resolution(
+            ctx,
+            ResolveSingletonMeshEndpointCandidatesInputs {
+                edge_rows,
+                vertex_points,
+                edge_candidates: &edge_candidates,
+                assignments: &assignments,
+                port_identities,
+                edge_direction_evidence,
+                budget,
+                candidate_gauge,
+            },
+            &quotient,
+        )? {
+            return Ok(resolved);
+        }
+    }
     if !prune_mesh_endpoint_pair_support(
         &mut assignments,
         &mut edge_candidates,
@@ -763,10 +910,11 @@ pub(super) fn resolve_standard_mesh_endpoint_candidates(
     let Some(quotient) = quotient else {
         return Ok(MeshSolve::Failed(MeshCandidateFailure::Rejected(())));
     };
+    let search = quotient.assignment_option_search(&edge_candidates)?;
     for face in &mut assignments {
         let mut retained = Vec::new();
         for assignment in std::mem::take(face) {
-            if quotient.assignment_has_option(&assignment, &edge_candidates, Some(budget))? {
+            if search.has_option(&assignment, Some(budget))? {
                 retained.push(assignment);
             }
         }
@@ -1262,4 +1410,109 @@ fn fixed_endpoint_pairs_survive_direction_enumeration_overflow() {
         )
     };
     crate::test_support::with_service_context(run).expect("resolve fixed mesh endpoint pairs");
+}
+
+#[test]
+fn fast_singleton_path_rejects_conflicting_quotient_port_merges() {
+    let row = EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
+        .expect("admitted edge row");
+    let edge_rows = [row.clone(), row.clone(), row];
+    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    let edge_candidates = vec![vec![[0, 1]], vec![[0, 1]], vec![[0, 1]]];
+    let port_identities = [[0, 1], [1, 2], [2, 0]];
+    let cycle = |e0: usize, e1: usize| {
+        vec![MeshFaceBoundaryAssignment {
+            boundaries: vec![vec![
+                MeshBoundaryEdgeCandidate {
+                    edge: e0,
+                    start: 0,
+                    end: 1,
+                    reversed: Some(false),
+                },
+                MeshBoundaryEdgeCandidate {
+                    edge: e1,
+                    start: 1,
+                    end: 0,
+                    reversed: Some(true),
+                },
+            ]],
+        }]
+    };
+    let assignments = vec![cycle(0, 1), cycle(1, 2), cycle(2, 0)];
+
+    let outcome = crate::test_support::with_service_context(|ctx| {
+        let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
+        resolve_standard_mesh_endpoint_candidates(
+            ctx,
+            ResolveStandardMeshEndpointCandidatesInputs {
+                edge_rows: &edge_rows,
+                vertex_points: &vertex_points,
+                edge_candidates: &edge_candidates,
+                assignments,
+                port_identities: &port_identities,
+                prepared_quotient: None,
+                edge_direction_evidence: None,
+                budget: &budget,
+                partial_solution_valid: None,
+                complete_solution_valid: None,
+                candidate_gauge: None,
+                priority_edges: None,
+            },
+        )
+    })
+    .expect("resolve conflicting singleton mesh");
+    assert_eq!(
+        outcome,
+        MeshSolve::Failed(MeshCandidateFailure::Rejected(()))
+    );
+}
+
+#[test]
+fn fast_singleton_path_solves_consistent_quotient_mesh() {
+    let row = EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
+        .expect("admitted edge row");
+    let edge_rows = [row.clone(), row];
+    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    let edge_candidates = vec![vec![[0, 1]], vec![[0, 1]]];
+    let port_identities = [[0, 1], [0, 1]];
+    let face_assignment = vec![MeshFaceBoundaryAssignment {
+        boundaries: vec![vec![
+            MeshBoundaryEdgeCandidate {
+                edge: 0,
+                start: 0,
+                end: 1,
+                reversed: Some(false),
+            },
+            MeshBoundaryEdgeCandidate {
+                edge: 1,
+                start: 1,
+                end: 0,
+                reversed: Some(true),
+            },
+        ]],
+    }];
+    let assignments = vec![face_assignment.clone(), face_assignment];
+
+    let outcome = crate::test_support::with_service_context(|ctx| {
+        let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
+        resolve_standard_mesh_endpoint_candidates(
+            ctx,
+            ResolveStandardMeshEndpointCandidatesInputs {
+                edge_rows: &edge_rows,
+                vertex_points: &vertex_points,
+                edge_candidates: &edge_candidates,
+                assignments,
+                port_identities: &port_identities,
+                prepared_quotient: None,
+                edge_direction_evidence: None,
+                budget: &budget,
+                partial_solution_valid: None,
+                complete_solution_valid: None,
+                candidate_gauge: None,
+                priority_edges: None,
+            },
+        )
+    })
+    .expect("resolve consistent singleton mesh");
+    assert!(matches!(outcome, MeshSolve::Solved(_)));
 }

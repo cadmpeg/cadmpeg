@@ -309,11 +309,18 @@ impl Revolved {
                     radius: sphere.radius().get(),
                 },
             ),
+            // A reversed parameter frame places the point at azimuth `u + π`
+            // and latitude `π − v`, which is the point at `(u, v)` of the
+            // profile circle centred at the negated major radius.
             SolvedSurfaceGeometry::Torus(torus) => (
                 torus.center(),
                 torus.frame(),
                 Profile::Circular {
-                    offset: torus.major_radius().get(),
+                    offset: if torus.parameter_frame_reversed() {
+                        -torus.major_radius().get()
+                    } else {
+                        torus.major_radius().get()
+                    },
                     radius: torus.minor_radius().get(),
                 },
             ),
@@ -354,8 +361,14 @@ impl Revolved {
             }
             Profile::Circular { offset, radius } => {
                 let rho = x.hypot(y);
-                (rho != 0.0)
-                    .then(|| Point2::new(y.atan2(x), (h / radius).atan2((rho - offset) / radius)))
+                // A negative offset holds the profile circle on the far side
+                // of the axis from the azimuth direction.
+                let (u, rho) = if offset < 0.0 {
+                    ((-y).atan2(-x), -rho)
+                } else {
+                    (y.atan2(x), rho)
+                };
+                (rho != 0.0).then(|| Point2::new(u, (h / radius).atan2((rho - offset) / radius)))
             }
         }
     }
@@ -369,7 +382,13 @@ impl Revolved {
     pub(super) fn orientation(&self) -> f64 {
         match self.profile {
             Profile::Ruled { ratio, .. } => ratio.signum(),
-            Profile::Circular { .. } => 1.0,
+            Profile::Circular { offset, .. } => {
+                if offset < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
         }
     }
 

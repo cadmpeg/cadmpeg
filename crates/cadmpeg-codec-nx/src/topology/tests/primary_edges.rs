@@ -778,3 +778,147 @@ fn terminated_declared_body_with_another_field_name_is_refused() {
         });
     }
 }
+
+mod child_lists {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use crate::topology::primary_edges::{child_parts, BodyLinks, RegionLinks};
+
+    const NULL: u32 = 1;
+
+    type Links = (BTreeMap<u32, BodyLinks>, BTreeMap<u32, RegionLinks>);
+
+    /// A named change that breaks one link of [`chain`].
+    type Break = (&'static str, fn(&mut Links));
+
+    /// A parent BODY 2 whose `child` list is 12, 447, 446, each the owner of
+    /// one REGION of BODY 2 with that region's SHELL.
+    fn chain() -> Links {
+        let body = |owner, child, next, previous, region, shell| BodyLinks {
+            owner: Some(owner),
+            child: Some(child),
+            next: Some(next),
+            previous: Some(previous),
+            region: Some(region),
+            shell: Some(shell),
+        };
+        let bodies = BTreeMap::from([
+            (2, body(NULL, 12, NULL, NULL, 9, 5)),
+            (12, body(2, NULL, 447, NULL, 9, 5)),
+            (447, body(2, NULL, 446, 12, 24, 426)),
+            (446, body(2, NULL, NULL, 447, 445, 436)),
+        ]);
+        let regions = BTreeMap::from([
+            (9, [Some(12), Some(2), Some(5)]),
+            (24, [Some(447), Some(2), Some(426)]),
+            (445, [Some(446), Some(2), Some(436)]),
+        ]);
+        (bodies, regions)
+    }
+
+    /// Every BODY and REGION node of [`chain`].
+    fn all_selected() -> BTreeSet<u32> {
+        BTreeSet::from([2, 12, 447, 446, 9, 24, 445])
+    }
+
+    fn parts(links: &Links, named: &[u32], selected: &BTreeSet<u32>) -> BTreeMap<u32, Vec<u32>> {
+        child_parts(
+            &links.0,
+            &links.1,
+            &named.iter().copied().collect::<BTreeSet<_>>(),
+            selected,
+        )
+    }
+
+    #[test]
+    fn a_child_list_of_region_owners_reads_as_the_parts_of_its_body() {
+        let links = chain();
+        assert_eq!(
+            parts(&links, &[2], &all_selected()),
+            BTreeMap::from([(2, vec![12, 447, 446])])
+        );
+        assert!(parts(&links, &[], &all_selected()).is_empty());
+    }
+
+    #[test]
+    fn a_child_list_is_refused_whole_when_one_member_breaks_a_link() {
+        let breaks: [Break; 13] = [
+            ("another owner", |links| {
+                links.0.get_mut(&447).unwrap().owner = Some(3);
+            }),
+            ("another previous", |links| {
+                links.0.get_mut(&446).unwrap().previous = Some(12);
+            }),
+            ("a head with a previous", |links| {
+                links.0.get_mut(&12).unwrap().previous = Some(446);
+            }),
+            ("a head with no previous field", |links| {
+                links.0.get_mut(&12).unwrap().previous = None;
+            }),
+            ("a region of another owner", |links| {
+                links.1.get_mut(&24).unwrap()[0] = Some(446);
+            }),
+            ("a region of another body", |links| {
+                links.1.get_mut(&24).unwrap()[1] = Some(3);
+            }),
+            ("another shell", |links| {
+                links.0.get_mut(&447).unwrap().shell = Some(999);
+            }),
+            ("a null region shell", |links| {
+                links.0.get_mut(&447).unwrap().shell = Some(NULL);
+                links.1.get_mut(&24).unwrap()[2] = Some(NULL);
+            }),
+            ("no region field", |links| {
+                links.0.get_mut(&447).unwrap().region = None;
+            }),
+            ("a region that is no REGION", |links| {
+                links.0.get_mut(&447).unwrap().region = Some(446);
+            }),
+            ("a next that is no BODY", |links| {
+                links.0.get_mut(&447).unwrap().next = Some(24);
+            }),
+            ("a cycle", |links| {
+                links.0.get_mut(&446).unwrap().next = Some(12);
+            }),
+            ("no next field", |links| {
+                links.0.get_mut(&446).unwrap().next = None;
+            }),
+        ];
+        for (name, break_link) in breaks {
+            let mut links = chain();
+            break_link(&mut links);
+            assert!(parts(&links, &[2], &all_selected()).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_child_list_needs_each_of_its_nodes_read() {
+        for refused in [2, 447, 24] {
+            let mut selected = all_selected();
+            selected.remove(&refused);
+            assert!(parts(&chain(), &[2], &selected).is_empty(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_child_list_is_refused_when_a_shell_names_a_member() {
+        assert!(parts(&chain(), &[2, 447], &all_selected()).is_empty());
+    }
+
+    #[test]
+    fn a_body_that_lists_itself_has_no_parts() {
+        let mut links = chain();
+        let parent = links.0.get_mut(&2).unwrap();
+        parent.child = Some(2);
+        parent.owner = Some(2);
+        links.1.insert(9, [Some(2), Some(2), Some(5)]);
+        assert!(parts(&links, &[2], &all_selected()).is_empty());
+    }
+
+    #[test]
+    fn a_body_with_a_null_child_has_no_parts() {
+        let mut links = chain();
+        links.0.get_mut(&2).unwrap().child = Some(NULL);
+        assert!(parts(&links, &[2], &all_selected()).is_empty());
+    }
+}

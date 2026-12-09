@@ -56,7 +56,7 @@ fn the_source_image_is_untyped_model_content_while_it_holds_undecoded_geometry()
                 .decode(
                     &mut Cursor::new(point_file()),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -118,7 +118,7 @@ fn the_source_image_is_untyped_model_content_while_it_holds_an_undecoded_copious
                 .decode(
                     &mut Cursor::new(bytes),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -192,7 +192,7 @@ fn container_and_semantic_decode_retain_an_unknown_flag_three_name_without_geome
             .decode(
                 &mut Cursor::new(bytes.clone()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -355,7 +355,7 @@ fn decode_enforces_each_iges_session_resource_dimension() {
         "iges_geometry_primitives",
     );
     let mut options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_entities = 1;
@@ -521,19 +521,4 @@ fn quarantined_placement_records_a_missing_record_rejection() {
         projection.placement_rejections.get(&directory[0].sequence),
         Some(&crate::entities::structure::PlacementRejection::MissingRecord)
     );
-}
-
-#[test]
-fn source_metadata_names_the_representation() {
-    let bytes = point_file();
-    let scan = crate::card::scan(&bytes).unwrap();
-    let (global, _) = crate::global::parse(&scan).unwrap();
-    let global = crate::global::GlobalRecord::Resolved(Box::new(global));
-    let representation = crate::representation::Representation::FixedAscii;
-    let meta = super::source_meta(
-        &global,
-        representation,
-        crate::dialect::classify(representation, &global),
-    );
-    assert_eq!(meta.attributes["representation"], representation.as_str());
 }

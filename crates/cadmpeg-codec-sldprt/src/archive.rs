@@ -249,17 +249,27 @@ pub(crate) fn class_index_map(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
+    Ok(class_index_scan(payload, resolved_count, features, ctx)?.ok())
+}
+
+/// [`class_index_map`], with the map counter the scan ended at when it does
+/// not reconcile. A scan that reached the count with an inconsistent map
+/// reports the count it reached.
+pub(crate) fn class_index_scan(
+    payload: &[u8],
+    resolved_count: u32,
+    features: &[u8],
+    ctx: &DecodeContext<'_>,
+) -> Result<Result<std::collections::BTreeMap<u32, String>, i64>, CodecError> {
     let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
     if !walker.reaches(i64::from(resolved_count))? {
-        return Ok(None);
+        return Ok(Err(walker.next));
     }
-    Ok(Some(
-        walker
-            .known
-            .iter()
-            .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
-            .collect(),
-    ))
+    Ok(Ok(walker
+        .known
+        .iter()
+        .filter_map(|(&index, &name)| Some((u32::try_from(index).ok()?, name.to_owned())))
+        .collect()))
 }
 
 /// Walks `payload` from its first map index. When the name tags do not give

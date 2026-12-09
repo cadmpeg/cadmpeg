@@ -120,12 +120,41 @@ pub(super) fn chamfer(
     })))
 }
 
-pub(super) fn shell(removed: &FaceRead, thickness: PositiveLength) -> Projected<FeatureOperation> {
+fn shell_wall(value: PositiveLength, direction: Option<u16>) -> Thickness {
+    use cadmpeg_ir::design::options::WallSide;
+    match direction {
+        Some(2) => Thickness::Symmetric(Dimension::Literal(value)),
+        Some(0 | 1) => Thickness::OneSide {
+            value: Some(Dimension::Literal(value)),
+            side: Some(if direction == Some(0) {
+                WallSide::Inside
+            } else {
+                WallSide::Outside
+            }),
+        },
+        _ => wall(value),
+    }
+}
+
+pub(super) fn shell(
+    removed: &FaceRead,
+    thickness: PositiveLength,
+    direction: Option<u16>,
+    overrides: &[(FaceRead, PositiveLength, String)],
+) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Shell(Box::new(new::ShellFeature {
         bodies: None,
         removed: selections::faces(removed)?,
-        thickness: Some(wall(thickness)),
-        faces: Vec::new(),
+        thickness: Some(shell_wall(thickness, direction)),
+        faces: overrides
+            .iter()
+            .map(|(faces, value, _)| {
+                Ok(new::FaceThickness {
+                    faces: selections::faces(faces)?,
+                    thickness: Some(Dimension::Literal(*value)),
+                })
+            })
+            .collect::<Projected<_>>()?,
         join: None,
         face_meeting: None,
         native_options: BTreeMap::default(),

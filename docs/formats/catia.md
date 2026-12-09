@@ -58,6 +58,8 @@ The outer logical stream named `Data` carries model-container declarations. An a
 
 `CATPrtCont` declares either `CATProdCont` or `CATFeatCont` as its base class. `CATProdCont` declares `CATFeatCont` as its base class. These ordered string pairs encode class ancestry. A base-class declaration supplies no ownership edge between serialized object graphs. Graph ownership requires a selected physical stream that uniquely contains the graph's complete extent.
 
+Concrete container classes declared in the outer `Data` stream also identify the V5 document kind: `CATPrtCont`, `CGMGeom`, and `CATSeeBodyCont` identify a part document (`.CATPart`); `CATProdCont` (when no part class is declared) and `ASMPRODUCT` metadata identify a product document (`.CATProduct`); `CATShapeCont` and `CATSmaCont` identify a shape document (`.CATShape`); and `CATDrwCont` identifies a drawing document (`.CATDrawing`). An outer stream directory that catalogues `SceneGraph` without `Data` and `MainDataStream` identifies a standalone graphical representation cache (`.cgr`).
+
 The declaration identifier has four big-endian `u32` words. Its metadata stream name is `{w0:x}_{w1:x}_{w2:08x}_{w3:x}`. The length-framed directory name stores a `u16le` byte length, UTF-16LE text, a two-byte NUL, and one zero padding byte before the descriptor. The length includes the NUL and excludes the length cell and padding. The complete name frame lies after the preceding descriptor and its extents.
 
 The metadata property table starts with `total_size:u32be`, `identity:u32be`, and `count:u32be` (12 bytes). Each counted record starts with `size:u32be`, `identity:u32be`, `value_type:u16be`, and `value_bytes:u32be` (14 bytes). The record size is 14 plus `value_bytes`; the records close at `total_size`. Type 2 stores an even-length UTF-16BE value ending in NUL. The content-reference table is a sequence of type-2 records: zero or more unprefixed `Cont_` names of other declared containers, `0003` plus `CATPropertySets`, `0003` plus `CATStorageProperty`, then the unprefixed content stream name. `CATPropertySets` is optional only when no leading name is present. A leading name selects no content and need not name a directory stream. All text ends in UTF-16BE NUL. The final name exactly selects one length-framed directory descriptor. Numeric table and property identities supply no graph ownership edge. The graph's complete physical extent must lie in the selected content stream; the UUID metadata stream is not its graph storage.
@@ -248,7 +250,7 @@ The trim handle lane is ordered as the `A` independent-triangle triples, then th
 
 For kinds `49`, `4a`, `4b`, `4c`, `4e`, and `4f`, the optional vector is the face frame normal. Its three binary32 components must be finite and satisfy `|x²+y²+z²−1| < 1e-6`; this accepts binary32 round-trip error for a unit direction and rejects a non-unit frame. Frame vectors come only from complete width-selected trim chains; incidental packet signatures outside those chains do not contribute. A single FBB face population uses its unique chain. When multiple FBB populations are present, each population is parsed independently and their vectors are concatenated in source order only when the total vector count equals the face-roster count; otherwise the governing single-population selection is used. A plane face takes the vector from its index-aligned trim packet. The vector includes the face orientation. The `SurfacicReps` sense relates the face to its serialized carrier chart. An independently stored plane chart composes its chart normal with the shell-member sense. Its face-roster carrier tag selects the `00 02 00 33 32` bounds record with the same tag. The ten f32 lanes of that record have the same trimmed-face AABB-center, AABB-half-extent, bounding-sphere-center, and bounding-sphere-radius semantics as a freeform surface core. The plane origin is the bounding-sphere center. Plane bounds record order does not define frame-vector binding.
 
-Triangle expansion: independent `(H[3i],H[3i+1],H[3i+2])`; strips alternate winding by parity; fans pivot on `q[0]`. Boundary extraction emits directed edges per oriented triangle. A directed edge whose reverse is absent is a boundary segment; multiplicity-one segments form the exact ordered closed boundary cycles. **Loop count = boundary-cycle count**, with one outer cycle and one cycle per hole. Inner-hole loops require edge-row endpoint ports at their family-selected width. A face with no loop on a plane, cylinder, or cone is stated partial (`catia/topology.face-boundary-unstated`).
+Triangle expansion: independent `(H[3i],H[3i+1],H[3i+2])`; strips alternate winding by parity; fans pivot on `q[0]`. Boundary extraction emits directed edges per oriented triangle. A directed edge whose reverse is absent is a boundary segment; multiplicity-one segments form the exact ordered closed boundary cycles. At a vertex where more than one boundary segment leaves, each incoming segment continues with the outgoing segment reached by crossing the shared interior edges of that vertex's triangle fan; an incoming segment with no such continuation, or one whose continuation is already paired, leaves the face boundary unstated. **Loop count = boundary-cycle count**, with one outer cycle and one cycle per hole. Inner-hole loops require edge-row endpoint ports at their family-selected width. A face with no loop on a plane, cylinder, or cone is stated partial (`catia/topology.face-boundary-unstated`).
 
 **`0x42 B=2` packed strip lengths:** a `0x42` packet with plain `B`=2 packs its two strip lengths as two `u8` bytes `K0,K1` only when both lengths fit in `u8` (`N <= 510` and `K0+K1==N`); otherwise it falls through to the standard `count()` length lane. When packed, a naive read of those two bytes as a `u24be` handle over-consumes one byte and desyncs; read them as two `u8`.
 
@@ -638,7 +640,12 @@ Object-stream `05 08 01` coordinate rows are unframed allocations outside the co
 
 ### 6.1 `a5 03 34` freeform surface (consolidated class)
 
-Payload: `degU` and `K_U` (`4n+1` codes), array marker (`0x0c`, `0x08 0x05`, `0x08 0x09`, `0x08 0x0d`, `0x08 0x11`, or `0x08 0x15`), `K_U` distinct finite U knots (f64le), then `degV`/`K_V`/marker/V-knots, a mode byte (`0x01` non-rational / `0x05` rational), the pole grid (nu×nv×3 f64le, 24-byte stride), an optional weight payload, and a limit/parameterization tail. **Only strictly increasing distinct knots are stored.** A direction with exactly two distinct knots is a single Bézier span for every positive stored degree: both endpoint multiplicities are `degree+1`, and the pole count is `degree+1`. Degree-1 and degree-3 directions use clamped multiplicities `[degree+1,1,…,1,degree+1]`. Degree 5 uses the clamped C2 policy `[6,3,…,3,6]`, so `n_control = Σmult − degree − 1 = 3·K`. Poles and `05 08 01` vertex coordinates share the identity world frame. Rational weights (mode `0x05`) are either `00` followed by a complete `nu×nv` f64le grid or a row program. A row command is `01` or `05` followed by a row control; `05` also stores a count. Command `02` copies the preceding expanded row. The tail carries current-limits + original parameterization (`param_after = coef·param_before + shift`) and extrapolation flags/data.
+Payload: `degU` and `K_U` (`4n+1` codes), array marker (forms below), `K_U` distinct finite U knots (f64le), then `degV`/`K_V`/marker/V-knots, a mode byte (`0x01` non-rational / `0x05` rational), the pole grid (nu×nv×3 f64le, 24-byte stride), an optional weight payload, and a limit/parameterization tail. **Only strictly increasing distinct knots are stored.** A direction with exactly two distinct knots is a single Bézier span for every positive stored degree: both endpoint multiplicities are `degree+1`, and the pole count is `degree+1`. Degree-1 and degree-3 directions use clamped multiplicities `[degree+1,1,…,1,degree+1]`. Degree 5 uses the clamped C2 policy `[6,3,…,3,6]`, so `n_control = Σmult − degree − 1 = 3·K`. Poles and `05 08 01` vertex coordinates share the identity world frame. Rational weights (mode `0x05`) are either `00` followed by a complete `nu×nv` f64le grid or a row program. A row command is `01` or `05` followed by a row control; `05` also stores a count. Command `02` copies the preceding expanded row. The tail carries current-limits + original parameterization (`param_after = coef·param_before + shift`) and extrapolation flags/data.
+
+The array marker is `0x0c` or `0x08` followed by one canonical one-byte
+`4n+1` compact value (`0 ≤ n ≤ 63`). A sheet-owned surface admits every
+such compact value. A non-owned surface restricts the compact value to
+decoded integers one through five.
 
 The three-byte weight-row prefix stores its command and row control:
 
@@ -662,9 +669,11 @@ The frame carries no inline persistent object id. Its byte offset in the object 
 A non-owned A5 surface tail is length-closed and has one of three forms. Each begins with `05 <u_code:4n+1> 05 <v_code:4n+1>`, eight finite f64 values `<u_min,u_max,v_min,v_max,coef_u,shift_u,coef_v,shift_v>` with `u_min<u_max`, `v_min<v_max`, and nonzero `coef_u` and `coef_v` (admitting `|coef - 1.0| <= 1e-12` with `shift == 0.0` as an identity affine map), then three flags. The 133-byte form uses flags `01 01 01`, seven continuation f64 values that are all zero, and suffix `01 00 01 00 07 07`. The 141-byte form uses flags `01 01 01` or `05 05 01`, eight finite continuation f64 values, and suffix `01 00 01 00 07 07`, `01 00 09 00 07 07`, or `09 00 09 00 07 07`. The flag lane and suffix choice are independent. The 142-byte form uses either flag lane, eight finite continuation f64 values, and suffix `<4n+1> 00 (01|05|09|0d|11|15|19) 01 <4n+1> 07 07`. The frame ends after the suffix.
 
 In an A5 sheet-owned surface, a degree-one axis with two distinct knots also admits the one-byte array marker `0e`. Two increasing f64 knot values follow that marker, and the axis has two poles. The distinct-knot counts use compact unsigned
-integers. The four terminal patch identifiers also use compact unsigned integers. The eight parameter values follow the fourth identifier. The continuation and suffix lengths are independent of the identifier widths. Its two-byte array marker also admits `08 19`. The 141-byte tail also admits suffixes `05 00 05 00 07 07`,
+integers. The four terminal patch identifiers also use compact unsigned integers. The eight parameter values follow the fourth identifier. The continuation and suffix lengths are independent of the identifier widths. The 141-byte tail also admits suffixes `05 00 05 00 07 07`,
 `05 00 09 00 07 07`, and `09 00 01 00 07 07`. In the 142-byte tail
 the second control pair can begin with `01` and the V limits can descend.
+In the 142-byte owned tail, an upper U patch identifier above one admits
+a descending U local interval.
 
 Sheet-owned tails are length-closed by their descriptor suffix. Their total length follows the compact identifier widths, continuation count, and descriptor widths. The continuation has seven zero f64 values in the 133-byte form and eight finite f64 values in the other forms. The flags are `01 01 01` or `05 05 01`; the seven-value continuation uses `01 01 01`. The lengths 133, 141, and 142 count one byte per identifier; wider identifiers shift every following field by their additional byte count.
 
@@ -695,7 +704,12 @@ integer occupies more than one byte. The 57-byte tail prefix is:
 Every scalar is finite. Current U and V limits are ordered. The reference
 scalar is positive. In the 79-byte, 87-byte, and `87 + 24*K`-byte forms, it
 is bit-identical to the current V upper limit. Maximal V contains current V.
-The station rails and center define the ball radius.
+The station rails and center define the ball radius. The terminal transverse
+chart extent sets the V parameter scale. A class-`30` result window retains
+that scale and the support's native U knot domain. The retained V limits keep
+the full transverse chart extent. A stated V window that differs beyond the
+chart tolerance charges `geometry.rolling-result-window-inferred`, including
+when only a cached carrier is available.
 
 The 79-byte form has this 22-byte suffix after the prefix:
 
@@ -752,6 +766,10 @@ pcurve can instead use `08 06 <q:u8>` for counts from 64 through 255. This form
 repeats the same count as `06 <q:u8>` after the knot array and the repeated
 definition-point count. With a one-byte extrapolation control, the sheet-owned channel header after the knots can instead be `14 <K:u16le>`. This three-byte header repeats the definition-point count `K`.
 
+The sheet-owned form with a compact array marker can use `14 <K:u16le>`
+after the knot array. This header supplies the repeated site count and
+precedes the first UV channel.
+
 The compact tag is separate from a physical file offset, record ordinal, allocation reference, and framed header token. Numeric equality supplies a candidate for an admitted typed identity relation; uniqueness and that relation's chart and endpoint invariants must also hold. Tags in separate factories or documents do not define a common identity.
 
 The complete consolidated A-family width-1/2/3 class-`34` surface and B-family width-1/2/3 class-`27`, `28`, `29`, `2a`, `2b`, and `2d` carrier payloads store geometry without their own persistent surface tag. The class-`2d` profile reference names its profile. A unique construction or geometric witness can bind one of these carriers as neutral support geometry. Such a binding does not assign `op1` to the carrier record. An unresolved support retains its tag and pcurve; numeric proximity and equal geometric loci do not supply the missing identity relation.
@@ -760,7 +778,7 @@ The complete consolidated A-family width-1/2/3 class-`34` surface and B-family w
 `07 01 <control:u8> 00` after the active interval. The control is odd and is
 retained independently of the knot, derivative, and active-interval lanes.
 
-Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store `<support_ref> 00 00 <degree:u32le> <nknots:u32le> <knot_marker> <knots:f64le[nknots]> <mult_mode> <poles:f64le[2*pole_count]>`, where `degree` is `1`, `3`, or `5` and `2 <= nknots <= 4096`. `knot_marker` is `0x04` or `0x00 <flag:u32le>`, and `knots` are strictly increasing. `mult_mode` is `0x01` (clamped interior multiplicity `3` for degree `5` when `nknots > 2` and `1` for degrees `1` and `3` or `nknots == 2`, with endpoint multiplicity `degree + 1`) or `0x00 <multiplicities:u32le[nknots]>` (explicit positive multiplicities up to `degree + 1` where `pole_count = sum(multiplicities) - degree - 1 > degree`). Compact class-`0x21` (`0x1a` / `0x3a`) pcurves store `<support_ref> <0x1a|0x3a> <span_count:compact> <chord_len:f64le> <degree:compact(1|3|5)> <nknots:compact(2..=4096)> <marker> <knots:f64le[nknots]> [mults:compact[nknots]] <poles:f64le[2*pole_count]> [trailing:4n+1]`, where `0x1a` requires `span_count == nknots - 1`, `marker == 0x0c`, implicit multiplicities, and no trailing byte, and `0x3a` admits `1 <= span_count < nknots`, markers `0x0c` or `0x08 <extra:u8>` (implicit multiplicities) or `0x04` or `0x00 <extra:u8>` (explicit `compact` multiplicities), and one trailing `4n+1` byte.
+Class-`0x21` (`A_21` and `B_21`) `u32le`-headed 2D B-spline pcurves store `<support_ref> 00 00 <degree:u32le> <nknots:u32le> <knot_marker> <knots:f64le[nknots]> <mult_mode> <poles:f64le[2*pole_count]>`, where `degree` is `1`, `3`, or `5` and `2 <= nknots <= 4096`. `knot_marker` is `0x04` or `0x00 <flag:u32le>`, and `knots` are strictly increasing. `mult_mode` is `0x01` (clamped interior multiplicity `3` for degree `5` when `nknots > 2` and `1` for degrees `1` and `3` or `nknots == 2`, with endpoint multiplicity `degree + 1`) or `0x00 <multiplicities:u32le[nknots]>` (explicit positive multiplicities up to `degree + 1` where `pole_count = sum(multiplicities) - degree - 1 > degree`). Compact class-`0x21` (`0x1a`, `0x3a`, `0x1e`, and `0x3e`) pcurves store `<support_ref> <form:0x1a|0x3a|0x1e|0x3e> [span_count:compact] <chord_len:f64le> <degree:compact(1..=5)> <nknots:compact(2..=4096)> <marker> <knots:f64le[nknots]> [mults:compact[nknots]] <poles:f64le[2*pole_count]> [trailing:4n+1]`. Forms `0x1e` and `0x3e` are single-span encodings that omit `span_count` (implying `span_count == 1`); forms `0x1a` and `0x3a` store `<span_count:compact>`. Non-extended forms (`0x1a` and `0x1e`) require `span_count == nknots - 1` (so `nknots == 2` for `0x1e`), accept marker `0x0c` (implicit multiplicities) or `0x04` (explicit `compact` multiplicities), and store no trailing byte. Extended forms (`0x3a` and `0x3e`) admit `1 <= span_count < nknots`, markers `0x0c` or `0x08 <extra:compact>` (implicit multiplicities) or `0x04` or `0x00 <extra:compact>` (explicit `compact` multiplicities), and one trailing `4n+1` byte. With implicit multiplicities, endpoint multiplicity is `degree + 1` and interior multiplicity (when `nknots > 2`) is `1` for degrees `1..=3` and `3` for degree `5` (multi-span degree `4` requires explicit multiplicities). With explicit multiplicities (`0x04` or `0x00`), each stored `compact` multiplicity lies in `1..=degree + 1` with `pole_count = sum(multiplicities) - degree - 1 > degree`.
 
 Class-`0x20` (`A_20` and `B_20`) `u32le`-headed quintic UV jet pcurves store `<support_ref> <degree:u32le> <nknots:u32le> <knot_marker> <knots:f64le[nknots]> 01 <nknots2:u16le> <lane_flag:u16le> <u,v,du,dv:f64le[4*nknots]> 01 00 <d2u,d2v:f64le[2*nknots]>`, where `degree == 5`, `2 <= nknots <= 4096`, `knot_marker` is `0x04` or `0x00 <flag:u32le>`, `knots` are strictly increasing, `nknots2 == nknots`, and marker `01 00` precedes the second-derivative lanes. An optional 18-byte `fe ff` range tail appends `<t0:f64le> <t1:f64le> fe ff` with `t0 < t1` after the second derivatives; an empty tail selects `[knots[0], knots[nknots-1]]`.
 
@@ -989,7 +1007,7 @@ Every complete run is retained as a typed native historical edge record referenc
 
 When these clamped NURBS or bounded spatial-circle carriers are the complete geometric population and no surface graph is present, each carrier is one wire edge. The NURBS edge range is its knot domain. The circle edge range is the stored arc-length interval divided by its radius. Evaluating those exact ranges supplies the edge vertices.
 
-- **`b2/b3/b4 03 16` rational NURBS curve:** the payload is `<degree:compact> <2:compact> 0C <knot0:f64le> <knot1:f64le> <1:compact> <control_points:[f64le;3]^(degree+1)> <weights:f64le^(degree+1)> <1:compact> <1:compact> <knot0:f64le> <knot1:f64le> <scale:f64le=1> <offset:f64le=0> 00 07`. The degree is in `1..=64`, both knots are finite with `knot0 < knot1`, every coordinate is finite, and every weight is finite and positive. The repeated knots are bit-identical to the first pair. The neutral curve is one non-periodic clamped span with each endpoint knot repeated `degree+1` times. Control points and weights retain source order. Consolidated polynomial (`0x01`) `A_16`/`B_16` curves also admit multi-span `K >= 2` in degrees `1`, `3`, and `5` (`1` interior multiplicity for degrees `1` and `3`, `3` for degree `5`), `<start_span=1:compact> <end_span=K-1:compact>`, and zero-origin `[0, knotK-1]` or terminal-span `[0, knotK-1 - knotK-2]` domain tails within `1e-6 * max(1, |knotK-1|, |knotK-2|)`. A `u32le`-headed `0x16` NURBS curve uses the `u32le` axis grammar in §6.3, `[mode:u16le]` (`0` polynomial, `1` rational), poles, optional weights, `<start_span=1:u16le> <end_span>0:u16le>`, `<dom0:f64le> <dom1:f64le> <scale=1:f64le> <offset=0:f64le>`, and a tail of at least 3 bytes ending in `fe ff`.
+- **`b2/b3/b4 03 16` rational NURBS curve:** the payload is `<degree:compact> <2:compact> 0C <knot0:f64le> <knot1:f64le> <1:compact> <control_points:[f64le;3]^(degree+1)> <weights:f64le^(degree+1)> <1:compact> <1:compact> <knot0:f64le> <knot1:f64le> <scale:f64le=1> <offset:f64le=0> 00 07`. The degree is in `1..=64`, both knots are finite with `knot0 < knot1`, every coordinate is finite, and every weight is finite and positive. The repeated knots are bit-identical to the first pair. The neutral curve is one non-periodic clamped span with each endpoint knot repeated `degree+1` times. Control points and weights retain source order. Consolidated polynomial (`0x01`) `A_16`/`B_16` curves with `2 <= K <= 4096` distinct knots also admit `<degree:compact(1..=64)> <K:compact> <marker:0x0c|0x04> <knots:f64le[K]> [mults:compact[K]] 01 <control_points:[f64le;3]^control_count> <start_span=1:compact> <end_span=K-1:compact>` followed by a fixed 34-byte domain tail (`dom0:f64le` at `+0`, `dom1:f64le` at `+8`, `scale:f64le=1.0` at `+16`, `offset:f64le=0.0` at `+24`, and terminal `00 07` at `+32`). Marker `0x0c` selects implicit clamped multiplicities (endpoint `degree + 1`, and for `K > 2` interior multiplicity `1` in degrees `1` and `3` or `3` in degree `5`; any degree `1..=64` when `K == 2`). Marker `0x04` precedes `K` explicit `compact` multiplicities (endpoints equal to `degree + 1`, interior multiplicities in `1..=degree`, any degree `1..=64`) with `control_count = sum(multiplicities) - degree - 1 > degree`. The 34-byte domain tail admits full `[knot0, knotK-1]`, zero-origin `[0, knotK-1]`, or terminal-span `[0, knotK-1 - knotK-2]` limits within `1e-6 * max(1, |knotK-1|, |knotK-2|)`. A `u32le`-headed `0x16` NURBS curve uses the `u32le` axis grammar in §6.3, `[mode:u16le]` (`0` polynomial, `1` rational), poles, optional weights, `<start_span=1:u16le> <end_span>0:u16le>`, `<dom0:f64le> <dom1:f64le> <scale=1:f64le> <offset=0:f64le>`, and a tail of at least 3 bytes ending in `fe ff`.
 - **`b2/b3/b4 03 18` parameter-space record:** header token `5`, then a compact unsigned operand, a control byte, and an ordered finite `f64le` lane. The operand names a source-local curve or parameter representation within its enclosing production. Equal values in separate productions do not join. Several records may use one operand. The compact forms are inline `4n+1` for values 0 through 63, `04 <u8>`, `08 <u16le>`, `0c <u24le>`, and `10 <u32le>`. Retain the value and exact encoding. For a one-byte inline operand, the parameter-space payload prefix is:
 
 | Offset | Type | Meaning |
@@ -1073,21 +1091,26 @@ A parameter-map companion spline uses its own knot array and extrapolation
 count before its station is mapped through the affine or sampled relation.
 
 The sheet class-`21` pcurve stores a compact operand, a chart prefix,
-degree and distinct-knot count as inline compact integers, an array marker,
-the increasing f64 knots, and the UV pole pairs. Prefix
-`1e <span:f64le>` selects one span of degree one, four, or five.
+degree and distinct-knot count as compact unsigned integers, an array marker,
+the increasing f64 knots, optional explicit multiplicities, and the UV pole
+pairs. Prefix `1e <span:f64le>` selects one span of degree one through five.
 Prefix `1a <spans:compact> <last_span:f64le>` selects a degree-five
-spline with threefold interior knots. Prefix
+spline with threefold interior knots under marker `0c`, or explicit `compact`
+multiplicities (endpoints equal to `degree + 1`, interior multiplicities in
+`1..=degree`) following the knots under marker `04`. Prefix
 `16 <scalar:f64le> <span:f64le>` selects one degree-eleven span with a
 finite positive scalar. End knots have multiplicity degree plus one.
 The stored span equals the difference between the last two active knots.
 
 Prefixes `3a <spans:compact> <last_span:f64le>`, `3e <span:f64le>`, and
 `7e <span:f64le>` select extended degree-five splines. Prefixes `3e` and
-`7e` have one active span. The array marker `0c` sets the leading count to zero;
-`08 <leading:compact>` stores a leading count, including zero. A compact
-trailing extrapolation count follows the poles. Prefix `7e` then ends with
-control `05`. The leading, active, and trailing span counts sum to one less
+`7e` have one active span. The array marker `0c` sets the leading count to zero
+with threefold interior knots; `08 <leading:compact>` stores a leading count,
+including zero, with threefold interior knots. For prefix `3a`, marker `04`
+sets the leading count to zero and `00 <leading:compact>` stores a leading
+count, both with explicit `compact` multiplicities following the knots. A
+compact trailing extrapolation count follows the poles. Prefix `7e` then ends
+with control `05`. The leading, active, and trailing span counts sum to one less
 than the distinct-knot count. The active interval starts at the leading
 span count and covers the declared active spans. The NURBS keeps all poles
 and knots, including both extrapolation regions.
@@ -1105,10 +1128,41 @@ A spatial class-`27` plane starts with `84 <mask>` and three origin
 coordinates. Two unit direction vectors follow in U, V order. Mask `00`
 stores both complete; `10` elides U's zero X component, and `40` elides
 its zero Z component. Layout `c4 30` stores U's Z component and V's X and
-Y components. Four binary64 limits follow the directions. The payload
-`08 00 18` followed by the origin and both complete direction vectors
-defines an unrestricted plane. `08 e8 1d` followed by the origin uses
-the positive X and Y directions. For each layout, `P(U,V)=origin+U·X+V·Y`.
+Y components. Four binary64 limits follow the directions. Selector `08 00 18` stores origin XYZ and both complete direction vectors,
+in U then V order, and defines an unrestricted plane. Selector `08 e8 1d`
+stores origin XYZ and uses the implicit positive X and Y directions for
+U and V. Both selectors store no bounds. The latter ends after the origin
+and stores no direction fields. Selector `08 68 1d` stores origin XYZ
+followed by V's signed Y component; U is positive X. The stored component
+has magnitude one. Selector `d4 a0` stores origin XYZ, U's X and Z
+components, and the four increasing bounds. U's Y component is zero.
+In the 74-byte `d4 a0` form, mask bit `80` supplies V's positive unit Y
+component. The 82-byte `d4 a0` form stores V's signed Y component between
+U and the bounds. Selector `d4 20` adds V's signed Y component between U
+and the bounds. Selector `a4 00` stores origin XYZ, U XYZ, and V XZ;
+V's Y component is zero. Selector `b4 50` stores origin XYZ, U's signed Y
+component, and V's signed Z component. Selector `d4 68` stores origin
+XYZ and V's signed Y component, with U along positive X. Selector
+`b4 de` stores origin X with implicit zero Y and Z, with U along
+positive Y and V along positive Z. Selector `d4 e8` stores origin XYZ,
+with U along positive X and V along positive Y. Selector `e4 58`
+stores origin XYZ and V's signed X component, with U along positive Y.
+The remaining direction components are zero. Four binary64 bounds follow
+the stored direction components in these bounded layouts.
+
+Selector `08 00 1a` stores origin XYZ, U XYZ, and V XZ; V's Y component
+is zero. Selector `08 40 1b` stores origin XYZ, U XY, and V's signed Z
+component; U's Z component and V's X and Y components are zero.
+Selector `08 50 1b` stores origin XYZ, U's signed Y component, and V's
+signed Z component; the remaining direction components are zero.
+Selector `08 58 1b` stores origin XYZ and V's signed Z component, with
+U along positive Y. Selector `08 d0 1b` stores origin XYZ and U's signed
+Y component, with V along positive Z. Selector `08 d8 1b` stores origin
+XYZ, with U along positive Y and V along positive Z. The remaining
+direction components are zero. These six unbounded layouts end after
+their direction fields and store no bounds. Each completed U/V frame
+is orthonormal. For each layout, `P(U,V)=origin+U·u_axis+V·v_axis`.
+The [CATIA record layouts](../layouts/catia.md) give the fixed payload layouts.
 
 A sheet class-`38` ruled surface has two allocation references, one to a
 class-`39` guide jet and one to a profile pcurve. The reference lane starts
@@ -1131,9 +1185,9 @@ An A-family class-`34` carrier followed by four contiguous B-family class-`18` r
 - **`b2 03 37`** stores a compact-int persistent-tag reference list followed by f64 `1.0`; its payload length is `0x22`, `0x24`, or `0x26`.
 - **`b2/b3/b4 03 62` owner packet:** `0x89`, exactly nine identities, and a 62-byte numeric tail. Three reference encodings are admitted. The all-compact encoding uses compact integers for all nine identities. The tagged alternating encoding uses `0x0a <u16le>` for the five even-position identities and compact integers for the four odd-position identities. The width-coded alternating encoding uses compact integers for the five even-position identities and raw one-byte values for the four odd-position identities. Retain the allocation-reference addressing form of every compact identity; the four raw weak identities in the width-coded alternating encoding remain a distinct raw-u8 form. A `4n+1` identity resolves by backward distance in the packet's contiguous local class-`0x5d`/`0x5e` allocation sequence. A source boundary or an unframed gap resets that sequence. A frame is typed only when exactly one of these encodings consumes the complete reference lane and the numeric tail. The tail is `<header:5B> <lower:[f64le;2]> <upper:[f64le;2]> 01 <bound0:[f32le;2]> <bound1:[f32le;2]> <bound2:[f32le;2]>`. Every scalar is finite, both coordinates of `lower` are strictly less than the corresponding coordinates of `upper`, and each binary32 bound is strictly increasing. Header bytes zero and four are `0x84` and `0x0d`; header byte one is `0x41` or `0xc1`. In the all-compact encoding, `bound0`, `bound1`, and `bound2` are the model-space X, Y, and Z intervals of the owned face boundary. The binary32 lane is not a face-boundary witness for tagged alternating packets, and width-coded bounds may enclose more than one face boundary.
 - A fixed-nine backward-distance identity is resolved only within the packet's contiguous class-`0x5d`/`0x5e` allocation sequence. The exact class-`0x65` separator payload `81 03 05 0d` starts a new sequence even when its frame is physically contiguous; raw weak identities do not enter this walk.
-- **Owner carrier chart:** the contiguous source-closed production `<carrier:B:28|B:2b|A:32> <bridge:B:37> B:18[1] B:18[2] B:18[3] B:18[4] B:62` binds the fixed-nine owner to the carrier chart. The bridge begins with compact header byte `05` (value `1`), then `0x80+n` and exactly `n` allocation references. Retain each reference's decoded value and addressing form. The `n=5` form is the allocation-reference dialect of the class-`0x37` supported-surface construction: its references are `<carrier_surface> <support_surface[2]> <support_pcurve[2]>`, and its 22-byte tail is `<controls[0..2]> <construction_radius:f64le> <controls[2..4]> <zero:f64le> <controls[4..6]>`. A width-coded support-surface or support-pcurve value selects an outer alias row only when exactly one alias row has that persistent tag. Other addressing forms remain allocation-local and do not enter the outer alias namespace. The selected alias row supplies the canonical surface tag defined in §7.5. In this production the controls serialize as `<carrier_selector> 05 <middle:u8[2]> <terminal:u8> 05`; both middle controls are `03` or `05`, the terminal is `01` or `05`, the zero is exact, and the construction radius is positive. For `n=8`, the unassigned tail is `11 09 05 05 00^8 01 05`. The carrier selector is `05` for `B:28`, `09` for `B:2b`, and `11` for `A:32`; the eight-reference form therefore belongs to `A:32`. The first counted reference is the backward-distance token `05`, whose decoded distance is `1` and selects the immediately preceding carrier. The remaining eight-reference fields retain no higher-level role. The bracketed value after `B:18` is the decoded compact operand. For `B:28`, operands 1 and 2 are the two constant-first-parameter sides. For `B:2b` and `A:32`, they are the two constant-second-parameter sides. Let the constant-side coordinate be `a` and the orthogonal interval be `[b0,b1]`. The two records store the tuples `(a0,b0,b1)` and `(a1,b0,b1)` in either side order, where `[a0,a1]` and `[b0,b1]` are the owner `lower` and `upper` coordinates under that axis assignment. Each constant-side record has the axis control and zero-elision bits defined above, and its lane equals the ordered nonzero tuple subsequence. Operands 3 and 4 are the orthogonal sides at `b0` and `b1` respectively. An orthogonal tuple has the other axis control and stores `(b,a0,a1)` with the same zero elision. An implicit-axis line has `t0=−(a1−a0)/2` and its varying coordinate origin is `(a0+a1)/2`; its constant coordinate origin is `b`. For `B:28` it uses control `88` and `(t0,midpoint,b)`. For `B:2b` and `A:32` it uses control `48` and `(t0,b,midpoint)`. The tuple relation requires exact finite scalar equality. The implicit-line relation allows `1e-12` relative or absolute rounding error. The relation also requires the exact operand order, complete framed adjacency, and one bounded record source.
+- **Owner carrier chart:** the contiguous source-closed production `<carrier:B:28|B:2b|A:32> <bridge:B:37> B:18[1] B:18[2] B:18[3] B:18[4] B:62` binds the fixed-nine owner to the carrier chart. The bridge begins with compact header byte `05` (value `1`), then `0x80+n` and exactly `n` allocation references. Retain each reference's decoded value and addressing form. The `n=5` form is the allocation-reference dialect of the class-`0x37` supported-surface construction: its references are `<carrier_surface> <support_surface[2]> <support_pcurve[2]>`, and its 22-byte tail is `<controls[0..2]> <construction_radius:f64le> <controls[2..4]> <zero:f64le> <controls[4..6]>`. A width-coded support-surface or support-pcurve value selects an outer alias row only when exactly one alias row has that persistent tag. Other addressing forms remain allocation-local and do not enter the outer alias namespace. The selected alias row supplies the canonical surface tag defined in §7.5. In this production the controls serialize as `<carrier_selector> 05 <middle:u8[2]> <terminal:u8> 05`; both middle controls are `03` or `05`, the terminal is `01` or `05`, the zero is exact, and the construction radius is positive. The `A:32` sheet-group form also admits control sequence `11 05 01 03 01 09`, with alternate terminal `01 09`. For `n=8`, the unassigned tail is `11 09 05 05 00^8 01 05`. The carrier selector is `05` for `B:28`, `09` for `B:2b`, and `11` for `A:32`; the eight-reference form therefore belongs to `A:32`. The first counted reference is the backward-distance token `05`, whose decoded distance is `1` and selects the immediately preceding carrier. The remaining eight-reference fields retain no higher-level role. The bracketed value after `B:18` is the decoded compact operand. For `B:28`, operands 1 and 2 are the two constant-first-parameter sides. For `B:2b` and `A:32`, they are the two constant-second-parameter sides. Let the constant-side coordinate be `a` and the orthogonal interval be `[b0,b1]`. The two records store the tuples `(a0,b0,b1)` and `(a1,b0,b1)` in either side order, where `[a0,a1]` and `[b0,b1]` are the owner `lower` and `upper` coordinates under that axis assignment. Each constant-side record has the axis control and zero-elision bits defined above, and its lane equals the ordered nonzero tuple subsequence. Operands 3 and 4 are the orthogonal sides at `b0` and `b1` respectively. An orthogonal tuple has the other axis control and stores `(b,a0,a1)` with the same zero elision. An implicit-axis line has `t0=−(a1−a0)/2` and its varying coordinate origin is `(a0+a1)/2`; its constant coordinate origin is `b`. For `B:28` it uses control `88` and `(t0,midpoint,b)`. For `B:2b` and `A:32` it uses control `48` and `(t0,b,midpoint)`. The tuple relation requires exact finite scalar equality. The implicit-line relation allows `1e-12` relative or absolute rounding error. The relation also requires the exact operand order, complete framed adjacency, and one bounded record source.
 
-A five-reference B-family class-`37` rolling-ball construction has payload `85 <allocation_ref[5]> 11 05 <radius:f64le> <middle0:u8> <middle1:u8> <zero:f64le> 01 05`. The radius is positive and the zero lane is exact zero. In the backward-distance form the middle controls are `03` or `05`. The five references select, in order, an `A:32` rolling-ball carrier, two support records of class `B:30` or `B:2e`, and two class-`20` A- or B-family support pcurves in the same contiguous logical record source. The two pcurves correspond by index to the two supports. The sheet-group allocation form also admits `01` in the first middle control.
+A five-reference B-family class-`37` rolling-ball construction has payload `85 <allocation_ref[5]> 11 05 <radius:f64le> <middle0:u8> <middle1:u8> <zero:f64le> 01 05`. The radius is positive and the zero lane is exact zero. In the backward-distance form the middle controls are `03 05`. The five references select, in order, an `A:32` rolling-ball carrier, two support records of class `B:30` or `B:2e`, and two class-`20` A- or B-family support pcurves in the same contiguous logical record source. The two pcurves correspond by index to the two supports. The sheet-group allocation form admits `01`, `03`, or `05` in the first middle control and `03` or `05` in the second. This sheet form also admits terminal `01 09` when the middle controls are `01 03`; the other admitted middle-control pairs require terminal `01 05`.
 
 The seven-reference B-family class-`37` rolling-ball construction has payload
 `87 <allocation_ref[7]> 11 0d <controls:u8[3]> <zero:bytes[8]> 01 05`.
@@ -1151,6 +1205,10 @@ An eight-reference B-family class-`37` construction payload is `88 <allocation_r
 | `+12` | `bytes[2]` | construction terminal `01 05` |
 
 Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
+
+The eight-reference spherical construction selects a `B:2a` carrier as its
+first reference. Its tail is
+`0d 09 <controls:u8[2]> <zero:bytes[8]> 05 09`. Each control is `03` or `05`.
 
 - An admitted owner-chart relation supplies the carrier context for the inline parameter rectangle and validates its four sides against the framed parameter-point records, independently of the fixed-nine identity dialect.
 
@@ -1236,7 +1294,13 @@ forward from the end of their frame's allocation. Width-coded and compact
 backward references count backward from its start. A reference must select
 an allocation start.
 
-A governing sheet root belongs to its complete logical record source. Its allocation header and payload can span physical extents. Allocation counts include the full header width, including four-byte allocation headers. Source-local root and face ordinals remain distinct from physical byte positions.
+A governing sheet root belongs to its complete logical record source. Its
+allocation header and payload can span physical extents. Allocation counts
+include the full header width, including four-byte allocation headers.
+Source-local root and face ordinals remain distinct from physical byte
+positions. A governing roster selects its listed members from that source;
+additional face allocations can remain outside its member list. Member
+supports can precede the group within the retained allocation run.
 
 A backward sheet group has payload
 `81 <shell-distance> 05 01 <bounds:f32le[6]> <tail>`.
@@ -2303,7 +2367,7 @@ A nested-`V5_CFV2` file without a standard FBB spine uses the object-stream `b5 
 
 - **On-carrier incidence tolerance is 1e-3 mm.** Endpoint-by-surface-intersection binding uses `on(P,surf)` := signed distance ≤ 1e-3 mm (§5.6); circle/arc vertex matching uses `|dist(v,c) − r| ≤ 1e-3` (§5.6); per-coordinate cylinder rim/axis identity gates and the plane/cylinder/torus/cone/sphere on-carrier gates (§5.7) run at the same order. Standard plane surfaces prefer a parallel consolidated journal plane (`cos >= 0.999` with sign matched to the trim-packet normal). When strict 1e-3 mm incidence yields fewer than two candidates on an edge whose incident faces carry bounds, bounded endpoint recovery checks `1.5e-2` mm (`RELAXED_STANDARD_SURFACE_POINT_TOLERANCE`) inside face bounds and reports `catia/topology.surface-membership-tolerance-relaxed`; if incident-face filtering empties all candidate pairs on a `b2 03 5e`-evidenced edge, retaining that single native endpoint pair without on-face verification reports `catia/topology.native-endpoint-pair-on-face-unverified`. Coplanar `0x60` circle-circle intersection snaps (up to `2.0e-4` mm for f32 rounding or `2.5e-2` mm for shallow tangency cusps) mark `position` derived and report `catia/geometry.planar-circle-vertex-refined`. Post-attachment revolution wire winding repair synchronizes overlapping two-edge complementary cap partners, rebuilds coplanar planar circle pcurves as derived geometry, and reports `catia/geometry.revolution-winding-pcurves-dropped` for any non-planar pcurve uses removed after an arc flip.
 - **Normalized-relation checks are exact (f64 bit-equality)** where the source is f64: the surface-of-revolution angular relations (`angular_lo/scale == 0.5`, `(angular_hi−angular_lo)/scale == 2π`; §5.15) and the `SurfacicReps` bounding-sphere containment `|f[i]−f[6+i]| + f[3+i] ≤ f[9]` (§3.5) hold to bit-equality, not within a tolerance band.
-- **Consolidated revolution chart and closed-shell solid promotion.** The consolidated `b2 03 2d` revolution carrier preserves its stored angular bounds `[ang_lo, ang_hi]` in its V knot vector while revolving the profile over `(ang_hi − ang_lo) / angular_scale`. Closed manifold owned-patch shells with positive enclosed volume above `1e-3 mm³` promote to `BodyKind::Solid` while retaining inferred face-sense annotations (`topology.owned-patch-sense-inferred`), reporting `catia/topology.closed-shell-solid-inferred` for the OS-04 volume assumption without `complete_exact` suppression, and withholding `complete_exact` when any selected sheet group remains unresolved.
+- **Consolidated revolution chart and closed-shell solid promotion.** The consolidated `b2 03 2d` revolution carrier preserves its stored angular bounds `[ang_lo, ang_hi]` in its V knot vector while revolving the profile over `(ang_hi − ang_lo) / angular_scale`, and maps native linear angular pcurve coordinates onto each rational-quadratic NURBS arc segment via the exact half-tangent reparameterization when lifting 3D curves or attaching face pcurves. Closed manifold owned-patch shells with positive enclosed volume above `1e-3 mm³` promote to `BodyKind::Solid` while retaining inferred face-sense annotations (`topology.owned-patch-sense-inferred`), reporting `catia/topology.closed-shell-solid-inferred` for the OS-04 volume assumption without `complete_exact` suppression, and withholding `complete_exact` when any selected sheet group remains unresolved.
 
 ## 13. Partial decode
 
@@ -2343,3 +2407,7 @@ record the unclosed graph only where the decoder gives up no face record.
 No CATIA code carries a strict floor (CADIR §3.2).
 
 ---
+
+## 14. Decode depth
+
+A geometry-depth decode, which the STEP, IGES, and Rhino writers request, reads the same native records as a design-depth decode and transfers the same neutral model. It stores in `native.catia` only the records that a `native_ref` of the model names, for example the `7C0B` value block (§7.4) of a display-color binding. A decode note gives the number of stored records and the number of records that the decode read. The losses that count native records state them as records that the CATIA source holds.

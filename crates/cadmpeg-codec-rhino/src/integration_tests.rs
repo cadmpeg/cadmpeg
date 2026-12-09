@@ -82,7 +82,7 @@ fn archive_pipeline_aligns_versions_detection_inspection_units_and_container_onl
                 .decode(
                     &mut Cursor::new(bytes),
                     &DecodeOptions {
-                        depth: cadmpeg_core::decode::DecodeDepth::Container,
+                        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -202,27 +202,6 @@ fn a_rotated_extrusion_cap_pcurve_is_the_planar_projection_the_writer_checks() {
         .map(|loss| loss.message.clone())
         .collect::<Vec<_>>();
     assert!(mismatches.is_empty(), "{mismatches:?}");
-}
-
-#[test]
-fn instance_pipeline_composes_nested_transforms_membership_and_analytic_conversion() {
-    crate::instances::tests::static_instance_suppresses_member_and_two_references_expand_with_distinct_ids();
-    crate::instances::tests::nested_instance_composes_parent_child_and_records_outer_to_inner_path(
-    );
-    crate::instances::tests::nil_and_duplicate_reference_ids_use_distinct_record_path_segments();
-    crate::instances::tests::instance_bakes_mesh_subd_and_normals_without_changing_subd_metadata();
-    crate::instances::tests::nonuniform_instance_converts_analytic_circle_to_exact_nurbs();
-    crate::instances::tests::transformed_procedural_instance_keeps_solved_carriers_without_dangling_references();
-}
-
-#[test]
-fn document_pipeline_composes_definitions_history_identity_attributes_and_settings() {
-    crate::instances::tests::parses_source_shaped_v5_minor_6_and_7_definition_records();
-    crate::instances::tests::parses_source_shaped_v6_v7_v8_static_and_linked_definitions();
-    crate::history::tests::scan_decodes_history_identity_dependencies_and_typed_values();
-    crate::objects::tests::identity_resolution_defers_material_and_parent_colors();
-    crate::container::tests::scans_metadata_tables_and_reports_offsets();
-    crate::settings::tests::parses_units_with_single_scale_transfer_and_legacy_order();
 }
 
 #[test]
