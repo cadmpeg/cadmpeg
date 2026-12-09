@@ -2,7 +2,7 @@
 //! Schema-aware STEP-to-IR decoding entry point.
 
 use crate::ids::kind;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -27,7 +27,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{self, Exchange, ParseDiagnostic, RawRecord, Value};
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
-use self::claims::{ClaimSets, SourceClaims};
+use self::claims::Claims;
 use self::closure_ids::ClosureIds;
 
 mod byte_classes;
@@ -87,19 +87,9 @@ impl Packaging {
 
 struct StageOutcome<T> {
     value: T,
-    claims: HashSet<u64>,
+    claims: Claims,
     losses: Vec<LossNote>,
     notes: Vec<String>,
-}
-
-/// Merge the smaller claim set into the larger one.
-fn merge_claims(target: &mut HashSet<u64>, mut source: HashSet<u64>) {
-    if source.len() > target.len() {
-        std::mem::swap(target, &mut source);
-    }
-    for claim in source {
-        target.insert(claim);
-    }
 }
 
 impl<T> std::ops::Deref for StageOutcome<T> {
@@ -121,7 +111,7 @@ struct StepDecodeSession<'ctx, 'arena> {
     matched: DialectMatch,
     source_attributes: BTreeMap<NonBlankString, String>,
     body: DecodeBody,
-    typed_records: ClaimSets,
+    typed_records: Claims,
     admitted_ir_entities: u64,
     ctx: &'ctx DecodeContext<'arena>,
 }
@@ -229,7 +219,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             matched: primary,
             source_attributes: attributes,
             body,
-            typed_records: ClaimSets::default(),
+            typed_records: Claims::default(),
             admitted_ir_entities: 0,
             ctx,
         }
@@ -249,7 +239,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
 
     fn absorb<T>(&mut self, outcome: &mut StageOutcome<T>) {
         self.typed_records
-            .admit(std::mem::take(&mut outcome.claims));
+            .append(std::mem::take(&mut outcome.claims));
 
         self.body.losses.append(&mut outcome.losses);
 
@@ -1018,7 +1008,7 @@ fn drop_with_lost_reference(
 fn give_up_instances(
     input: &[u8],
     exchange: &Exchange,
-    typed: &dyn SourceClaims,
+    typed: &Claims,
     statements: &[GivenUpPart],
     ctx: &DecodeContext<'_>,
 ) -> Result<(Vec<GivenUpPart>, Vec<LossNote>), CodecError> {
@@ -1130,7 +1120,7 @@ fn retain_unowned_carriers(
     exchange: &Exchange,
     ir: &mut CadIr,
     carrier_index: &index::CarrierIndex,
-    typed_records: &mut dyn SourceClaims,
+    typed_records: &mut Claims,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
@@ -1348,8 +1338,8 @@ fn retain_unowned_carriers(
         };
         retains_carrier(carrier, &removed_closure, &protected)
     });
-    typed_records.retain(&mut |id| {
-        !unowned_pcurves.contains(id) && (!removed_closure.contains(*id) || protected.contains(*id))
+    typed_records.retain(|id| {
+        !unowned_pcurves.contains(&id) && (!removed_closure.contains(id) || protected.contains(id))
     });
     let protected_pcurves = unowned_pcurves
         .iter()
@@ -1524,7 +1514,7 @@ impl ReferencedRecords<'_> {
 fn referenced_record_ids<'a>(
     exchange: &'a Exchange,
     ir: &CadIr,
-    typed_records: &dyn SourceClaims,
+    typed_records: &Claims,
     carrier_index: &index::CarrierIndex,
     ctx: &DecodeContext<'_>,
 ) -> Result<ReferencedRecords<'a>, CodecError> {
@@ -1697,7 +1687,7 @@ fn source_record_id(identity: &str) -> Option<u64> {
 fn byte_accounting(
     input: &[u8],
     exchange: &Exchange,
-    typed_records: &dyn SourceClaims,
+    typed_records: &Claims,
     header_spans: &[std::ops::Range<usize>],
     ctx: &DecodeContext<'_>,
 ) -> Result<ByteAccounting, CodecError> {
@@ -2067,7 +2057,7 @@ fn source_numeric_id(identity: &str, kind: &str) -> Option<u64> {
 
 fn inspect_opaque_offsets(
     exchange: &Exchange,
-    typed_records: &dyn SourceClaims,
+    typed_records: &Claims,
 ) -> std::collections::BTreeSet<usize> {
     let mut offsets = BTreeSet::new();
     for (id, record) in exchange.records() {
