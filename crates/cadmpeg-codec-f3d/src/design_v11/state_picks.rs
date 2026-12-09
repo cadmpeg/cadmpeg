@@ -1,0 +1,1764 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bind resolved Fusion B-rep picks to the entities of their stored entering
+//! states (§5.8).
+//!
+//! Feature projection runs before the stored-state walk, so B-rep body, face,
+//! and edge operands initially emit `PickTarget::Native` with `resolved: None`
+//! even when the decoder already resolved their ASM historical slots. After
+//! `states::project` adds the scope's evaluations, this pass resolves each
+//! pick's ASM slot against the live entity set of its anchored state and
+//! populates `Picked.resolved` with derived or inferred exactness annotations.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
+use cadmpeg_ir::design::names::{NameKind, NativeNameValue};
+use cadmpeg_ir::design::ops::body::{
+    Kept, PatternSeeds, PieceForm, SplitMode, SplitTool, TransformStep,
+};
+use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
+use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::surface::PatchBounds;
+use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
+use cadmpeg_ir::design::options::{Boolean, ProfileRef, SolidOutput, Targets};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, SelectionRule,
+};
+use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::Exactness;
+
+use super::exactness::{self, Mark};
+use super::records::Records;
+use crate::design::unique;
+use crate::history::face_resolution::historical_brep_source;
+use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
+use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
+
+/// Populate `Picked.resolved` on features of `scope_definition` whose picks
+/// anchor in a stored state of `ir` and whose ASM slots are already resolved in
+/// `records`.
+pub(crate) fn resolve(
+    ir: &mut CadIr,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    scope_histories: &HashMap<String, String>,
+    bound_move_faces: &BTreeSet<FeatureId>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let Some(states) = ScopeStates::build(ir, scope_definition) else {
+        return Ok(());
+    };
+    let slots = OperandSlots::new(records);
+    let scopes_by_id: HashMap<&str, (&str, u32)> = records
+        .design_parameter_scopes
+        .iter()
+        .filter_map(|scope| {
+            Some((
+                scope.id.as_str(),
+                (native_stream(&scope.id)?, scope.record_index),
+            ))
+        })
+        .collect();
+    let groups_by_scope = groups_by_scope(records);
+    let prefix = history_prefix(scope_definition.as_str());
+
+    let mut refreshed = Vec::new();
+    for feature in &mut ir.design.features {
+        if !states.owns_feature(&feature.id) {
+            continue;
+        }
+        let Some(native_ref) = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
+            continue;
+        };
+        let Some(&(stream, scope_record_index)) = scopes_by_id.get(native_ref) else {
+            continue;
+        };
+        let brep_source = scope_histories
+            .get(native_ref)
+            .and_then(|history| historical_brep_source(history));
+        let mut walker = FeatureWalker {
+            states: &states,
+            slots: &slots,
+            prefix: &prefix,
+            brep_source,
+            feature: &feature.id,
+            stream,
+            scope_record_index,
+            asm_move_face_slots: bound_move_faces.contains(&feature.id),
+            changed: false,
+            marks,
+        };
+        walker.operation(&mut feature.definition.operation);
+        if walker.changed {
+            let groups = groups_by_scope
+                .get(&(stream, scope_record_index))
+                .map_or(&[][..], Vec::as_slice);
+            refreshed.push((
+                feature.id.clone(),
+                exactness::selected(&feature.definition.operation, groups)?,
+            ));
+        }
+    }
+
+    for (feature_id, selected) in refreshed {
+        refresh_native_loss(losses, &feature_id, &selected.native);
+    }
+    Ok(())
+}
+
+fn groups_by_scope(
+    records: &Records,
+) -> HashMap<(&str, u32), Vec<&DesignConstructionOperandGroup>> {
+    let mut map = HashMap::<_, Vec<_>>::new();
+    for group in &records.design_construction_operand_groups {
+        if let Some(stream) = native_stream(&group.id) {
+            map.entry((stream, group.scope_record_index))
+                .or_default()
+                .push(group);
+        }
+    }
+    map
+}
+
+fn refresh_native_loss(
+    losses: &mut Vec<LossNote>,
+    feature: &FeatureId,
+    remaining: &BTreeSet<String>,
+) {
+    let kind = F3dLossCode::FeatureDesignOperandNative.kind();
+    let prefix = format!("feature {feature}: the design operation states all or part of ");
+    let suffix = " in the terms of the source alone.";
+    let mut updated = Vec::with_capacity(losses.len());
+    for loss in std::mem::take(losses) {
+        if loss.code == kind {
+            if let Some(middle) = loss
+                .message
+                .strip_prefix(&prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+            {
+                let kept: Vec<&str> = middle
+                    .split(", ")
+                    .filter(|field| remaining.contains(*field))
+                    .collect();
+                if !kept.is_empty() {
+                    updated.push(
+                        F3dLossCode::FeatureDesignOperandNative
+                            .note(format!("{prefix}{}{suffix}", kept.join(", "))),
+                    );
+                }
+                continue;
+            }
+        }
+        updated.push(loss);
+    }
+    *losses = updated;
+}
+
+fn history_prefix(definition: &str) -> String {
+    match crate::ids::member_definition_key(definition) {
+        Some(key) => format!("{key}@"),
+        None => crate::ids::document_prefix(definition).to_owned(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpectedKind {
+    Body,
+    Face,
+    Edge,
+    Any,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntityKind {
+    Body,
+    Face,
+    Edge,
+}
+
+type OperandKey<'a> = (&'a str, u32, u32);
+
+struct GroupSelected {
+    entity: DesignGroupEntity,
+    slots: Vec<i64>,
+    inferred: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BodyRecipeSlots {
+    body: Option<i64>,
+    face: Option<i64>,
+}
+
+/// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
+struct OperandSlots<'a> {
+    bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
+    faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
+    edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
+    group_selected: HashMap<OperandKey<'a>, GroupSelected>,
+}
+
+impl<'a> OperandSlots<'a> {
+    fn new(records: &'a Records) -> Self {
+        let bodies = unique(
+            records
+                .design_body_recipe_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none()
+                    {
+                        return None;
+                    }
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        BodyRecipeSlots {
+                            body: operand.resolved_body_slot,
+                            face: operand.resolved_face_slot,
+                        },
+                    ))
+                }),
+        );
+
+        let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
+            unique(records.design_face_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                (!operand.resolved_face_slots.is_empty()).then_some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    (operand.resolved_face_slots.clone(), false),
+                ))
+            }));
+
+        let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
+        let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
+        let mut group_selected: HashMap<OperandKey<'a>, GroupSelected> = HashMap::new();
+        for group in &records.design_construction_operand_groups {
+            let Some(selected) = &group.selected else {
+                continue;
+            };
+            let Some(stream) = native_stream(&group.id) else {
+                continue;
+            };
+            if let Some(first) = group.members().first() {
+                let key = (stream, group.scope_record_index, first.value);
+                group_selected.entry(key).or_insert_with(|| GroupSelected {
+                    entity: selected.entity,
+                    slots: selected.slots.clone(),
+                    inferred: selected.inferred,
+                });
+            }
+            for (member, slot) in group.members().iter().zip(&selected.member_slots) {
+                let Some(slot) = *slot else {
+                    continue;
+                };
+                let key = (stream, group.scope_record_index, member.value);
+                let target = match selected.entity {
+                    DesignGroupEntity::Face => &mut group_faces,
+                    DesignGroupEntity::Edge => &mut group_edges,
+                };
+                let candidate = (vec![slot], selected.inferred);
+                target
+                    .entry(key)
+                    .and_modify(|held| {
+                        if held.as_ref() != Some(&candidate) {
+                            *held = None;
+                        }
+                    })
+                    .or_insert(Some(candidate));
+            }
+        }
+
+        // Merge group-selected faces and propagate inferred flags onto face operands.
+        for (key, group_value) in group_faces {
+            match faces.get_mut(&key) {
+                Some(Some((_, inferred))) => {
+                    if let Some((_, true)) = group_value {
+                        *inferred = true;
+                    }
+                }
+                Some(None) => {}
+                None => {
+                    faces.insert(key, group_value);
+                }
+            }
+        }
+
+        let mut edges = group_edges;
+        for (key, slots) in unique(records.design_edge_identity_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                let slots = match operand.resolved_edge_slot {
+                    Some(slot) => vec![slot],
+                    None if !operand.resolved_edge_slots.is_empty() => {
+                        operand.resolved_edge_slots.clone()
+                    }
+                    None => return None,
+                };
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    slots,
+                ))
+            },
+        )) {
+            edges
+                .entry(key)
+                .or_insert(slots.map(|slots| (slots, false)));
+        }
+        for (key, slot) in unique(records.design_edge_operands.iter().filter_map(|operand| {
+            let stream = native_stream(&operand.id)?;
+            Some((
+                (stream, operand.scope_record_index, operand.record_index()),
+                operand.resolved_edge_slot?,
+            ))
+        })) {
+            edges
+                .entry(key)
+                .or_insert(slot.map(|slot| (vec![slot], false)));
+        }
+        for (key, slot) in unique(records.design_entity_selection_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand.resolved_edge_slot?,
+                ))
+            },
+        )) {
+            edges
+                .entry(key)
+                .or_insert(slot.map(|slot| (vec![slot], false)));
+        }
+
+        Self {
+            bodies,
+            faces,
+            edges,
+            group_selected,
+        }
+    }
+
+    fn resolve(
+        &self,
+        key: OperandKey<'_>,
+        expected: ExpectedKind,
+    ) -> Option<(EntityKind, Vec<i64>, bool)> {
+        match expected {
+            ExpectedKind::Body => {
+                let BodyRecipeSlots {
+                    body: Some(body_slot),
+                    ..
+                } = (*self.bodies.get(&key)?)?
+                else {
+                    return None;
+                };
+                Some((EntityKind::Body, vec![body_slot], false))
+            }
+            ExpectedKind::Face => {
+                if let Some(Some((slots, inferred))) = self.faces.get(&key) {
+                    return Some((EntityKind::Face, slots.clone(), *inferred));
+                }
+                if let Some(Some(BodyRecipeSlots {
+                    face: Some(face_slot),
+                    ..
+                })) = self.bodies.get(&key)
+                {
+                    return Some((EntityKind::Face, vec![*face_slot], false));
+                }
+                None
+            }
+            ExpectedKind::Edge => {
+                let (slots, inferred) = self.edges.get(&key)?.as_ref()?;
+                Some((EntityKind::Edge, slots.clone(), *inferred))
+            }
+            ExpectedKind::Any => {
+                if let Some(Some((slots, inferred))) = self.faces.get(&key) {
+                    return Some((EntityKind::Face, slots.clone(), *inferred));
+                }
+                if let Some(Some((slots, inferred))) = self.edges.get(&key) {
+                    return Some((EntityKind::Edge, slots.clone(), *inferred));
+                }
+                if let Some(Some(BodyRecipeSlots { body, face })) = self.bodies.get(&key) {
+                    if let (None, Some(face_slot)) = (body, face) {
+                        return Some((EntityKind::Face, vec![*face_slot], false));
+                    }
+                    if let Some(body_slot) = body {
+                        return Some((EntityKind::Body, vec![*body_slot], false));
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Canonical position key within a scope.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum PosKey {
+    Start(ContainerId),
+    AfterFeature(FeatureId),
+    AfterContainer(ContainerId),
+}
+
+impl PosKey {
+    fn of(position: &Position) -> Self {
+        match position {
+            Position::Start(id) => Self::Start(id.clone()),
+            Position::After(Member::Feature(id)) => Self::AfterFeature(id.clone()),
+            Position::After(Member::Container(id)) => Self::AfterContainer(id.clone()),
+        }
+    }
+}
+
+/// Live entity sets of a single resolved state, indexed by interned entity ids.
+#[derive(Clone, Default)]
+struct LiveState {
+    bodies: HashSet<usize>,
+    faces: HashSet<usize>,
+    edges: HashSet<usize>,
+}
+
+/// Interned pool of body, face, and edge ids for one scope's states.
+#[derive(Default)]
+struct EntityPool {
+    bodies: Vec<BodyId>,
+    body_index: HashMap<BodyId, usize>,
+    faces: Vec<FaceId>,
+    face_index: HashMap<FaceId, usize>,
+    edges: Vec<EdgeId>,
+    edge_index: HashMap<EdgeId, usize>,
+}
+
+impl EntityPool {
+    fn intern_body(&mut self, id: &BodyId) -> usize {
+        if let Some(&idx) = self.body_index.get(id) {
+            return idx;
+        }
+        let idx = self.bodies.len();
+        self.bodies.push(id.clone());
+        self.body_index.insert(id.clone(), idx);
+        idx
+    }
+
+    fn intern_face(&mut self, id: &FaceId) -> usize {
+        if let Some(&idx) = self.face_index.get(id) {
+            return idx;
+        }
+        let idx = self.faces.len();
+        self.faces.push(id.clone());
+        self.face_index.insert(id.clone(), idx);
+        idx
+    }
+
+    fn intern_edge(&mut self, id: &EdgeId) -> usize {
+        if let Some(&idx) = self.edge_index.get(id) {
+            return idx;
+        }
+        let idx = self.edges.len();
+        self.edges.push(id.clone());
+        self.edge_index.insert(id.clone(), idx);
+        idx
+    }
+}
+
+/// Resolved live states and ordered-container topology for one scope.
+struct ScopeStates {
+    pool: EntityPool,
+    /// Features belonging to containers reachable from this scope.
+    owned_features: HashSet<FeatureId>,
+    /// Entering position of each feature in an ordered container of this scope.
+    entering: HashMap<FeatureId, PosKey>,
+    /// Rollback position of each ordered container in this scope.
+    rollbacks: HashMap<ContainerId, PosKey>,
+    /// Configurations of this scope (`vec![None]` if unconfigured).
+    configurations: Vec<Option<ConfigurationId>>,
+    active_configuration: Option<ConfigurationId>,
+    /// Precomputed statelessness `(feature, config_index) -> bool`.
+    stateless: HashMap<(FeatureId, usize), bool>,
+    /// Stored current-state extents keyed by `CurrentState.at`.
+    extents: HashMap<PosKey, LiveState>,
+    /// Union of all current-state extents + unproduced bodies (for `Anchor::Current`).
+    current_union: Option<LiveState>,
+    /// Stored evaluations keyed by `(Position, configuration)`.
+    evaluations: HashMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>>,
+}
+
+impl ScopeStates {
+    fn build(ir: &CadIr, scope_def: &ProductDefinitionId) -> Option<Self> {
+        let scope = ir
+            .design
+            .scopes
+            .iter()
+            .find(|scope| &scope.definition == scope_def)?;
+
+        // Collect all containers and features reachable from `scope.roots`.
+        let containers_by_id: HashMap<&ContainerId, &Container> = ir
+            .design
+            .containers
+            .iter()
+            .map(|container| (container.id(), container))
+            .collect();
+        let mut owned_features = HashSet::new();
+        let mut entering = HashMap::new();
+        let mut rollbacks = HashMap::new();
+        let mut stack: Vec<&ContainerId> = scope.roots.iter().collect();
+        let mut visited_containers = HashSet::new();
+        while let Some(cid) = stack.pop() {
+            if !visited_containers.insert(cid) {
+                continue;
+            }
+            let Some(&container) = containers_by_id.get(cid) else {
+                continue;
+            };
+            match container {
+                Container::Ordered {
+                    id,
+                    members,
+                    rollback,
+                    ..
+                } => {
+                    if let Some(pos) = container_rollback_position(id, members, rollback.as_ref()) {
+                        rollbacks.insert(id.clone(), pos);
+                    }
+                    let mut prev_pos = PosKey::Start(id.clone());
+                    for member in members {
+                        match member {
+                            Member::Feature(fid) => {
+                                owned_features.insert(fid.clone());
+                                entering.insert(fid.clone(), prev_pos);
+                                prev_pos = PosKey::AfterFeature(fid.clone());
+                            }
+                            Member::Container(child) => {
+                                stack.push(child);
+                                prev_pos = PosKey::AfterContainer(child.clone());
+                            }
+                        }
+                    }
+                }
+                Container::Unordered { members, .. } => {
+                    for member in members {
+                        match member {
+                            Member::Feature(fid) => {
+                                owned_features.insert(fid.clone());
+                            }
+                            Member::Container(child) => stack.push(child),
+                        }
+                    }
+                }
+                Container::Unstated { .. } => {}
+            }
+        }
+
+        let scope_configs: Vec<Option<ConfigurationId>> = {
+            let configs: Vec<Option<ConfigurationId>> = ir
+                .design
+                .configurations
+                .iter()
+                .filter(|config| &config.scope == scope_def)
+                .map(|config| Some(config.id.clone()))
+                .collect();
+            if configs.is_empty() {
+                vec![None]
+            } else {
+                configs
+            }
+        };
+        let active_configuration = scope.active_configuration.clone();
+
+        let mut stateless = HashMap::new();
+        for fid in &owned_features {
+            for (cidx, config) in scope_configs.iter().enumerate() {
+                if ir.is_stateless(fid, config.as_ref()) == Ok(true) {
+                    stateless.insert((fid.clone(), cidx), true);
+                }
+            }
+        }
+
+        let mut pool = EntityPool::default();
+        let reach = GeometryReach::new(&ir.geometry);
+        let mut extents = HashMap::new();
+        let mut current_union = LiveState::default();
+        let mut has_current = false;
+        for state in &scope.current {
+            let live = reach.extent(&state.bodies, &mut pool);
+            merge_live(&mut current_union, &live);
+            has_current = true;
+            extents.insert(PosKey::of(&state.at), live);
+        }
+        if !scope.unproduced.is_empty() {
+            let live = reach.extent(&scope.unproduced, &mut pool);
+            merge_live(&mut current_union, &live);
+            has_current = true;
+        }
+
+        // Resolve all evaluations of `scope_def` by walking from bases.
+        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = ir
+            .design
+            .evaluations
+            .iter()
+            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
+            .collect();
+        if !has_current && scope_evals.is_empty() {
+            return None;
+        }
+
+        let eval_by_id: HashMap<&str, usize> = scope_evals
+            .iter()
+            .enumerate()
+            .map(|(idx, eval)| (eval.id.as_str(), idx))
+            .collect();
+        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
+        let mut progress = true;
+        while progress {
+            progress = false;
+            for (idx, eval) in scope_evals.iter().enumerate() {
+                if resolved_evals[idx].is_some() {
+                    continue;
+                }
+                let Some(content) = &eval.content else {
+                    continue;
+                };
+                let base_state = match &content.base {
+                    StateBase::Empty => Some(LiveState::default()),
+                    StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
+                    StateBase::Evaluation(base_id) => eval_by_id
+                        .get(base_id.as_str())
+                        .and_then(|&bidx| resolved_evals[bidx].clone()),
+                };
+                let Some(mut live) = base_state else {
+                    continue;
+                };
+                apply_delta(
+                    &mut live,
+                    &content.delta.records,
+                    &content.delta.removed,
+                    &mut pool,
+                );
+                resolved_evals[idx] = Some(live);
+                progress = true;
+            }
+        }
+
+        let mut evaluations: HashMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>> =
+            HashMap::new();
+        for (eval, live) in scope_evals.into_iter().zip(resolved_evals) {
+            let Some(live) = live else {
+                continue;
+            };
+            if let Evaluated::State(pos) = &eval.of {
+                evaluations
+                    .entry((PosKey::of(pos), eval.configuration.clone()))
+                    .or_default()
+                    .push(live);
+            }
+        }
+
+        Some(Self {
+            pool,
+            owned_features,
+            entering,
+            rollbacks,
+            configurations: scope_configs,
+            active_configuration,
+            stateless,
+            extents,
+            current_union: has_current.then_some(current_union),
+            evaluations,
+        })
+    }
+
+    fn owns_feature(&self, feature: &FeatureId) -> bool {
+        self.owned_features.contains(feature)
+    }
+
+    fn rollback_position(&self, mut pos: PosKey) -> PosKey {
+        for _ in 0..=self.rollbacks.len() {
+            let PosKey::AfterContainer(ref cid) = pos else {
+                return pos;
+            };
+            let Some(at) = self.rollbacks.get(cid) else {
+                return pos;
+            };
+            if *at == pos {
+                return pos;
+            }
+            pos = at.clone();
+        }
+        pos
+    }
+
+    fn effective_position(&self, mut pos: PosKey, config_index: usize) -> PosKey {
+        for _ in 0..=self.owned_features.len() {
+            pos = self.rollback_position(pos);
+            let PosKey::AfterFeature(ref fid) = pos else {
+                return pos;
+            };
+            if !self
+                .stateless
+                .get(&(fid.clone(), config_index))
+                .copied()
+                .unwrap_or(false)
+            {
+                return pos;
+            }
+            let Some(entering) = self.entering.get(fid) else {
+                return pos;
+            };
+            pos = entering.clone();
+        }
+        pos
+    }
+
+    /// All stored states at `anchor` for `feature`, matching `cadmpeg-ir`'s
+    /// `anchored_states` rule (§5.4, §5.8).
+    fn anchored_states(&self, feature: &FeatureId, anchor: &Anchor) -> Vec<&LiveState> {
+        let raw_position = match anchor {
+            Anchor::Current => return self.current_union.as_ref().into_iter().collect(),
+            Anchor::Native(_) => return Vec::new(),
+            Anchor::Pinned(position) => PosKey::of(position),
+            Anchor::Input => match self.entering.get(feature) {
+                Some(pos) => pos.clone(),
+                None => return Vec::new(),
+            },
+        };
+        let position = self.rollback_position(raw_position);
+        if let Some(extent) = self.extents.get(&position) {
+            return vec![extent];
+        }
+        let mut stored = Vec::new();
+        let mut seen_extent = false;
+        for (cidx, config) in self.configurations.iter().enumerate() {
+            let effective = self.effective_position(position.clone(), cidx);
+            if *config == self.active_configuration {
+                let matched_extent = self.extents.get(&effective).or_else(|| {
+                    self.extents.iter().find_map(|(at, live)| {
+                        (self.effective_position(at.clone(), cidx) == effective).then_some(live)
+                    })
+                });
+                if let Some(extent) = matched_extent {
+                    if !seen_extent {
+                        seen_extent = true;
+                        stored.push(extent);
+                    }
+                    continue;
+                }
+            }
+            if let Some(evals) = self.evaluations.get(&(effective, config.clone())) {
+                stored.extend(evals.iter());
+            }
+        }
+        stored
+    }
+
+    /// Resolve `(kind, slot)` uniquely across every state in `stored`.
+    fn match_slot(
+        &self,
+        stored: &[&LiveState],
+        prefix: &str,
+        brep_source: Option<&str>,
+        kind: EntityKind,
+        slot: i64,
+    ) -> Option<EntityRef> {
+        let (&first, rest) = stored.split_first()?;
+        let matched = match kind {
+            EntityKind::Body => {
+                let mut candidates = first.bodies.iter().copied().filter(|&idx| {
+                    entity_matches_slot(self.pool.bodies[idx].as_str(), prefix, brep_source, slot)
+                });
+                let only = candidates.next()?;
+                if candidates.next().is_some() {
+                    return None;
+                }
+                if !rest.iter().all(|state| state.bodies.contains(&only)) {
+                    return None;
+                }
+                EntityRef::Body(self.pool.bodies[only].clone())
+            }
+            EntityKind::Face => {
+                let mut candidates = first.faces.iter().copied().filter(|&idx| {
+                    entity_matches_slot(self.pool.faces[idx].as_str(), prefix, brep_source, slot)
+                });
+                let only = candidates.next()?;
+                if candidates.next().is_some() {
+                    return None;
+                }
+                if !rest.iter().all(|state| state.faces.contains(&only)) {
+                    return None;
+                }
+                EntityRef::Face(self.pool.faces[only].clone())
+            }
+            EntityKind::Edge => {
+                let mut candidates = first.edges.iter().copied().filter(|&idx| {
+                    entity_matches_slot(self.pool.edges[idx].as_str(), prefix, brep_source, slot)
+                });
+                let only = candidates.next()?;
+                if candidates.next().is_some() {
+                    return None;
+                }
+                if !rest.iter().all(|state| state.edges.contains(&only)) {
+                    return None;
+                }
+                EntityRef::Edge(self.pool.edges[only].clone())
+            }
+        };
+        Some(matched)
+    }
+}
+
+fn container_rollback_position(
+    id: &ContainerId,
+    members: &[Member],
+    rollback: Option<&Rollback>,
+) -> Option<PosKey> {
+    let prefix = match rollback {
+        None => return None,
+        Some(Rollback::End) => members,
+        Some(Rollback::Before(marker)) => {
+            let at = members.iter().position(|member| member == marker)?;
+            &members[..at]
+        }
+    };
+    Some(
+        prefix
+            .iter()
+            .rev()
+            .find_map(|member| match member {
+                Member::Feature(fid) => Some(PosKey::AfterFeature(fid.clone())),
+                Member::Container(_) => None,
+            })
+            .unwrap_or_else(|| PosKey::Start(id.clone())),
+    )
+}
+
+fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: i64) -> bool {
+    let Some(rest) = id.strip_prefix("f3d:") else {
+        return false;
+    };
+    let local = if prefix.is_empty() {
+        if rest.contains('@') {
+            return false;
+        }
+        rest
+    } else {
+        let Some(local) = rest.strip_prefix(prefix) else {
+            return false;
+        };
+        local
+    };
+    let Some((ns, slot_text)) = local.split_once(":entity#") else {
+        return false;
+    };
+    if slot_text.parse::<i64>().ok() != Some(slot) {
+        return false;
+    }
+    if ns == "brep" {
+        return true;
+    }
+    let Some(source) = ns
+        .strip_prefix("brep/")
+        .and_then(|s| s.strip_suffix("/brep"))
+    else {
+        return false;
+    };
+    brep_source.is_none_or(|expected| source == expected)
+}
+
+fn merge_live(target: &mut LiveState, source: &LiveState) {
+    target.bodies.extend(source.bodies.iter().copied());
+    target.faces.extend(source.faces.iter().copied());
+    target.edges.extend(source.edges.iter().copied());
+}
+
+fn apply_delta(
+    live: &mut LiveState,
+    records: &Topology,
+    removed: &[RecordRef],
+    pool: &mut EntityPool,
+) {
+    for record in removed {
+        match record {
+            RecordRef::Body(id) => {
+                if let Some(&idx) = pool.body_index.get(id) {
+                    live.bodies.remove(&idx);
+                }
+            }
+            RecordRef::Face(id) => {
+                if let Some(&idx) = pool.face_index.get(id) {
+                    live.faces.remove(&idx);
+                }
+            }
+            RecordRef::Edge(id) => {
+                if let Some(&idx) = pool.edge_index.get(id) {
+                    live.edges.remove(&idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    for body in &records.bodies {
+        live.bodies.insert(pool.intern_body(&body.id));
+    }
+    for face in &records.faces {
+        live.faces.insert(pool.intern_face(&face.id));
+    }
+    for edge in &records.edges {
+        live.edges.insert(pool.intern_edge(&edge.id));
+    }
+}
+
+/// Reachability graph over `ir.geometry` for extracting current-state extents.
+struct GeometryReach<'a> {
+    body_regions: HashMap<&'a str, Vec<&'a str>>,
+    region_shells: HashMap<&'a str, Vec<&'a str>>,
+    shell_faces: HashMap<&'a str, Vec<&'a FaceId>>,
+    shell_edges: HashMap<&'a str, Vec<&'a EdgeId>>,
+    face_loops: HashMap<&'a str, Vec<&'a str>>,
+    loop_edges: HashMap<&'a str, Vec<&'a EdgeId>>,
+    body_set: HashSet<&'a str>,
+}
+
+impl<'a> GeometryReach<'a> {
+    fn new(geometry: &'a Topology) -> Self {
+        let mut body_regions = HashMap::<&'a str, Vec<&'a str>>::new();
+        for region in &geometry.regions {
+            body_regions
+                .entry(region.body.as_str())
+                .or_default()
+                .push(region.id.as_str());
+        }
+        let edge_by_id: HashMap<&'a str, &'a EdgeId> = geometry
+            .edges
+            .iter()
+            .map(|edge| (edge.id.as_str(), &edge.id))
+            .collect();
+        let mut region_shells = HashMap::<&'a str, Vec<&'a str>>::new();
+        let mut shell_edges = HashMap::<&'a str, Vec<&'a EdgeId>>::new();
+        for shell in &geometry.shells {
+            region_shells
+                .entry(shell.region.as_str())
+                .or_default()
+                .push(shell.id.as_str());
+            for member in &shell.members {
+                if let Some(&edge) = edge_by_id.get(member.as_str()) {
+                    shell_edges.entry(shell.id.as_str()).or_default().push(edge);
+                }
+            }
+        }
+        let mut shell_faces = HashMap::<&'a str, Vec<&'a FaceId>>::new();
+        for face in &geometry.faces {
+            shell_faces
+                .entry(face.shell.as_str())
+                .or_default()
+                .push(&face.id);
+        }
+        let mut face_loops = HashMap::<&'a str, Vec<&'a str>>::new();
+        for loop_rec in &geometry.loops {
+            face_loops
+                .entry(loop_rec.face.as_str())
+                .or_default()
+                .push(loop_rec.id.as_str());
+        }
+        let mut loop_edges = HashMap::<&'a str, Vec<&'a EdgeId>>::new();
+        for coedge in &geometry.coedges {
+            if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
+                loop_edges
+                    .entry(coedge.owner_loop.as_str())
+                    .or_default()
+                    .push(edge);
+            }
+        }
+        let body_set = geometry.bodies.iter().map(|b| b.id.as_str()).collect();
+        Self {
+            body_regions,
+            region_shells,
+            shell_faces,
+            shell_edges,
+            face_loops,
+            loop_edges,
+            body_set,
+        }
+    }
+
+    fn extent<'b>(
+        &self,
+        bodies: impl IntoIterator<Item = &'b BodyId>,
+        pool: &mut EntityPool,
+    ) -> LiveState {
+        let mut live = LiveState::default();
+        for body in bodies {
+            if !self.body_set.contains(body.as_str()) {
+                continue;
+            }
+            live.bodies.insert(pool.intern_body(body));
+            for &region in self
+                .body_regions
+                .get(body.as_str())
+                .map_or(&[][..], Vec::as_slice)
+            {
+                for &shell in self
+                    .region_shells
+                    .get(region)
+                    .map_or(&[][..], Vec::as_slice)
+                {
+                    for &edge in self.shell_edges.get(shell).map_or(&[][..], Vec::as_slice) {
+                        live.edges.insert(pool.intern_edge(edge));
+                    }
+                    for &face in self.shell_faces.get(shell).map_or(&[][..], Vec::as_slice) {
+                        live.faces.insert(pool.intern_face(face));
+                        for &loop_id in self
+                            .face_loops
+                            .get(face.as_str())
+                            .map_or(&[][..], Vec::as_slice)
+                        {
+                            for &edge in self.loop_edges.get(loop_id).map_or(&[][..], Vec::as_slice)
+                            {
+                                live.edges.insert(pool.intern_edge(edge));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        live
+    }
+}
+
+struct FeatureWalker<'a> {
+    states: &'a ScopeStates,
+    slots: &'a OperandSlots<'a>,
+    prefix: &'a str,
+    brep_source: Option<&'a str>,
+    feature: &'a FeatureId,
+    stream: &'a str,
+    scope_record_index: u32,
+    asm_move_face_slots: bool,
+    changed: bool,
+    marks: &'a mut Vec<Mark>,
+}
+
+impl FeatureWalker<'_> {
+    fn resolve_pick_entity(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+        expected: ExpectedKind,
+        asm_slot_direct: bool,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+        {
+            return None;
+        }
+        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+            return None;
+        };
+        let &[value] = values.as_slice() else {
+            return None;
+        };
+        let (kind, slots, inferred) = if asm_slot_direct {
+            (EntityKind::Face, vec![value], false)
+        } else {
+            let record = u32::try_from(value).ok()?;
+            self.slots
+                .resolve((self.stream, self.scope_record_index, record), expected)?
+        };
+        let mut resolved = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let entity =
+                self.states
+                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)?;
+            if !resolved.contains(&entity) {
+                resolved.push(entity);
+            }
+        }
+        if resolved.is_empty() {
+            return None;
+        }
+        let exactness = if inferred {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
+        Some((resolved, exactness))
+    }
+
+    fn resolve_members<O: MemberOrder>(
+        &mut self,
+        stored: &[&LiveState],
+        path_prefix: &str,
+        members: &mut Members<Picked, O>,
+        expected: ExpectedKind,
+        asm_slot_direct: bool,
+    ) {
+        let mut picks = members.as_slice().to_vec();
+        let mut any = false;
+        let mut new_marks = Vec::new();
+        for (index, pick) in picks.iter_mut().enumerate() {
+            let Some((entities, exactness)) =
+                self.resolve_pick_entity(stored, pick, expected, asm_slot_direct)
+            else {
+                continue;
+            };
+            pick.resolved = Some(entities);
+            any = true;
+            new_marks.push(Mark {
+                feature: self.feature.clone(),
+                field: format!("{path_prefix}.{index}.resolved"),
+                exactness,
+            });
+        }
+        if any {
+            if let Ok(rebuilt) = Members::new(picks) {
+                *members = rebuilt;
+                self.changed = true;
+                self.marks.extend(new_marks);
+            }
+        }
+    }
+
+    fn resolve_together<O: MemberOrder>(
+        &mut self,
+        stored: &[&LiveState],
+        path_prefix: &str,
+        first_seed_record: Option<u32>,
+        members: &mut Members<Picked, O>,
+        expected: ExpectedKind,
+    ) {
+        let group = first_seed_record.and_then(|record| {
+            self.slots
+                .group_selected
+                .get(&(self.stream, self.scope_record_index, record))
+        });
+        let mut picks = members.as_slice().to_vec();
+        let picks_len = picks.len();
+        let mut any = false;
+        let mut new_marks = Vec::new();
+        for (index, pick) in picks.iter_mut().enumerate() {
+            if let Some((entities, exactness)) =
+                self.resolve_pick_entity(stored, pick, expected, false)
+            {
+                pick.resolved = Some(entities);
+                any = true;
+                new_marks.push(Mark {
+                    feature: self.feature.clone(),
+                    field: format!("{path_prefix}.{index}.resolved"),
+                    exactness,
+                });
+                continue;
+            }
+            if pick.resolved.is_some()
+                || pick.context.is_some()
+                || pick.target != (PickTarget::Native { within: None })
+                || pick.native.is_some()
+            {
+                continue;
+            }
+            let Some(group) = group.filter(|group| group.slots.len() == picks_len) else {
+                continue;
+            };
+            let kind = match group.entity {
+                DesignGroupEntity::Face => EntityKind::Face,
+                DesignGroupEntity::Edge => EntityKind::Edge,
+            };
+            let compatible = matches!(
+                (expected, kind),
+                (ExpectedKind::Any, _)
+                    | (ExpectedKind::Face, EntityKind::Face)
+                    | (ExpectedKind::Edge, EntityKind::Edge)
+            );
+            if !compatible {
+                continue;
+            }
+            let Some(entity) = self.states.match_slot(
+                stored,
+                self.prefix,
+                self.brep_source,
+                kind,
+                group.slots[index],
+            ) else {
+                continue;
+            };
+            pick.resolved = Some(vec![entity]);
+            any = true;
+            new_marks.push(Mark {
+                feature: self.feature.clone(),
+                field: format!("{path_prefix}.{index}.resolved"),
+                exactness: if group.inferred {
+                    Exactness::Inferred
+                } else {
+                    Exactness::Derived
+                },
+            });
+        }
+        if any {
+            if let Ok(rebuilt) = Members::new(picks) {
+                *members = rebuilt;
+                self.changed = true;
+                self.marks.extend(new_marks);
+            }
+        }
+    }
+
+    fn selection<O: MemberOrder>(
+        &mut self,
+        at: &str,
+        selection: &mut Selection<O>,
+        expected: ExpectedKind,
+    ) {
+        self.selection_with_mode(at, selection, expected, false);
+    }
+
+    fn selection_with_mode<O: MemberOrder>(
+        &mut self,
+        at: &str,
+        selection: &mut Selection<O>,
+        expected: ExpectedKind,
+        asm_slot_direct: bool,
+    ) {
+        let stored = self.states.anchored_states(self.feature, &selection.at);
+        if stored.is_empty() {
+            return;
+        }
+        match &mut selection.picks {
+            Picks::Unread => {}
+            Picks::Named(members) => {
+                self.resolve_members(
+                    &stored,
+                    &format!("value.{at}.picks.value"),
+                    members,
+                    expected,
+                    asm_slot_direct,
+                );
+            }
+            Picks::Rule {
+                terms,
+                excluded,
+                resolved,
+            } => {
+                let first_seed_record = terms.first().and_then(|term| {
+                    let pick = term.seeds.as_slice().first()?;
+                    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+                        return None;
+                    };
+                    let &[value] = values.as_slice() else {
+                        return None;
+                    };
+                    u32::try_from(value).ok()
+                });
+                for (t, term) in terms.iter_mut().enumerate() {
+                    let seed_kind = match term.rule {
+                        SelectionRule::Of {
+                            kind: NameKind::Edge,
+                        } => ExpectedKind::Face,
+                        _ => expected,
+                    };
+                    self.resolve_members(
+                        &stored,
+                        &format!("value.{at}.picks.value.terms.{t}.seeds"),
+                        &mut term.seeds,
+                        seed_kind,
+                        asm_slot_direct,
+                    );
+                }
+                for (t, term) in excluded.iter_mut().enumerate() {
+                    let seed_kind = match term.rule {
+                        SelectionRule::Of {
+                            kind: NameKind::Edge,
+                        } => ExpectedKind::Face,
+                        _ => expected,
+                    };
+                    self.resolve_members(
+                        &stored,
+                        &format!("value.{at}.picks.value.excluded.{t}.seeds"),
+                        &mut term.seeds,
+                        seed_kind,
+                        asm_slot_direct,
+                    );
+                }
+                if let Some(members) = resolved {
+                    self.resolve_together(
+                        &stored,
+                        &format!("value.{at}.picks.value.resolved"),
+                        first_seed_record,
+                        members,
+                        expected,
+                    );
+                }
+            }
+        }
+    }
+
+    fn construction<K: ConstructionKind>(
+        &mut self,
+        at: &str,
+        construction: &mut Construction<K>,
+        expected: ExpectedKind,
+    ) {
+        for (index, input) in construction.inputs.iter_mut().enumerate() {
+            if let Some(InputReference::Picks(picks)) = &mut input.reference {
+                self.selection(
+                    &format!("{at}.inputs.{index}.reference.value"),
+                    picks,
+                    expected,
+                );
+            }
+        }
+    }
+
+    fn solid_output(&mut self, at: &str, output: &mut SolidOutput) {
+        if let Some(boolean) = &mut output.boolean {
+            self.boolean(&format!("{at}.boolean"), boolean);
+        }
+    }
+
+    fn boolean(&mut self, at: &str, boolean: &mut Boolean) {
+        if let Boolean::Apply {
+            targets: Some(targets),
+            ..
+        } = boolean
+        {
+            self.targets(&format!("{at}.targets"), targets);
+        }
+    }
+
+    fn targets(&mut self, at: &str, targets: &mut Targets) {
+        if let Targets::Selected(selection) = targets {
+            self.selection(at, selection, ExpectedKind::Body);
+        }
+    }
+
+    fn profile(&mut self, at: &str, profile: &mut ProfileRef, expected: ExpectedKind) {
+        self.selection(at, profile, expected);
+    }
+
+    fn limit<Q>(&mut self, at: &str, limit: &mut Limit<Q>) {
+        if let Limit::ToGeometry { target, .. } = limit {
+            self.selection(&format!("{at}.value.target"), target, ExpectedKind::Face);
+        }
+    }
+
+    fn span<Q>(&mut self, at: &str, span: &mut Span<Q>) {
+        if let Span::Between { start, end } = span {
+            self.limit(&format!("{at}.start"), start);
+            self.limit(&format!("{at}.end"), end);
+        }
+    }
+
+    fn operation(&mut self, operation: &mut FeatureOperation) {
+        match operation {
+            FeatureOperation::Extrude(extrude) => {
+                self.profile("profile", &mut extrude.profile, ExpectedKind::Face);
+                if let Some(origin) = &mut extrude.origin {
+                    match origin {
+                        ExtrudeOrigin::Faces { faces, .. } => {
+                            self.selection("origin.faces", faces, ExpectedKind::Face);
+                        }
+                        ExtrudeOrigin::Plane(plane) => {
+                            self.construction("origin.value", plane, ExpectedKind::Face);
+                        }
+                        ExtrudeOrigin::Point(point) => {
+                            self.construction("origin.value", point, ExpectedKind::Any);
+                        }
+                        ExtrudeOrigin::ProfilePlane | ExtrudeOrigin::Offset(_) => {}
+                    }
+                }
+                if let Some(span) = &mut extrude.span {
+                    self.span("span", span);
+                }
+                self.solid_output("output", &mut extrude.output);
+            }
+            FeatureOperation::Revolve(revolve) => {
+                self.profile("profile", &mut revolve.profile, ExpectedKind::Face);
+                if let Some(axis) = &mut revolve.axis {
+                    self.construction("axis", axis, ExpectedKind::Any);
+                }
+                if let Some(span) = &mut revolve.span {
+                    self.span("span", span);
+                }
+                self.solid_output("output", &mut revolve.output);
+            }
+            FeatureOperation::Sweep(sweep) => {
+                self.solid_output("output", &mut sweep.output);
+            }
+            FeatureOperation::HelicalSweep(sweep) => {
+                self.solid_output("output", &mut sweep.output);
+            }
+            FeatureOperation::Loft(loft) => {
+                self.solid_output("output", &mut loft.output);
+            }
+            FeatureOperation::Primitive(primitive) => {
+                if let Some(placement) = &mut primitive.placement {
+                    self.construction("placement", placement, ExpectedKind::Any);
+                }
+                self.solid_output("output", &mut primitive.output);
+            }
+            FeatureOperation::Fillet(fillet) => {
+                for (index, set) in fillet.sets.iter_mut().enumerate() {
+                    match set {
+                        FilletSet::Edges { edges, .. } => {
+                            self.selection(
+                                &format!("sets.{index}.edges"),
+                                edges,
+                                ExpectedKind::Edge,
+                            );
+                        }
+                        FilletSet::Faces { first, second, .. } => {
+                            self.selection(
+                                &format!("sets.{index}.first.faces"),
+                                &mut first.faces,
+                                ExpectedKind::Face,
+                            );
+                            self.selection(
+                                &format!("sets.{index}.second.faces"),
+                                &mut second.faces,
+                                ExpectedKind::Face,
+                            );
+                        }
+                        FilletSet::FullRound {
+                            first,
+                            center,
+                            second,
+                        } => {
+                            self.selection(
+                                &format!("sets.{index}.center"),
+                                center,
+                                ExpectedKind::Face,
+                            );
+                            for (name, side) in [("first", first), ("second", second)] {
+                                if let RoundSide::Faces(faces) = side {
+                                    self.selection(
+                                        &format!("sets.{index}.{name}.value"),
+                                        faces,
+                                        ExpectedKind::Face,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                for (index, set) in chamfer.sets.iter_mut().enumerate() {
+                    self.selection(
+                        &format!("sets.{index}.edges"),
+                        &mut set.edges,
+                        ExpectedKind::Edge,
+                    );
+                }
+            }
+            FeatureOperation::Hole(hole) => {
+                match &mut hole.positions {
+                    HolePositions::Points { points, .. } => {
+                        self.selection("positions.points", points, ExpectedKind::Any);
+                    }
+                    HolePositions::Placed(placed) => {
+                        for (index, point) in placed.iter_mut().enumerate() {
+                            self.construction(
+                                &format!("positions.value.{index}"),
+                                point,
+                                ExpectedKind::Any,
+                            );
+                        }
+                    }
+                }
+                if let Some(start) = &mut hole.start {
+                    self.selection("start", start, ExpectedKind::Face);
+                }
+                if let Some(direction) = &mut hole.direction {
+                    self.construction("direction", direction, ExpectedKind::Any);
+                }
+                if let Some(extent) = &mut hole.extent {
+                    self.limit("extent", extent);
+                }
+                if let Some(targets) = &mut hole.targets {
+                    self.targets("targets", targets);
+                }
+            }
+            FeatureOperation::Thread(thread) => {
+                self.selection("face", &mut thread.face, ExpectedKind::Face);
+                if let Some(start) = &mut thread.start {
+                    self.selection("start", start, ExpectedKind::Any);
+                }
+            }
+            FeatureOperation::Shell(shell) => {
+                if let Some(bodies) = &mut shell.bodies {
+                    self.selection("bodies", bodies, ExpectedKind::Body);
+                }
+                self.selection("removed", &mut shell.removed, ExpectedKind::Face);
+            }
+            FeatureOperation::Draft(draft) => {
+                for (index, set) in draft.sets.iter_mut().enumerate() {
+                    if let Some(faces) = &mut set.faces {
+                        self.selection(&format!("sets.{index}.faces"), faces, ExpectedKind::Face);
+                    }
+                }
+                if let Some(neutral) = &mut draft.neutral {
+                    self.construction("neutral", neutral, ExpectedKind::Face);
+                }
+                if let Some(parting) = &mut draft.parting {
+                    self.selection("parting", parting, ExpectedKind::Any);
+                }
+                if let Some(pull) = &mut draft.pull {
+                    self.construction("pull", pull, ExpectedKind::Any);
+                }
+            }
+            FeatureOperation::Thicken(thicken) => {
+                self.selection("faces", &mut thicken.faces, ExpectedKind::Face);
+                if let Some(boolean) = &mut thicken.boolean {
+                    self.boolean("boolean", boolean);
+                }
+            }
+            FeatureOperation::Rib(rib) => {
+                self.profile("profile", &mut rib.profile, ExpectedKind::Face);
+                if let Some(boolean) = &mut rib.boolean {
+                    self.boolean("boolean", boolean);
+                }
+            }
+            FeatureOperation::Emboss(emboss) => {
+                self.profile("profile", &mut emboss.profile, ExpectedKind::Face);
+                if let Some(face) = &mut emboss.face {
+                    self.selection("face", face, ExpectedKind::Face);
+                }
+            }
+            FeatureOperation::Decal(decal) => {
+                self.selection("faces", &mut decal.faces, ExpectedKind::Face);
+            }
+            FeatureOperation::Combine(combine) => {
+                if let Some(target) = &mut combine.target {
+                    self.selection("target", target, ExpectedKind::Body);
+                }
+                self.selection("tools", &mut combine.tools, ExpectedKind::Body);
+            }
+            FeatureOperation::Split(split) => match &mut split.mode {
+                SplitMode::ByTools {
+                    targets,
+                    tools,
+                    kept,
+                    ..
+                } => {
+                    let target_kind = match kept {
+                        Some(Kept::All {
+                            form: Some(PieceForm::Faces),
+                        }) => ExpectedKind::Face,
+                        _ => ExpectedKind::Body,
+                    };
+                    if let Some(targets) = targets {
+                        self.selection("mode.targets", targets, target_kind);
+                    }
+                    match tools {
+                        SplitTool::Geometry { tools, .. } => {
+                            self.selection("mode.tools.tools", tools, ExpectedKind::Any);
+                        }
+                        SplitTool::Plane(plane) => {
+                            self.construction("mode.tools.value", plane, ExpectedKind::Face);
+                        }
+                        SplitTool::Silhouette(direction) => {
+                            self.construction("mode.tools.value", direction, ExpectedKind::Any);
+                        }
+                    }
+                }
+                SplitMode::Mutual { elements, .. } => {
+                    self.selection("mode.elements", elements, ExpectedKind::Any);
+                }
+            },
+            FeatureOperation::DeleteBodies(delete) => {
+                self.selection("bodies", &mut delete.bodies, ExpectedKind::Body);
+            }
+            FeatureOperation::DeleteFaces(delete) => {
+                self.selection("faces", &mut delete.faces, ExpectedKind::Face);
+            }
+            FeatureOperation::MoveFaces(moved) => {
+                let direct = self.asm_move_face_slots;
+                self.selection_with_mode("faces", &mut moved.faces, ExpectedKind::Face, direct);
+            }
+            FeatureOperation::TransformBodies(moved) => {
+                self.selection("bodies", &mut moved.bodies, ExpectedKind::Body);
+                for (index, step) in moved.transformation.steps.iter_mut().enumerate() {
+                    match step {
+                        TransformStep::Translate { direction, .. } => {
+                            self.construction(
+                                &format!("transformation.steps.{index}.direction"),
+                                direction,
+                                ExpectedKind::Any,
+                            );
+                        }
+                        TransformStep::Rotate { axis, .. } => {
+                            self.construction(
+                                &format!("transformation.steps.{index}.axis"),
+                                axis,
+                                ExpectedKind::Any,
+                            );
+                        }
+                        TransformStep::Scale {
+                            center: Some(Locus::Point(point)),
+                            ..
+                        } => {
+                            self.construction(
+                                &format!("transformation.steps.{index}.center.value"),
+                                point,
+                                ExpectedKind::Any,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            FeatureOperation::Offset(offset) => {
+                let direct = self.asm_move_face_slots;
+                for (index, set) in offset.sets.iter_mut().enumerate() {
+                    self.selection_with_mode(
+                        &format!("sets.{index}.faces"),
+                        &mut set.faces,
+                        ExpectedKind::Face,
+                        direct,
+                    );
+                }
+            }
+            FeatureOperation::ReplaceFaces(replace) => {
+                self.selection("faces", &mut replace.faces, ExpectedKind::Face);
+                self.selection("replacement", &mut replace.replacement, ExpectedKind::Face);
+            }
+            FeatureOperation::Pattern(pattern) => {
+                match &mut pattern.seeds {
+                    PatternSeeds::Bodies { bodies, .. } => {
+                        self.selection("seeds.bodies", bodies, ExpectedKind::Body);
+                    }
+                    PatternSeeds::Faces(faces) => {
+                        self.selection("seeds.value", faces, ExpectedKind::Face);
+                    }
+                    PatternSeeds::Features { .. } => {}
+                }
+                match &mut pattern.layout {
+                    PatternLayout::Linear(linear) => {
+                        self.construction(
+                            "layout.value.first.direction",
+                            &mut linear.first.direction,
+                            ExpectedKind::Any,
+                        );
+                        if let Some(second) = &mut linear.second {
+                            self.construction(
+                                "layout.value.second.direction",
+                                &mut second.direction,
+                                ExpectedKind::Any,
+                            );
+                        }
+                    }
+                    PatternLayout::Circular(circular) => {
+                        self.construction(
+                            "layout.value.axis",
+                            &mut circular.axis,
+                            ExpectedKind::Any,
+                        );
+                    }
+                    PatternLayout::Mirror(mirror) => {
+                        self.construction(
+                            "layout.value.plane",
+                            &mut mirror.plane,
+                            ExpectedKind::Face,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            FeatureOperation::Patch(patch) => {
+                if let PatchBounds::Loops { outer, inner } = &mut patch.bounds {
+                    for (index, edge) in outer.iter_mut().enumerate() {
+                        self.selection(
+                            &format!("bounds.outer.{index}.curve"),
+                            &mut edge.curve,
+                            ExpectedKind::Edge,
+                        );
+                    }
+                    for (l, inner_loop) in inner.iter_mut().enumerate() {
+                        for (index, edge) in inner_loop.iter_mut().enumerate() {
+                            self.selection(
+                                &format!("bounds.inner.{l}.{index}.curve"),
+                                &mut edge.curve,
+                                ExpectedKind::Edge,
+                            );
+                        }
+                    }
+                }
+            }
+            FeatureOperation::Knit(knit) => {
+                self.selection("elements", &mut knit.elements, ExpectedKind::Any);
+            }
+            FeatureOperation::UnsewFaces(unsew) => {
+                self.selection("faces", &mut unsew.faces, ExpectedKind::Face);
+            }
+            FeatureOperation::Extend(extend) => {
+                self.selection("edges", &mut extend.edges, ExpectedKind::Edge);
+            }
+            FeatureOperation::BoundaryFill(fill) => {
+                self.selection("tools", &mut fill.tools, ExpectedKind::Any);
+                if let Some(boolean) = &mut fill.boolean {
+                    self.boolean("boolean", boolean);
+                }
+            }
+            FeatureOperation::Datum(datum) => match &mut datum.element {
+                DatumElement::Plane(plane) => {
+                    self.construction("element.value", plane, ExpectedKind::Any);
+                }
+                DatumElement::Axis(axis) => {
+                    self.construction("element.value", axis, ExpectedKind::Any);
+                }
+                DatumElement::Frame(frame) => {
+                    self.construction("element.value", frame, ExpectedKind::Any);
+                }
+                DatumElement::Points(points) => {
+                    for (index, point) in points.iter_mut().enumerate() {
+                        self.construction(
+                            &format!("element.value.{index}"),
+                            point,
+                            ExpectedKind::Any,
+                        );
+                    }
+                }
+            },
+            FeatureOperation::SheetMetal(sheet) => match &mut sheet.kind {
+                SheetMetalKind::ApplyRule {
+                    bodies: Some(bodies),
+                    ..
+                } => self.selection("kind.bodies", bodies, ExpectedKind::Body),
+                SheetMetalKind::Wall { profile, .. } => {
+                    self.profile("kind.profile", profile, ExpectedKind::Face);
+                }
+                SheetMetalKind::Flange(flange) => {
+                    self.selection("kind.value.edges", &mut flange.edges, ExpectedKind::Edge);
+                }
+                SheetMetalKind::Hem(hem) => {
+                    self.selection("kind.value.edges", &mut hem.edges, ExpectedKind::Edge);
+                }
+                SheetMetalKind::Bend { line, .. } => {
+                    self.selection("kind.line", line, ExpectedKind::Edge);
+                }
+                SheetMetalKind::Unfold {
+                    fixed: Some(fixed), ..
+                } => {
+                    self.selection("kind.fixed", fixed, ExpectedKind::Face);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -945,6 +945,21 @@ def parse_extended_trailer(data: bytes, cursor: list[int]) -> None:
             cursor[0] = checked_end(cursor[0], 4, len(data), "RSe record trailer reference")
 
 
+def selector_type_index(selector: int, type_count: int) -> int:
+    """The type index of an RSe record selector (inventor.md section 4).
+
+    Bits 8 to 15 are a page from 1 and bits 16 to 31 are zero; the index is
+    (page - 1) * 256 plus the low byte. A selector outside that form, or
+    whose paged index is past the type table, keeps its low byte.
+    """
+    page = selector >> 8
+    if 1 <= page <= 0xFF:
+        index = (page - 1) * 256 + (selector & 0xFF)
+        if index < type_count:
+            return index
+    return selector & 0xFF
+
+
 def frame_records(
     stream: Stream,
     expanded: bytes,
@@ -959,7 +974,7 @@ def frame_records(
         frame_start = cursor[0]
         selector = u32(expanded, cursor[0])
         cursor[0] += 4
-        type_index = selector & 0xFF
+        type_index = selector_type_index(selector, len(meta.type_ids))
         if type_index >= len(meta.type_ids):
             raise EvidenceError("RSe record selects an absent type descriptor")
         payload_offset = cursor[0]

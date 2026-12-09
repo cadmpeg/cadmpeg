@@ -1318,6 +1318,45 @@ fn the_absent_bodies_of_a_boolean_are_charged() {
 }
 
 #[test]
+fn a_through_all_cut_keeps_its_participant_subset() {
+    participant_cut(&[141], &[141]);
+}
+
+#[test]
+fn a_through_all_cut_keeps_all_participants() {
+    participant_cut(&[141, 142, 143], &[141, 142, 143]);
+}
+
+fn participant_cut(members: &[u32], expected: &[i64]) {
+    let cut = Form {
+        operation: DesignExtrudeOperation::Cut,
+        extent: DesignExtrudeExtent::TwoSidedThroughAll,
+        ..DISTANCE
+    };
+    let stated = document(cut)
+        .groups([
+            group(1, 140, members, DesignOperandRole::ROLE_0X5),
+            group(2, 150, members, DesignOperandRole::ROLE_0X5),
+        ])
+        .stated();
+    let Some(Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(targets)),
+    }) = &extrude(&stated).output.boolean
+    else {
+        panic!("expected selected cut targets")
+    };
+    assert_eq!(names(targets), expected);
+    assert!(!stated.lost("the target bodies"));
+    assert!(!charged(
+        &stated,
+        F3dLossCode::FeatureExtrudeAuxiliarySelectionNative
+    ));
+    assert_eq!(*limits(&stated).0, Limit::ThroughAll);
+    assert_eq!(*limits(&stated).1, Limit::ThroughAll);
+}
+
+#[test]
 fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     use crate::design_v11::{sketch, timeline};
     use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};

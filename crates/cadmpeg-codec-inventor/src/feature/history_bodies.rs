@@ -316,12 +316,7 @@ pub(crate) fn build(
                         cadmpeg_asm::asm_format!("inventor"),
                     )?;
                     let unknowns = std::mem::take(&mut brep.unknowns);
-                    let ids: HashSet<_> =
-                        unknowns.iter().map(|record| record.id().as_str()).collect();
-                    let provenance = std::mem::take(&mut brep.annotation_records)
-                        .into_iter()
-                        .filter(|record| ids.contains(record.id.as_str()))
-                        .collect();
+                    let provenance = std::mem::take(&mut brep.annotation_records);
                     let helix_axes_assumed = brep.stats.helix_axes_assumed;
                     let state = transfer_inspection(state_ctx, brep)?;
                     let candidates = indices

@@ -438,7 +438,7 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
             for entity in $arena {
                 let provenance = annotations
                     .provenance
-                    .get(&entity.id.to_string())
+                    .get(entity.id.as_str())
                     .expect("annotation provenance");
                 assert!(provenance.stream().starts_with("nx:"));
                 assert!(provenance.tag.is_some());
@@ -460,12 +460,12 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
     let unknowns = ir.native_unknowns("nx").unwrap();
     assert_arena_annotations!(&unknowns);
 
-    let point_note = &annotations.exactness()[&ir.geometry.points[0].id.to_string()];
+    let point_note = &annotations.exactness()[ir.geometry.points[0].id.as_str()];
     assert_eq!(point_note.entity(), Exactness::ByteExact);
     assert_eq!(point_note.fields()["position"], Exactness::Derived);
-    let surface_note = &annotations.exactness()[&ir.geometry.surfaces[0].id.to_string()];
+    let surface_note = &annotations.exactness()[ir.geometry.surfaces[0].id.as_str()];
     assert_eq!(surface_note.fields()["geometry"], Exactness::Derived);
-    let curve_note = &annotations.exactness()[&ir.geometry.curves[0].id.to_string()];
+    let curve_note = &annotations.exactness()[ir.geometry.curves[0].id.as_str()];
     assert_eq!(curve_note.fields()["geometry"], Exactness::Derived);
     for id in [
         ir.geometry.vertices[0].id.to_string(),
@@ -473,7 +473,7 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
         ir.geometry.faces[0].id.to_string(),
     ] {
         assert_eq!(
-            annotations.exactness()[&id].fields()["tolerance"],
+            annotations.exactness()[id.as_str()].fields()["tolerance"],
             Exactness::Derived
         );
     }
