@@ -7,6 +7,7 @@ const PROFILE_PROGRAM_TOLERANCE: f64 = 1.0e-7;
 mod arrangement_islands;
 mod counted_rings;
 mod identity_unique;
+mod later_curve_boundary;
 
 fn divided_circle(two_dividers: bool) -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#curve-program").unwrap();
@@ -804,6 +805,7 @@ fn a_circle_edge_across_two_pi_boxes_its_axis_extreme() {
             .unwrap(),
             reversed: false,
         },
+        entity: 0,
         polyline: vec![end(range[0]), end(range[1])],
         coincident: Vec::new(),
     };

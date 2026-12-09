@@ -391,6 +391,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) trace: Vec<Trace>,
     /// The file's `swVersion`.
     pub(crate) ver: Option<u32>,
+    pub(crate) compact_base_body: bool,
     /// Rule state shared across the rule modules.
     pub(crate) st: super::rules::State,
     /// Parameter objects read.
@@ -418,11 +419,23 @@ pub(crate) struct Reader<'b> {
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
+    pub(crate) base_bodies: Vec<BaseBody>,
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BaseBody {
+    /// The id of the lane whose archive walk read the body; empty until a
+    /// lane binds it.
+    pub(crate) lane: String,
+    pub(crate) name: String,
+    pub(crate) assumed: bool,
+    pub(crate) tail_unread: bool,
+    pub(crate) properties: BTreeMap<String, String>,
 }
 
 /// A feature pattern's seed list as the walk read it (sldprt.md §2.3).
@@ -462,6 +475,7 @@ pub(crate) struct Snapshot {
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
     ver: Option<u32>,
+    compact_base_body: bool,
     st: super::rules::State,
     favflag: Option<usize>,
     depth: usize,
@@ -475,6 +489,7 @@ pub(crate) struct Snapshot {
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
+    base_bodies: usize,
     sheet_allowances: usize,
 }
 
@@ -498,6 +513,7 @@ impl<'b> Reader<'b> {
             objs: HashMap::new(),
             trace: Vec::new(),
             ver,
+            compact_base_body: false,
             st: super::rules::State::default(),
             parameters: Vec::new(),
             depth: 0,
@@ -514,6 +530,7 @@ impl<'b> Reader<'b> {
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
+            base_bodies: Vec::new(),
             stop_site: None,
             last_tag: None,
         }
@@ -529,6 +546,7 @@ impl<'b> Reader<'b> {
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
             ver: self.ver,
+            compact_base_body: self.compact_base_body,
             st: self.st.clone(),
             favflag: self.favflag,
             depth: self.depth,
@@ -542,6 +560,7 @@ impl<'b> Reader<'b> {
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
+            base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
         }
     }
@@ -555,6 +574,7 @@ impl<'b> Reader<'b> {
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
         self.ver = snapshot.ver;
+        self.compact_base_body = snapshot.compact_base_body;
         self.st = snapshot.st;
         self.favflag = snapshot.favflag;
         self.depth = snapshot.depth;
@@ -568,11 +588,59 @@ impl<'b> Reader<'b> {
         self.positions.retain(|index, _| *index < counter);
         self.profile_inputs = snapshot.profile_inputs;
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.stop_site = None;
+    }
+
+    pub(crate) fn copy_bytes(&self, at: usize, count: usize) -> Res<Vec<u8>> {
+        let mut view = View::over_retained(self.b);
+        view.seek(at).ok_or(Stop::End(at))?;
+        let count = view
+            .counted(u64_from_index(count), 1)
+            .ok_or(Stop::End(at))?
+            .get();
+        let mut bytes = self
+            .ctx
+            .alloc_filled(count, 0_u8, "read SLDPRT archive bytes")
+            .map_err(stopped)?;
+        bytes.copy_from_slice(view.take(count).ok_or(Stop::End(at))?);
+        Ok(bytes)
+    }
+
+    pub(crate) fn read_bytes(&mut self, count: usize) -> Res<Vec<u8>> {
+        let bytes = self.copy_bytes(self.p, count)?;
+        self.p = self.p.checked_add(count).ok_or(Stop::End(self.p))?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn hex_bytes(&self, bytes: &[u8]) -> Res<String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let count = u64_from_index(bytes.len())
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(4))
+            .ok_or_else(|| bad("native byte text length overflows"))?;
+        self.ctx
+            .retain_bytes(count, "retain SLDPRT native byte text")
+            .map_err(stopped)?;
+        let mut text = String::from("hex:");
+        for byte in bytes {
+            text.push(char::from(HEX[usize::from(byte >> 4)]));
+            text.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+        Ok(text)
+    }
+
+    pub(crate) fn u32_list_storage(&self, count: u32) -> Res<Vec<V>> {
+        let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
+        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 4, remaining)
+            .ok_or(Stop::End(self.p))?;
+        self.ctx
+            .alloc_filled(count, V::None, "read SLDPRT archive u32 list")
+            .map_err(stopped)
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
@@ -1201,3 +1269,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

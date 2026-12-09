@@ -176,7 +176,7 @@ fn decode(
     codec.decode(
         &mut Cursor::new(bytes),
         &DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         },
     )

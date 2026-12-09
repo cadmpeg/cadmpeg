@@ -442,6 +442,9 @@ fn same_body(
     body: i64,
     work: &WorkBudget,
 ) -> bool {
+    let Some(archive) = history.cached_record_archive() else {
+        return false;
+    };
     let (Some(left), Some(right)) = (history.topology(before), history.topology(after)) else {
         return false;
     };
@@ -506,43 +509,40 @@ fn same_body(
     rows!(curve_axes, curve);
     rows!(edge_samples, edge);
     rows!(face_samples, face);
-    if let Some(archive) = history.cached_record_archive() {
-        let older = history
-            .entity_versions(before)
-            .into_iter()
-            .map(|version| {
-                work.charge_by(1);
-                (version.entity_ref, version.record_ref)
+    let older = history
+        .entity_versions(before)
+        .into_iter()
+        .map(|version| {
+            work.charge_by(1);
+            (version.entity_ref, version.record_ref)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let newer = history
+        .entity_versions(after)
+        .into_iter()
+        .map(|version| {
+            work.charge_by(1);
+            (version.entity_ref, version.record_ref)
+        })
+        .collect::<BTreeMap<_, _>>();
+    left_slots.iter().all(|slot| {
+        older
+            .get(slot)
+            .and_then(|revision| archive.archive.get(revision))
+            .zip(
+                newer
+                    .get(slot)
+                    .and_then(|revision| archive.archive.get(revision)),
+            )
+            .is_some_and(|(before, after)| {
+                let Some(cost) = before.tokens.len().checked_add(after.tokens.len()) else {
+                    work.exhaust();
+                    return false;
+                };
+                work.charge_by(work_units(cost))
+                    && super::binding::transition_geometry::same_content(before, after)
             })
-            .collect::<BTreeMap<_, _>>();
-        let newer = history
-            .entity_versions(after)
-            .into_iter()
-            .map(|version| {
-                work.charge_by(1);
-                (version.entity_ref, version.record_ref)
-            })
-            .collect::<BTreeMap<_, _>>();
-        return left_slots.iter().all(|slot| {
-            older
-                .get(slot)
-                .and_then(|revision| archive.archive.get(revision))
-                .zip(
-                    newer
-                        .get(slot)
-                        .and_then(|revision| archive.archive.get(revision)),
-                )
-                .is_some_and(|(before, after)| {
-                    let Some(cost) = before.tokens.len().checked_add(after.tokens.len()) else {
-                        work.exhaust();
-                        return false;
-                    };
-                    work.charge_by(work_units(cost))
-                        && super::binding::transition_geometry::same_content(before, after)
-                })
-        });
-    }
-    true
+    })
 }
 
 fn attribute_only(

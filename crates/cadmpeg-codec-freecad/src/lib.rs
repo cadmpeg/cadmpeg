@@ -42,7 +42,7 @@ mod writer;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -138,8 +138,17 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
     );
     let attachments =
         arena!(namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments"));
-    let shape_payloads =
-        arena!(namespace.arena_as_for_decode::<brep::ShapePayloadRecord>(ctx, "shape_payloads"));
+    let shape_payloads = match brep::parse_payloads(ctx, &properties, &entries) {
+        Ok(payloads) => payloads,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            return Ok(vec![finding(
+                Check::PayloadIntegrity,
+                format!("FCStd exact-shape payloads do not parse: {error}"),
+                None,
+            )]);
+        }
+    };
     let carrier_census =
         arena!(namespace.arena_as_for_decode::<native::CarrierCensusRecord>(ctx, "carrier_census"));
 
@@ -916,7 +925,6 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "objects", &graph.objects)?;
             namespace.set_arena(ctx, "extensions", &graph.extensions)?;
             namespace.set_arena(ctx, "properties", &graph.properties)?;
-            namespace.set_arena(ctx, "shape_payloads", &shape_payloads)?;
             namespace.set_arena(
                 ctx,
                 "carrier_census",
@@ -1200,29 +1208,36 @@ impl CodecBackend for FcstdCodec {
             );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
+            let pick_witnesses = if ctx.depth() >= DecodeDepth::Design {
+                design::resolve::collect_pick_witnesses(
+                    &ir,
+                    &graph.properties,
+                    &topology_occurrences,
+                )
+            } else {
+                std::collections::HashMap::new()
+            };
             let mut state_ids = std::collections::HashMap::new();
             design::v11::states::state(
                 ctx,
                 &mut ir,
                 &intermediate,
-                &graph.objects,
-                &graph.properties,
+                &design::v11::states::NameSources {
+                    objects: &graph.objects,
+                    properties: &graph.properties,
+                    element_maps: &element_maps,
+                    occurrences: &topology_occurrences,
+                },
                 &mut transfer_losses,
                 &mut state_ids,
             )?;
-            if document
-                .program_version
-                .as_deref()
-                .and_then(design::freecad_program_version)
-                .is_none_or(|version| version < (1, 1))
-            {
-                design::resolve::resolve_state_picks(
-                    &mut ir,
-                    &graph.properties,
-                    &topology_occurrences,
-                    &state_ids,
-                )?;
-            }
+            design::resolve::resolve_state_picks(
+                &mut ir,
+                &graph.properties,
+                &topology_occurrences,
+                &state_ids,
+                &pick_witnesses,
+            )?;
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
             }
@@ -1368,16 +1383,6 @@ impl CodecBackend for FcstdCodec {
             cadmpeg_ir::products::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
-        // Only the FCStd writer reads this digest. Below `Full` it patches
-        // without one and reports the edits unverified, so the serialization and
-        // hash are not paid there.
-        if ctx.depth() == DecodeDepth::Design {
-            let digest = writer::target::uncarried_digest(ctx, &ir)?;
-            source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
-                digest,
-            );
-        }
         let mut body = {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
@@ -1399,6 +1404,24 @@ impl CodecBackend for FcstdCodec {
             source_fidelity,
         })
     }
+
+    /// Only this codec's writer reads this digest. Below `Design` it patches
+    /// without one and reports the edits unverified, so the serialization
+    /// and hash are not paid there.
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        if ctx.depth() == DecodeDepth::Design {
+            let digest = writer::target::uncarried_digest(ctx, &decoded.ir)?;
+            decoded.source_fidelity.codec_digests.insert(
+                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
+                digest,
+            );
+        }
+        Ok(())
+    }
 }
 
 impl EncoderBackend for FcstdCodec {
@@ -1406,7 +1429,7 @@ impl EncoderBackend for FcstdCodec {
     const NAME: &'static str = "FCStd";
     /// Reads design records for retained-document patches and uses neutral
     /// topology when no `FCStd` graph is present.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

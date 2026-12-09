@@ -20,6 +20,11 @@ open-items document (``f3d.md`` and ``f3d-coverage.md`` cite
 non-item prefixes (such as ``UTF`` and ``FTC``) and ``former SE-08`` are not
 citations.
 
+An open-items document may keep its items as one file each under the folder of
+its name (``sldprt-open-items/<section>/<ID>.md``). Those files get every check
+an open-items document gets, their items are headings of that document, and a
+citation inside one resolves against that document first.
+
 Usage: scripts/check-doc-anchors.py [doc.md ...]
 With no arguments it checks every docs/formats/*-open-items.md file for
 references and schema, and every docs/formats/*.md file for open-item citations.
@@ -32,7 +37,7 @@ import re
 import sys
 from pathlib import Path
 
-from preflight_open_items import items
+from preflight_open_items import item_files, items
 
 DOCS = Path(__file__).resolve().parent.parent / "docs" / "formats"
 
@@ -62,6 +67,31 @@ NON_ITEM_PREFIXES = frozenset({
 
 ALLOWED_FIELDS = frozenset({"Question", "Known", "Need", "Conflict", "Note"})
 REQUIRED_FIELDS = ("Question", "Known", "Need")
+
+
+def within_docs(path: Path) -> tuple[str, ...] | None:
+    """The path's parts below the format documents, or None outside them."""
+    for candidate in (path, path.resolve()):
+        for docs in (DOCS, DOCS.resolve()):
+            try:
+                return candidate.relative_to(docs).parts
+            except ValueError:
+                continue
+    return None
+
+
+def label(path: Path) -> str:
+    """The path as findings name it: relative to the format documents when inside them."""
+    parts = within_docs(path)
+    return "/".join(parts) if parts else path.name
+
+
+def item_document(path: Path) -> str | None:
+    """The open-items document an item file belongs to, by its folder."""
+    parts = within_docs(path)
+    if parts and len(parts) > 1 and parts[0].endswith("-open-items"):
+        return parts[0] + ".md"
+    return None
 
 
 def normalize(line: str) -> str:
@@ -122,7 +152,7 @@ def check_schema(path: Path, lines: list[str]) -> list[str]:
         missing = [name for name in REQUIRED_FIELDS if name not in seen]
         if missing:
             failures.append(
-                f"{path.name}:{item_line}: {item_id} missing "
+                f"{label(path)}:{item_line}: {item_id} missing "
                 + ", ".join(f"**{name}.**" for name in missing)
             )
 
@@ -143,17 +173,17 @@ def check_schema(path: Path, lines: list[str]) -> list[str]:
             name = field.group(1)
             if name not in ALLOWED_FIELDS:
                 failures.append(
-                    f"{path.name}:{number}: {item_id} undeclared field **{name}.**; "
+                    f"{label(path)}:{number}: {item_id} undeclared field **{name}.**; "
                     f"allowed: {', '.join(sorted(ALLOWED_FIELDS))}"
                 )
             elif name in seen:
                 failures.append(
-                    f"{path.name}:{number}: {item_id} repeats **{name}.**"
+                    f"{label(path)}:{number}: {item_id} repeats **{name}.**"
                 )
             seen.add(name)
         if CONFIDENCE_TAG.search(text):
             failures.append(
-                f"{path.name}:{number}: undocumented Confidence tag; "
+                f"{label(path)}:{number}: undocumented Confidence tag; "
                 "fold the substance into **Note.**"
             )
     close_item()
@@ -168,26 +198,26 @@ def check(path: Path) -> list[str]:
     for number, text in enumerate(lines, 1):
         for spec, line_number in LINE_REFERENCE.findall(text):
             failures.append(
-                f"{path.name}:{number}: line reference `{spec}:{line_number}`; "
+                f"{label(path)}:{number}: line reference `{spec}:{line_number}`; "
                 f"cite the section number and the paragraph start instead"
             )
 
         for spec, section, name, phrase in REFERENCE.findall(text):
             target = DOCS / spec
             if not target.exists():
-                failures.append(f"{path.name}:{number}: no file {spec}")
+                failures.append(f"{label(path)}:{number}: no file {spec}")
                 continue
             if spec not in specs:
                 specs[spec] = section_bodies(target.read_text(encoding="utf-8").split("\n"))
             body = specs[spec].get(section)
             if body is None:
-                failures.append(f"{path.name}:{number}: {spec} has no section §{section}")
+                failures.append(f"{label(path)}:{number}: {spec} has no section §{section}")
                 continue
             anchor = name or phrase
             found = count_matches(body, name or None, phrase or None)
             if found != 1:
                 failures.append(
-                    f"{path.name}:{number}: {spec} §{section} {anchor!r} "
+                    f"{label(path)}:{number}: {spec} §{section} {anchor!r} "
                     f"selects {found} paragraphs; expected 1"
                 )
 
@@ -209,13 +239,17 @@ def own_open_items(name: str, headings: dict[str, set[str]]) -> str | None:
 def check_citations(documents: list[Path]) -> list[str]:
     """Fail on an open-item ID that names no item heading of its document."""
     headings = {
-        path.name: {identifier for identifier, _, _ in items(path.read_text(encoding="utf-8"))}
+        path.name: {
+            identifier
+            for part in (path, *item_files(path))
+            for identifier, _, _ in items(part.read_text(encoding="utf-8"))
+        }
         for path in DOCS.glob("*-open-items.md")
     }
     failures: list[str] = []
     for path in documents:
         text = path.read_text(encoding="utf-8")
-        default = own_open_items(path.name, headings)
+        default = item_document(path) or own_open_items(path.name, headings)
         if default is None:
             named = set(OPEN_ITEMS_NAME.findall(text)) & headings.keys()
             default = named.pop() if len(named) == 1 else None
@@ -241,18 +275,25 @@ def check_citations(documents: list[Path]) -> list[str]:
                     continue
                 if identifier not in headings[target]:
                     failures.append(
-                        f"{path.name}:{number}: {identifier} names no item heading "
+                        f"{label(path)}:{number}: {identifier} names no item heading "
                         f"in {target}"
                     )
     return failures
 
 
 def main(argv: list[str]) -> int:
-    documents = [Path(a) for a in argv[1:]] or sorted(DOCS.glob("*.md"))
+    documents = [Path(a) for a in argv[1:]] or [
+        *sorted(DOCS.glob("*.md")),
+        *sorted(DOCS.glob("*-open-items/**/*.md")),
+    ]
     if not documents:
         print("check-doc-anchors: no format documents found")
         return 0
-    paths = [path for path in documents if path.name.endswith("-open-items.md")]
+    paths = [
+        path
+        for path in documents
+        if path.name.endswith("-open-items.md") or item_document(path)
+    ]
 
     failures: list[str] = []
     for path in paths:

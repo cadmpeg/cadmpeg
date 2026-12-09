@@ -8,6 +8,7 @@ use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
 use crate::layout::meta_body_prefix as meta_prefix;
+use crate::layout::meta_reverse_header as reverse_header;
 use crate::layout::meta_type_descriptor as type_desc;
 
 pub(crate) mod long_references;
@@ -150,6 +151,10 @@ pub(crate) struct MetaTables<'a> {
 pub(crate) struct RseRecordFrame<'a> {
     pub(crate) ordinal: u32,
     pub(crate) selector: u32,
+    type_index: u32,
+    /// Whether the selector has no paged index in the type table and its low
+    /// byte was read as the type index.
+    pub(crate) selector_assumed: bool,
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
@@ -171,9 +176,8 @@ impl<'a> RseRecordFrame<'a> {
         self.payload = derived;
     }
 
-    pub(crate) fn type_index(&self) -> Result<u8, CodecError> {
-        u8::try_from(self.selector & 0xff)
-            .map_err(|_| CodecError::Malformed("RSe selector low byte exceeds u8".into()))
+    pub(crate) fn type_index(&self) -> u32 {
+        self.type_index
     }
     pub(crate) fn payload_len(&self) -> Result<u32, CodecError> {
         u32::try_from(self.stored().window().len())
@@ -386,9 +390,8 @@ pub(crate) fn parse_meta_tables<'a>(
     }
 
     // Section 4 is a counted frame like sections 1 through 3, and its count is
-    // not bounded by the selector width: a record selector's low byte reaches
-    // only the first 256 descriptors, and later descriptors are retained
-    // without a record that selects them.
+    // not bounded by the selector's low byte: the selector page reaches
+    // descriptors from index 256.
     let mut types = Vec::new();
     if type_table.failure().is_none() {
         for index in 0..type_count {
@@ -500,6 +503,44 @@ pub(crate) fn bulk_part<'a>(
     }
 }
 
+/// How a record selector selects its section 4 type descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectorReading {
+    /// Bits 8 to 15 are a page from 1, bits 16 to 31 are zero, and the
+    /// index `(page - 1) * 256` plus the low byte is in the type table.
+    Paged(u32),
+    /// Any other selector: its low byte is read as the type index.
+    LowByte(u32),
+}
+
+impl SelectorReading {
+    pub(crate) const fn index(self) -> u32 {
+        match self {
+            Self::Paged(index) | Self::LowByte(index) => index,
+        }
+    }
+}
+
+/// The paged type index of `selector`: `(page - 1) * 256` plus the low byte,
+/// where bits 8 to 15 are a page from 1 and bits 16 to 31 are zero.
+pub(crate) fn paged_index(selector: u32) -> Option<u32> {
+    let page = selector >> 8;
+    (1..=0xff)
+        .contains(&page)
+        .then(|| (page - 1) * 256 + (selector & 0xff))
+}
+
+/// The reading of record selector `selector` in a type table of `type_count`
+/// descriptors.
+pub(crate) fn selector_reading(selector: u32, type_count: usize) -> SelectorReading {
+    match paged_index(selector) {
+        Some(index) if usize::try_from(index).is_ok_and(|index| index < type_count) => {
+            SelectorReading::Paged(index)
+        }
+        _ => SelectorReading::LowByte(selector & 0xff),
+    }
+}
+
 pub(crate) fn frame_bulk_records<'a>(
     bulk: View<'a>,
     tables: &MetaTables<'_>,
@@ -510,15 +551,17 @@ pub(crate) fn frame_bulk_records<'a>(
     let mut records = Vec::new();
     for block in tables.blocks.iter().filter(|block| block.stored) {
         let selector = cursor.u32("record type selector")?;
-        let type_index = u8::try_from(selector & 0xff).map_err(|_| {
-            CodecError::Malformed("Inventor numeric value exceeds target range".into())
-        })?;
-        let descriptor = tables.types.get(usize::from(type_index)).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "RSe record {} selects absent type index {type_index}",
-                block.ordinal
-            ))
-        })?;
+        let reading = selector_reading(selector, tables.types.len());
+        let type_index = reading.index();
+        let descriptor = usize::try_from(type_index)
+            .ok()
+            .and_then(|index| tables.types.get(index))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "RSe record {} selects absent type index {type_index}",
+                    block.ordinal
+                ))
+            })?;
         let payload_offset = cadmpeg_core::decode::u64_from_index(cursor.position());
         let payload = cursor.view(
             usize::try_from(block.payload_len).map_err(|_| {
@@ -541,6 +584,8 @@ pub(crate) fn frame_bulk_records<'a>(
         records.push(RseRecordFrame {
             ordinal: block.ordinal,
             selector,
+            type_index,
+            selector_assumed: matches!(reading, SelectorReading::LowByte(_)),
             type_id: descriptor.id,
             payload_offset,
             payload,
@@ -581,7 +626,7 @@ fn reverse_section<'a>(
     // The two subtractions state that sum without forming it: the chain holds
     // the section only when `end` covers the header and then the payload.
     let header = end
-        .checked_sub(8)
+        .checked_sub(reverse_header::LEN)
         .and_then(|after_header| after_header.checked_sub(*payload_len))
         .ok_or_else(|| CodecError::Malformed("RSe metadata section chain underflows".into()))?;
     let mut view = crate::reader::at(body, body.start() + header, "metadata section back span")?;
@@ -595,7 +640,12 @@ fn reverse_section<'a>(
             "RSe metadata section {number} has invalid back span {previous_span}"
         )));
     }
-    let payload = child(body, header + 8, *end, "metadata section payload")?;
+    let payload = child(
+        body,
+        header + reverse_header::LEN,
+        *end,
+        "metadata section payload",
+    )?;
     *end = header;
     *payload_len = previous_span - 4;
     Ok(MetaSection {
@@ -639,6 +689,12 @@ fn counted_section<'a>(
 /// Content checks for bounded reverse sections whose facts the `RSe` inventory
 /// retains in its native section directory.
 pub(crate) fn validate_auxiliary_section(section: &MetaSection<'_>) -> Result<(), CodecError> {
+    if matches!(
+        section.number,
+        MetaSectionNumber::Five | MetaSectionNumber::Six
+    ) {
+        return Ok(());
+    }
     let count = section.discriminator;
     if count > MAX_METADATA_SECTION_ENTRIES {
         return Err(CodecError::NotImplemented(format!(
@@ -873,8 +929,8 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     use super::{
-        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables,
-        synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
+        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables, selector_reading,
+        synthetic_meta_table_body, Cursor, SelectorReading, TERMINAL_ID_LEN,
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
@@ -922,6 +978,61 @@ mod tests {
             assert_eq!(tables.types.len(), 300);
             assert_eq!(tables.types[299].index, 299);
             assert_eq!(tables.types[299].fields, [(1, 2), (3, 4)]);
+        });
+    }
+
+    #[test]
+    fn selector_page_extends_the_low_byte_past_256_types() {
+        for (selector, count, reading) in [
+            (0x105, 300, SelectorReading::Paged(5)),
+            (0x1ff, 300, SelectorReading::Paged(255)),
+            (0x200, 300, SelectorReading::Paged(256)),
+            (0x20c, 300, SelectorReading::Paged(268)),
+            (0x301, 600, SelectorReading::Paged(513)),
+            (0x05, 300, SelectorReading::LowByte(5)),
+            (0x0001_0105, 300, SelectorReading::LowByte(5)),
+            (0x22c, 300, SelectorReading::LowByte(0x2c)),
+            (0x20c, 100, SelectorReading::LowByte(12)),
+        ] {
+            assert_eq!(selector_reading(selector, count), reading, "{selector:#x}");
+        }
+    }
+
+    #[test]
+    fn a_page_two_selector_frames_the_record_with_its_paged_type() {
+        let mut meta = super::synthetic_meta_table_body_with_types(300);
+        // Forward sections 1 to 3 and the section 4 count precede the type
+        // descriptors.
+        let descriptors = meta_prefix::LEN + (4 + 2 * 4 + 4) + 8 + 8 + 4;
+        for (index, id) in [(0_usize, 0x10_u8), (0x2c, 0x30), (256, 0x20)] {
+            let at = descriptors + index * super::type_desc::LEN;
+            meta[at..at + 16].fill(id);
+        }
+        with_view(&meta, |meta_view| {
+            let tables = parse_meta_tables(meta_view, None).expect("300 type descriptors frame");
+            let mut bulk = Vec::new();
+            for (selector, len) in [(0x100, 3_u8), (0x200, 5)] {
+                push_u32(&mut bulk, selector);
+                bulk.resize(bulk.len() + usize::from(len), 0x41);
+                push_u32(&mut bulk, u32::from(len));
+            }
+            push_u32(&mut bulk, u32::MAX);
+            with_view(&bulk, |bulk_view| {
+                let (records, _) =
+                    frame_bulk_records(bulk_view, &tables, 18, None).expect("both pages frame");
+                assert_eq!(records.records[0].type_id, [0x10; 16]);
+                assert_eq!(records.records[1].type_id, [0x20; 16]);
+                assert_eq!(records.records[1].type_index(), 256);
+                assert!(!records.records[1].selector_assumed);
+            });
+            bulk[11..15].copy_from_slice(&0x22c_u32.to_le_bytes());
+            with_view(&bulk, |bulk_view| {
+                let (records, _) = frame_bulk_records(bulk_view, &tables, 18, None)
+                    .expect("a paged index past the table keeps the low byte");
+                assert_eq!(records.records[1].type_id, [0x30; 16]);
+                assert_eq!(records.records[1].type_index(), 0x2c);
+                assert!(records.records[1].selector_assumed);
+            });
         });
     }
 
@@ -1067,12 +1178,29 @@ mod tests {
     }
 
     #[test]
+    fn opaque_auxiliary_discriminators_are_not_counts() {
+        for number in [
+            super::MetaSectionNumber::Five,
+            super::MetaSectionNumber::Six,
+        ] {
+            let bytes = [0x35, 0xa2, 0x17];
+            let section = super::MetaSection {
+                number,
+                discriminator: u32::MAX,
+                payload: View::over_retained(&bytes),
+            };
+            assert!(super::validate_auxiliary_section(&section).is_ok());
+            assert_eq!(section.payload.window(), &bytes);
+        }
+    }
+
+    #[test]
     fn malformed_auxiliary_contents_keep_their_established_section_frame() {
         use cadmpeg_ir::unknown::part::Cause;
 
         for (number, count, payload_len, cause) in [
             (
-                super::ReverseSectionNumber::Six,
+                super::ReverseSectionNumber::Ten,
                 super::MAX_METADATA_SECTION_ENTRIES + 1,
                 0,
                 Cause::Undecoded,

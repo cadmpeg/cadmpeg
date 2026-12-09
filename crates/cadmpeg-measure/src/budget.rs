@@ -18,6 +18,8 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::units::FinitePoint2;
 
+use crate::canonical::placement::Placement;
+use crate::canonical::surface::canal::CanalColumn;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::{fast_map, FastMap};
@@ -62,6 +64,15 @@ const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 /// cap runs again each time, with the same value and charge.
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
+
+/// Canal columns one item slice keeps. A column past the cap is computed
+/// again each time, with the same value and charge.
+// resource-cap: MAX_REUSED_CANAL_COLUMNS = N
+const MAX_REUSED_CANAL_COLUMNS: usize = 1 << 15;
+
+/// Distinct canals whose columns one item slice keeps.
+// resource-cap: MAX_REUSED_CANALS = N
+const MAX_REUSED_CANALS: usize = 64;
 
 /// The work profile of a measurement pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -203,6 +214,7 @@ impl PassAllowance {
             truncated: self.work.remaining() < limit,
             pass: self,
             reused: RefCell::new(fast_map()),
+            columns: RefCell::default(),
         }
     }
 }
@@ -225,6 +237,17 @@ pub(crate) struct ItemBudget<'pass> {
     /// Values of reusable calls made under this slice, with the work each
     /// charged.
     reused: RefCell<FastMap<Reusable, (FinitePoint2, usize)>>,
+    /// Canal columns computed under this slice, with the work each charged.
+    columns: RefCell<ReusedColumns>,
+}
+
+/// The canal columns an item slice keeps: each canal by its blend and body
+/// placement, and each column by its canal and the bits of its spine
+/// parameter.
+#[derive(Default)]
+struct ReusedColumns {
+    canals: Vec<(usize, Placement)>,
+    columns: FastMap<(usize, u64), (CanalColumn, usize)>,
 }
 
 impl ItemBudget<'_> {
@@ -235,6 +258,7 @@ impl ItemBudget<'_> {
             truncated: self.truncated && self.work.remaining() < limit,
             pass: self.pass,
             reused: RefCell::new(fast_map()),
+            columns: RefCell::default(),
         }
     }
 
@@ -300,6 +324,54 @@ impl ItemBudget<'_> {
             let mut reused = self.reused.borrow_mut();
             if reused.len() < MAX_REUSED_EVALUATIONS {
                 reused.insert(call, (*value, units));
+            }
+        }
+        result
+    }
+
+    /// The column of the canal of blend `blend` under `placement` at spine
+    /// parameter `t`. A column this slice computed before is returned again
+    /// and charges the work it charged, when the slice can pay that work;
+    /// otherwise `compute` runs again.
+    pub(crate) fn canal_column(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (blend, placement): (usize, Placement),
+        t: f64,
+        compute: impl FnOnce() -> Measure<CanalColumn>,
+    ) -> Measure<CanalColumn> {
+        let canal = self
+            .columns
+            .borrow()
+            .canals
+            .iter()
+            .position(|known| *known == (blend, placement));
+        if let Some(canal) = canal {
+            let known = self
+                .columns
+                .borrow()
+                .columns
+                .get(&(canal, t.to_bits()))
+                .copied();
+            if let Some((column, units)) = known {
+                if self.repay(ctx, units) {
+                    return Ok(column);
+                }
+            }
+        }
+        let (result, units) = self.charged(ctx, compute);
+        if let (Ok(column), Some(units)) = (&result, units) {
+            let mut reused = self.columns.borrow_mut();
+            let canal = canal.or_else(|| {
+                (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
+                    reused.canals.push((blend, placement));
+                    reused.canals.len() - 1
+                })
+            });
+            if let Some(canal) = canal.filter(|_| reused.columns.len() < MAX_REUSED_CANAL_COLUMNS) {
+                reused
+                    .columns
+                    .insert((canal, t.to_bits()), (*column, units));
             }
         }
         result

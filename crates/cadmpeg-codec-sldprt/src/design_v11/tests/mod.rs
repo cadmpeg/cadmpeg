@@ -580,13 +580,18 @@ fn face_names_state_the_role_and_index_their_class_stores() {
         ))
     };
     for (face, role, index) in [
-        // A side swept from a sketch entity: the entity's id is an
-        // allocation, not an index.
-        (&[74, 7, STAMP, 0, 5][..], Some(GenerationRole::Side), None),
+        // A side swept from a sketch entity whose generator does not
+        // resolve keeps the entity's local id, so distinct sides stay
+        // distinct.
+        (
+            &[74, 7, STAMP, 0, 5][..],
+            Some(GenerationRole::Side),
+            Some(5),
+        ),
         (
             &[83, 7, STAMP, 0, 5, u32::MAX, 1][..],
             Some(GenerationRole::Side),
-            None,
+            Some(5),
         ),
         // A cap: its end is the role, its region the index, zero included.
         (
@@ -1377,6 +1382,13 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
     );
+    assert!(typed.sketch_notes.iter().any(|note| {
+        note.code == SldprtLossCode::DesignSketchEntityNative.kind()
+            && note.message.contains("sldprt:sketch-text")
+            && note
+                .message
+                .contains("stored geometry has no resolved planar curve")
+    }));
     let text = typed
         .sketches
         .entities

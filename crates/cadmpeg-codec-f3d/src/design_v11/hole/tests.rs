@@ -4,12 +4,19 @@ use super::*;
 use crate::design_v11::body::tests::{
     group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
+use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::identity::Located;
+use crate::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
+    DesignOperandGroup, DesignOperandOwner,
+};
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 use cadmpeg_core::serde_erase::json;
 
 fn located<T>(value: T) -> Located<T> {
@@ -54,23 +61,36 @@ fn hole_scope(extent: DesignHoleExtent) -> DesignParameterScope {
 
 /// The face that the hole starts on.
 fn face() -> DesignFaceOperand {
+    face_at(
+        70,
+        0,
+        crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+    )
+}
+
+/// A direct face operand at `record` with the scope-reference `ordinal`.
+fn face_at(
+    record: u32,
+    ordinal: u32,
+    recipe_kind: crate::records::recipes::ConstructionRecipeKind,
+) -> DesignFaceOperand {
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#70"),
+        id: format!("{STREAM}:face-operand#{record}"),
         scope_record_index: SCOPE,
-        scope_reference_ordinal: 0,
+        scope_reference_ordinal: ordinal,
         group: None,
-        record_index: 70,
+        record_index: record,
         byte_offset: 10,
         class_tag: "256".to_owned().try_into().unwrap(),
         paired_byte_offset: 30,
         paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: 73,
+        recipe_record_index: record + 3,
         recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#73"),
+        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
         recipe_prefix_offset: 51,
         recipe_prefix_bytes: Vec::new(),
         recipe_references: Vec::new(),
-        recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+        recipe_kind,
         recipe_program_offset: 60,
         recipe_program: vec![0, -1],
         recipe_nodes: Vec::new(),
@@ -328,6 +348,451 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
     ] {
         assert!(unpaired.marked && unpaired.lost("the distances of a position"));
     }
+}
+
+/// A whole-body recipe operand of the hole at `record`, named by the scope
+/// reference at `ordinal`, whose reference has the candidate and preceding
+/// faces `faces`.
+fn body_recipe(record: u32, ordinal: u32, faces: &[u32]) -> DesignBodyRecipeOperand {
+    body_recipe_with(record, ordinal, &[faces])
+}
+
+/// A whole-body recipe operand of the hole at `record`, named by the scope
+/// reference at `ordinal`, with one reference per entry of `references`, each
+/// with those candidate and preceding faces.
+fn body_recipe_with(record: u32, ordinal: u32, references: &[&[u32]]) -> DesignBodyRecipeOperand {
+    let width = 12 * u64::try_from(references.len()).unwrap();
+    DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        id: format!("{STREAM}:body-recipe#{record}"),
+        scope_record_index: SCOPE,
+        owner: DesignOperandOwner::ScopeReference {
+            scope_reference_ordinal: ordinal,
+        },
+        record_index: record,
+        byte_offset: 0,
+        class_tag: "312".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 44 + width,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 132,
+        selector_tail: None,
+        references: references
+            .iter()
+            .zip(0u64..)
+            .map(|(faces, index)| DesignBodyRecipeReference {
+                design_reference: 301 + index,
+                design_reference_offset: 25 + 12 * index,
+                form: 33,
+                form_offset: 33 + 12 * index,
+                candidate_faces: face_ids(faces),
+                preceding_candidate_faces: face_ids(faces),
+                preceding_body_slots: vec![1],
+            })
+            .collect(),
+        nested_record_index: u64::from(record + 3),
+        nested_record_index_offset: 26 + width,
+        recipe_id: format!("{STREAM}:recipe#{record}"),
+        resolved_face_slot: None,
+        resolved_body_state_id: None,
+        resolved_body_slot: None,
+        resolved_body_face_slots: Vec::new(),
+        next_record_index: record + 4,
+        next_byte_offset: 300,
+    })
+    .unwrap()
+}
+
+/// The B-rep faces with the entity numbers `faces`.
+fn face_ids(faces: &[u32]) -> Vec<FaceId> {
+    faces
+        .iter()
+        .map(|face| FaceId::mint(format!("f3d:brep:entity#{face}")).unwrap())
+        .collect()
+}
+
+/// The extent of a saved-depth control-1 hole with the ordered references
+/// `references`, the direct face operands `faces`, the role-0x5 group 28 with
+/// `members` beside the further groups `groups`, and the whole-body recipe
+/// operands `bodies`, and whether the hole charges the through-all body-face
+/// assumption.
+fn through_all(
+    references: &[u32],
+    faces: Vec<DesignFaceOperand>,
+    members: &[u32],
+    groups: Vec<DesignConstructionOperandGroup>,
+    bodies: Vec<DesignBodyRecipeOperand>,
+) -> (Option<Limit<Length>>, bool) {
+    let scope = crate::design_v11::body::tests::referring(
+        hole_scope(DesignHoleExtent {
+            extent_control: Some(1),
+            saved_non_distance_depth: Some(located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        }),
+        references,
+    );
+    let mut document = Document::new([scope])
+        .groups([group(8, 28, members, DesignOperandRole::ROLE_0X5)])
+        .groups(groups)
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
+    document.records.design_face_operands.extend(faces);
+    document.records.design_body_recipe_operands.extend(bodies);
+    let stated = document.stated();
+    (
+        hole(&stated).extent.clone(),
+        stated.noted(F3dLossCode::HoleThroughAllBodyFaceAssumed),
+    )
+}
+
+#[test]
+fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
+    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
+    let start = || {
+        vec![
+            face_at(22, 2, Face),
+            face_at(23, 3, BoundedFace),
+            face_at(24, 4, BoundedFace),
+            face_at(25, 5, BoundedFace),
+        ]
+    };
+    let with = |extra: Vec<DesignFaceOperand>| start().into_iter().chain(extra).collect::<Vec<_>>();
+    let native = (
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        ))),
+        false,
+    );
+    let through = (Some(Limit::ThroughAll), false);
+    let follower = || face_at(33, 10, BoundedFace);
+    let body = || vec![body_recipe(29, 9, &[])];
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            Vec::new(),
+            body()
+        ),
+        through
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            Vec::new(),
+            Vec::new()
+        ),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29, 30],
+            Vec::new(),
+            body()
+        ),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![face_at(33, 10, Face)]),
+            &[29],
+            Vec::new(),
+            body()
+        ),
+        native
+    );
+    let mut named = follower();
+    named.recipe_references.push(DesignRecipeReference {
+        selector: 1,
+        selector_offset: 61,
+        token: "3".into(),
+        token_integer: 0,
+        token_offset: 62,
+        design_reference: 303,
+        design_reference_offset: 63,
+        candidate_faces: Vec::new(),
+        candidate_edges: Vec::new(),
+        alternate_selector_faces: Vec::new(),
+        alternate_selector_edges: Vec::new(),
+        operand_offset: None,
+    });
+    assert_eq!(
+        through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![face_at(26, 6, BoundedFace), follower()]),
+            &[29],
+            Vec::new(),
+            body()
+        ),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            vec![group(7, 27, &[26], DesignOperandRole::ROLE_0X5)],
+            body()
+        ),
+        native
+    );
+    let start_after_body = [20, 21, 28, 29, 33, 34];
+    assert_eq!(
+        through_all(
+            &start_after_body,
+            vec![face_at(33, 4, BoundedFace), face_at(34, 5, BoundedFace)],
+            &[29],
+            Vec::new(),
+            body()
+        ),
+        through
+    );
+}
+
+/// A support context of the active face slot `slot`.
+fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
+    DesignHistoricalFaceSupportContext {
+        active_face_slot: slot,
+        surface_slot: slot + 1,
+        preceding_face_slots: vec![slot],
+        preceding_face_boundaries: Vec::new(),
+        changed_preceding_face_slots: Vec::new(),
+        preceding_surface: None,
+    }
+}
+
+/// The operand after the role-0x5 body can name faces. Where its candidate
+/// lanes are the face set of the role-0x4 body, the hole is Through All with
+/// the assumption charged; any other face it names keeps the native extent.
+#[test]
+fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
+    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
+    let native = (
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        ))),
+        false,
+    );
+    let assumed = (Some(Limit::ThroughAll), true);
+    let body = [8, 13, 19];
+    let extent = |edit: &dyn Fn(&mut DesignFaceOperand),
+                  members: &[u32],
+                  bodies: Vec<DesignBodyRecipeOperand>| {
+        let mut follower = face_at(33, 10, BoundedFace);
+        follower.candidate_faces = face_ids(&body);
+        follower.unreferenced_candidate_faces = face_ids(&body);
+        follower.preceding_candidate_faces = face_ids(&body);
+        follower.changed_candidate_faces = face_ids(&[13, 19]);
+        follower.historical_support_contexts = body
+            .iter()
+            .map(|&face| support_context(face.into()))
+            .collect();
+        edit(&mut follower);
+        through_all(
+            &references,
+            vec![
+                face_at(22, 2, Face),
+                face_at(23, 3, BoundedFace),
+                face_at(24, 4, BoundedFace),
+                face_at(25, 5, BoundedFace),
+                follower,
+            ],
+            &[29],
+            vec![group(0, 20, members, DesignOperandRole::BODIES_A)],
+            bodies,
+        )
+    };
+    let bodies = || vec![body_recipe(21, 1, &body), body_recipe(29, 9, &body)];
+    assert_eq!(extent(&|_| {}, &[21], bodies()), assumed);
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![body_recipe(21, 1, &body), body_recipe(29, 9, &[1, 2, 3])]
+        ),
+        assumed
+    );
+    assert_eq!(
+        extent(&|_| {}, &[21], vec![body_recipe(29, 9, &body)]),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21, 26],
+            vec![
+                body_recipe(21, 1, &body),
+                body_recipe(26, 6, &body),
+                body_recipe(29, 9, &body)
+            ]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &body)]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![
+                body_recipe_with(21, 1, &[&body, &[]]),
+                body_recipe(29, 9, &body)
+            ]
+        ),
+        native
+    );
+    let mut replaced = body_recipe(21, 1, &body);
+    for reference in replaced.reference_bindings_mut() {
+        *reference.candidate_faces = face_ids(&[8, 19, 40]);
+    }
+    assert_eq!(
+        extent(&|_| {}, &[21], vec![replaced, body_recipe(29, 9, &body)]),
+        assumed
+    );
+    let two_faces = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = face_ids(&[8, 13]);
+        follower.unreferenced_candidate_faces = face_ids(&[8, 13]);
+        follower.preceding_candidate_faces = face_ids(&[8, 13]);
+        follower.changed_candidate_faces = face_ids(&[13]);
+        follower.historical_support_contexts = vec![support_context(8), support_context(13)];
+    };
+    assert_eq!(
+        extent(
+            &two_faces,
+            &[21],
+            vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &[8, 13])]
+        ),
+        assumed
+    );
+    let one_face = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = face_ids(&[8]);
+        follower.unreferenced_candidate_faces = face_ids(&[8]);
+        follower.preceding_candidate_faces = face_ids(&[8]);
+        follower.changed_candidate_faces.clear();
+        follower.historical_support_contexts = vec![support_context(8)];
+    };
+    assert_eq!(
+        extent(
+            &one_face,
+            &[21],
+            vec![body_recipe(21, 1, &[8]), body_recipe(29, 9, &[8])]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|follower| follower.candidate_faces = face_ids(&[8, 8, 13, 19]),
+            &[21],
+            bodies()
+        ),
+        assumed
+    );
+    let unslotted = || {
+        let mut faces = face_ids(&body);
+        faces[0] = FaceId::mint("f3d:brep:entity#top").unwrap();
+        faces
+    };
+    let mut unslotted_body = body_recipe(21, 1, &body);
+    for reference in unslotted_body.reference_bindings_mut() {
+        *reference.preceding_candidate_faces = unslotted();
+    }
+    let unslotted_follower = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = unslotted();
+        follower.unreferenced_candidate_faces = unslotted();
+        follower.preceding_candidate_faces = unslotted();
+        follower.historical_support_contexts.remove(0);
+    };
+    assert_eq!(
+        extent(
+            &unslotted_follower,
+            &[21],
+            vec![unslotted_body, body_recipe(29, 9, &body)]
+        ),
+        native
+    );
+    let refused: [&dyn Fn(&mut DesignFaceOperand); 15] = [
+        &|follower| {
+            follower.candidate_faces = face_ids(&[8, 13, 19, 40]);
+            follower.unreferenced_candidate_faces = face_ids(&[8, 13, 19, 40]);
+        },
+        &|follower| {
+            follower
+                .historical_support_contexts
+                .push(support_context(40));
+        },
+        &|follower| follower.historical_support_contexts[0].preceding_face_slots = vec![40],
+        &|follower| {
+            follower.historical_support_contexts[0].changed_preceding_face_slots = vec![40];
+        },
+        &|follower| follower.preceding_candidate_faces.clear(),
+        &|follower| follower.preceding_candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.first_reference_support_contexts = vec![support_context(8)],
+        &|follower| follower.candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.preceding_candidate_faces = face_ids(&[8, 40]),
+        &|follower| follower.changed_candidate_faces = face_ids(&[40]),
+        &|follower| follower.alternate_selector_candidate_faces = face_ids(&[8]),
+        &|follower| follower.resolved_face_slots = vec![8],
+        &|follower| follower.resolved_active_face = face_ids(&[8]).pop(),
+        &|follower| {
+            follower.group = Some(DesignOperandGroup {
+                group_record_index: 27,
+                group_member_ordinal: 0,
+            });
+        },
+    ];
+    for (case, edit) in refused.iter().enumerate() {
+        assert_eq!(extent(*edit, &[21], bodies()), native, "case {case}");
+    }
+    let unnamed = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces.clear();
+        follower.unreferenced_candidate_faces.clear();
+        follower.preceding_candidate_faces.clear();
+        follower.changed_candidate_faces.clear();
+        follower.historical_support_contexts.clear();
+    };
+    for lane in 0..8 {
+        let edit = |follower: &mut DesignFaceOperand| {
+            unnamed(follower);
+            match lane {
+                0 => follower.candidate_faces = face_ids(&[8]),
+                1 => follower.unreferenced_candidate_faces = face_ids(&[8]),
+                2 => follower.preceding_candidate_faces = face_ids(&[8]),
+                3 => follower.changed_candidate_faces = face_ids(&[8]),
+                4 => follower.historical_support_contexts = vec![support_context(8)],
+                5 => follower.first_reference_support_contexts = vec![support_context(8)],
+                6 => follower.alternate_selector_candidate_faces = face_ids(&[8]),
+                _ => follower.resolved_face_slots = vec![8],
+            }
+        };
+        assert_eq!(extent(&edit, &[21], bodies()), native, "lane {lane}");
+    }
+    assert_eq!(
+        extent(&unnamed, &[21], bodies()),
+        (Some(Limit::ThroughAll), false)
+    );
 }
 
 #[test]

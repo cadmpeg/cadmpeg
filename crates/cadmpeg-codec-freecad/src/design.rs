@@ -515,7 +515,7 @@ fn read_operation(
             binder::read(ctx, kind, owned, links, grouped)?.map(Read::Binder)
         }
         kind if is_pattern(kind) => {
-            pattern::read(ctx, kind, id, owned, pattern)?.map(Read::Pattern)
+            pattern::read(ctx, kind, id, owned, links, pattern)?.map(Read::Pattern)
         }
         kind if is_hole(kind) => {
             hole::read(ctx, id, owned, links, references, program_version)?.map(Read::Hole)
