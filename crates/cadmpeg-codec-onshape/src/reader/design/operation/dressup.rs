@@ -637,7 +637,8 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                     || (key.ends_with("V2")
                         && !matches!(
                             key,
-                            "styleV2"
+                            "isV2"
+                                | "styleV2"
                                 | "endStyleV2"
                                 | "holeDiameterV2"
                                 | "tapDrillDiameterV2"

@@ -469,9 +469,9 @@ impl Source<'_> {
                     && features::tip_angle_preset(self.record).is_none()
             }
             (Some("hole"), "majorDiameter" | "tapDrillDiameter") => {
-                (features::tapped_standard(self.record)
+                features::tapped_standard(self.record)
                     || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped")
             }
             (Some("hole"), "holeDiameter") => {
                 !(features::tapped_standard(self.record)
