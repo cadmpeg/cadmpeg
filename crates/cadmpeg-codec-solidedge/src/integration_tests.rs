@@ -934,7 +934,7 @@ fn a_container_decode_states_the_modeller_precision() {
                 test_support::sphere_partition(),
             ])),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

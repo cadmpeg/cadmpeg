@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body entries of the `PartsLiteData` stream and the display state they
-//! state (`docs/formats/solidedge.md` §7.2).
+//! state (`docs/formats/solidedge.md` §8.2).
 
 use std::collections::BTreeMap;
 

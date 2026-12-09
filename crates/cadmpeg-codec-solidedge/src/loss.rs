@@ -23,6 +23,8 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureFolderUnread,
     FeatureFolderNameUnread,
     FeatureSuppressionUnread,
+    SketchUnread,
+    SketchRelationsUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -97,6 +99,10 @@ impl SolidEdgeLossCode {
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",
                 LossTaxonomy::DecodeDiagnostic,

@@ -531,7 +531,7 @@ fn an_unread_primary_header_is_a_loss_at_geometry_and_design_depth() {
     let bytes = with_unread_primary_header();
     for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
         let mut options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         options.strictness.pinned = true;
