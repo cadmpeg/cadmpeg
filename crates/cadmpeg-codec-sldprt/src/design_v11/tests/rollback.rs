@@ -588,7 +588,7 @@ fn geometry_depth_leaves_saved_states_outside_the_decode_budget() {
     let decode = |options: &DecodeOptions| SldprtCodec.decode(&mut Cursor::new(&bytes), options);
     let full = decode(&DecodeOptions::default()).unwrap();
     let mut options = DecodeOptions {
-        depth: DecodeDepth::Geometry,
+        demand: DecodeDepth::Geometry.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_state_chain_depth = 0;

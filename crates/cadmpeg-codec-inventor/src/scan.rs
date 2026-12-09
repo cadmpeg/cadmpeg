@@ -274,8 +274,9 @@ fn listing(
         }
         let size = usize::try_from(block & 0x7fff_ffff)
             .map_err(|_| malformed("Inventor feature record length"))?;
-        let selector = usize::try_from(reader.u32()? & 0xff)
-            .map_err(|_| malformed("Inventor record selector"))?;
+        let selector =
+            usize::try_from(crate::records::selector_reading(reader.u32()?, ids.len()).index())
+                .map_err(|_| malformed("Inventor record selector"))?;
         let id = ids
             .get(selector)
             .ok_or_else(|| malformed("Inventor record type descriptor"))?;

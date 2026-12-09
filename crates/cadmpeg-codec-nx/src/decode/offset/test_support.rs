@@ -4,7 +4,7 @@
 use super::{
     certified_offset_cache_fit_with_budget,
     continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache,
-    offset_surface_parameters_with_tolerance_with_index_and_budget,
+    offset_surface_parameters_with_tolerance_with_index_and_budget, OffsetSamples,
 };
 use crate::decode::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
 use cadmpeg_core::decode::DecodeContext;
@@ -22,11 +22,16 @@ pub(in crate::decode) fn certified_offset_cache_fit(
     tolerance: NonNegativeLength,
 ) -> Option<f64> {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    let support_id =
+        SurfaceId::mint("test:model:entity#synthetic:offset-support").expect("identity grammar");
+    let candidate_id =
+        SurfaceId::mint("test:model:entity#synthetic:offset-candidate").expect("identity grammar");
     certified_offset_cache_fit_with_budget(
-        support,
-        candidate,
+        (&support_id, support),
+        (&candidate_id, candidate),
         distance,
         tolerance,
+        &mut OffsetSamples::default(),
         &geometry_budget,
     )
     .expect("evaluation stays within session limits")

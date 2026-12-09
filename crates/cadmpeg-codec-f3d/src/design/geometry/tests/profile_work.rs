@@ -293,6 +293,58 @@ fn square_lookups(
     (regions, work.arrangement.remaining(), losses)
 }
 
+/// Three lookups of the square's region, each inside its own
+/// [`ProfileGeometryWork::reusing_arrangement`] call, all inside one
+/// [`ProfileGeometryWork::sharing_arrangements`] call that holds the sketch
+/// and its entities.
+fn square_scoped_lookups(limit: usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>) {
+    let (sketch, entities) = square_sketch();
+    let corners = square_corners();
+    let work = ProfileGeometryWork::with_arrangement_work(limit);
+    let regions = crate::test_support::with_decode_context(|decode_ctx| {
+        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+            (0..3)
+                .map(|_| {
+                    work.reusing_arrangement(&sketch, &entities, EPS_SHARED_ARRANGEMENT, || {
+                        arrangement_region_containing_points(
+                            &sketch,
+                            &entities,
+                            &corners,
+                            EPS_SHARED_ARRANGEMENT,
+                            &work,
+                            decode_ctx,
+                        )
+                        .unwrap()
+                        .map(|found| found.region)
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    work.finish_selection();
+    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
+    (regions, work.arrangement.remaining(), losses)
+}
+
+#[test]
+fn arrangements_shared_across_reuse_scopes_charge_each_lookup_as_its_own_build() {
+    let (_, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);
+    let three_builds = MAX_ARRANGEMENT_WALK_WORK - left;
+    let one_build = three_builds / 3;
+    for limit in [
+        MAX_ARRANGEMENT_WALK_WORK,
+        three_builds,
+        2 * one_build - 1,
+        one_build,
+    ] {
+        assert_eq!(
+            square_scoped_lookups(limit),
+            square_lookups(limit, false),
+            "arrangement work limit {limit}"
+        );
+    }
+}
+
 #[test]
 fn a_shared_arrangement_answers_and_charges_each_lookup_as_its_own_build() {
     let (regions, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);

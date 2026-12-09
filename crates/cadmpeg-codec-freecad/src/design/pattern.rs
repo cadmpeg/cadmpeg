@@ -11,6 +11,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::operand::{Links, ReadSelection};
 use super::{PropertyRecord, MAX_SKETCH_RECORDS};
 use crate::native::{EntryRecord, LinkTarget, ObjectRecord};
 
@@ -60,7 +61,7 @@ impl ReadGaps {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadReference {
     Vector,
-    Link(Option<String>),
+    Link(Option<ReadSelection>),
 }
 
 /// A run along a direction.
@@ -96,8 +97,8 @@ pub(super) enum ReadStage {
     Grid(Box<[ReadLinear; 2]>),
     Polar(ReadPolar),
     Mirror {
-        /// The `MirrorPlane` property.
-        reference: String,
+        /// The `MirrorPlane` selection.
+        reference: ReadSelection,
         /// The origin and normal of the plane, where the reference is read.
         plane: Option<(FinitePoint3, UnitVector3)>,
     },
@@ -154,6 +155,7 @@ pub(super) fn read(
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
+    links: &Links<'_>,
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
     let originals = seeds(owner, properties, sources);
@@ -178,14 +180,14 @@ pub(super) fn read(
                 .iter()
                 .find(|object| object.id().as_str() == target));
             let owned = required!(sources.properties_by_owner.get(target));
-            match required!(read_layout(ctx, &object.type_name, owned, sources)?) {
+            match required!(read_layout(ctx, &object.type_name, owned, links, sources)?) {
                 ReadLayout::Single(stage) => stages.push(stage),
                 ReadLayout::Stages(_) => return Ok(None),
             }
         }
         ReadLayout::Stages(stages)
     } else {
-        required!(read_layout(ctx, kind, properties, sources)?)
+        required!(read_layout(ctx, kind, properties, links, sources)?)
     };
     Ok(Some(ReadPattern {
         seeds,
@@ -312,6 +314,7 @@ fn read_layout(
     ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
+    links: &Links<'_>,
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadLayout>, CodecError> {
     let Sources {
@@ -327,7 +330,7 @@ fn read_layout(
             };
         let reference = required!(super::property(properties, "MirrorPlane"));
         return Ok(Some(ReadLayout::Single(ReadStage::Mirror {
-            reference: reference.id.clone(),
+            reference: links.selection(reference),
             plane,
         })));
     }
@@ -346,7 +349,9 @@ fn read_layout(
         return Ok((count >= 2).then_some(ReadLayout::Single(ReadStage::Scale { factor, count })));
     }
     if kind.ends_with("LinearPattern") {
-        let first = required!(read_linear(ctx, properties, "", count, mode, sources)?);
+        let first = required!(read_linear(
+            ctx, properties, "", count, mode, links, sources
+        )?);
         let count2 = required!(super::integer_constraint_selector(
             ctx,
             properties,
@@ -359,7 +364,9 @@ fn read_layout(
             return Ok(Some(ReadLayout::Single(ReadStage::Linear(first))));
         }
         let mode2 = required!(super::enumeration_selector(ctx, properties, "Mode2", 0)?);
-        let second = required!(read_linear(ctx, properties, "2", count2, mode2, sources)?);
+        let second = required!(read_linear(
+            ctx, properties, "2", count2, mode2, links, sources
+        )?);
         return Ok(Some(ReadLayout::Single(ReadStage::Grid(Box::new([
             first, second,
         ])))));
@@ -385,7 +392,7 @@ fn read_layout(
             } else {
                 direction
             },
-            reference: reference(properties, "Axis"),
+            reference: reference(properties, "Axis", links),
             reversed,
             count,
             spacing,
@@ -401,10 +408,10 @@ fn admitted_count(count: u64) -> Option<u32> {
     u32::try_from(count).ok()
 }
 
-fn reference(properties: &[&PropertyRecord], name: &str) -> ReadReference {
+fn reference(properties: &[&PropertyRecord], name: &str, links: &Links<'_>) -> ReadReference {
     match super::property(properties, name) {
         Some(property) if property.type_name == "App::PropertyVector" => ReadReference::Vector,
-        property => ReadReference::Link(property.map(|property| property.id.clone())),
+        property => ReadReference::Link(property.map(|property| links.selection(property))),
     }
 }
 
@@ -414,6 +421,7 @@ fn read_linear(
     suffix: &str,
     count: u32,
     mode: u64,
+    links: &Links<'_>,
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadLinear>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
@@ -448,7 +456,7 @@ fn read_linear(
         } else {
             direction
         },
-        reference: reference(properties, &name("Direction")),
+        reference: reference(properties, &name("Direction"), links),
         reversed,
         count,
         spacing,

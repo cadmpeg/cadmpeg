@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `decoded.report().losses` before consuming geometry. Use `CatiaCodec::inspect` to identify the storage layout and list catalogued logical streams without entity decoding. Set `DecodeOptions::depth` to `DecodeDepth::Container` for container metadata and diagnostics only.
+Inspect `decoded.report().losses` before consuming geometry. Use `CatiaCodec::inspect` to identify the storage layout and list catalogued logical streams without entity decoding. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for container metadata and diagnostics only.
 
 ## Format and transfer
 

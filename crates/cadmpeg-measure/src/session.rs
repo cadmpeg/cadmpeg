@@ -850,11 +850,19 @@ impl<'ir> Measurer<'ir> {
     }
 
     /// The box of a face's whole carrier: the critical points of a sphere
-    /// or torus, the control net of a NURBS carrier.
+    /// or torus, the control net of a NURBS carrier, the vertices of a
+    /// polygonal carrier.
     fn carrier_box(&self, face: &str, placement: Placement) -> Option<Aabb> {
         let face = self.owners.face(face)?;
         let surface = self.owners.surface(face.surface.as_str())?;
         let carrier = Carrier::resolve_in(&self.owners, surface, placement).ok()?;
+        if let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(mesh)) = carrier.leaf {
+            return mesh
+                .vertices()
+                .iter()
+                .map(|vertex| Aabb::of_point(carrier.placement.point(vertex.get())))
+                .reduce(Aabb::union);
+        }
         let chart = carrier.chart().ok()?;
         match chart {
             Chart::Nurbs(nurbs) => nurbs.control_hull().ok(),
