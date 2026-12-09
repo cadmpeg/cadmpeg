@@ -4903,48 +4903,75 @@ fn standard_limit_curve_bindings(
             Some([first?, second?])
         })
         .collect::<Vec<_>>();
-    let mut point_on_face = HashMap::new();
+    let curve_point_set = curve_points
+        .iter()
+        .flatten()
+        .map(|&(point, _)| point)
+        .collect::<BTreeSet<_>>();
+    let mut point_curves = HashMap::<usize, Vec<(usize, usize)>>::new();
     for (curve, points) in curve_points.iter().enumerate() {
-        let mut midpoints = HashMap::new();
-        for (edge, faces) in edge_faces.iter().enumerate() {
-            let Some(faces) = faces else {
-                continue;
-            };
-            let mut candidates = Vec::new();
-            for (point, parameter) in points.iter().copied() {
-                let mut all_faces = true;
-                for &(face, surface) in faces {
-                    if matches!(
-                        surface.geometry,
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-                    ) {
-                        continue;
-                    }
-                    let on_face = match point_on_face.entry((face, point)) {
-                        std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            *entry.insert(point_on_surface(
-                                ctx,
-                                ir.geometry.points[point].position().get(),
-                                &surface.geometry,
-                            )?)
-                        }
-                    };
-                    if !on_face {
-                        all_faces = false;
-                        break;
-                    }
-                }
-                if all_faces {
-                    candidates.push((point, parameter));
+        for (index, &(point, _)) in points.iter().enumerate() {
+            point_curves.entry(point).or_default().push((curve, index));
+        }
+    }
+    // `None`: a face whose surface is unknown holds every point.
+    let mut face_points = HashMap::<usize, Option<Vec<usize>>>::new();
+    for &(face, surface) in edge_faces.iter().flatten().flatten() {
+        if face_points.contains_key(&face) {
+            continue;
+        }
+        let held = if matches!(
+            surface.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+        ) {
+            None
+        } else {
+            let mut held = Vec::new();
+            for &point in &curve_point_set {
+                if point_on_surface(
+                    ctx,
+                    ir.geometry.points[point].position().get(),
+                    &surface.geometry,
+                )? {
+                    held.push(point);
                 }
             }
-            let Ok([(start, start_parameter), (end, end_parameter)]) =
-                <[(usize, f64); 2]>::try_from(candidates)
-            else {
-                continue;
-            };
-            let midpoint = match midpoints.entry((start, end)) {
+            Some(held)
+        };
+        face_points.insert(face, held);
+    }
+    let mut midpoints = HashMap::new();
+    for (edge, faces) in edge_faces.iter().enumerate() {
+        let Some(faces) = faces else {
+            continue;
+        };
+        let on_both = match (&face_points[&faces[0].0], &face_points[&faces[1].0]) {
+            (None, None) => continue,
+            (Some(points), None) | (None, Some(points)) => points.clone(),
+            (Some(first), Some(second)) => first
+                .iter()
+                .copied()
+                .filter(|point| second.binary_search(point).is_ok())
+                .collect(),
+        };
+        let mut uses = on_both
+            .iter()
+            .filter_map(|point| point_curves.get(point))
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        uses.sort_unstable();
+        let pairs = uses
+            .chunk_by(|left, right| left.0 == right.0)
+            .filter_map(|uses| match *uses {
+                [(curve, first), (_, second)] => Some((
+                    curve,
+                    [curve_points[curve][first], curve_points[curve][second]],
+                )),
+                _ => None,
+            });
+        for (curve, [(start, start_parameter), (end, end_parameter)]) in pairs {
+            let midpoint = match midpoints.entry((curve, start, end)) {
                 std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                 std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(
                     limit_curve_midpoint(ctx, &curves[curve], start_parameter, end_parameter)?,
