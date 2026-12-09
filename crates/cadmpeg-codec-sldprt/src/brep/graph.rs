@@ -6552,8 +6552,8 @@ pub(super) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = super::inverse_cache::key(&(
-        nurbs,
         [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+        nurbs,
     ));
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
