@@ -567,6 +567,43 @@ fn wire_change_falls_back() {
 }
 
 #[test]
+fn shell_change_outside_its_wire_links_stays_incremental() {
+    let mut a = fixture();
+    set_ref(&mut a, 3, 6, 30);
+    a.extend([
+        (30, refs(30, "wire", &[(4, 31), (5, 3)])),
+        (31, refs(31, "coedge", &[(3, 31), (4, 31), (6, 32)])),
+        (32, refs(32, "edge", &[(3, 15), (5, 15), (8, 17)])),
+    ]);
+    let mut b = a.clone();
+    std::sync::Arc::make_mut(&mut b.get_mut(&3).unwrap().tokens)[11] = Token::Long(1);
+    let stats = compare_step(&a, &b, &Slots::from([3]), None);
+    assert_eq!(stats.fallbacks.get("wire-change"), None);
+    assert!(
+        stats
+            .fallbacks
+            .keys()
+            .all(|reason| *reason == "container-complex-decode"),
+        "{:?}",
+        stats.fallbacks
+    );
+}
+
+#[test]
+fn shell_wire_link_change_falls_back() {
+    let mut a = fixture();
+    a.extend([
+        (30, refs(30, "wire", &[(4, 31), (5, 3)])),
+        (31, refs(31, "coedge", &[(3, 31), (4, 31), (6, 32)])),
+        (32, refs(32, "edge", &[(3, 15), (5, 15), (8, 17)])),
+    ]);
+    let mut b = a.clone();
+    set_ref(&mut b, 3, 6, 30);
+    let stats = compare_step(&a, &b, &Slots::from([3]), None);
+    assert_eq!(stats.fallbacks.get("wire-change"), Some(&1));
+}
+
+#[test]
 fn saved_edge_ownership_falls_back() {
     let a = fixture();
     let mut b = a.clone();
