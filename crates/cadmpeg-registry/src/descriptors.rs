@@ -34,7 +34,8 @@ type CompoundScanProbe = fn(
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -68,7 +69,8 @@ macro_rules! scan_backend {
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! compound_scan_probe {
     (SLDPRT) => {
@@ -99,7 +101,8 @@ macro_rules! compound_scan_probe {
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! zip_scan_probe {
     (FCSTD) => {
@@ -187,7 +190,8 @@ pub(crate) enum FormatKind {
         feature = "edrawings",
         feature = "alibre",
         feature = "usd",
-        feature = "onshape"
+        feature = "onshape",
+        feature = "solidcraft"
     ))]
     Native(NativeDescriptor),
 }
@@ -202,7 +206,8 @@ pub(crate) enum OutputPhysics {
         feature = "fcstd",
         feature = "f3d",
         feature = "sldprt",
-        feature = "rhino"
+        feature = "rhino",
+        feature = "solidcraft"
     ))]
     Binary,
 }
@@ -215,7 +220,8 @@ impl OutputPhysics {
                 feature = "fcstd",
                 feature = "f3d",
                 feature = "sldprt",
-                feature = "rhino"
+                feature = "rhino",
+                feature = "solidcraft"
             ))]
             Self::Binary => true,
         }
@@ -263,7 +269,8 @@ impl FormatDescriptor {
                 feature = "edrawings",
                 feature = "alibre",
                 feature = "usd",
-                feature = "onshape"
+                feature = "onshape",
+                feature = "solidcraft"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -293,7 +300,8 @@ impl FormatDescriptor {
                 feature = "edrawings",
                 feature = "alibre",
                 feature = "usd",
-                feature = "onshape"
+                feature = "onshape",
+                feature = "solidcraft"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -320,7 +328,8 @@ impl FormatDescriptor {
                 feature = "edrawings",
                 feature = "alibre",
                 feature = "usd",
-                feature = "onshape"
+                feature = "onshape",
+                feature = "solidcraft"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -362,7 +371,8 @@ macro_rules! reader {
     feature = "rhino",
     feature = "step",
     feature = "iges",
-    feature = "usd"
+    feature = "usd",
+    feature = "solidcraft"
 ))]
 macro_rules! writable {
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr) => {
@@ -550,6 +560,17 @@ writable!(
         )
     ]
 );
+#[cfg(feature = "solidcraft")]
+writable!(
+    SOLIDCRAFT,
+    SOLIDCRAFT_OUTPUT,
+    FormatId::new("solidcraft"),
+    &["sc", "solidcraft"],
+    || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec),
+    &["solidcraft", "sc"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec)
+);
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
     extension_dialects: &[],
@@ -599,6 +620,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &USD,
     #[cfg(feature = "onshape")]
     &ONSHAPE,
+    #[cfg(feature = "solidcraft")]
+    &SOLIDCRAFT,
     &CADIR,
 ];
 
@@ -622,6 +645,8 @@ impl Format {
             Self::Iges => (&IGES, &IGES_OUTPUT),
             #[cfg(feature = "usd")]
             Self::Usd => (&USD, &USD_OUTPUT),
+            #[cfg(feature = "solidcraft")]
+            Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
         }
     }
 }

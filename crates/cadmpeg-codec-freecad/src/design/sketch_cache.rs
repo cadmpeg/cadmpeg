@@ -111,7 +111,7 @@ pub(super) fn project(
             .flatten()
         {
             Some(nurbs) => nurbs,
-            None => sketch_geometry(&native_kind, &attributes)?,
+            None => sketch_geometry(&native_kind, &attributes, &mut losses)?,
         };
         let link = reference_index
             .and_then(|index| references.and_then(|property| property.links().get(index)))

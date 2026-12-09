@@ -163,6 +163,12 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     /// A geometric validation item states no quantity that a declared measure carries.
     ValidationItemUnsupported,
+    /// A material property is not read: its description, definition,
+    /// representation, item or density unit is not of the read form, or
+    /// another property states a different value of the same quantity of the
+    /// same product definition. Also names a property read beside unread ones
+    /// of its quantity.
+    MaterialPropertyUnread,
     /// The IR document has bodies but no exportable solids.
     NoExportableSolids,
     /// A layer item has no writable STEP carrier.
@@ -556,6 +562,7 @@ impl StepLossCode {
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
+            Self::MaterialPropertyUnread => "material.property-unread",
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
@@ -813,7 +820,8 @@ impl StepLossCode {
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
-            | Self::ValidationItemUnsupported => LossTaxonomy::MetadataNotTransferred,
+            | Self::ValidationItemUnsupported
+            | Self::MaterialPropertyUnread => LossTaxonomy::MetadataNotTransferred,
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
@@ -1100,6 +1108,7 @@ mod tests {
                 "tessellation.placement-unresolved",
                 "tessellation.placement-ambiguous",
                 "validation.item-unsupported",
+                "material.property-unread",
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",

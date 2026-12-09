@@ -581,6 +581,30 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "history.construction-order-assumed",
+            "kind": "feature_history_retained",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "sldprt:history:feature-history#247 keeps Keywords order for 2 features: active configuration roster is absent or conflicting",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.extrude-profile-unresolved",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "extrudes without a resolved profile sketch or region selection: sldprt:model:feature#247:0",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "design.operand-unread",
             "kind": "decode_diagnostic",
             "namespace": "sldprt"

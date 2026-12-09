@@ -258,17 +258,27 @@ fn project(
             origin,
             direction,
             angle,
+            symmetric,
             op,
             ..
         } => FeatureOperation::Revolve(Box::new(new::Revolve {
             profile: selections::state_profile(Some(profile), sketches)?,
             loops: None,
             axis: Some(swept::axis(*origin, *direction)?),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(Dimension::Literal(
-                    Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                ))),
+            span: Some(if *symmetric {
+                Span::Symmetric {
+                    amount: Some(Dimension::Literal(
+                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
+                    )),
+                    measure: Some(SymmetricMeasure::Total),
+                }
+            } else {
+                Span::Between {
+                    start: Box::new(Limit::AtOrigin),
+                    end: Box::new(Limit::Amount(Dimension::Literal(
+                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
+                    ))),
+                }
             }),
             fit: None,
             output: swept::output(*op, Some(true)),
@@ -343,7 +353,12 @@ fn project(
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
-        Operation::Shell { removed, thickness } => dressup::shell(removed, *thickness)?,
+        Operation::Shell {
+            removed,
+            thickness,
+            direction,
+            overrides,
+        } => dressup::shell(removed, *thickness, *direction, overrides)?,
         Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
         Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
         Operation::MoveFaces {

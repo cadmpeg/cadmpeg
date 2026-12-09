@@ -884,3 +884,36 @@ fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
         assert_eq!(!unread.is_empty(), named, "{z}");
     }
 }
+
+#[test]
+fn an_inherited_partial_revolve_keeps_profile_axis_boolean_and_angle() {
+    let part = part(
+        QUARTER,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Reversed)],
+    );
+    let base = part.objects();
+    let mut inherited = objects(
+        &part.native.feature_histories,
+        &part.native.feature_input_lanes,
+    );
+    for id in base.revolutions.inputs.keys() {
+        inherited
+            .revolutions
+            .inputs
+            .insert(id.clone(), RevolutionInput::default());
+    }
+    inherited.inherit(&base);
+    let (timeline, _, typed) =
+        typed_timeline_with_read(&part.ir, &part.native, None, inherited, &part.read);
+    let feature = timeline_feature(&timeline, "Revolve1");
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("typed revolve");
+    };
+    assert!(matches!(revolve.profile.picks, Picks::Named(_)));
+    let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
+    assert!((axis.direction.as_raw().y + 1.0).abs() < 1e-9);
+    assert!(matches!(revolve.span, Some(Span::Between { .. })));
+    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+    assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+}

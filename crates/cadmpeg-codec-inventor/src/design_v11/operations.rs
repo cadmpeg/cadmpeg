@@ -164,6 +164,15 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            if let (Operation::Shell { overrides, .. }, FeatureOperation::Shell(shell)) =
+                (recorded, &mut definition.operation)
+            {
+                for (face, (_, _, native)) in shell.faces.iter_mut().zip(overrides) {
+                    if let Some(Some(id)) = values.get(native.as_str()) {
+                        face.thickness = Some(Dimension::Parameter((*id).clone()));
+                    }
+                }
+            }
             let controls = crate::feature::source_options::controls(recorded, record, |ordinal| {
                 properties
                     .get(&(record.identity.segment_token.as_str(), ordinal))
@@ -303,10 +312,12 @@ fn bind_operands(
             }
         }
         (Operation::Shell { .. }, FeatureOperation::Shell(shell)) => {
-            if let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness {
-                if let Some(id) = binding(3) {
+            match (&mut shell.thickness, binding(3)) {
+                (Some(Thickness::OneSide { value, .. }), Some(id)) => {
                     *value = Some(Dimension::Parameter(id));
                 }
+                (Some(Thickness::Symmetric(value)), Some(id)) => *value = Dimension::Parameter(id),
+                _ => {}
             }
         }
         (Operation::Thicken { .. }, FeatureOperation::Thicken(thicken)) => {

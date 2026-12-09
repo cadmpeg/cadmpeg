@@ -8,7 +8,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
-use crate::compare::{compare, CompareOptions, Comparison, Operand, Rule, Verdict};
+use crate::compare::{compare, CompareOptions, Comparison, Operand, Pairing, Rule, Verdict};
 use crate::reason::CompareCause;
 use crate::select::Selection;
 use crate::test_support::builders::{measure, merged, renamed, Builder};
@@ -58,14 +58,25 @@ fn a_document_agrees_with_itself_and_with_a_renamed_copy() {
 }
 
 #[test]
-fn a_moved_copy_leaves_both_bodies_unmatched() {
+fn a_moved_copy_pairs_by_signature_and_disagrees_by_its_box() {
     let cube = cube();
     let moved = translated(&cube, 5.0);
     let result = comparison(&cube, &moved);
     assert_eq!(result.verdict(), Verdict::Disagree);
-    assert!(result.pairs().is_empty());
-    assert_eq!(result.unmatched_a().len(), 1);
-    assert_eq!(result.unmatched_b().len(), 1);
+    assert!(result.unmatched_a().is_empty());
+    assert!(result.unmatched_b().is_empty());
+    let [pair] = result.pairs() else {
+        panic!("one pair");
+    };
+    assert_eq!(pair.pairing(), Pairing::Signature);
+    let pair_row = |name: &str| {
+        pair.quantities()
+            .iter()
+            .find(|row| row.quantity() == name)
+            .unwrap_or_else(|| panic!("pair row {name}"))
+    };
+    assert_eq!(pair_row("volume").agrees(), Some(true));
+    assert_eq!(pair_row("bbox.min.x").agrees(), Some(false));
     let row = |name: &str| {
         result
             .document()
@@ -104,6 +115,56 @@ fn coincident_bodies_pair_by_multiplicity() {
     let result = comparison(&twice, &cube);
     assert_eq!(result.verdict(), Verdict::Disagree);
     assert_eq!(result.unmatched_a().len(), 1);
+    assert!(result.unmatched_b().is_empty());
+}
+
+#[test]
+fn compatible_pairs_come_before_signature_pairs() {
+    let cube = cube();
+    let twin = renamed(&cube, "synthetic:cube:", "synthetic:twin:");
+    let a = merged(&cube, &translated(&twin, 5.0));
+    let b = renamed(
+        &merged(&cube, &translated(&twin, 7.0)),
+        "synthetic:",
+        "syntheticb:",
+    );
+    let result = comparison(&a, &b);
+    assert_eq!(result.verdict(), Verdict::Disagree);
+    assert!(result.unmatched_a().is_empty());
+    assert!(result.unmatched_b().is_empty());
+    let pairings: Vec<(&str, &str, Pairing)> = result
+        .pairs()
+        .iter()
+        .map(|pair| (pair.a(), pair.b(), pair.pairing()))
+        .collect();
+    let cube_id = cube.geometry.bodies[0].id.as_str();
+    let twin_id = twin.geometry.bodies[0].id.as_str();
+    let b_id = |id: &str| id.replace("synthetic:", "syntheticb:");
+    assert_eq!(
+        pairings,
+        [
+            (cube_id, b_id(cube_id).as_str(), Pairing::Compatible),
+            (twin_id, b_id(twin_id).as_str(), Pairing::Signature),
+        ]
+    );
+}
+
+#[test]
+fn a_body_without_faces_does_not_pair_with_a_brep_body() {
+    let cube = cube();
+    let mut builder = Builder::new();
+    let start = builder.vertex([0.0; 3]);
+    let end = builder.vertex([1.0, 0.0, 0.0]);
+    builder.bare_edge(&start, &end);
+    let wire = builder.finish(BodyKind::General);
+    let moved = translated(&cube, 5.0);
+    let result = comparison(&merged(&cube, &wire), &moved);
+    let [pair] = result.pairs() else {
+        panic!("one signature pair");
+    };
+    assert_eq!(pair.a(), cube.geometry.bodies[0].id.as_str());
+    assert_eq!(pair.pairing(), Pairing::Signature);
+    assert_eq!(result.unmatched_a(), [wire.geometry.bodies[0].id.as_str()]);
     assert!(result.unmatched_b().is_empty());
 }
 
@@ -187,9 +248,16 @@ fn a_moved_signature_body_disagrees_by_its_vertex_box() {
         .any(|row| row.quantity() == "signature.vertex_box.min.x" && row.agrees() == Some(true)));
     let moved = comparison(&here, &islands(100.0));
     assert_eq!(moved.verdict(), Verdict::Disagree);
-    assert!(moved.pairs().is_empty());
-    assert_eq!(moved.unmatched_a().len(), 1);
-    assert_eq!(moved.unmatched_b().len(), 1);
+    let [pair] = moved.pairs() else {
+        panic!("one signature pair");
+    };
+    assert_eq!(pair.pairing(), Pairing::Signature);
+    assert!(pair
+        .quantities()
+        .iter()
+        .any(|row| row.quantity() == "signature.vertex_box.min.x" && row.agrees() == Some(false)));
+    assert!(moved.unmatched_a().is_empty());
+    assert!(moved.unmatched_b().is_empty());
 }
 
 /// The unit cube as a part, placed by the root definition once at each of
@@ -370,8 +438,12 @@ fn a_nurbs_body_turned_about_its_centroid_disagrees_by_its_box() {
     let bbox = report.bodies()[0].bbox().measured().expect("body box");
     assert_eq!(bbox.value().kind, BoxKind::Tight);
     assert!(bbox.value().boundary.is_none());
-    assert_eq!(result.unmatched_a().len(), 1);
-    assert_eq!(result.unmatched_b().len(), 1);
+    let [pair] = result.pairs() else {
+        panic!("one signature pair");
+    };
+    assert_eq!(pair.pairing(), Pairing::Signature);
+    assert!(result.unmatched_a().is_empty());
+    assert!(result.unmatched_b().is_empty());
     let row = result
         .document()
         .iter()

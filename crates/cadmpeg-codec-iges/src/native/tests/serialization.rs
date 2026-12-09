@@ -12,7 +12,7 @@ fn physical_card_id_streams_once_with_native_retained_limit() {
         &record,
         cadmpeg_core::json!({
             "id": "iges:physical:card#1", "offset": 0,
-            "payload": cadmpeg_ir::hash::LowerHex(&line.physical().payload),
+            "payload": cadmpeg_ir::hash::LowerHex(line.physical().payload),
             "line_ending": "0a", "section": "start", "sequence": 1,
         }),
     );
