@@ -31,7 +31,7 @@ use crate::{fast_map, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::{DecodeArena, ResourceLimit};
+use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
@@ -45,9 +45,9 @@ use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::failure::{settle, Measure, Outcome};
 use crate::owners::Owners;
-use crate::parallel::in_parallel;
 use crate::report::{NormalReading, RegionRule, Witness, WitnessKind};
 use crate::tolerance::TANGENT_WITNESS_ANGLE;
+use crate::MIN_PARALLEL_ITEMS;
 
 /// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
@@ -177,29 +177,30 @@ impl<'ir> WitnessInput<'_, 'ir> {
             .flat_map(|face_id| self.asked_votes(faces, face_id))
             .filter(|(key, _, _)| !votes.contains_key(key) && asked.insert(*key))
             .collect();
-        let checkpoint = self.eval.ctx.checkpoint();
+        if jobs.len() < MIN_PARALLEL_ITEMS {
+            return;
+        }
         let index = self.eval.index;
         let (face_limit, edge_limit) = (self.pass.face_limit(), self.pass.edge_limit());
         let workers = cadmpeg_core::parallelism();
-        let Some(computed) = in_parallel(workers, &jobs, |(key, edge, sides)| {
-            let arena = DecodeArena::new();
-            let ctx = checkpoint.resume(&arena);
-            let pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
-            let slice = pass.face_slice();
-            let eval = Eval {
-                ctx: &ctx,
-                index,
-                work: &slice,
-            };
-            let (vote, units) = slice.charged(&ctx, || settle(edge_vote(&eval, edge, sides)));
-            Some(
-                vote.ok()
-                    .zip(units)
-                    .map(|(vote, units)| (*key, vote, units)),
-            )
-        }) else {
-            return;
-        };
+        let computed = self
+            .eval
+            .ctx
+            .fork_prefix(workers, &jobs, |ctx, (key, edge, sides)| {
+                let pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
+                let slice = pass.face_slice();
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: &slice,
+                };
+                let (vote, units) = slice.charged(ctx, || settle(edge_vote(&eval, edge, sides)));
+                Some(
+                    vote.ok()
+                        .zip(units)
+                        .map(|(vote, units)| (*key, vote, units)),
+                )
+            });
         for (key, vote, units) in computed.into_iter().flatten() {
             votes.insert(key, (vote.unwrap_or_default(), units));
         }
