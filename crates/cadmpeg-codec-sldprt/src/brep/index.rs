@@ -1532,10 +1532,10 @@ mod tests {
         let mut reversed = nurbs_surface_carrier(180, 191, 20);
         assert_eq!(reversed[18], b'+');
         reversed[18] = b'-';
+        // The B-surface sign is part of its geometry (the NURBS normal).
         let index = scan_bytes(&[first.clone(), reversed]);
-        assert!(index.surface(180).is_some());
-        assert!(index.surface_reading_conflicts().is_empty());
-        assert_eq!(index.duplicate_identity_count(), 1);
+        assert!(index.surface(180).is_none());
+        assert_eq!(index.surface_reading_conflicts(), [180]);
 
         let same = scan_bytes(&[first, nurbs_surface_carrier(180, 191, 20)]);
         assert!(same.surface(180).is_some());
