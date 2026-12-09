@@ -1693,8 +1693,9 @@ fn decode_container<'a>(
     let preview_asset_count = ir.model.assets.len();
     let mut source_fidelity = SourceFidelity::for_root(root);
     let mut annotations = AnnotationBuilder::new();
+    let mut streams = AnnotationStreams::default();
     for record in kernel_annotations {
-        admit_kernel_annotation(&mut annotations, &record)?;
+        admit_kernel_annotation(&mut annotations, &mut streams, &record)?;
     }
     for appearance in &ir.model.appearances {
         cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
@@ -2525,15 +2526,24 @@ pub(crate) fn retain_history_unknowns(
     if state_unknowns.is_empty() {
         return Ok(());
     }
+    let mut located = HashMap::<(u32, &str), Vec<_>>::new();
+    for (&ordinal, state) in decoded_states {
+        for record in &state.provenance {
+            located
+                .entry((ordinal, record.id.as_str()))
+                .or_default()
+                .push(record);
+        }
+    }
     let mut provenance = AnnotationBuilder::new();
+    let mut streams = AnnotationStreams::default();
     for (ordinal, record) in &state_unknowns {
-        let located = decoded_states
-            .get(ordinal)
+        for located in located
+            .get(&(*ordinal, record.id().as_str()))
             .into_iter()
-            .flat_map(|state| &state.provenance)
-            .filter(|located| located.id.as_str() == record.id().as_str());
-        for located in located {
-            admit_kernel_annotation(&mut provenance, located)?;
+            .flatten()
+        {
+            admit_kernel_annotation(&mut provenance, &mut streams, located)?;
         }
     }
     source_fidelity
@@ -2548,13 +2558,32 @@ pub(crate) fn retain_history_unknowns(
     Ok(())
 }
 
+/// The stream handle of the kernel stream that the previous annotation named,
+/// shared by the annotations that name the same stream.
+#[derive(Default)]
+struct AnnotationStreams(Option<(String, StreamHandle)>);
+
+impl AnnotationStreams {
+    fn handle(&mut self, stream: &str) -> Result<StreamHandle, CodecError> {
+        if let Some((name, handle)) = &self.0 {
+            if name == stream {
+                return Ok(handle.clone());
+            }
+        }
+        let name = cadmpeg_ir::StreamName::try_from(format!("inventor:{stream}"))
+            .map_err(CodecError::malformed)?;
+        let handle = StreamHandle::new(name);
+        self.0 = Some((stream.to_owned(), handle.clone()));
+        Ok(handle)
+    }
+}
+
 fn admit_kernel_annotation(
     annotations: &mut AnnotationBuilder,
+    streams: &mut AnnotationStreams,
     record: &cadmpeg_asm::brep::annotations::AnnotationRecord,
 ) -> Result<(), CodecError> {
-    let name = format!("inventor:{}", record.stream);
-    let name = cadmpeg_ir::StreamName::try_from(name).map_err(CodecError::malformed)?;
-    let stream = StreamHandle::new(name);
+    let stream = streams.handle(&record.stream)?;
     annotations.note(
         &record.id,
         &stream,
