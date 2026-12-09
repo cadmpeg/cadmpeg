@@ -402,10 +402,6 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
     {
         OnshapeLossCode::PatternCenteredUnresolved
-    } else if matches!(refusal.cause, Cause::Form)
-        && refusal.reason.starts_with("fullFeaturePattern false")
-    {
-        OnshapeLossCode::PatternNewGeometryUnsupported
     } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
         OnshapeLossCode::PatternNotSupported
     } else if matches!(source.kind(), Some("split" | "splitPart" | "deleteFace")) {

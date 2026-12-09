@@ -447,12 +447,16 @@ fn circular_feature_patterns_account_for_whole_feature_selection() {
             });
             let result = review::decode(&bytes);
             let op = review::design_operation(result.ir(), "Corner round");
-            if whole == Some(false) {
-                assert_eq!(op["kind"], "unresolved");
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code.to_string() == "onshape/pattern.new-geometry-unsupported"
-                }));
-            } else {
+            assert_eq!(
+                result.report().losses.iter().any(|loss| {
+                    loss.code.to_string() == "onshape/history.parameter-not-projected"
+                        && loss.message.contains("fullFeaturePattern")
+                }),
+                whole == Some(false),
+                "{whole:?}: {:?}",
+                result.report().losses
+            );
+            {
                 assert_eq!(op["kind"], "pattern");
                 assert_eq!(op["value"]["seeds"]["kind"], "features");
                 assert_eq!(op["value"]["seeds"]["method"]["kind"], "identical");
@@ -465,7 +469,6 @@ fn circular_feature_patterns_account_for_whole_feature_selection() {
                         && loss.message.contains("skipInstances")
                 }));
                 for key in [
-                    "fullFeaturePattern",
                     "instanceFunction",
                     "reapplyFeatures",
                     "equalSpace",

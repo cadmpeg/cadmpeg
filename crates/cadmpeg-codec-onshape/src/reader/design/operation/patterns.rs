@@ -49,11 +49,9 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     .any(|row| {
                         row.get("parameterId").and_then(Value::as_str) == Some("fullFeaturePattern")
                     })
-                && !source.flag("fullFeaturePattern")?
+                && source.peek_flag("fullFeaturePattern")?
             {
-                return Err(super::Refusal::form(
-                    "fullFeaturePattern false selects only new geometry, which PatternSeeds::Features cannot state",
-                ));
+                source.usage.account(&["fullFeaturePattern"]);
             }
             seeds
         }

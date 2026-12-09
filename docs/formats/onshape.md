@@ -821,8 +821,9 @@ angle. `oppositeDirection` reverses the offset distance.
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
 For circular feature patterns, `fullFeaturePattern: true` selects the whole
-feature. `fullFeaturePattern: false` selects only its new geometry.
-Feature seeds select results of preceding timeline features.
+feature. `fullFeaturePattern: false` selects only its new geometry; the reader
+decodes whole-feature copies and charges `history.parameter-not-projected` for
+the parameter. Feature seeds select results of preceding timeline features.
 
 A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
 Older stored features use `direction` for the first direction.
