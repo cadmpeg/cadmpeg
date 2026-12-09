@@ -1869,7 +1869,6 @@ impl Serialize for NativeEntity<'_> {
             parameter_line_end: Option<u32>,
             parameter_line_start: Option<u32>,
             parameter_start: i64,
-            parameters: &'a [Token],
             property_links: &'a [String],
             references: &'a [ReferenceEdge],
             reserved: &'a [NativeBytes<[u8; 8]>; 2],
@@ -1905,7 +1904,6 @@ impl Serialize for NativeEntity<'_> {
             parameter_line_end: record.map(|record| record.line_range.end),
             parameter_line_start: record.map(|record| record.line_range.start),
             parameter_start: self.parameter_start,
-            parameters: record.map_or(&[], ParameterRecord::tokens),
             property_links: &self.property_links,
             references: &self.references,
             reserved: &self.reserved,
@@ -2156,6 +2154,27 @@ where
     Ok(values)
 }
 
+/// The card records of every physical line outside the Directory Entry and
+/// Parameter Data sections, numbered by position among all physical lines.
+/// Each entity record locates its Directory Entry and Parameter Data cards,
+/// and the retained source image holds their bytes.
+fn native_cards<'a>(scan: &'a CardScan) -> Vec<NativeCard<'a>> {
+    scan.lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            !matches!(
+                line,
+                ScannedLine::Card {
+                    section: Section::Directory | Section::Parameter,
+                    ..
+                }
+            )
+        })
+        .map(|(index, line)| NativeCard { index, line })
+        .collect()
+}
+
 struct NativeInputIndexes<'a> {
     cards: Vec<NativeCard<'a>>,
     by_directory: BTreeMap<u32, &'a ParameterRecord>,
@@ -2167,13 +2186,7 @@ fn index_native_inputs<'a>(
     directory: &'a [DirectoryEntry],
     parameters: &'a [ParameterRecord],
 ) -> NativeInputIndexes<'a> {
-    let mut cards = Vec::new();
-    cards.extend(
-        scan.lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| NativeCard { index, line }),
-    );
+    let cards = native_cards(scan);
     let mut by_directory = BTreeMap::new();
     for record in parameters {
         by_directory.insert(record.directory_sequence, record);
@@ -2209,15 +2222,9 @@ pub(crate) fn store_physical_cards(
         cadmpeg_core::decode::u64_from_index(scan.lines.len()),
         "iges_native_entities",
     )?;
-    let cards = scan
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(index, line)| NativeCard { index, line })
-        .collect::<Vec<_>>();
     ir.native
         .namespace_mut(cadmpeg_ir::codec_id!("iges"))
-        .set_arena_from(ctx, "cards", cards)?;
+        .set_arena_from(ctx, "cards", native_cards(scan))?;
     Ok(NativeStoreResult {
         occurrence_expansion: ProductOccurrenceExpansion {
             output_truncated_at: None,
