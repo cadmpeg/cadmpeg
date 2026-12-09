@@ -380,8 +380,8 @@ fn a_chamfer_states_its_setbacks_and_flip() {
 
 /// The flip and the side assumption of the first set of a chamfer with the
 /// parameters `parameters`.
-fn chamfer_side(parameters: Value) -> (Value, bool) {
-    let result = decode(&chamfer(&parameters));
+fn chamfer_side(parameters: &Value) -> (Value, bool) {
+    let result = decode(&chamfer(parameters));
     let operation = design_operation(result.ir(), "Corner round");
     let flip = operation["value"]["sets"][0]["flip"].clone();
     let assumed = result
@@ -409,7 +409,7 @@ fn opposite_direction_exchanges_the_faces_of_each_chamfer_type() {
         ];
         flag(&mut two);
         assert_eq!(
-            chamfer_side(Value::Array(two)),
+            chamfer_side(&Value::Array(two)),
             (literal(stored == Some(true)), true)
         );
         let mut angled = vec![
@@ -419,7 +419,7 @@ fn opposite_direction_exchanges_the_faces_of_each_chamfer_type() {
         ];
         flag(&mut angled);
         assert_eq!(
-            chamfer_side(Value::Array(angled)),
+            chamfer_side(&Value::Array(angled)),
             (literal(stored == Some(true)), true)
         );
         let mut equal = vec![
@@ -427,7 +427,7 @@ fn opposite_direction_exchanges_the_faces_of_each_chamfer_type() {
             json!({"parameterId":"width","expression":"0.5 mm"}),
         ];
         flag(&mut equal);
-        assert_eq!(chamfer_side(Value::Array(equal)), (literal(false), false));
+        assert_eq!(chamfer_side(&Value::Array(equal)), (literal(false), false));
     }
 }
 
