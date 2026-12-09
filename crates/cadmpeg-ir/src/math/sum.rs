@@ -985,7 +985,10 @@ fn two_sum(x: f64, y: f64) -> (f64, f64) {
 /// Exact error-free dot product via FMA `two_prod` and Shewchuk expansion for
 /// up to three normal-range products when plain binary64 cancels. Returns
 /// `None` on subnormal/overflow risk or tie-breaking boundaries.
-#[inline]
+///
+/// Kept out of line so that the plain pass of [`fast_dot`] stays small
+/// enough to inline into its callers.
+#[inline(never)]
 fn exact_small_dot<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
