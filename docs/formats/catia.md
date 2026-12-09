@@ -2407,3 +2407,7 @@ record the unclosed graph only where the decoder gives up no face record.
 No CATIA code carries a strict floor (CADIR §3.2).
 
 ---
+
+## 14. Decode depth
+
+A geometry-depth decode, which the STEP, IGES, and Rhino writers request, reads the same native records as a design-depth decode and transfers the same neutral model. It stores in `native.catia` only the records that a `native_ref` of the model names, for example the `7C0B` value block (§7.4) of a display-color binding. A decode note gives the number of stored records and the number of records that the decode read. The losses that count native records state them as records that the CATIA source holds.

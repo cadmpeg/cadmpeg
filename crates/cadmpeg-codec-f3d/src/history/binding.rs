@@ -856,6 +856,16 @@ fn close_attributes(live: &Live<'_>, unit: &mut FastSlots) {
     }
 }
 
+/// The point of a vertex: field 5 after an integer at field 4, else field 4.
+fn vertex_point(vertex: &Record) -> Option<i64> {
+    let field = if matches!(vertex.chunk(4), Some(Token::Long(_))) {
+        5
+    } else {
+        4
+    };
+    vertex.ref_at(field)
+}
+
 fn is_topology(record: &Record) -> bool {
     matches!(
         record.head(),
@@ -2079,6 +2089,34 @@ impl<'a> Binder<'a> {
         out
     }
 
+    /// Whether a change to a shell or subshell can add or remove a wire walk
+    /// while wires are live. A shell starts its walks from its subshell (4)
+    /// and wire (6) links alone. A subshell resolves its ancestor shell
+    /// through owner chains, so while any subshell is live, every shell or
+    /// subshell change counts.
+    fn wire_roots_changed(&self, changed: &Slots, versions: &FastMap<i64, i64>) -> bool {
+        if self.wires.is_empty() {
+            return false;
+        }
+        let subshells = self.live.kind("subshell").next().is_some();
+        let roots = |record: Option<&Record>| match record {
+            Some(record) if record.head() == "shell" => (record.ref_at(4), record.ref_at(6)),
+            _ => (None, None),
+        };
+        changed.iter().any(|slot| {
+            let old = self.live.table.get(slot).copied();
+            let new = versions
+                .get(slot)
+                .and_then(|revision| self.archive.get(revision));
+            let walks = |record: Option<&Record>| {
+                record.is_some_and(|record| {
+                    record.head() == "subshell" || (subshells && record.head() == "shell")
+                })
+            };
+            walks(old) || walks(new) || roots(old) != roots(new)
+        })
+    }
+
     /// Rows depend on record content, so a revision with identical content
     /// changes only the slot's version.
     fn same_content(&self, slot: i64, versions: &FastMap<i64, i64>) -> bool {
@@ -2093,6 +2131,99 @@ impl<'a> Binder<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the decode reads `record` from no walk while `covered` names
+    /// the slots that the face, container, wire and free edge walks reach.
+    /// Every record of a container, wire or face kind starts a walk, and
+    /// every edge gives its curve a sense. Every vertex is read with its
+    /// point. Other records are read only through a reference from a walked
+    /// record.
+    fn inert(record: &Record, covered: impl Fn(i64) -> bool) -> bool {
+        match record.head() {
+            "body" | "lump" | "region" | "shell" | "subshell" | "wire" | "face" => false,
+            "edge" | "tedge" => record.ref_at(8).is_none_or(|curve| !covered(curve)),
+            "vertex" | "tvertex" => vertex_point(record).is_none_or(|point| !covered(point)),
+            _ => true,
+        }
+    }
+
+    /// The slots that the walks from saved-range edges without a face user
+    /// read: the edge, its endpoints, their points, its curve carriers and
+    /// their attributes. The walks of the other saved-range edges read only
+    /// slots of their face units.
+    fn free_edge_slots(&self) -> FastSlots {
+        let table = &self.live.table;
+        let mut unit = FastSlots::default();
+        let mut carriers = Vec::new();
+        for &edge in &self.saved_edges {
+            let Some(record) = table
+                .get(&edge)
+                .filter(|_| !self.units.edge_users.contains_key(&edge))
+            else {
+                continue;
+            };
+            unit.insert(edge);
+            for vertex in [3, 5].into_iter().filter_map(|field| record.ref_at(field)) {
+                unit.insert(vertex);
+                unit.extend(
+                    table
+                        .get(&vertex)
+                        .copied()
+                        .filter(|vertex| matches!(vertex.head(), "vertex" | "tvertex"))
+                        .and_then(vertex_point),
+                );
+            }
+            carriers.extend(record.ref_at(8));
+        }
+        close_carriers(table, &mut unit, carriers);
+        close_attributes(&self.live, &mut unit);
+        unit
+    }
+
+    /// The changed slots whose records before the change no walk reads.
+    fn old_inert(&self, changed: &Slots) -> FastSlots {
+        let free_edges = std::cell::OnceCell::new();
+        changed
+            .iter()
+            .filter(|&&slot| {
+                self.live.table.get(&slot).is_none_or(|record| {
+                    let covered = |slot: i64| {
+                        self.units.reverse.contains_key(&slot)
+                            || self.container_reverse.contains_key(&slot)
+                            || self.wires.contains(&slot)
+                            || free_edges
+                                .get_or_init(|| self.free_edge_slots())
+                                .contains(&slot)
+                    };
+                    !covered(slot) && Self::inert(record, covered)
+                })
+            })
+            .copied()
+            .collect()
+    }
+
+    /// Whether no walk reads the record of `slot` after the change. Every
+    /// record's subtype references are admitted, so a record with one is
+    /// read.
+    fn new_inert(
+        &self,
+        slot: i64,
+        versions: &FastMap<i64, i64>,
+        free_edges: &FastSlots,
+        covered: impl Fn(i64) -> bool,
+    ) -> bool {
+        let Some(record) = self.live.table.get(&slot) else {
+            return true;
+        };
+        let covered =
+            |slot: i64| covered(slot) || self.wires.contains(&slot) || free_edges.contains(&slot);
+        versions
+            .get(&slot)
+            .and_then(|revision| self.revision_subtypes.get(revision))
+            .is_none_or(|meta| meta.references.is_empty())
+            && !covered(slot)
+            && Self::inert(record, covered)
     }
 
     /// Compute the B-rep decode plan for one incremental step, updating all
@@ -2139,12 +2270,14 @@ impl<'a> Binder<'a> {
             .copied()
             .collect();
         let mut affected_bodies = self.container_targets(changed);
+        let old_inert = self.old_inert(changed);
         let old_container_covered: FastSlots = changed
             .iter()
             .filter(|slot| self.container_reverse.contains_key(slot))
             .copied()
             .collect();
-        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot));
+        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
+            || self.wire_roots_changed(changed, versions);
         self.update(&all, versions)?;
         let targets = self.attribute_targets(changed);
         touched.extend(self.units.touching(&targets));
@@ -2217,14 +2350,25 @@ impl<'a> Binder<'a> {
             self.wires = wire_slots(&self.live);
             wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
         }
-        let mut rebuilt_slots = None;
-        let old_covered = changed.iter().all(|slot| {
-            self.units.reverse.contains_key(slot)
-                || old_container_covered.contains(slot)
-                || self.container_reverse.contains_key(slot)
+        let rebuilt_slots = std::cell::OnceCell::new();
+        let covered = |slot: i64| {
+            self.units.reverse.contains_key(&slot)
+                || old_container_covered.contains(&slot)
+                || self.container_reverse.contains_key(&slot)
                 || rebuilt_slots
-                    .get_or_insert_with(|| FaceUnit::slots(next_units.values()))
-                    .contains(slot)
+                    .get_or_init(|| FaceUnit::slots(next_units.values()))
+                    .contains(&slot)
+        };
+        let free_edges = std::cell::OnceCell::new();
+        let old_covered = changed.iter().all(|&slot| {
+            covered(slot)
+                || (old_inert.contains(&slot)
+                    && self.new_inert(
+                        slot,
+                        versions,
+                        free_edges.get_or_init(|| self.free_edge_slots()),
+                        covered,
+                    ))
         });
         let old_edge_ownership: FastMap<_, _> = rebuilt
             .iter()
@@ -2519,12 +2663,14 @@ impl<'a> Binder<'a> {
             .copied()
             .collect();
         let mut affected_bodies = self.container_targets(changed);
+        let old_inert = self.old_inert(changed);
         let old_container_covered: FastSlots = changed
             .iter()
             .filter(|slot| self.container_reverse.contains_key(slot))
             .copied()
             .collect();
-        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot));
+        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
+            || self.wire_roots_changed(changed, versions);
         if self.update(all, versions).is_none() {
             return Ok(None);
         }
@@ -2599,14 +2745,25 @@ impl<'a> Binder<'a> {
             self.wires = wire_slots(&self.live);
             wire_changed |= changed.iter().any(|slot| self.wires.contains(slot));
         }
-        let mut rebuilt_slots = None;
-        let old_covered = changed.iter().all(|slot| {
-            self.units.reverse.contains_key(slot)
-                || old_container_covered.contains(slot)
-                || self.container_reverse.contains_key(slot)
+        let rebuilt_slots = std::cell::OnceCell::new();
+        let covered = |slot: i64| {
+            self.units.reverse.contains_key(&slot)
+                || old_container_covered.contains(&slot)
+                || self.container_reverse.contains_key(&slot)
                 || rebuilt_slots
-                    .get_or_insert_with(|| FaceUnit::slots(next_units.values()))
-                    .contains(slot)
+                    .get_or_init(|| FaceUnit::slots(next_units.values()))
+                    .contains(&slot)
+        };
+        let free_edges = std::cell::OnceCell::new();
+        let old_covered = changed.iter().all(|&slot| {
+            covered(slot)
+                || (old_inert.contains(&slot)
+                    && self.new_inert(
+                        slot,
+                        versions,
+                        free_edges.get_or_init(|| self.free_edge_slots()),
+                        covered,
+                    ))
         });
         // Only a rebuilt face unit can change an edge's face ownership.
         let old_edge_ownership: FastMap<_, _> = rebuilt
@@ -3012,16 +3169,12 @@ fn shell_nonempty(live: &Live<'_>, shell: &Record) -> bool {
     false
 }
 
-/// Wire reachability affects non-container rows, which the container splice omits.
+/// Wire reachability affects non-container rows, which the container splice
+/// omits. Shells and subshells start the walks; `Binder::wire_roots_changed`
+/// tracks them.
 fn wire_slots(live: &Live<'_>) -> FastSlots {
     let mut unit = FastSlots::default();
     let mut pending = live.kind("wire").collect::<Vec<_>>();
-    if pending.is_empty() {
-        return unit;
-    }
-    // A shell or subshell link can add or remove a complete wire walk.
-    unit.extend(live.kind("shell"));
-    unit.extend(live.kind("subshell"));
     while let Some(slot) = pending.pop() {
         if !unit.insert(slot) {
             continue;
