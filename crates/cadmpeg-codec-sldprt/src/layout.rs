@@ -4346,6 +4346,36 @@ pub(crate) mod extrusion_end_spec_header {
     pub(crate) const REVERSAL: usize = 12;
 }
 
+/// Byte offsets for the `extrusion_depth_dimension_travel` record.
+///
+/// Spec §2. Record length 129 B.
+///
+/// ```text
+/// Offsets from the f64 value of an extrusion depth dimension. The points and the direction are in model coordinates; the points are in metres.
+/// ```
+pub(crate) mod extrusion_depth_dimension_travel {
+    /// Offset of `value` (`f64`, little-endian). Spec §2.
+    pub(crate) const VALUE: usize = 0;
+    /// Offset of `trailer_zero_prefix` (`bytes[3]`). Spec §2.
+    pub(crate) const TRAILER_ZERO_PREFIX: usize = 8;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OBJECT_ID: usize = 11;
+    /// Offset of `zero_before_points` (`bytes[16]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POINTS: usize = 15;
+    /// Offset of `start_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const START_POINT: usize = 31;
+    /// Offset of `end_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const END_POINT: usize = 55;
+    /// Offset of `zero_after_points` (`bytes[24]`). Spec §2.
+    pub(crate) const ZERO_AFTER_POINTS: usize = 79;
+    /// Offset of `direction_marker` (`u16`, little-endian). Spec §2.
+    pub(crate) const DIRECTION_MARKER: usize = 103;
+    /// Stated value of `direction_marker` (`u16`). Spec §2.
+    pub(crate) const DIRECTION_MARKER_VALUE: u16 = 0x0001;
+    /// Offset of `direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const DIRECTION: usize = 105;
+}
+
 /// Byte offsets for the `pmark_record_head` record.
 ///
 /// Spec §3.4. Record length 12 B.
