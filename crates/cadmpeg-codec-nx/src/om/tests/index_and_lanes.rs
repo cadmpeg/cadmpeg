@@ -129,7 +129,7 @@ fn operation_terminal_frame(
 
 fn simple_hole_repeated_scalar_lane(
     record: crate::om::operation_record::OperationPayload<'_>,
-) -> Option<crate::om::nonempty::NonEmpty<crate::om::scalar::RepeatedScalar<usize>>> {
+) -> Option<cadmpeg_core::nonempty::NonEmpty<crate::om::scalar::RepeatedScalar<usize>>> {
     crate::om::simple_hole_repeated_scalar_lane(record)
 }
 

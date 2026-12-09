@@ -612,7 +612,7 @@ fn container_only_pipeline_preserves_geometry_thumbnail_and_design_sections() {
             .decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )

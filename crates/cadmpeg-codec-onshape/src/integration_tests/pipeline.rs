@@ -123,7 +123,7 @@ fn step_callback_keeps_the_parent_retention_budget_and_member_space() {
 fn container_depth_keeps_design_and_geometry_arenas_empty() {
     let bytes = fixture("revolve");
     let options = DecodeOptions {
-        depth: DecodeDepth::Container,
+        demand: DecodeDepth::Container.into(),
         ..Default::default()
     };
     let result = codec().decode(&mut Cursor::new(bytes), &options).unwrap();

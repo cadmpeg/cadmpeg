@@ -700,9 +700,9 @@ fn accounting_distinguishes_disabled_and_unsupported_fillet_controls() {
             design_operation(result.ir(), "Corner round")["kind"],
             "fillet"
         );
-        assert_eq!(
-            parameter_loss(&result, "isVariable", "Corner round"),
-            active
+        assert!(
+            !parameter_loss(&result, "isVariable", "Corner round"),
+            "isVariable {active}"
         );
         for key in [
             "isPartial",
@@ -792,7 +792,7 @@ fn shallow_part_studio_reports_omitted_design() {
         .decode(
             &mut std::io::Cursor::new(fixture("plate-fillet")),
             &DecodeOptions {
-                depth: DecodeDepth::Geometry,
+                demand: DecodeDepth::Geometry.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1001,7 +1001,7 @@ fn a_refused_blend_operand_has_one_loss() {
 }
 
 #[test]
-fn an_edge_keeps_its_stored_sample_where_the_blend_is_variable() {
+fn an_edge_keeps_its_stored_sample_where_isvariable_states_no_settings() {
     let bytes = part_studio("plate-fillet", |document| {
         rows(&mut document["features"][2]).push(json!({"parameterId":"isVariable","value":true}));
     });
@@ -1015,6 +1015,186 @@ fn an_edge_keeps_its_stored_sample_where_the_blend_is_variable() {
         panic!("one edge pick: {operation}");
     };
     assert_eq!(edge["witness"]["point"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    validate(result);
+}
+
+fn vertex_item(vertex: &str, radius: &str) -> Value {
+    json!({"parameters":[
+        {"parameterId":"vertex","queries":[{"deterministicIds":[vertex]}]},
+        {"parameterId":"vertexRadius","expression":radius},
+        {"parameterId":"vertexOtherRadius","expression":"1 mm"},
+        {"parameterId":"variableMagnitude","expression":"1"},
+        {"parameterId":"variableRho","expression":"0.5"},
+        {"parameterId":"vertexFlipAsymmetric","value":false}
+    ]})
+}
+
+/// The fixture fillet as a variable fillet on an edge from `v0` to `v1`.
+fn variable_fillet(items: &[Value], mut update: impl FnMut(&mut Value)) -> Vec<u8> {
+    edit(&fixture("plate-fillet"), |path, document| {
+        if path == "partstudios/studio/bodydetails/2.json" {
+            document["bodies"][0]["vertices"] = json!([{"id":"v0"},{"id":"v1"}]);
+            document["bodies"][0]["edges"][0]["vertices"] = json!(["v0", "v1"]);
+        }
+        if path == "partstudios/studio/features.json" {
+            let fillet = &mut document["features"][2];
+            rows(fillet).extend([
+                json!({"parameterId":"isVariable","value":true}),
+                json!({"parameterId":"blendControlType","value":"RADIUS"}),
+                json!({"parameterId":"smoothTransition","value":false}),
+                json!({"parameterId":"tangentPropagation","value":false}),
+                json!({"parameterId":"pointOnEdgeSettings","items":[]}),
+                json!({"parameterId":"vertexSettings","items":items}),
+            ]);
+            update(fillet);
+        }
+    })
+}
+
+fn station_radii(operation: &Value) -> (Vec<(f64, f64)>, Value) {
+    let size = &operation["value"]["sets"][0]["section"]["size"];
+    assert_eq!(size["kind"], "variable", "{size}");
+    let points = size["value"]["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|point| {
+            (
+                point["at"]["value"]["fraction"]["value"].as_f64().unwrap(),
+                point["value"]["value"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    (points, size["value"]["law"].clone())
+}
+
+#[test]
+fn a_variable_fillet_states_the_radius_at_each_edge_end() {
+    let bytes = variable_fillet(
+        &[vertex_item("v0", "3 mm"), vertex_item("v1", "5 mm")],
+        |_| {},
+    );
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "fillet");
+    let (points, law) = station_radii(&operation);
+    assert_eq!(points, [(0.0, 3.0), (1.0, 5.0)]);
+    assert_eq!(law, json!({"kind":"linear"}));
+    for key in [
+        "isVariable",
+        "vertexSettings",
+        "pointOnEdgeSettings",
+        "smoothTransition",
+    ] {
+        assert!(!parameter_loss(&result, key, "Corner round"), "{key}");
+    }
+    validate(result);
+}
+
+#[test]
+fn a_variable_fillet_end_without_a_setting_takes_the_default_radius() {
+    let bytes = variable_fillet(&[vertex_item("v1", "5 mm")], |_| {});
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "fillet");
+    let (points, _) = station_radii(&operation);
+    assert_eq!(points, [(0.0, 1.0), (1.0, 5.0)]);
+    validate(result);
+}
+
+#[test]
+fn a_variable_fillet_outside_the_circular_vertex_form_is_refused() {
+    type Update = fn(&mut Value);
+    let cases: [(&str, Vec<Value>, Update); 11] = [
+        (
+            "smoothTransition",
+            vec![vertex_item("v0", "3 mm")],
+            |fillet| parameter(fillet, "smoothTransition")["value"] = json!(true),
+        ),
+        (
+            "tangentPropagation",
+            vec![vertex_item("v0", "3 mm")],
+            |fillet| parameter(fillet, "tangentPropagation")["value"] = json!(true),
+        ),
+        (
+            "pointOnEdgeSettings",
+            vec![vertex_item("v0", "3 mm")],
+            |fillet| parameter(fillet, "pointOnEdgeSettings")["items"] = json!([{"parameters":[]}]),
+        ),
+        ("crossSection", vec![vertex_item("v0", "3 mm")], |fillet| {
+            parameter(fillet, "crossSection")["value"] = json!("CONIC");
+        }),
+        ("crossSection", vec![vertex_item("v0", "3 mm")], |fillet| {
+            parameter(fillet, "crossSection")["value"] = json!("CURVATURE");
+        }),
+        (
+            "blendControlType",
+            vec![vertex_item("v0", "3 mm")],
+            |fillet| parameter(fillet, "blendControlType")["value"] = json!("WIDTH"),
+        ),
+        ("vertexFlipAsymmetric", vec![], |_| {}),
+        (
+            "not an end of a selected edge",
+            vec![vertex_item("elsewhere", "3 mm")],
+            |_| {},
+        ),
+        (
+            "two items name one vertex",
+            vec![vertex_item("v0", "3 mm"), vertex_item("v0", "4 mm")],
+            |_| {},
+        ),
+        (
+            "vertexRadius",
+            vec![vertex_item("v0", "#size * 1 mm")],
+            |_| {},
+        ),
+        (
+            "vertexSettings",
+            vec![json!({"parameters":[{"parameterId":"future","value":true}]})],
+            |_| {},
+        ),
+    ];
+    for (reason, mut items, update) in cases {
+        if reason == "vertexFlipAsymmetric" {
+            let mut item = vertex_item("v0", "3 mm");
+            item["parameters"][5]["value"] = json!(true);
+            items.push(item);
+        }
+        let bytes = variable_fillet(&items, update);
+        let result = decode(&bytes);
+        let operation = design_operation(result.ir(), "Corner round");
+        assert_ne!(operation["kind"], "fillet", "{reason}");
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(reason)),
+            "{reason}"
+        );
+        validate(result);
+    }
+}
+
+#[test]
+fn a_variable_fillet_edge_without_two_end_vertices_is_refused() {
+    let bytes = edit(&fixture("plate-fillet"), |path, document| {
+        if path == "partstudios/studio/features.json" {
+            let fillet = &mut document["features"][2];
+            rows(fillet).extend([
+                json!({"parameterId":"isVariable","value":true}),
+                json!({"parameterId":"vertexSettings","items":[vertex_item("v0", "3 mm")]}),
+            ]);
+        }
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Corner round");
+    assert_ne!(operation["kind"], "fillet");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("no two end vertices")));
     validate(result);
 }
 

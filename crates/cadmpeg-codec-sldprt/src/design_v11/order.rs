@@ -155,3 +155,22 @@ fn run(folder: &Folder, position: &[usize]) -> Option<(u32, u32)> {
     }
     Some((u32::try_from(low).ok()?, u32::try_from(high).ok()?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dependency_on_a_later_feature_moves_that_feature_before_its_consumer() {
+        let edges = HashSet::from([(2, 0)]);
+        let ordered = sorted(&edges, &[0, 1, 2]).unwrap();
+        let mut position = [0; 3];
+        for (ordinal, index) in ordered.into_iter().enumerate() {
+            position[index] = ordinal;
+        }
+        assert!(position[2] < position[0]);
+        for (source, consumer) in edges {
+            assert!(position[source] < position[consumer]);
+        }
+    }
+}
