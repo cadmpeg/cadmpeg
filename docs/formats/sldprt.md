@@ -1915,9 +1915,9 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`, `moFeatSolidBodyFolder_c` | twelve zero bytes; ten zero bytes in a file whose `swVersion` is below 10000 |
 | `moSolidBodyFolder_c` | twelve zero bytes (ten zero bytes in a file whose `swVersion` is below 10000), then a reference to an object already written, or nothing when the next object is written in place |
 | `moInkMarkupFolder_c` | a reference to an object already written, or nothing when the next object is written in place |
-| `moMaterialFolder_c` | a Unicode `CString`, then a little-endian u32 |
+| `moMaterialFolder_c` | a Unicode `CString`, then a little-endian u32, or nothing when the next object is written in place |
 | `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` or `moHistoryCompItemData_c` objects |
-| `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
+| `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1`; u32 `1` alone before an object written in place; or nothing when the next object is written in place |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
 | `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
