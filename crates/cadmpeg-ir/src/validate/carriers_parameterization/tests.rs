@@ -382,7 +382,7 @@ fn non_boundary_pcurve_uses_keep_carrier_domain_checks() {
                 pcurves,
             }],
         });
-        let report = validate_neutral(&ir, Vec::new()).unwrap();
+        let report = validate_neutral(&ir).unwrap();
         let reported = report.findings.iter().any(|finding| {
             finding.check == Check::ParameterDomain
                 && finding.message.contains("face edge-use pcurve range")

@@ -365,15 +365,15 @@ fn non_boundary_face_incidence_can_share_a_boundary_edge() {
             pcurves: Vec::new(),
         }],
     });
-    assert!(validate_neutral(&ir, Vec::new()).unwrap().is_ok());
+    assert!(validate_neutral(&ir).unwrap().is_ok());
     let mut independent = ir.geometry.edges[0].clone();
     independent.id = EdgeId::mint("test:model:edge#face-only").unwrap();
     ir.geometry.faces[0].non_boundary_wires[0].edges[0].edge = independent.id.clone();
     ir.geometry.edges.push(independent);
-    assert!(validate_neutral(&ir, Vec::new()).unwrap().is_ok());
+    assert!(validate_neutral(&ir).unwrap().is_ok());
     ir.geometry.faces[0].non_boundary_wires[0].edges[0].edge =
         EdgeId::mint("test:model:edge#missing").unwrap();
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .unwrap()
         .findings
         .iter()

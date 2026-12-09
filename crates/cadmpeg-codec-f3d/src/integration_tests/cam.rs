@@ -329,7 +329,7 @@ fn cam_manufacturing_wire_keeps_exact_parameter_text() {
     let encoded = serde_json::to_string(ir).unwrap();
     let decoded: cadmpeg_ir::CadIr = serde_json::from_str(&encoded).unwrap();
     assert_eq!(&decoded, ir);
-    assert_eq!(ir.ir_version(), "11");
+    assert_eq!(ir.ir_version(), cadmpeg_ir::IR_VERSION);
     assert!(encoded.contains("6.000"));
     assert_eq!(
         manufacturing(&decoded).tools[0].parameters[0].value,

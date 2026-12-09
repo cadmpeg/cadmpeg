@@ -116,7 +116,7 @@ fn query_requires_the_current_version_for_every_artifact_and_writes_it() {
             Some(cadmpeg_core::json!("7")),
             Some(cadmpeg_core::json!("8")),
             Some(cadmpeg_core::json!("9")),
-            Some(cadmpeg_core::json!("12")),
+            Some(cadmpeg_core::json!("11")),
             Some(cadmpeg_core::json!({})),
         ] {
             let mut wire = valid.clone();

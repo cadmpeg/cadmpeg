@@ -3077,7 +3077,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -3411,9 +3411,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "91283b5e41a3378cc9854387ade8726beeac327b98fbb4da8b3b4558df5e3681"
+      "solidcraft_document_local_sha256": "c9764024441390f4735541366b139ce5a5a3c8b24352b64481ac039033b649ce"
     },
-    "content_digest": "3ee711a1b0993b9145112034e44f51d35e194537817ad44d24ad809aed1cf1f3",
+    "content_digest": "868b0c7bc75ce1f0d9fa87e25c5982dea22d6e942bf93f4422b2887f4d852321",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

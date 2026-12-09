@@ -111,6 +111,7 @@ fn sheet(support: Support, sense: Sense) -> CadIr {
         source_object: None,
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: id("face", "band"),
         shell: id("shell", "band"),
         surface: id("surface", "band"),

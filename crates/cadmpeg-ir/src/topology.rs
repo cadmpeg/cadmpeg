@@ -697,7 +697,7 @@ pub struct Face {
     /// with face membership.
     pub loops: FaceLoops,
     /// Ordered face-owned non-boundary wire uses.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub non_boundary_wires: Vec<FaceWireUse>,
     /// Optional display name.
     #[serde(
@@ -729,10 +729,11 @@ impl Face {
 
 /// Orientation of a topological use.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum UseOrientation {
     /// Use follows the carrier.
     Forward,
@@ -746,10 +747,11 @@ pub enum UseOrientation {
 
 /// Role of an edge use outside the boundary.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum NonBoundaryRole {
     /// Incidence inside the face.
     Internal,

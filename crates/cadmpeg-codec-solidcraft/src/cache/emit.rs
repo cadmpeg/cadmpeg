@@ -435,6 +435,7 @@ pub(super) fn emit(
             sink.annotations.exactness(&face_id, Exactness::Derived);
         }
         sink.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_id,
             shell: ids.shell(shell),
             surface,
