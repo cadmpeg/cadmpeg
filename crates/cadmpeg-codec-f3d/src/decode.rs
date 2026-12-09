@@ -323,6 +323,8 @@ struct DesignProjectionGaps {
     unresolved_parameter_owners: usize,
     untyped_parameter_units: usize,
     native_sketch_relations: usize,
+    native_equal_ellipses: usize,
+    withheld_equal_ellipse_groups: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -397,25 +399,93 @@ fn design_projection_gaps(
         .iter()
         .map(|relation| relation.id.as_str())
         .collect::<std::collections::HashSet<_>>();
+    let ellipses = sketches
+        .entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                crate::design::sketches::SketchGeometry::Curve(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse { .. }
+                )
+            )
+        })
+        .filter_map(|entity| entity.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
     let mut native_sketch_relations = 0;
+    let mut native_equal_ellipses = 0;
     let mut native_dimensions = 0;
     for constraint in &sketches.constraints {
-        if !matches!(
-            constraint.definition,
-            crate::design::sketches::SketchConstraintDefinition::Native { .. }
-        ) {
+        let crate::design::sketches::SketchConstraintDefinition::Native {
+            native_kind,
+            operands,
+            ..
+        } = &constraint.definition
+        else {
             continue;
-        }
+        };
         if constraint
             .native_ref
             .as_deref()
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
-            native_sketch_relations += 1;
+            let returned = operands
+                .iter()
+                .filter(|operand| {
+                    operand
+                        .field
+                        .as_ref()
+                        .is_some_and(|field| field.name.as_str() == "return")
+                })
+                .map(|operand| operand.native_ref.as_deref())
+                .collect::<Vec<_>>();
+            if native_kind.as_str() == "equal"
+                && matches!(returned.as_slice(), [Some(first), Some(second)]
+                    if first != second && ellipses.contains(first) && ellipses.contains(second))
+            {
+                native_equal_ellipses += 1;
+            } else {
+                native_sketch_relations += 1;
+            }
         } else {
             native_dimensions += 1;
         }
     }
+    let elliptical_records = native
+        .sketch_curve_identities
+        .iter()
+        .filter(|curve| ellipses.contains(curve.id.as_str()))
+        .filter_map(|curve| Some((crate::ids::native_stream(&curve.id)?, curve.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let typed_constraint_refs = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            !matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Native { .. }
+            )
+        })
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
+    let withheld_equal_ellipse_groups = native
+        .design_dimension_locus_groups
+        .iter()
+        .filter(|group| {
+            let Some(stream) = crate::ids::native_stream(&group.id) else {
+                return false;
+            };
+            group.state == 0
+                && crate::records::sketch_relations::constraint_kinds_from_state(u64::from(
+                    group.owner_role,
+                ))
+                .0 == [crate::records::sketch_relations::SketchConstraintKind::Equal]
+                && typed_constraint_refs.contains(group.id.as_str())
+                && group.loci.iter().any(|locus| {
+                    elliptical_records.contains(&(stream, locus.geometry_record_index))
+                })
+        })
+        .count();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -504,6 +574,8 @@ fn design_projection_gaps(
             &native.design_parameters,
         ),
         native_sketch_relations,
+        native_equal_ellipses,
+        withheld_equal_ellipse_groups,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -1115,6 +1187,22 @@ fn report_design_projection_gaps(
         ),
     )?;
     push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.native_equal_ellipses,
+        format_args!(
+            "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
+            gaps.native_equal_ellipses
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.withheld_equal_ellipse_groups,
+        format_args!(
+            "{} dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
+            gaps.withheld_equal_ellipse_groups
+        ),
+    )?;
+    push(
         F3dLossCode::SketchDimensionNativeRetained,
         gaps.native_dimensions,
         format_args!(
@@ -1575,7 +1663,8 @@ impl<'a> F3dDecodeSession<'a> {
             &mut ir.up_axis,
             &mut report.losses,
         );
-        geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        let projected_ends = geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        geometry_admission::record_projected(&mut report.coverage, projected_ends);
         // ASM transfer already charged its delta; keep the running counter in
         // sync so a later admit_entities call cannot double-count those bodies.
         let mut admitted_entities = u64_from_index(ir.entity_count());
@@ -1802,6 +1891,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.joints.clear();
                 }
                 self.note_undecoded_design()?;
+                self.project_scope_images(prereqs)?;
                 return Ok(DesignState::Absent);
             }
             self.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -1939,11 +2029,40 @@ impl<'a> F3dDecodeSession<'a> {
                     && prereqs.design_body_members.is_empty()
             }
         };
-        cuts_design_intent(
-            &self.report_scope,
-            &prereqs.design_parameter_scopes,
-            bodyless_without_body_source,
-        )
+        cuts_design_intent(&self.report_scope, bodyless_without_body_source)
+    }
+
+    /// Add the Canvas and Decal image assets that phase 2 projects into the
+    /// model to a decode that stops before phase 2. Where phase 2 would have
+    /// failed to read them, design intent holds them as undecoded Design
+    /// content, and the model keeps no image.
+    fn project_scope_images(
+        &mut self,
+        prereqs: &prereqs::ProductPrereqs,
+    ) -> Result<(), CodecError> {
+        let Ok(timelines) = &prereqs.design_feature_timelines else {
+            return Ok(());
+        };
+        match design_intent::decode_scope_images(
+            self.ctx,
+            self.scan,
+            prereqs,
+            timelines,
+            &self.ir.model.assets,
+        ) {
+            Ok((assets, losses)) => {
+                self.ir.model.assets.extend(assets);
+                self.report.losses.extend(losses);
+                Ok(())
+            }
+            Err(error)
+                if matches!(error, CodecError::ResourceLimit(_))
+                    || self.ctx.resource_refusal().is_some() =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(()),
+        }
     }
 
     /// Phase 1: take the geometry body bindings and decode the other product
@@ -2567,27 +2686,19 @@ impl<'a> F3dDecodeSession<'a> {
 }
 
 /// Whether a decode below full depth can stop before phase 2 and still agree
-/// with the full decode on every model arena and loss.
+/// with the full decode on every model arena.
 ///
-/// Phase 2 projects Canvas and Decal images into model assets. A bodyless
+/// Phase 2 projects Canvas and Decal images into model assets; a decode that
+/// stops reads those images alone from the phase-1 scopes. A bodyless
 /// document without a mesh, BREP stream, or declared body classifies itself
 /// by the sketch entities and canvas images phase 2 projects. An F3Z member
 /// merges into one document with the rest of its archive, so no member decides
 /// the archive's depth alone.
 fn cuts_design_intent(
     report_scope: &crate::report::ReportScope,
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
     bodyless_without_body_source: bool,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind;
-    matches!(report_scope, crate::report::ReportScope::Standalone)
-        && !bodyless_without_body_source
-        && !scopes.iter().any(|scope| {
-            matches!(
-                scope.kind(),
-                DesignFeatureKind::Canvas | DesignFeatureKind::Decal
-            )
-        })
+    matches!(report_scope, crate::report::ReportScope::Standalone) && !bodyless_without_body_source
 }
 
 pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
@@ -2679,12 +2790,17 @@ pub(crate) fn decode_scanned(
                         crate::design_v11::Reads {
                             document: Some(&sources),
                             walk: Some(&walk),
+                            retain_member_scopes: false,
                         },
                         losses,
                     )?;
                     Ok(())
                 },
             )?;
+            geometry_admission::record_projected(
+                &mut decoded.body.coverage,
+                projected.line_endpoints,
+            );
             refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
             decoded.source_fidelity.attach_native_unknown_records(
                 &mut decoded.ir,
@@ -2714,7 +2830,6 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember(dialects.clone()),
     )?;
-    decoded.records = crate::design_v11::records::Records::default();
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
@@ -3255,11 +3370,6 @@ fn project_mesh_bodies(
         ));
     report
         .losses
-        .extend(crate::design::decode::mesh::mesh_body_identity_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
         .extend(crate::design::decode::mesh::mesh_owner_frame_losses(
             &native.design_mesh_features,
         ));
@@ -3648,7 +3758,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefPlacementMetadataNative,
             format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator and ordinal in native source frames"
+                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements and ordinal in native source frames"
             ),
         );
     }

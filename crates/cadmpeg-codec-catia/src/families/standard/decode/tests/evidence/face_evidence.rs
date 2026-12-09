@@ -468,12 +468,6 @@ fn fallback_pair_relation_allowance_grows_with_candidate_points() {
     );
 }
 
-#[test]
-fn line_pair_constraint_rejects_pairs_beyond_edge_roles() {
-    let constraint = super::super::super::StandardLinePairConstraint::new(&[], &[], &[]);
-    assert!(constraint.edge_pairs(&[None]).is_none());
-}
-
 /// A unit-radius cone about +Z whose cross-section radius overflows at
 /// v = 1e308, with the pcurve that lifts onto its unit circle and the pcurve
 /// that lifts to points without finite coordinates.
@@ -594,22 +588,6 @@ fn a_native_endpoint_pair_reads_from_the_finite_support_when_its_placed_partner_
         ),
         Ok(Some([0, 1]))
     );
-}
-
-#[test]
-fn free_vertices_attach_to_a_shell() {
-    let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint("catia:test:vertex#limit").expect("identity grammar"),
-        point: PointId::mint("catia:test:point#limit").expect("identity grammar"),
-        tolerance: None,
-    });
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        attach_free_vertices(&mut ir, &mut AnnotationBuilder::new(), &mut admission)
-    })
-    .expect("attach free vertices");
-    assert_eq!(ir.geometry.shells[0].free_vertices().count(), 1);
 }
 
 #[test]

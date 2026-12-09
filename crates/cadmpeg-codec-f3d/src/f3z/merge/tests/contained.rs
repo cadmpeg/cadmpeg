@@ -147,6 +147,7 @@ fn with_owned(
         operation_pose: None,
         contained_poses,
         owned_poses,
+        hidden_contained: Vec::new(),
         id: "f3d:xref:reference#0-occurrence-0".to_owned(),
         ordinal: 0,
         occurrence_ordinal: 0,

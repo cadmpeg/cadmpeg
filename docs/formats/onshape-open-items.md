@@ -82,7 +82,7 @@ Note: The decoder maps the plain form to a sweep operation.
 
 ## ONSHAPE-008 — Offset plane direction and alignment controls
 
-Question: How do `oppositeDirection`, `flipNormal` and `flipAlignment` establish the offset plane frame?
+Question: How do `flipNormal` and `flipAlignment` establish the offset plane frame?
 
 Known: An `OFFSET` `cPlane` stores its support query in `entities` and its length in `offset`. Its controls include Boolean `oppositeDirection`, `flipNormal` and `flipAlignment`. With these controls false, the plane contains `o + d * n` and retains support normal `n`. `flipNormal` reverses the constructed normal. `flipAlignment` changes in-plane alignment, which the IR stores as `u_axis`.
 
@@ -90,7 +90,7 @@ Need: Build an offset plane on a default plane, place an asymmetric sketch on it
 
 Conflict: Offset side, normal sense and in-plane alignment affect the placed sketch frame.
 
-Note: A true direction or alignment control retains the feature as Native with `plane.not-supported`.
+Note: A true normal or alignment control retains the feature as Native with `plane.not-supported`.
 
 ## ONSHAPE-009 — Offset plane on a planar face
 

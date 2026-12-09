@@ -28,16 +28,22 @@ mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cylinder_489;
+mod fusion_extrude_distance_sign;
 mod fusion_extrude_start_offset;
+mod fusion_gated_occurrence_carriers;
+mod fusion_hidden_contained;
 mod fusion_join_participants;
+mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
+mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;
+mod fusion_thin_extrude;
 mod fusion_timeline_state;
 mod fusion_two_sided_extrude;
 mod history_deltas;
@@ -59,6 +65,7 @@ mod scene;
 mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
+mod state_picks;
 mod tracking_path_headers;
 mod treatment_losses;
 
@@ -804,3 +811,5 @@ mod stale_region_certificate;
 mod move_face;
 
 mod form;
+
+mod history_floors;

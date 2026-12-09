@@ -281,3 +281,25 @@ pub(crate) fn native_bytes(value: &serde_json::Value) -> Vec<u8> {
         .expect("native hexadecimal byte string")
         .into_inner()
 }
+
+/// The Parameter Data tokens of the native entity `record` of `result`, read
+/// from its `parameter_bytes` under the Global context of the retained
+/// source image, as JSON of the decoder's token form.
+pub(crate) fn native_parameters(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    record: &cadmpeg_ir::native::NativeRecord,
+) -> serde_json::Value {
+    let image = result
+        .source_fidelity()
+        .retained_record(crate::SOURCE_IMAGE_ID)
+        .and_then(cadmpeg_ir::RetainedSourceRecord::data)
+        .expect("retained IGES source image");
+    let scan = crate::card::scan(image).expect("scan the source image");
+    let (global, _) = parse_global(&scan).expect("parse the source Global section");
+    let bytes = <cadmpeg_ir::native::bytes::NativeBytes as serde::Deserialize>::deserialize(
+        record.field("parameter_bytes").expect("parameter bytes"),
+    )
+    .expect("parameter bytes are hex");
+    let tokens = crate::parameter::reread(&bytes, &global).unwrap_or_default();
+    json::to_value(&tokens).expect("serialize tokens")
+}

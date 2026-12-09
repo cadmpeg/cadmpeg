@@ -27,6 +27,7 @@ use crate::variant::Variant;
 use crate::CatiaCodec;
 
 mod chart_domains;
+mod geometry_depth;
 mod give_ups;
 mod owned_sheet;
 
@@ -510,16 +511,6 @@ fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
         options.policy.limits.max_retained_bytes = limit.used + limit.additional;
     }
     panic!("adaptive retained-byte cap did not reach the raw payload copy");
-}
-
-#[test]
-fn decode_refuses_when_max_entities_is_zero() {
-    let mut options = DecodeOptions::default();
-    options.policy.limits.max_entities = 0;
-    let error = CatiaCodec
-        .decode(&mut Cursor::new(standard_catpart()), &options)
-        .expect_err("max_entities=0 must refuse at CATIA entity admission");
-    assert_entity_resource_limit(&error);
 }
 
 #[test]

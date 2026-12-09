@@ -8,8 +8,8 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchRelation,
-    SketchSpace,
+    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPolygon,
+    SketchRelation, SketchSpace,
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
@@ -329,6 +329,7 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             b: at(second)?,
             about: entity(axis),
         },
+        Kind::Polygon { entities } => polygon(entities, points)?,
         Kind::Offset {
             pairs,
             distance,
@@ -336,6 +337,39 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
         } => offset(pairs, Dimension::Literal(*distance), false)?,
         _ => return None,
     })
+}
+
+/// The polygon on `members`: its center is the one member that no line joins
+/// to another member, and its vertices are the other members in boundary
+/// order, where the line that joins each two consecutive vertices is one edge.
+fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRelation<Planar>> {
+    let joined = |member: &SketchEntityId| {
+        members
+            .iter()
+            .any(|other| other != member && points.joining(member, other).is_some())
+    };
+    let mut centers = members.iter().filter(|member| !joined(member));
+    let (Some(center), None) = (centers.next(), centers.next()) else {
+        return None;
+    };
+    let vertices = members
+        .iter()
+        .filter(|member| *member != center)
+        .collect::<Vec<_>>();
+    if vertices.len() < 3 {
+        return None;
+    }
+    let edges = vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .map(|(a, b)| points.joining(a, b))
+        .collect::<Option<Vec<_>>>()?;
+    Some(SketchRelation::Polygon(SketchPolygon {
+        center: center.clone(),
+        edges,
+        circle: None,
+        inscribed: None,
+    }))
 }
 
 /// The dimension that states `kind` with `value`. A horizontal or a vertical
