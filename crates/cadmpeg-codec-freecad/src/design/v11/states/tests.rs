@@ -406,3 +406,82 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
         }
     }
 }
+
+#[test]
+fn current_and_drained_states_close_over_a_shared_point() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let key = "Body:Shape:Body.brp";
+    let mut geometry = state(key, &[("1", 3.0)]);
+    let shared = geometry.points[0].id.clone();
+    let member = topology(&cadmpeg_core::json!({
+        "bodies": [{"id": "fcstd:model:body#Member:Shape:Member.brp:1", "kind": "general"}],
+        "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1", "point": shared}]
+    }));
+    geometry.bodies.extend(member.bodies);
+    geometry.vertices.extend(member.vertices);
+    let carriers = super::carrier_index(&geometry);
+    let mut drained = super::drain(&mut geometry, &std::collections::HashSet::from([key]));
+    super::close_carriers(&ctx, &mut geometry, &carriers).unwrap();
+    for records in drained.values_mut() {
+        super::close_carriers(&ctx, records, &carriers).unwrap();
+    }
+    assert_eq!(geometry.points[0].id, shared);
+    assert_eq!(drained[key].points[0].id, shared);
+}
+
+#[test]
+fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_ir::design::scope::DesignScope;
+    let mut ir = CadIr::empty();
+    ir.geometry = state("Body:Shape:Body.brp", &[("1", 3.0)]);
+    let at = Position::After(Member::Feature(feature("Tip")));
+    ir.design.scopes.push(DesignScope {
+        definition: cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:definition#Document")
+            .unwrap(),
+        current: vec![CurrentState {
+            at: at.clone(),
+            bodies: vec![ir.geometry.bodies[0].id.clone()],
+            poses: std::collections::BTreeMap::default(),
+            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            native_ref: None,
+        }],
+        roots: Vec::default(),
+        active_configuration: None,
+        active_arrangements: std::collections::BTreeSet::default(),
+        occurrences: std::collections::BTreeMap::default(),
+        unproduced: std::collections::BTreeSet::default(),
+        unstated: None,
+    });
+    let base = super::Base::current(
+        &ir,
+        at,
+        &ir.geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let shared = ir.geometry.points[0].id.clone();
+    let mut member = state("Member:Shape:Member.brp", &[]);
+    member.vertices = topology(&cadmpeg_core::json!({
+        "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1%40location1", "point": shared}]
+    })).vertices;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    super::close_carriers(&ctx, &mut member, &super::carrier_index(&ir.geometry)).unwrap();
+    let snapshot = snapshot(member, base.resolved);
+    assert_eq!(snapshot.records.points.len(), 1);
+    for vertex in &snapshot.records.vertices {
+        assert!(snapshot
+            .resolved
+            .records
+            .points
+            .iter()
+            .any(|point| point.id == vertex.point));
+    }
+}

@@ -57,6 +57,7 @@ fn decode_beside_corpus(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     ctx.finish_session()?;
     result

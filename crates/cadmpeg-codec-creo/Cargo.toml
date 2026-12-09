@@ -23,13 +23,13 @@ categories = ["encoding", "parser-implementations", "graphics"]
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
 cadmpeg-measure.workspace = true
 # Test-only golden harness and round-trip helpers.
 cadmpeg-test-support = { workspace = true }
-serde_json.workspace = true
 
 [lints]
 workspace = true

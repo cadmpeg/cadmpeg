@@ -37,6 +37,7 @@ use self::v11::sketches::{
     StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
+use crate::loss::FreecadLossCode;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
 macro_rules! required {
@@ -163,13 +164,6 @@ pub(crate) fn transfer(
         properties_by_owner: &properties_by_owner,
     };
     let expression_objects = ExpressionObjects::new(objects, &properties_by_owner);
-    let mut feature_ids = HashMap::new();
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        feature_ids.insert(object.id().as_str(), feature_id(object)?);
-    }
     let mut parent_by_member = HashMap::new();
     for body in objects.iter().filter(|object| is_body(&object.type_name)) {
         let Some(property) = properties_by_owner
@@ -187,6 +181,12 @@ pub(crate) fn transfer(
         {
             parent_by_member.insert(member, feature_id(body)?);
         }
+    }
+    let mut feature_ids = HashMap::new();
+    for object in objects.iter().filter(|object| {
+        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+    }) {
+        feature_ids.insert(object.id().as_str(), feature_id(object)?);
     }
     let mut sketch_ids = HashMap::new();
     for object in objects.iter().filter(|object| is_sketch(&object.type_name)) {
@@ -250,7 +250,7 @@ pub(crate) fn transfer(
     let mut sketch_losses = SketchLosses::default();
 
     for object in objects {
-        if !is_design_object(&object.type_name) {
+        if !feature_ids.contains_key(object.id().as_str()) {
             continue;
         }
         let source = properties_by_owner
@@ -286,6 +286,26 @@ pub(crate) fn transfer(
                     crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
                         .note(format!("{} has no resolved primitive frame", object.id())),
                 );
+            }
+        }
+        if let Some(ReadOperation::Body(body)) = &read {
+            if body.tip.is_none() {
+                if let Some(tip) = property(&owned, "Tip") {
+                    if tip
+                        .links()
+                        .iter()
+                        .flatten()
+                        .any(|link| link.object().is_some())
+                    {
+                        losses.push(
+                            crate::loss::FreecadLossCode::FeatureNativeValueOmitted.note(format!(
+                                "Body {} Tip {:?} has no owned feature; rollback is unspecified",
+                                object.id(),
+                                tip.values()
+                            )),
+                        );
+                    }
+                }
             }
         }
         let cyclic = cycle_affected.contains(object.id().as_str());
@@ -495,7 +515,7 @@ fn read_operation(
             binder::read(ctx, kind, owned, links, grouped)?.map(Read::Binder)
         }
         kind if is_pattern(kind) => {
-            pattern::read(ctx, kind, id, owned, pattern)?.map(Read::Pattern)
+            pattern::read(ctx, kind, id, owned, links, pattern)?.map(Read::Pattern)
         }
         kind if is_hole(kind) => {
             hole::read(ctx, id, owned, links, references, program_version)?.map(Read::Hole)
@@ -582,11 +602,9 @@ fn feature_ordinals<'a>(
     attachment_owners: &HashSet<&str>,
 ) -> Result<(HashMap<&'a str, u64>, BTreeSet<String>), CodecError> {
     let mut design_objects = Vec::new();
-    design_objects.extend(
-        objects
-            .iter()
-            .filter(|object| is_design_object(&object.type_name)),
-    );
+    design_objects.extend(objects.iter().filter(|object| {
+        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+    }));
     let expression_objects = ExpressionObjects::new(objects, properties_by_owner);
     let mut object_by_feature = HashMap::new();
 
@@ -1833,7 +1851,7 @@ fn parse_sketch(
                 .flatten()
             {
                 Some(nurbs) => nurbs,
-                None => sketch_geometry(&native_kind, &attributes)?,
+                None => sketch_geometry(&native_kind, &attributes, losses)?,
             };
             read_entities.push(ReadEntity::curve(
                 SketchEntityId::mint(design_identity_text(
@@ -3392,9 +3410,106 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
+/// The largest deviation of a stored sketch conic normal from the unit Z axis.
+const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
+
+/// The turn of a sketch conic's `gp_Ax2` frame in the sketch plane.
+///
+/// `FreeCAD` stores a sketch conic with its normal and `AngleXU`, the angle
+/// about that normal from the reference X axis that `gp_Ax2` selects for the
+/// normal to the conic's X axis. The conic's Y axis is the normal crossed with
+/// its X axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConicSense {
+    /// Normal `+Z`: reference X axis `+X`, local Y axis counterclockwise from local X.
+    Counterclockwise,
+    /// Normal `-Z`: reference X axis `-X`, local Y axis clockwise from local X.
+    Clockwise,
+}
+
+impl ConicSense {
+    fn read(attributes: &BTreeMap<String, String>) -> (Self, Option<(&'static str, &'static str)>) {
+        let component = |name: &str, absent: f64| match attributes.get(name) {
+            None => Some(absent),
+            Some(value) => value
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite()),
+        };
+        let components = [
+            ("NormalX", component("NormalX", 0.0)),
+            ("NormalY", component("NormalY", 0.0)),
+            ("NormalZ", component("NormalZ", 1.0)),
+        ];
+        let sense = if components[2].1.is_some_and(|z| z < 0.0) {
+            Self::Clockwise
+        } else {
+            Self::Counterclockwise
+        };
+        let assumption = components
+            .iter()
+            .find_map(|&(name, value)| value.is_none().then_some((name, "unreadable component")))
+            .or_else(|| {
+                components.iter().find_map(|&(name, value)| {
+                    let value = value?;
+                    let deviation = if name == "NormalZ" {
+                        (value.abs() - 1.0).abs()
+                    } else {
+                        value.abs()
+                    };
+                    (deviation > SKETCH_NORMAL_AXIAL_TOLERANCE).then_some((name, "off-axis normal"))
+                })
+            });
+        (sense, assumption)
+    }
+
+    fn read_reported(attributes: &BTreeMap<String, String>, losses: &mut Vec<LossNote>) -> Self {
+        let (sense, assumption) = Self::read(attributes);
+        if let Some((attribute, case)) = assumption {
+            let normal = match sense {
+                Self::Clockwise => "-Z",
+                Self::Counterclockwise => "+Z",
+            };
+            losses.push(
+                FreecadLossCode::SketchConicNormalAssumed
+                    .note(format!("{attribute}: {case}; assumed {normal} sense")),
+            );
+        }
+        sense
+    }
+
+    /// Charge the assumption that a stored axis angle or direction other
+    /// than `AngleXU` is a sketch angle under normal `-Z`.
+    fn report_unreflected(self, key: &str, losses: &mut Vec<LossNote>) {
+        if self == Self::Clockwise {
+            losses.push(FreecadLossCode::SketchConicNormalAssumed.note(format!(
+                "{key}: stored under normal -Z; read without reflection as a sketch angle"
+            )));
+        }
+    }
+
+    /// The sketch angle of the conic's X axis for a stored `AngleXU`.
+    fn axis_angle(self, angle_xu: f64) -> f64 {
+        match self {
+            Self::Counterclockwise => angle_xu,
+            Self::Clockwise => std::f64::consts::PI - angle_xu,
+        }
+    }
+
+    /// The counterclockwise sketch parameter interval, about the axis of
+    /// [`Self::axis_angle`], of a stored parameter interval.
+    fn parameter_range(self, [start, end]: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Counterclockwise => [start, end],
+            Self::Clockwise => [-end, -start],
+        }
+    }
+}
+
 fn sketch_geometry(
     kind: &str,
     attributes: &BTreeMap<String, String>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SketchCurve, CodecError> {
     if !kind.chars().any(|character| !character.is_whitespace()) {
         return Err(CodecError::malformed("native_kind must not be empty"));
@@ -3417,11 +3532,14 @@ fn sketch_geometry(
                 FiniteReal::new(number("StartAngle").or_else(|| number("FirstParameter"))?)?;
             let end = FiniteReal::new(number("EndAngle").or_else(|| number("LastParameter"))?)?;
             let frame_angle = FiniteReal::new(frame_angle)?;
+            let sense = ConicSense::read_reported(attributes, losses);
+            let axis = sense.axis_angle(frame_angle.get());
+            let [start, end] = sense.parameter_range([start.get(), end.get()]);
             Some(SketchCurve::Arc {
                 center,
                 radius,
-                start_angle: cadmpeg_ir::scalar::Angle::new(start.get() + frame_angle.get())?,
-                end_angle: cadmpeg_ir::scalar::Angle::new(end.get() + frame_angle.get())?,
+                start_angle: cadmpeg_ir::scalar::Angle::new(axis + start)?,
+                end_angle: cadmpeg_ir::scalar::Angle::new(axis + end)?,
             })
         })();
         return match admitted {
@@ -3429,7 +3547,7 @@ fn sketch_geometry(
             None => native(),
         };
     }
-    let project = || {
+    let mut project = || {
         Some(
             if matches!(
                 kind,
@@ -3451,14 +3569,28 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomEllipse" | "Part::GeomArcOfEllipse" | "Ellipse" | "ArcOfEllipse"
             ) {
-                let major_angle = number("MajorAngle")
-                    .or_else(|| number("AngleXU"))
-                    .or_else(|| Some(number("MajorAxisY")?.atan2(number("MajorAxisX")?)));
+                let sense = ConicSense::read_reported(attributes, losses);
+                let major_angle = match (
+                    number("MajorAngle"),
+                    number("AngleXU"),
+                    number("MajorAxisX").zip(number("MajorAxisY")),
+                ) {
+                    (Some(angle), _, _) => {
+                        sense.report_unreflected("MajorAngle", losses);
+                        Some(angle)
+                    }
+                    (None, Some(angle), _) => Some(sense.axis_angle(angle)),
+                    (None, None, Some((x, y))) => {
+                        sense.report_unreflected("MajorAxisX, MajorAxisY", losses);
+                        Some(y.atan2(x))
+                    }
+                    (None, None, None) => None,
+                };
                 let bounds = if matches!(kind, "Part::GeomArcOfEllipse" | "ArcOfEllipse") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
@@ -3500,18 +3632,24 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomHyperbola" | "Part::GeomArcOfHyperbola" | "Hyperbola" | "ArcOfHyperbola"
             ) {
+                let sense = ConicSense::read_reported(attributes, losses);
                 let bounds = if matches!(kind, "Part::GeomArcOfHyperbola" | "ArcOfHyperbola") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU").or_else(|| number("MajorAngle")),
+                    match number("AngleXU") {
+                        Some(angle) => Some(sense.axis_angle(angle)),
+                        None => number("MajorAngle").inspect(|_| {
+                            sense.report_unreflected("MajorAngle", losses);
+                        }),
+                    },
                     number("MajorRadius"),
                     number("MinorRadius"),
                     bounds,
@@ -3533,18 +3671,24 @@ fn sketch_geometry(
                 kind,
                 "Part::GeomParabola" | "Part::GeomArcOfParabola" | "Parabola" | "ArcOfParabola"
             ) {
+                let sense = ConicSense::read_reported(attributes, losses);
                 let bounds = if matches!(kind, "Part::GeomArcOfParabola" | "ArcOfParabola") {
                     number("StartAngle")
                         .or_else(|| number("FirstParameter"))
                         .zip(number("EndAngle").or_else(|| number("LastParameter")))
-                        .map(|(start, end)| Some([start, end]))
+                        .map(|(start, end)| Some(sense.parameter_range([start, end])))
                 } else {
                     Some(None)
                 };
                 match (
                     number("CenterX"),
                     number("CenterY"),
-                    number("AngleXU").or_else(|| number("AxisAngle")),
+                    match number("AngleXU") {
+                        Some(angle) => Some(sense.axis_angle(angle)),
+                        None => number("AxisAngle").inspect(|_| {
+                            sense.report_unreflected("AxisAngle", losses);
+                        }),
+                    },
                     number("Focal"),
                     bounds,
                 ) {
@@ -3559,6 +3703,7 @@ fn sketch_geometry(
                     _ => return None,
                 }
             } else if matches!(kind, "Part::GeomCircle" | "Circle") {
+                ConicSense::read_reported(attributes, losses);
                 match (number("CenterX"), number("CenterY"), number("Radius")) {
                     (Some(x), Some(y), Some(radius)) if radius > 0.0 => SketchCurve::Circle {
                         center: Point2::new(x, y),

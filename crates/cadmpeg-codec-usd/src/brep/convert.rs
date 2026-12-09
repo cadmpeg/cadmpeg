@@ -8,7 +8,7 @@
 //! its angle at every knot; length parameters map unchanged.
 
 use super::{
-    AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, Form,
+    AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
@@ -250,7 +250,7 @@ fn axes(frame: &super::Frame) -> (V3, V3, V3, V3) {
 
 /// The NURBS form of analytic curve `curve` over `[start, end]`, with the
 /// map from its parameter.
-fn analytic_curve(
+pub(crate) fn analytic_curve(
     curve: &AnalyticCurve,
     start: f64,
     end: f64,
@@ -1535,10 +1535,30 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         valid: brep.valid,
         ..Brep::default()
     };
+    let mut degenerate = Vec::new();
     for (index, edge) in brep.edges.iter().enumerate() {
-        let curve = edge
-            .curve
-            .ok_or_else(|| format!("edge {index} has no curve"))?;
+        let Some(curve) = edge.curve else {
+            let [start, end] = edge.vertices;
+            let position = (start == end)
+                .then(|| brep.vertices.get(start).copied())
+                .flatten()
+                .ok_or_else(|| format!("edge {index} has no curve"))?;
+            out.nurbs_curves.push(NurbsCurveRecord {
+                order: 2,
+                points: vec![position, position],
+                weights: vec![1.0, 1.0],
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                form: Form::Open,
+            });
+            out.edges.push(EdgeRecord {
+                curve: Some((Catalog::Nurbs, index)),
+                range: [0.0, 1.0],
+                same_sense: true,
+                ..edge.clone()
+            });
+            degenerate.push(index);
+            continue;
+        };
         let [start, end] = edge.range;
         let (mut record, map) = curve_nurbs(brep, curve, start, end)?;
         let mut range = [map.apply(start), map.apply(end)];
@@ -1608,6 +1628,11 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
+    for index in &degenerate {
+        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, *index) {
+            return Err(format!("edge {index} has no curve"));
+        }
+    }
     let pcurve =
         |index: usize| oriented_pcurve(brep, &out, &maps, tolerance, index, owners[index]?);
     let Ordered { serial, parallel } = Schedule::default().ordered(
@@ -1621,6 +1646,10 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             Some(curve) => pcurves.push(curve),
             None => trimmed = false,
         }
+    }
+    // A degenerate edge reads back as a pole only with its trim curve.
+    if let (false, Some(index)) = (trimmed, degenerate.first()) {
+        return Err(format!("edge {index} has no curve"));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();
@@ -1637,6 +1666,186 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         }
     }
     Ok(Converted { brep: out, trimmed })
+}
+
+/// Whether edge `index` of `brep`, which has no curve and one vertex at both
+/// ends, is degenerate (spec §17.2): it has at least one oriented edge, and
+/// the pcurve of each one maps to within the B-rep tolerance, or the edge's
+/// when that is larger, of the vertex on the surface of its face, by
+/// [`on_pole_circle`] on a sphere or cone and by [`on_collapsed_side`] on a
+/// NURBS surface.
+fn stays_at_vertex(
+    brep: &Brep,
+    out: &Brep,
+    maps: &[((Catalog, usize), [ParamMap; 2])],
+    owners: &[Option<usize>],
+    tolerance: f64,
+    index: usize,
+) -> bool {
+    let Some(edge) = brep.edges.get(index) else {
+        return false;
+    };
+    let Some(vertex) = brep.vertices.get(edge.vertices[0]).copied() else {
+        return false;
+    };
+    let reach = edge.tolerance.unwrap_or(0.0).max(brep.tolerance);
+    let mut uses = brep
+        .oriented_edges
+        .iter()
+        .enumerate()
+        .filter(|(_, oriented)| oriented.edge == index)
+        .peekable();
+    if uses.peek().is_none() {
+        return false;
+    }
+    uses.all(|(at, oriented)| {
+        let stays = || {
+            let face = owners.get(at).copied().flatten()?;
+            let curve = match oriented.pcurve? {
+                (Catalog::Nurbs, pcurve) => brep.nurbs_pcurves.get(pcurve)?.clone(),
+                (Catalog::Analytic, pcurve) => {
+                    analytic_pcurve(brep.analytic_pcurves.get(pcurve)?).ok()?.0
+                }
+            };
+            match brep.faces.get(face)?.surface {
+                (Catalog::Analytic, surface) => Some(on_pole_circle(
+                    brep.analytic_surfaces.get(surface)?,
+                    &curve,
+                    vertex,
+                    reach,
+                )),
+                (Catalog::Nurbs, _) => {
+                    let (_, surface_maps) = maps.get(face)?;
+                    let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
+                    Some(on_collapsed_side(
+                        out.nurbs_surfaces.get(face)?,
+                        &curve,
+                        vertex,
+                        reach,
+                    ))
+                }
+            }
+        };
+        stays() == Some(true)
+    })
+}
+
+/// Whether every point of `curve`, in the record parameters of a sphere or
+/// cone, maps to within `reach` of `vertex`: the curve has positive weights
+/// and one `v` on all its control points, so its image lies on the circle of
+/// that latitude or height. That circle lies within its radius of its center
+/// on the axis, and the radius plus the distance from the center to `vertex`
+/// is at most `reach`.
+fn on_pole_circle(
+    surface: &AnalyticSurface,
+    curve: &NurbsCurveRecord<2>,
+    vertex: V3,
+    reach: f64,
+) -> bool {
+    let Some(v) = curve.points.first().map(|point| point[1]) else {
+        return false;
+    };
+    if !curve.weights.iter().all(|weight| *weight > 0.0)
+        || !curve.points.iter().all(|point| point[1] == v)
+    {
+        return false;
+    }
+    let (origin, _, _, axis) = axes(&surface.frame);
+    let Some(radius) = surface.params.first().copied() else {
+        return false;
+    };
+    let (center, ring) = match surface.kind {
+        SurfaceKind::Sphere => {
+            let (sin, cos) = v.portable_sin_cos();
+            (
+                add(origin, scaled(axis, radius * sin)),
+                (radius * cos).abs(),
+            )
+        }
+        SurfaceKind::Cone => {
+            let Some(angle) = surface.params.get(1).copied() else {
+                return false;
+            };
+            (
+                add(origin, scaled(axis, v)),
+                (radius + v * angle.portable_tan()).abs(),
+            )
+        }
+        _ => return false,
+    };
+    let gap = sub(center, vertex);
+    ring + dot(gap, gap).sqrt() <= reach
+}
+
+/// Whether every point of `curve` maps to within `reach` of `vertex` on
+/// `surface`: the curve has positive weights and keeps one parameter at a
+/// clamped end of the surface domain, inside the domain of the other
+/// parameter, and the control points of the surface on that side all lie
+/// within `reach` of `vertex` with positive weights. The surface on that side
+/// is then a convex combination of those control points.
+fn on_collapsed_side(
+    surface: &NurbsSurfaceRecord,
+    curve: &NurbsCurveRecord<2>,
+    vertex: V3,
+    reach: f64,
+) -> bool {
+    let Some(first) = curve.points.first() else {
+        return false;
+    };
+    if !curve.weights.iter().all(|weight| *weight > 0.0) {
+        return false;
+    }
+    let knots = [&surface.u_knots, &surface.v_knots];
+    let orders = [surface.u_order, surface.v_order];
+    let counts = [surface.u_count, surface.v_count];
+    let domain = |axis: usize| {
+        Some([
+            *knots[axis].get(orders[axis].checked_sub(1)?)?,
+            *knots[axis].get(counts[axis])?,
+        ])
+    };
+    let clamped = |axis: usize, at: f64| {
+        let ends = [
+            knots[axis].get(..orders[axis]),
+            knots[axis].get(counts[axis]..),
+        ];
+        ends.into_iter()
+            .map(|end| end.is_some_and(|end| end.iter().all(|knot| *knot == at)))
+            .collect::<Vec<bool>>()
+    };
+    (0..2).any(|axis| {
+        let other = 1 - axis;
+        let value = first[axis];
+        let (Some(span), Some(across)) = (domain(axis), domain(other)) else {
+            return false;
+        };
+        let held = curve.points.iter().all(|point| {
+            point[axis] == value && across[0] <= point[other] && point[other] <= across[1]
+        });
+        let ends = clamped(axis, value);
+        let row = match (value == span[0] && ends[0], value == span[1] && ends[1]) {
+            (true, _) => 0,
+            (false, true) => match counts[axis].checked_sub(1) {
+                Some(row) => row,
+                None => return false,
+            },
+            (false, false) => return false,
+        };
+        held && (0..counts[other]).all(|step| {
+            let at = if axis == 0 {
+                row * surface.v_count + step
+            } else {
+                step * surface.v_count + row
+            };
+            match (surface.points.get(at), surface.weights.get(at)) {
+                (Some(point), Some(weight)) if *weight > 0.0 => {
+                    let gap = sub(*point, vertex);
+                    dot(gap, gap).sqrt() <= reach
+                }
+                _ => false,
+            }
+        })
+    })
 }
 
 /// The NURBS pcurve of oriented edge `index` of `brep` on face `face`, in
