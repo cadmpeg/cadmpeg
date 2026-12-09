@@ -9,10 +9,10 @@
 //! qualified, transferred and admitted. The records of the last state that
 //! the state does not take are those that its step compares.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
@@ -480,78 +480,6 @@ fn admits<'a>(
     })
 }
 
-/// Of each kept edge, whether its projection reads a decoded curve, vertex
-/// or point: the edge refers to it, or to a vertex that refers to it.
-fn projects_decoded(
-    graph: &Graph,
-    matches: &AllMatches,
-    kept: &AllKept,
-    dirty: &DirtyArenas,
-) -> Vec<bool> {
-    const DECODED: u8 = 1;
-    const VERTEX: u8 = 2;
-    let mut nodes = vec![0_u8; graph.out.len()];
-    let mut mark =
-        |matches: &Matches, kept: &Kept, positions: &mut dyn Iterator<Item = usize>, flag: u8| {
-            for position in positions {
-                let node = kept
-                    .rows
-                    .get(position)
-                    .and_then(|&row| matches.keys.get(row))
-                    .and_then(|&key| nodes.get_mut(key));
-                if let Some(node) = node {
-                    *node |= flag;
-                }
-            }
-        };
-    mark(
-        &matches.vertices,
-        &kept.vertices,
-        &mut (0..kept.vertices.rows.len()),
-        VERTEX,
-    );
-    mark(
-        &matches.curves,
-        &kept.curves,
-        &mut dirty.curves.here.iter().copied(),
-        DECODED,
-    );
-    mark(
-        &matches.vertices,
-        &kept.vertices,
-        &mut dirty.vertices.here.iter().copied(),
-        DECODED,
-    );
-    mark(
-        &matches.points,
-        &kept.points,
-        &mut dirty.points.here.iter().copied(),
-        DECODED,
-    );
-    let flags = |node: u32| nodes.get(index_from_u32(node)).copied().unwrap_or(0);
-    kept.edges
-        .rows
-        .iter()
-        .map(|&row| {
-            let Some(out) = matches
-                .edges
-                .keys
-                .get(row)
-                .and_then(|&key| graph.out.get(key))
-            else {
-                return false;
-            };
-            out.iter().any(|&node| {
-                flags(node) & DECODED != 0
-                    || flags(node) & VERTEX != 0
-                        && graph.out[index_from_u32(node)]
-                            .iter()
-                            .any(|&point| flags(point) & DECODED != 0)
-            })
-        })
-        .collect()
-}
-
 /// Of each kept row of an arena, the value of `decoded`, in order, where
 /// `layout` decodes it, and otherwise the value of `last` at the record it
 /// reuses.
@@ -611,17 +539,8 @@ pub(super) fn build(
     }
 
     // A procedural record changes only with its row, except a cache-first
-    // spring, whose support check reads other records. An edge projection
-    // reads its curve, its vertices and their points.
-    let projects = projects_decoded(graph, matches, kept, dirty);
-    let edges = fresh(&kept.edges, &projects, |_| false)
-        .into_iter()
-        .chain(dirty.edges.here.iter().copied())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    // spring, whose support check reads other records.
     let candidates = [
-        std::mem::replace(&mut dirty.edges.here, edges),
         std::mem::replace(
             &mut dirty.procedural_surfaces.here,
             fresh(&kept.procedural_surfaces, &[], |_| false),
@@ -635,11 +554,7 @@ pub(super) fn build(
     ];
     let unknowns = fresh(&kept.unknowns, &[], |_| false);
     let layouts = Layouts::new(kept, dirty, &unknowns, state);
-    [
-        dirty.edges.here,
-        dirty.procedural_surfaces.here,
-        dirty.procedural_curves.here,
-    ] = candidates;
+    [dirty.procedural_surfaces.here, dirty.procedural_curves.here] = candidates;
     let Some(layouts) = layouts else {
         return Ok(None);
     };
