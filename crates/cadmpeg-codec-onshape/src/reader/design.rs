@@ -46,6 +46,7 @@ mod sketches;
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
+    Frozen(Value),
     Thin(Box<Thin>),
     Plane(OffsetPlane),
     Variable,
@@ -159,11 +160,13 @@ impl<'a> Source<'a> {
                     "extrude"
                         | "revolve"
                         | "sweep"
+                        | "loft"
                         | "fillet"
                         | "chamfer"
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "moveFace"
                         | "split"
                         | "splitPart"
                         | "deleteFace"
@@ -326,6 +329,30 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("sheetMetalStart") => &[
+            ("thickness", "Thickness", Length),
+            ("radius", "Radius", Length),
+            ("kFactor", "KFactor", Scalar),
+            ("minimalClearance", "MinimalClearance", Length),
+            ("depth", "AlongDistance", Length),
+            ("secondDirectionDepth", "AgainstDistance", Length),
+        ],
+        Some("sheetMetalFlange") => &[
+            ("distance", "Distance", Length),
+            ("bendAngle", "Angle", Angle),
+            ("bendRadius", "Radius", Length),
+        ],
+        Some("sheetMetalHem") => &[
+            ("length", "Length", Length),
+            ("innerRadius", "Radius", Length),
+            ("tipGap", "Gap", Length),
+            ("angle", "Angle", Angle),
+        ],
+        Some("moveFace") => &[
+            ("offsetDistance", "OffsetDistance", Length),
+            ("translationDistance", "TranslationDistance", Length),
+            ("angle", "Angle", Angle),
+        ],
         Some("linearPattern") => &[
             ("distance", "Distance", Length),
             ("distanceTwo", "SecondDistance", Length),
@@ -362,6 +389,11 @@ impl Source<'_> {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
         match (self.kind(), key) {
+            (Some("moveFace"), "offsetDistance") => {
+                tag("moveFaceType").unwrap_or("OFFSET") == "OFFSET"
+            }
+            (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
+            (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
             (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
@@ -475,14 +507,14 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
 /// # Errors
 ///
 /// A resource refusal, or a design record the IR refuses.
-pub(super) fn project(
+pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     notes: &mut Vec<LossNote>,
     bar: &RollbackBar,
-    sources: &Sources<'_>,
+    sources: &Sources<'a>,
     history: &History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<Vec<(String, String)>, CodecError> {
     let mut thin_refused = Vec::new();
     if sources.features.is_empty() {
@@ -505,6 +537,14 @@ pub(super) fn project(
         );
     }
     let definition = owner(ctx, ir)?;
+    for source in &sources.features {
+        if source.kind() == Some("sheetMetalStart") {
+            ir.design.sheet_metal_rules.push(
+                operation::sheet_metal::rule(source, definition.clone())
+                    .map_err(|reason| malformed(reason.to_string()))?,
+            );
+        }
+    }
     let stated_sketches: BTreeSet<&str> = ir
         .design
         .sketches
@@ -543,6 +583,7 @@ pub(super) fn project(
         let feature = FeatureId::mint(source.id.as_str())
             .map_err(|_| malformed("the feature id is not an id".to_owned()))?;
         let context = operation::Context {
+            sources,
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,

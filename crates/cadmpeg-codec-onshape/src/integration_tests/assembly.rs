@@ -506,3 +506,60 @@ fn a_repeated_mate_id_is_given_up_only_where_its_content_differs() {
     assert_eq!(joint_features(&model.ir).len(), 1);
     assert_eq!(grounded_ids(&model.ir).len(), 1);
 }
+
+#[test]
+fn fetched_external_part_binds_final_part_id() {
+    use std::io::{Cursor, Write};
+    for (version, fetched, format, bound) in [
+        ("v", true, 1, true),
+        ("other", true, 1, false),
+        ("v", false, 1, false),
+        ("v", true, 0, false),
+    ] {
+        let mut definition = definition();
+        for pointer in ["/rootAssembly/instances", "/parts"] {
+            for row in definition
+                .pointer_mut(pointer)
+                .unwrap()
+                .as_array_mut()
+                .unwrap()
+            {
+                row["documentId"] = json!("remote");
+                row["documentVersion"] = json!(version);
+                row["configuration"] = json!("Yj0yO2E9MQ==");
+            }
+        }
+        let mut entry = json!({"documentId":"remote","elementId":"studio","versionId":"v","configuration":"YT0xO2I9Mg=="});
+        if fetched {
+            entry["fetched"] = json!("external/0");
+        }
+        let members = json!({
+            "manifest.json":{"schema":"dutchman.onshape-bundle/1","document":{"id":"document","microversion":"microversion"},"elements":[{"id":"assembly","type":"ASSEMBLY"}],"external_format":format,"external":[entry]},
+            "assemblies/assembly/definition.json":definition,
+            "assemblies/assembly/features.json":{"features":[]},
+            "external/0/features.json":{"features":[]},
+            "external/0/bodydetails.json":{"bodies":[{"id":"part","properties":{"name":"unit cube"}}]}
+        });
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, value) in members.as_object().unwrap() {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&json::to_vec(value).unwrap()).unwrap();
+        }
+        zip.start_file("external/0/export.step", options).unwrap();
+        zip.write_all(crate::test_support::step()).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let mut report = Report::default();
+        let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
+        for occurrence in &model.ir.model.occurrences {
+            let part = model
+                .ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|part| part.id == occurrence.prototype)
+                .unwrap();
+            assert_eq!(!part.bodies.is_empty(), bound);
+        }
+    }
+}

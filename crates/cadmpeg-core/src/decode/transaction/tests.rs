@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits};
+use crate::decode::{
+    DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, Product, ResourceLimits,
+};
+
+#[test]
+fn a_task_and_a_scratch_session_keep_the_demand_of_their_parent() {
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let demand = DecodeDemand::everything().without(Product::StoredStates);
+    let ctx = DecodeContext::new(&arena, &policy, demand);
+    let task_arena = DecodeArena::new();
+    assert_eq!(ctx.checkpoint().resume(&task_arena).demand(), demand);
+    let lent = ctx.with_arena(&task_arena, DecodeContext::demand);
+    assert_eq!(lent, demand);
+    let scratch = ctx
+        .scratch(0, |scratch| Ok(scratch.demand()))
+        .expect("the parent stands")
+        .expect("no limit is met");
+    assert_eq!(scratch, demand);
+}
 
 #[test]
 fn decode_trace_replays_charges_in_order_without_partial_commit() {

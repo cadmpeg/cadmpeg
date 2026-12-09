@@ -309,6 +309,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Opti
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let reader = Reader {
         ctx: &ctx,
+        workers: 1,
         names: &names,
         definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
         features,

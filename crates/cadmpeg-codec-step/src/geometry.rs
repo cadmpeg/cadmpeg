@@ -6,13 +6,13 @@
 //! counterparts. NURBS carriers use `*_WITH_KNOTS`, with complex instances for
 //! rational geometry.
 
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::{
     analytic::ConeSurface,
     nurbs::{NurbsCurve, NurbsSurface},
     pcurve::PcurveGeometry,
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -183,27 +183,31 @@ fn similarity_transform(transform: &Transform) -> Option<SimilarityColumns> {
 
 /// Emit or reuse a `CARTESIAN_POINT`.
 pub(crate) fn point(e: &mut Emitter, p: Point3) -> Ref {
-    let params = format!(
-        "'',({},{},{})",
-        Emitter::real(p.x),
-        Emitter::real(p.y),
-        Emitter::real(p.z)
-    );
-    e.emit_interned("CARTESIAN_POINT", &params)
+    e.emit_interned("CARTESIAN_POINT", &coordinates(&[p.x, p.y, p.z]))
+}
+
+/// The parameters `'',(x,y,…)` of an unnamed point or direction.
+fn coordinates(values: &[f64]) -> String {
+    let mut params = String::with_capacity(8 + 24 * values.len());
+    params.push_str("'',(");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            params.push(',');
+        }
+        Emitter::push_real(&mut params, *value);
+    }
+    params.push(')');
+    params
 }
 
 pub(crate) fn point2(e: &mut Emitter, p: Point2) -> Ref {
-    let params = format!("'',({},{})", Emitter::real(p.u), Emitter::real(p.v));
-    e.emit_interned("CARTESIAN_POINT", &params)
+    e.emit_interned("CARTESIAN_POINT", &coordinates(&[p.u, p.v]))
 }
 
 fn direction2(e: &mut Emitter, v: Point2) -> Option<Ref> {
     let unit =
         cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()?;
-    Some(e.emit_interned(
-        "DIRECTION",
-        &format!("'',({},{})", Emitter::real(unit.x), Emitter::real(unit.y)),
-    ))
+    Some(e.emit_interned("DIRECTION", &coordinates(&[unit.x, unit.y])))
 }
 
 /// Emit an `AXIS2_PLACEMENT_2D`. With no x axis it states none.
@@ -371,7 +375,7 @@ pub(crate) fn pcurve(e: &mut Emitter, geometry: &PcurveGeometry) -> Option<Ref> 
         }
         PcurveGeometry::Transformed(placed) => {
             let transform = placed.transform();
-            if let Some(placed) = bake::placed_pcurve(*transform, placed.basis()) {
+            if let Some(placed) = placement::placed_pcurve(*transform, placed.basis()) {
                 return pcurve(e, &placed);
             }
             if !similarity_transform_2d(transform) {
@@ -417,7 +421,7 @@ pub(crate) fn pcurve(e: &mut Emitter, geometry: &PcurveGeometry) -> Option<Ref> 
 /// placed, or its placement is baked into its basis.
 pub(crate) fn pcurve_placement_bakes(geometry: &PcurveGeometry) -> bool {
     !matches!(geometry, PcurveGeometry::Transformed(_))
-        || bake::placed_pcurve(Transform2::identity(), geometry).is_some()
+        || placement::placed_pcurve(Transform2::identity(), geometry).is_some()
 }
 
 /// The map from a signed carrier's parameters to those of the STEP record
@@ -435,6 +439,9 @@ impl WrittenChart {
     /// A negative-angle cone is written with its axis reversed, at `(-u, -v)`.
     /// A negative-radius sphere is written with the magnitude, at `(u + π, -v)`.
     /// A negative-minor torus is written with the magnitude, at `(u, v + π)`.
+    /// A torus with a reversed parameter frame is written in the standard
+    /// frame, at `(u + π, π − v)`, and then at `(u + π, 2π − v)` when its
+    /// minor radius is negative.
     pub(crate) fn of(basis: &SolvedSurfaceGeometry) -> Option<Self> {
         let (sign, offset) = match basis {
             SolvedSurfaceGeometry::Cone(cone) if written_half_angle(cone) < 0.0 => {
@@ -442,6 +449,14 @@ impl WrittenChart {
             }
             SolvedSurfaceGeometry::Sphere(sphere) if sphere.radius().get() < 0.0 => {
                 ([1.0, -1.0], [PI, 0.0])
+            }
+            SolvedSurfaceGeometry::Torus(torus) if torus.parameter_frame_reversed() => {
+                let v_offset = if torus.minor_radius().get() < 0.0 {
+                    TAU
+                } else {
+                    PI
+                };
+                ([1.0, -1.0], [PI, v_offset])
             }
             SolvedSurfaceGeometry::Torus(torus) if torus.minor_radius().get() < 0.0 => {
                 ([1.0, 1.0], [0.0, PI])
@@ -482,7 +497,7 @@ pub(crate) fn pcurve_in_chart(
     geometry: &PcurveGeometry,
 ) -> Option<Ref> {
     let map = chart.transform()?;
-    if let Some(placed) = bake::placed_pcurve(map, geometry) {
+    if let Some(placed) = placement::placed_pcurve(map, geometry) {
         return pcurve(e, &placed);
     }
     let basis = pcurve(e, geometry)?;
@@ -494,13 +509,7 @@ pub(crate) fn pcurve_in_chart(
 pub(crate) fn direction(e: &mut Emitter, v: DirectionAboveEpsilon) -> Ref {
     let normalized = v.normalized();
     let u = normalized.as_raw();
-    let params = format!(
-        "'',({},{},{})",
-        Emitter::real(u.x),
-        Emitter::real(u.y),
-        Emitter::real(u.z)
-    );
-    e.emit_interned("DIRECTION", &params)
+    e.emit_interned("DIRECTION", &coordinates(&[u.x, u.y, u.z]))
 }
 
 /// Emit an `AXIS2_PLACEMENT_3D` with the given origin, local +Z axis, and local
@@ -530,6 +539,9 @@ pub(crate) fn states_similarity(transform: &Transform) -> bool {
 /// including one with a zero column, has no operator, and nothing is
 /// emitted for it.
 pub(crate) fn transformation_operator(e: &mut Emitter, transform: Transform) -> Option<Ref> {
+    if !e.supports_operator_3d() {
+        return None;
+    }
     let SimilarityColumns {
         directions: [x, y, z],
         scale,
@@ -564,13 +576,13 @@ pub(crate) fn emitted_basis(g: &SolvedSurfaceGeometry) -> &SolvedSurfaceGeometry
 /// Emit an analytic or NURBS surface carrier.
 ///
 /// A placed carrier is written in its own placed record when
-/// [`bake::placed_surface`] can place it, and otherwise as `SURFACE_REPLICA`
+/// [`placement::placed_surface`] can place it, and otherwise as `SURFACE_REPLICA`
 /// records over its basis.
 pub(crate) fn surface(e: &mut Emitter, g: &SolvedSurfaceGeometry) -> Option<Ref> {
     let (placements, basis) = placed_surface(g);
     if !placements.is_empty() {
-        if let Some(placed) =
-            bake::chain(&placements).and_then(|transform| bake::placed_surface(transform, basis))
+        if let Some(placed) = placement::composed(&placements)
+            .and_then(|transform| placement::placed_surface(transform, basis))
         {
             return basis_surface(e, &placed);
         }
@@ -712,13 +724,13 @@ fn zero_angle_cone(e: &mut Emitter, cone: &ConeSurface) -> Ref {
 /// Emit an analytic or NURBS 3D curve carrier.
 ///
 /// A placed carrier is written in its own placed record when
-/// [`bake::placed_curve`] can place it, and otherwise as `CURVE_REPLICA`
+/// [`placement::placed_curve`] can place it, and otherwise as `CURVE_REPLICA`
 /// records over its basis.
 pub(crate) fn curve(e: &mut Emitter, g: &SolvedCurveGeometry) -> Option<Ref> {
     let (placements, basis) = placed_curve(g);
     if !placements.is_empty() {
-        if let Some(placed) =
-            bake::chain(&placements).and_then(|transform| bake::placed_curve(transform, basis))
+        if let Some(placed) = placement::composed(&placements)
+            .and_then(|transform| placement::placed_curve(transform, basis))
         {
             return basis_curve(e, &placed);
         }
@@ -850,7 +862,7 @@ fn real_list(xs: &[f64]) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&Emitter::real(*x));
+        Emitter::push_real(&mut out, *x);
     }
     out.push(')');
     out
@@ -959,7 +971,6 @@ fn nurbs_surface(e: &mut Emitter, n: &NurbsSurface) -> Option<Ref> {
     })
 }
 
-mod bake;
 mod curve_knots;
 #[cfg(test)]
 mod replica_tests;

@@ -186,7 +186,7 @@ fn container_only_returns_empty_current_ir_for_full_bands() {
             .decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..Default::default()
                 },
             )
@@ -217,7 +217,7 @@ fn container_only_returns_empty_current_ir_for_v3_and_v4() {
             .decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..Default::default()
                 },
             )
@@ -256,7 +256,7 @@ fn v2_class_records_use_four_byte_chunks_and_container_only_stays_empty() {
         .decode(
             &mut Cursor::new(bytes.clone()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..Default::default()
             },
         )
@@ -308,7 +308,7 @@ fn archive_word_5_uses_the_four_byte_chunk_scan() {
         .decode(
             &mut Cursor::new(bytes),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..Default::default()
             },
         )
@@ -844,20 +844,6 @@ fn user_table_uuid_crc_excludes_record_header() {
         &body,
         std::slice::from_ref(&header_range),
     );
-
-    assert_eq!(
-        checksum_warning(&record, 0x2000_8080, 0, record.len(), archive)
-            .expect("user-table UUID checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn user_table_uuid_crc_covers_uuid_without_record_header() {
-    let archive = ArchiveVersion::V5;
-    let mut body = vec![0; 16];
-    body.extend([0xbe, 0xef]);
-    let record = crc_chunk(archive, 0x2000_8080, &body);
 
     assert_eq!(
         checksum_warning(&record, 0x2000_8080, 0, record.len(), archive)

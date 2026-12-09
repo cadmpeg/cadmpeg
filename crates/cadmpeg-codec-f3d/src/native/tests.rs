@@ -129,7 +129,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 90);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 97);
     assert!(catalogue_names.contains("cam_tool_documents"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
@@ -188,7 +188,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         crate::native::F3D_ARENA_NAMES
             .iter()
             .copied()
-            .filter(|name| *name != "cam_tool_documents")
+            .filter(|name| !name.starts_with("cam_"))
             .collect::<Vec<_>>()
     );
     for records in round_trip.arenas().values() {
@@ -228,6 +228,10 @@ fn store_emits_every_pinned_arena_name() {
             .map(cadmpeg_core::text::NonBlankString::as_str)
             .collect::<Vec<_>>(),
         crate::native::F3D_ARENA_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("cam_") || *name == "cam_tool_documents")
+            .collect::<Vec<_>>()
     );
 }
 

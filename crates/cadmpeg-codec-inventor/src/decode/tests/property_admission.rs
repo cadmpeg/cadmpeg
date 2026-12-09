@@ -29,6 +29,7 @@ fn parsed_property_records_are_projected() {
                 fmtid: [2; 16],
                 code_page: None,
                 offsets_ordered: true,
+                code_page_assumed: false,
                 dictionary_entries: 0,
                 properties: vec![Property {
                     id: 2,
@@ -70,4 +71,44 @@ fn parsed_property_records_are_projected() {
             .len(),
         1
     );
+}
+
+#[test]
+fn assumed_property_code_page_emits_a_loss() {
+    let bytes = primary_envelope_fixture();
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+        .expect("fixture context");
+    let mut container = InventorContainer::open(&ctx, root).expect("fixture container");
+    container.property_sets.push(PropertySetDescriptor {
+        stream: container.rse.segments[0].pair.metadata,
+        path: "synthetic-property-set".into(),
+        state: PropertySetState::Parsed(PropertySetStream {
+            version: 0,
+            system_identifier: 0,
+            clsid: [0; 16],
+            sections: vec![Some(PropertySection {
+                fmtid: [0; 16],
+                code_page: None,
+                offsets_ordered: true,
+                code_page_assumed: true,
+                dictionary_entries: 0,
+                properties: vec![Property {
+                    id: 7,
+                    name: None,
+                    value: PropertyValue::String {
+                        type_code: 30,
+                        value: "synthetic".into(),
+                    },
+                    raw: View::over_retained(b"synthetic"),
+                }],
+            })],
+        }),
+    });
+    let decoded = decode_container(&ctx, root, &container).expect("property projection");
+    assert!(decoded
+        .body
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::InventorLossCode::PropertySetCodePageAssumed.kind()));
 }

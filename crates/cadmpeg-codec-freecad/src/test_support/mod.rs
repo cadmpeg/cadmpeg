@@ -3,6 +3,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
+pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
 /// Whether `feature` is the design feature of the object named `name`.
@@ -73,6 +74,23 @@ pub(crate) fn validate_native(
     let bytes = json::to_vec(ir).expect("test document serializes");
     with_service_context(&bytes, |ctx| {
         crate::validate_native(ctx, ir).expect("validate the native records")
+    })
+}
+
+/// The exact-shape payloads of a decoded document, parsed from its retained
+/// properties and entries as the decoder parses them.
+pub(crate) fn shape_payloads(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> Vec<crate::brep::ShapePayloadRecord> {
+    let native = ir.native.namespace("fcstd").expect("fcstd namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records");
+    let entries = native
+        .arena_as::<crate::native::EntryRecord>("entries")
+        .expect("entry records");
+    with_service_context(&[], |ctx| {
+        crate::brep::parse_payloads(ctx, &properties, &entries).expect("parse shape payloads")
     })
 }
 

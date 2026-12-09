@@ -55,6 +55,7 @@ pub(crate) mod body_recipe_operands;
 mod cache;
 pub(crate) mod chamfer_blends;
 pub(crate) mod compact_lineage;
+mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;
 pub(crate) mod edge_recipe_scope;
@@ -82,7 +83,7 @@ pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
 pub(crate) mod stored_bodies;
-mod surface_rows;
+pub(crate) mod surface_rows;
 mod topology_cache;
 mod treatment_index;
 
