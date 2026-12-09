@@ -1072,9 +1072,11 @@ fn defective_flash_display_keeps_reference_points_and_native_values() {
             status: "00000000",
             parameters: parameters.into(),
         }]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .unwrap();
+        let result = EditableDecodeResult::from(
+            IgesCodec
+                .decode(&mut Cursor::new(input), &DecodeOptions::default())
+                .unwrap(),
+        );
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert_eq!(
             result.ir().geometry.points[0].position().get(),
