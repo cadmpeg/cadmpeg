@@ -1460,17 +1460,28 @@ fn analytic_pcurve(
     })
 }
 
-/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
-/// face gets a mesh for its derived pcurves.
-pub(super) fn export<'ir>(
+/// The faces of `body` that [`export`] meshes, in the order it meshes
+/// them.
+pub(super) fn export_meshed<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
-    tessellator: &mut Tessellator<'ir>,
-) -> Option<Exported> {
+) -> Vec<&'ir FaceId> {
+    complete_faces(index, body)
+        .map(|complete| meshed_faces(ir, index, &complete))
+        .unwrap_or_default()
+}
+
+/// The faces of each nonempty shell of each region of `body`, or `None`
+/// when the body does not state its regions in full, or a region its
+/// shells.
+fn complete_faces<'a, 'ir>(
+    index: &'a ModelIndex<'ir>,
+    body: &Body,
+) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
     let regions = lists.complete_body_regions(&body.id)?;
-    let complete = regions
+    regions
         .iter()
         .map(|region| {
             lists.complete_shells(region).map(|shells| {
@@ -1479,22 +1490,40 @@ pub(super) fn export<'ir>(
                     .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
                     .map(|shell| lists.stated_shell_faces(&shell.id))
                     .filter(|faces| !faces.is_empty())
-                    .collect::<Vec<_>>()
+                    .collect()
             })
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect()
+}
+
+/// The faces of `complete` whose surfaces export as a mesh, in order.
+fn meshed_faces<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
+) -> Vec<&'ir FaceId> {
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
-    let meshed: Vec<&FaceId> = {
-        let mut scratch = Exporter::new(ir, index);
-        complete
-            .iter()
-            .flatten()
-            .flat_map(|faces| faces.iter())
-            .map(|face| &face.id)
-            .filter(|face| scratch.wants_mesh(face))
-            .collect()
-    };
+    let mut scratch = Exporter::new(ir, index);
+    complete
+        .iter()
+        .flatten()
+        .flat_map(|faces| faces.iter())
+        .map(|face| &face.id)
+        .filter(|face| scratch.wants_mesh(face))
+        .collect()
+}
+
+/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
+/// face gets a mesh for its derived pcurves.
+pub(super) fn export<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    body: &Body,
+    tessellator: &mut Tessellator<'ir>,
+) -> Option<Exported> {
+    let complete = complete_faces(index, body)?;
+    let meshed = meshed_faces(ir, index, &complete);
     let mut exporter = Exporter::new(ir, index);
     exporter.pending = meshed
         .iter()
