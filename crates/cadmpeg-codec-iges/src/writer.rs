@@ -8288,7 +8288,7 @@ fn encode_nurbs(
     let polynomial = weights
         .first()
         .is_some_and(|first| weights.iter().all(|weight| weight == first));
-    let endpoint_distance = nurbs_endpoint_distance(ctx, nurbs, range.get())?;
+    let endpoint_distance = nurbs_endpoint_distance(ctx, nurbs, polynomial, range.get())?;
     let k = control_count - 1;
     let mut parameters = format!(
         "{k},{},{PLANAR_CLAIM},{CLOSED_CLAIM},{},{}",
@@ -8341,15 +8341,16 @@ fn encode_nurbs(
 /// rules the reader checks them with, under the Global minimum resolution of
 /// the file.
 fn state_spline_claims(entities: &mut [Entity], minimum_resolution: f64) -> Result<(), CodecError> {
-    for entity in entities {
+    for entity in entities.iter_mut() {
         let Some(claims) = entity.spline_claims.take() else {
             continue;
         };
-        let tolerance = spline_plane_tolerance(&claims.control_points, minimum_resolution);
-        let normal = match classify_control_point_plane(&claims.control_points, tolerance) {
-            ControlPointPlane::Unique(normal) => Some(normal),
-            ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
-        };
+        let normal = spline_plane_tolerance(&claims.control_points, minimum_resolution).and_then(
+            |tolerance| match classify_control_point_plane(&claims.control_points, tolerance) {
+                ControlPointPlane::Unique(normal) => Some(normal),
+                ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
+            },
+        );
         let closed = claims
             .endpoint_distance
             .is_some_and(|distance| spline_endpoints_coincide(distance, minimum_resolution));
@@ -8359,23 +8360,60 @@ fn state_spline_claims(entities: &mut [Entity], minimum_resolution: f64) -> Resu
             .map(|value| finite(value, "NURBS plane normal component").map(number))
             .collect::<Result<Vec<_>, _>>()?
             .join(",");
-        let body = std::str::from_utf8(&entity.parameter_body)
+        let mut body = std::str::from_utf8(&entity.parameter_body)
             .map_err(|_| CodecError::Malformed("IGES Type 126 parameters are not ASCII".into()))?
-            .replacen(PLANAR_CLAIM, if normal.is_some() { "1" } else { "0" }, 1)
-            .replacen(CLOSED_CLAIM, if closed { "1" } else { "0" }, 1)
-            .replacen(PLANE_NORMAL_CLAIM, &normal_fields, 1);
+            .to_owned();
+        for (claim, value) in [
+            (PLANAR_CLAIM, if normal.is_some() { "1" } else { "0" }),
+            (CLOSED_CLAIM, if closed { "1" } else { "0" }),
+            (PLANE_NORMAL_CLAIM, normal_fields.as_str()),
+        ] {
+            if body.matches(claim).count() != 1 {
+                return Err(CodecError::Malformed(
+                    "IGES Type 126 parameters do not hold each spline claim once".into(),
+                ));
+            }
+            body = body.replacen(claim, value, 1);
+        }
         entity.parameter_body = body.into_bytes();
+    }
+    let claim_left = |entity: &Entity| {
+        [PLANAR_CLAIM, CLOSED_CLAIM, PLANE_NORMAL_CLAIM]
+            .iter()
+            .any(|claim| {
+                entity
+                    .parameter_body
+                    .windows(claim.len())
+                    .any(|window| window == claim.as_bytes())
+            })
+    };
+    if entities.iter().any(claim_left) {
+        return Err(CodecError::Malformed(
+            "an IGES entity holds a spline claim the writer did not state".into(),
+        ));
     }
     Ok(())
 }
 
-/// The distance between the points of `nurbs` at the ends of the parameter
-/// `range` that its Type 126 entity states; `None` where either is not finite.
+/// The distance between the ends of the parameter `range` that a Type 126
+/// entity states, on the curve that the reader builds from that entity:
+/// without weights when they are equal, and without periodic wrapping.
+/// `None` where either end is not finite.
 fn nurbs_endpoint_distance(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsCurve,
+    polynomial: bool,
     range: [f64; 2],
 ) -> Result<Option<f64>, CodecError> {
+    let nurbs = NurbsCurve::from_checked_lanes(
+        nurbs.degree(),
+        nurbs.knots().clone(),
+        nurbs.control_points(),
+        if polynomial { None } else { nurbs.weights() },
+        false,
+    )
+    .map_err(|error| CodecError::malformed(format_args!("IGES NURBS: {error}")))?;
+    let nurbs = &nurbs;
     let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
         nurbs,

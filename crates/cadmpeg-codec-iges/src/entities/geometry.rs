@@ -366,15 +366,19 @@ pub(crate) enum ControlPointPlane {
 }
 
 /// The tolerance of a Type 126 planarity claim: the Global minimum resolution,
-/// or the roundoff of the control-point coordinates where that is larger.
-pub(crate) fn spline_plane_tolerance(points: &[Point3], minimum_resolution: f64) -> f64 {
-    let point_scale = points
-        .iter()
-        .skip(1)
-        .map(|point| point.distance(points[0]))
-        .filter(|distance| distance.is_finite())
-        .fold(1.0, f64::max);
-    minimum_resolution.max(point_scale * COMPUTATION_TOLERANCE)
+/// or `64ε` times the largest distance of a control point from the first, and
+/// at least `64ε`, where that is larger. `None` where a distance is not finite:
+/// the control points then define no plane.
+pub(crate) fn spline_plane_tolerance(points: &[Point3], minimum_resolution: f64) -> Option<f64> {
+    let mut point_scale = 1.0_f64;
+    for point in points.iter().skip(1) {
+        let distance = point.distance(points[0]);
+        if !distance.is_finite() {
+            return None;
+        }
+        point_scale = point_scale.max(distance);
+    }
+    Some(minimum_resolution.max(point_scale * COMPUTATION_TOLERANCE))
 }
 
 /// Whether the active-range endpoints of a Type 126 curve coincide, which its
@@ -2570,7 +2574,9 @@ pub(crate) fn project_geometry(
         }));
         let plane_tolerance =
             spline_plane_tolerance(&raw_control_points, global.minimum_resolution_mm());
-        let plane = classify_control_point_plane(&raw_control_points, plane_tolerance);
+        let plane = plane_tolerance.map_or(ControlPointPlane::NoUniquePlane, |tolerance| {
+            classify_control_point_plane(&raw_control_points, tolerance)
+        });
         let planar = flags[0] == Some(1);
         let plane_claim_valid = if planar {
             let normal_start = range_start + 2;
@@ -2582,17 +2588,19 @@ pub(crate) fn project_geometry(
                 .filter(|normal| {
                     declared_unit_vector(record, normal_start, *normal, precision).is_some()
                 });
-            normal.is_some_and(|normal| {
-                let length = normal.norm();
-                length.is_finite()
-                    && length > 0.0
-                    && control_points_fit_plane(
-                        &raw_control_points,
-                        normal.scale(1.0 / length),
-                        plane_tolerance,
-                    )
-                    && !matches!(plane, ControlPointPlane::NonPlanar)
-            })
+            normal
+                .zip(plane_tolerance)
+                .is_some_and(|(normal, tolerance)| {
+                    let length = normal.norm();
+                    length.is_finite()
+                        && length > 0.0
+                        && control_points_fit_plane(
+                            &raw_control_points,
+                            normal.scale(1.0 / length),
+                            tolerance,
+                        )
+                        && !matches!(plane, ControlPointPlane::NonPlanar)
+                })
         } else {
             !matches!(plane, ControlPointPlane::Unique(_))
         };
