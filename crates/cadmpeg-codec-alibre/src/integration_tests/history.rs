@@ -484,7 +484,8 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
         close(actual[0], expected[0]);
         close(actual[1], expected[1]);
     }
-    let [(center, radius, start, end)] = arcs(&path).as_slice() else {
+    let found = arcs(&path);
+    let [(center, radius, start, end)] = found.as_slice() else {
         panic!("one arc");
     };
     close(center[0], 30.0);
