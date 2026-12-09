@@ -805,6 +805,7 @@ fn a_circle_edge_across_two_pi_boxes_its_axis_extreme() {
             .unwrap(),
             reversed: false,
         },
+        entity: 0,
         polyline: vec![end(range[0]), end(range[1])],
         coincident: Vec::new(),
     };

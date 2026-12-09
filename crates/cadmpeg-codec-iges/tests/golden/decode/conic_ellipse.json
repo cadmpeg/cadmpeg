@@ -243,30 +243,6 @@
             "sequence": 2
           },
           {
-            "id": "iges:physical:card#4",
-            "line_ending": "0a",
-            "offset": 243,
-            "payload": "2020202020313034202020202020203120202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303030304420202020202031",
-            "section": "directory",
-            "sequence": 1
-          },
-          {
-            "id": "iges:physical:card#5",
-            "line_ending": "0a",
-            "offset": 324,
-            "payload": "2020202020313034202020202020203020202020202020302020202020202031202020202020203020202020202020202020202020202020202020434f4e494320202020202020304420202020202032",
-            "section": "directory",
-            "sequence": 2
-          },
-          {
-            "id": "iges:physical:card#6",
-            "line_ending": "0a",
-            "offset": 405,
-            "payload": "3130342c302e32352c302c312c302c302c2d312c302c322c302c302c313b2020202020202020202020202020202020202020202020202020202020202020202020202020202020315020202020202031",
-            "section": "parameter",
-            "sequence": 1
-          },
-          {
             "id": "iges:physical:card#7",
             "line_ending": "0a",
             "offset": 486,
@@ -320,104 +296,6 @@
             "parameter_line_end": 2,
             "parameter_line_start": 1,
             "parameter_start": 1,
-            "parameters": [
-              {
-                "end": 3,
-                "start": 0,
-                "value": {
-                  "kind": "integer",
-                  "value": 104
-                }
-              },
-              {
-                "end": 8,
-                "start": 4,
-                "value": {
-                  "kind": "real",
-                  "value": 0.25
-                }
-              },
-              {
-                "end": 10,
-                "start": 9,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 12,
-                "start": 11,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              },
-              {
-                "end": 14,
-                "start": 13,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 16,
-                "start": 15,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 19,
-                "start": 17,
-                "value": {
-                  "kind": "integer",
-                  "value": -1
-                }
-              },
-              {
-                "end": 21,
-                "start": 20,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 23,
-                "start": 22,
-                "value": {
-                  "kind": "integer",
-                  "value": 2
-                }
-              },
-              {
-                "end": 25,
-                "start": 24,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 27,
-                "start": 26,
-                "value": {
-                  "kind": "integer",
-                  "value": 0
-                }
-              },
-              {
-                "end": 29,
-                "start": 28,
-                "value": {
-                  "kind": "integer",
-                  "value": 1
-                }
-              }
-            ],
             "property_links": [],
             "references": [],
             "reserved": [

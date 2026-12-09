@@ -1407,6 +1407,7 @@ fn decode_links_value_block_graph_to_its_catalog() {
             ctx,
             &bytes,
             &[],
+            &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })

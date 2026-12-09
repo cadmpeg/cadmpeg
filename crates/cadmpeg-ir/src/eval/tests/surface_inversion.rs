@@ -551,11 +551,11 @@ fn sliced_inversion(
     recompute: bool,
     run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
 ) -> (String, Option<usize>) {
-    super::RECOMPUTE_KEPT_LOCALS.set(recompute);
+    super::CHARGE_EACH_STEP.set(recompute);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let parent = WorkBudget::new(budget);
     let answer = run(&ctx, &parent);
-    super::RECOMPUTE_KEPT_LOCALS.set(false);
+    super::CHARGE_EACH_STEP.set(false);
     let finished = ctx.finish_session().is_ok();
     (
         format!("{answer} {finished}"),
@@ -675,6 +675,99 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         EPS_SURFACE_INVERSE_FIT,
                         budget,
                     );
+                    format!("{answer:?}")
+                });
+            }
+        }
+    }
+    assert!(charged > 0);
+}
+
+#[test]
+fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
+    let search = |surface: &NurbsSurface, point: Point3| {
+        nurbs_surface_parameter_near_point(
+            crate::eval::admission::EvaluationAdmission::Standard,
+            surface,
+            point,
+            None,
+        )
+        .expect("an unsliced search is not refused")
+        .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
+    };
+    // A thread of its own starts with no kept coarse grid.
+    let alone = |surface: fn() -> NurbsSurface, point: Point3| {
+        std::thread::scope(|scope| scope.spawn(|| search(&surface(), point)).join())
+            .expect("search thread")
+    };
+    for point in [
+        Point3::new(1.3, 1.1, 0.7),
+        Point3::new(2.5, 0.4, 2.0),
+        Point3::new(3.5, 0.5, 1.0),
+    ] {
+        let mut surface = quarter_cylinder();
+        let first = search(&surface, point);
+        surface = cubic_patch();
+        let second = search(&surface, point);
+        assert_eq!(first, alone(quarter_cylinder, point), "{point:?}");
+        assert_eq!(second, alone(cubic_patch, point), "{point:?}");
+    }
+}
+
+/// A rational surface of degree four by three over uneven knots, with an
+/// interior knot of multiplicity two in `u`.
+fn rational_quartic_patch() -> NurbsSurface {
+    let u_axis = NurbsSurfaceAxis::new(
+        4,
+        vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 1.0, 1.0, 1.0, 1.0, 1.0],
+        false,
+    );
+    let v_axis = NurbsSurfaceAxis::new(
+        3,
+        vec![-1.0, -1.0, -1.0, -1.0, 0.25, 2.0, 2.0, 2.0, 2.0],
+        false,
+    );
+    let rows = (0..7)
+        .map(|i| {
+            (0..5)
+                .map(|j| {
+                    let (x, y) = (f64::from(i), f64::from(j));
+                    Point3::new(100.0 + x, -y, 0.5 * x * y - 0.25 * y * y + 3.0)
+                })
+                .collect()
+        })
+        .collect();
+    let weights = (0..7)
+        .map(|i| {
+            (0..5)
+                .map(|j| 1.0 + f64::from((i * 3 + j) % 4) / 8.0)
+                .collect()
+        })
+        .collect();
+    NurbsSurface::from_lanes(
+        u_axis,
+        v_axis,
+        NurbsSurfaceLanes::new(rows, Some(weights)),
+        false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
+    let mut charged = 0;
+    for surface in [quarter_cylinder(), cubic_patch(), rational_quartic_patch()] {
+        let axis = |knots: &[f64]| {
+            let (start, end) = (knots[0], knots[knots.len() - 1]);
+            [0.0, 0.3, 0.5, 0.71, 1.0].map(|at| start + at * (end - start))
+        };
+        for u in axis(surface.u_knots()) {
+            for v in axis(surface.v_knots()) {
+                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                    let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                        .within_work_slice(budget, |admission| {
+                            crate::eval::nurbs_surface_second_partials(admission, &surface, u, v)
+                        });
                     format!("{answer:?}")
                 });
             }

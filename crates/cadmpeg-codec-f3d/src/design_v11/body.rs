@@ -71,6 +71,7 @@ pub(super) struct Source<'a> {
     unstated: Vec<&'static str>,
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
+    pub(super) bound_move_faces: bool,
 }
 
 impl<'a> Source<'a> {
@@ -381,6 +382,15 @@ pub(super) struct Inputs<'a> {
     pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
 }
 
+/// What [`project`] states beside the projected feature operations.
+pub(super) struct Projected {
+    pub(super) marks: Vec<Mark>,
+    pub(super) incomplete: BTreeSet<FeatureId>,
+    /// Move Face / Offset Faces features whose `faces` picks carry ASM face
+    /// slots directly from history binding.
+    pub(super) bound_move_faces: BTreeSet<FeatureId>,
+}
+
 /// State the operation of each feature of `features` that the timeline left
 /// unresolved or native and whose operands the decoder read. The operation
 /// states every operand that was read, and the feature is marked where another
@@ -391,7 +401,7 @@ pub(super) fn project(
     read: &Read<'_>,
     inputs: Inputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<(Vec<Mark>, BTreeSet<FeatureId>), CodecError> {
+) -> Result<Projected, CodecError> {
     let Inputs {
         parameters,
         scopes,
@@ -400,6 +410,7 @@ pub(super) fn project(
     } = inputs;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
+    let mut bound_move_faces = BTreeSet::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -434,6 +445,7 @@ pub(super) fn project(
             unstated: Vec::new(),
             marks: Vec::new(),
             assumed: Vec::new(),
+            bound_move_faces: false,
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
@@ -473,8 +485,14 @@ pub(super) fn project(
             }
         }
         let Source {
-            unread, unstated, ..
+            unread,
+            unstated,
+            bound_move_faces: is_bound_move_faces,
+            ..
         } = source;
+        if is_bound_move_faces {
+            bound_move_faces.insert(feature.id.clone());
+        }
         let marked = !unstated.is_empty();
         if marked || !unread.is_empty() {
             incomplete.insert(feature.id.clone());
@@ -529,7 +547,11 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    Ok((marks, incomplete))
+    Ok(Projected {
+        marks,
+        incomplete,
+        bound_move_faces,
+    })
 }
 
 /// A join of a solid with the empty state makes a new body.
@@ -936,6 +958,7 @@ fn split(
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
+    sketch_normal: bool,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
@@ -950,7 +973,7 @@ fn split_tool(
         }
         return plane;
     }
-    if let Some(reason) = unresolved_split_tool(&picks) {
+    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !sketch_normal) {
         source.assume(
             F3dLossCode::FeatureSplitToolFaceUnresolved,
             format_args!("tool group {}: {reason}", group.record_index),
@@ -1023,6 +1046,16 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
+/// The projection of a tool group whose members all select Sketch curves (DR-1075).
+fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    (!picks.is_empty()
+        && picks
+            .iter()
+            .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))))
+    .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
+}
+
 /// A split of bodies stores its tool group before its target group.
 fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOperation> {
     let [tool, targets] = source.read.groups(source.scope) else {
@@ -1049,12 +1082,20 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
             ),
         );
     }
+    let picks = source.read.members(source.scope, tool);
+    let method = sketch_split_method(&picks);
+    if method.is_some() {
+        source.assume(
+            F3dLossCode::FeatureSplitSketchNormalAssumed,
+            "Sketch curve tools are projected along their Sketch normals",
+        );
+    }
     let targets = source.members(Some(targets), "the target bodies");
-    let tools = split_tool(tool, extend, &mut source_settings, source);
+    let tools = split_tool(tool, extend, method.is_some(), &mut source_settings, source);
     Some(split(
         targets,
         tools,
-        None,
+        method,
         PieceForm::Bodies,
         source_settings,
     ))
@@ -1151,7 +1192,7 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let mut source_settings = NativeOptions::new();
     let tools = match tool {
-        Some(tool) => split_tool(tool, extend, &mut source_settings, source),
+        Some(tool) => split_tool(tool, extend, false, &mut source_settings, source),
         None => SplitTool::Geometry {
             tools: source.unread("the splitting tool"),
             extend: None,

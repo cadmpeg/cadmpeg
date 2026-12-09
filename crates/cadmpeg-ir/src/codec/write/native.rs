@@ -175,10 +175,11 @@ impl NativeDispositions {
     }
 
     /// One `export:native.records-omitted` loss per nonempty dropped arena
-    /// of `ir`, which gives every dropped id, sorted, after the count; where
-    /// the drops of the arena have several reasons, each reason follows with
-    /// the ids it covers. `format` is the format's name as its write's
-    /// losses spell it. The `unknowns` arena is never charged.
+    /// of `ir`, which states the count of dropped ids and lists each id
+    /// once. Where the drops of the arena have one reason, every id follows
+    /// the reason, sorted; where they have several, each reason follows with
+    /// the ids it covers, sorted. `format` is the format's name as its
+    /// write's losses spell it. The `unknowns` arena is never charged.
     pub(super) fn omission_losses(&self, ir: &CadIr, format: &str) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (namespace, arenas) in &ir.native.0 {
@@ -195,19 +196,18 @@ impl NativeDispositions {
                         dropped.entry(reason).or_default().insert(record.id());
                     }
                 }
-                let ids = dropped.values().flatten().copied().collect::<BTreeSet<_>>();
-                if ids.is_empty() {
+                if dropped.is_empty() {
                     continue;
                 }
                 let place = format!(
                     "the {format} write omits {} native record(s) of `{namespace}` arena `{arena}`",
-                    ids.len()
+                    dropped.values().map(BTreeSet::len).sum::<usize>()
                 );
                 let list =
                     |ids: &BTreeSet<&str>| ids.iter().copied().collect::<Vec<_>>().join(", ");
                 let message = match dropped.iter().collect::<Vec<_>>().as_slice() {
-                    [(Some(reason), _)] => format!("{place} {reason}: {}", list(&ids)),
-                    [(None, _)] => format!("{place}: {}", list(&ids)),
+                    [(Some(reason), ids)] => format!("{place} {reason}: {}", list(ids)),
+                    [(None, ids)] => format!("{place}: {}", list(ids)),
                     groups => {
                         let reasons = groups
                             .iter()
@@ -220,7 +220,7 @@ impl NativeDispositions {
                             })
                             .collect::<Vec<_>>()
                             .join("; ");
-                        format!("{place}: {}; {reasons}", list(&ids))
+                        format!("{place}: {reasons}")
                     }
                 };
                 losses.push(ExportLossCode::NativeRecordsOmitted.note(message));

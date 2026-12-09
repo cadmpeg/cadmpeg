@@ -26,7 +26,7 @@ use crate::source_fidelity::SourceFidelity;
 use crate::ContainerSummary;
 use cadmpeg_core::decode::tree::{XmlNote, XmlUnread};
 use cadmpeg_core::decode::{
-    ArenaClass, ContentScope, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    ArenaClass, ContentScope, DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy,
     InspectOptions, LimitScope, ResourceLimits, View, WholeInput,
 };
 use cadmpeg_core::dialect::{DialectLayers, FormatIdentity};
@@ -101,8 +101,8 @@ impl fmt::Display for Confidence {
 /// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
-    /// How much of the source to transfer.
-    pub depth: DecodeDepth,
+    /// What the caller reads of the source.
+    pub demand: DecodeDemand,
     /// Resource limits governing the decode.
     pub policy: DecodePolicy,
     /// The entries of the completed decode report on which the caller
@@ -221,6 +221,7 @@ pub struct DecodeBody {
     pub notes: Vec<String>,
     /// Complete source-to-result accounting.
     pub transfer_ledger: TransferLedger,
+    omitted: std::collections::BTreeSet<cadmpeg_core::decode::Product>,
 }
 
 impl DecodeBody {
@@ -233,7 +234,15 @@ impl DecodeBody {
             losses: Vec::new(),
             notes: Vec::new(),
             transfer_ledger: TransferLedger::default(),
+            omitted: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Records that the decoder skipped `product`, which the source holds,
+    /// because the session's demand does not read it. The wrapper lists it
+    /// in the document's `omitted` and charges `decode/demand.not-delivered`.
+    pub fn omit(&mut self, product: cadmpeg_core::decode::Product) {
+        self.omitted.insert(product);
     }
 
     /// Charges `decode/depth.not-delivered` for `class` where the source
@@ -318,7 +327,7 @@ impl DecodeResult {
         digest: Option<ContentDigest>,
     ) -> Result<Self, DecodeFailure> {
         crate::document::check_state_chain_limit(&decoded.ir, &ctx.policy().limits)?;
-        let mut result = DecodeResult::new(decoded, format, ctx.depth(), ctx.policy())?;
+        let mut result = DecodeResult::new(decoded, format, ctx.demand(), ctx.policy())?;
         result.charge_unread_xml(ctx);
         result.name_dropped_records(ctx)?;
         result.give_up_repeated_ids(ctx, format)?;
@@ -389,9 +398,11 @@ impl DecodeResult {
     /// A document without source metadata yields an unclassified report for
     /// `format`, the codec's registry format. The document records the scope
     /// of the depth the backend's transfer state reports, less each class
-    /// `requested` excludes that the document leaves empty; each class
-    /// `requested` names that the document lacks adds an error loss, unless
-    /// the body already charges it through [`DecodeBody::source_holds`].
+    /// the depth of `demand` excludes that the document leaves empty; each
+    /// class that depth names that the document lacks adds an error loss,
+    /// unless the body already charges it through [`DecodeBody::source_holds`].
+    /// Each product the body omits ([`DecodeBody::omit`]) is listed in the
+    /// document's `omitted` and adds an info loss.
     ///
     /// The normalizer runs under `policy`, the decode's own. Only a refusal
     /// that stops the session refuses the decode; where the normalizer gives
@@ -401,14 +412,28 @@ impl DecodeResult {
     fn new(
         decoded: Decoded,
         format: FormatId,
-        requested: DecodeDepth,
+        demand: impl Into<DecodeDemand>,
         policy: &DecodePolicy,
     ) -> Result<Self, CodecError> {
+        let demand = demand.into();
         let Decoded {
             mut ir,
             mut body,
             source_fidelity,
         } = decoded;
+        let requested = demand.depth();
+        for product in std::mem::take(&mut body.omitted) {
+            debug_assert!(
+                !demand.wants(product),
+                "the {format} decoder skipped {product}, which the demand reads"
+            );
+            ir.omitted_mut().insert(product);
+            body.losses
+                .push(DecodeLossCode::DemandNotDelivered { product }.note(format!(
+                    "the source holds {product}, which the caller does not read, so the \
+                     {format} decoder did not decode it"
+                )));
+        }
         let scope = recorded_scope(&ir, body.transfer.depth().scope(), requested.scope());
         ir.set_scope(scope);
         for class in scope.missing_from(requested.scope()) {
@@ -1040,7 +1065,8 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         options: &DecodeOptions,
     ) -> Result<DecodeResult, DecodeFailure> {
         let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &options.policy, options.depth)?;
+        let (ctx, root) =
+            DecodeContext::read_root(reader, &arena, &options.policy, options.demand)?;
         let result =
             self.decode_with_context(&ctx, root, &options.strictness, ContentDigest::Record);
         ctx.finish_session()?;
@@ -1054,7 +1080,9 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         strictness: &Strictness,
         digest: ContentDigest,
     ) -> Result<DecodeResult, DecodeFailure> {
-        let mut decoded = self.decode_impl(ctx, root)?;
+        let arena = DecodeArena::new();
+        let mut decoded = ctx.with_arena(&arena, |ctx| self.decode_impl(ctx, root))?;
+        drop(arena);
         if digest == ContentDigest::Record {
             self.record_codec_digests(ctx, &mut decoded)?;
         }

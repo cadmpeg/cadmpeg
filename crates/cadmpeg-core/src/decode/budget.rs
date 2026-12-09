@@ -523,6 +523,24 @@ impl DecodeBudget {
         Ok(())
     }
 
+    /// The nesting levels [`Self::enter_nested`] admits below the current
+    /// depth before it refuses, without charging any: none once the budget
+    /// is fused.
+    pub(super) fn nesting_headroom(&self) -> u64 {
+        if self.fuse.get().is_some() {
+            return 0;
+        }
+        let Some(headroom) = self
+            .policy
+            .limits
+            .max_recursion_depth
+            .checked_sub(self.recursion_depth.get())
+        else {
+            return 0;
+        };
+        headroom
+    }
+
     pub(super) fn enter_nested(
         &self,
         operation: &'static str,

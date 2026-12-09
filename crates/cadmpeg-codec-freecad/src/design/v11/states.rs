@@ -19,8 +19,8 @@
 //! copy, the shape of a pattern's stage or of a member the design states no
 //! feature for, a suppressed member's copy of the state before it, and the
 //! material a dress-up or a pattern adds or removes (§5.4, Rule N case (b)).
-//! Each stays in its object's native record, whose shape payload holds the
-//! parsed B-rep.
+//! Each stays in its shape property's native record and the side entry
+//! that property names, whose entry record holds the B-rep bytes.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -175,7 +175,7 @@ impl Design {
             .iter()
             .filter_map(|feature| {
                 Some((
-                    feature.native_ref.clone()?.into_string(),
+                    feature.native_ref.clone()?.as_str().to_owned(),
                     feature.id.clone(),
                 ))
             })
@@ -438,7 +438,7 @@ pub(crate) fn state(
                             ..StateDelta::default()
                         },
                     }),
-                    native_ref: native_record_id(payload.payload.id.clone()),
+                    native_ref: native_record_id(payload.payload.property.clone()),
                 });
                 base = Some(Base {
                     reference: StateBase::Evaluation(id),
@@ -477,7 +477,7 @@ pub(crate) fn state(
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: native_record_id(payload.payload.id.clone()),
+                native_ref: native_record_id(payload.payload.property.clone()),
             });
         }
     }
@@ -1796,7 +1796,7 @@ fn restate_references(
 ) -> Result<(), CodecError> {
     let dropped = |id: &str| payload_of(id, |key| native.contains(key)).is_some();
     // The presentation records of a moved shape stay in the GUI document and
-    // the shape payload record: the validator resolves a model-class record's
+    // the shape's side entry: the validator resolves a model-class record's
     // target in the current geometry.
     let away = |id: &str| {
         payload_of(id, |key| {
@@ -1830,7 +1830,7 @@ fn restate_references(
     let tessellations = before - ir.model.tessellations.len();
     if bindings + tessellations > 0 {
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
-            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
+            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the side entries of their shapes"
         )));
     }
 

@@ -15,6 +15,7 @@ mod part_tolerances;
 mod root_definition;
 mod saved_cadir;
 mod scalar_relation_values;
+mod sketch_parabola;
 mod sweep_path_section;
 mod swift_nominal;
 
@@ -762,7 +763,7 @@ fn metadata_fallback_transfers_display_meshes_without_geometry() {
         .decode(
             &mut Cursor::new(container_source),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

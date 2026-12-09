@@ -40,6 +40,7 @@ use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
+use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
 use super::{opaque_record_id, StageOutcome};
 
@@ -633,12 +634,8 @@ pub(super) fn decode(
     let angle_scale = angle_scale.get();
     let source_curve_parameter_scales =
         resolve_source_curve_parameter_scales(exchange, &unit_scales, ctx)?;
-    let mut typed = HashSet::new();
-    let mut points = BTreeMap::new();
-    let mut points2 = BTreeMap::new();
+    let mut typed = Claims::default();
     let mut apll_point_names = BTreeMap::new();
-    let mut directions = BTreeMap::new();
-    let mut directions2 = BTreeMap::new();
     let mut vectors = BTreeMap::new();
     let mut vectors2 = BTreeMap::new();
     let mut placements = BTreeMap::new();
@@ -669,6 +666,12 @@ pub(super) fn decode(
         disagreement,
     };
 
+    // The names arrive in ascending order, so each map is built in one pass
+    // from its sorted entries.
+    let mut point_entries = Vec::new();
+    let mut point2_entries = Vec::new();
+    let mut direction_entries = Vec::new();
+    let mut direction2_entries = Vec::new();
     for (id, record) in exchange.entities_any(&[
         "APLL_POINT",
         "APLL_POINT_WITH_SURFACE",
@@ -687,7 +690,7 @@ pub(super) fn decode(
             Some(point_type @ ("APLL_POINT" | "APLL_POINT_WITH_SURFACE")) => {
                 let record_scale = unit_scales.length([id]).get();
                 if let Some(position) = apll_point_coordinates(record, point_type, record_scale) {
-                    points.insert(id, position);
+                    point_entries.push((id, position));
                     let source_name = representation_item_name(record)
                         .and_then(|value| {
                             super::decode_text(
@@ -715,10 +718,10 @@ pub(super) fn decode(
                 if let Some(position) =
                     named_coordinates(record, "CARTESIAN_POINT", 1, record_scale)
                 {
-                    points.insert(id, position);
+                    point_entries.push((id, position));
                     typed.insert(id);
                 } else if let Some(position) = named_coordinates2(record, "CARTESIAN_POINT", 1) {
-                    points2.insert(id, position);
+                    point2_entries.push((id, position));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -733,11 +736,11 @@ pub(super) fn decode(
                 if let Some(direction) =
                     vector3(named_parameter(record, "DIRECTION", 1), 1.0).and_then(normalize)
                 {
-                    directions.insert(id, direction);
+                    direction_entries.push((id, direction));
                     typed.insert(id);
                 } else if let Some(direction) = direction2(named_parameter(record, "DIRECTION", 1))
                 {
-                    directions2.insert(id, direction);
+                    direction2_entries.push((id, direction));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -751,6 +754,10 @@ pub(super) fn decode(
             _ => {}
         }
     }
+    let points = point_entries.into_iter().collect::<BTreeMap<_, _>>();
+    let points2 = point2_entries.into_iter().collect::<BTreeMap<_, _>>();
+    let directions = direction_entries.into_iter().collect::<BTreeMap<_, _>>();
+    let directions2 = direction2_entries.into_iter().collect::<BTreeMap<_, _>>();
     let mut point_carriers = BTreeSet::new();
     for record in exchange.records().values() {
         if record
@@ -2694,7 +2701,7 @@ fn decode_tessellated_curve_sets(
     unit_scales: &UnitScales,
     placements: &BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     ir: &mut CadIr,
-    typed: &mut HashSet<u64>,
+    typed: &mut Claims,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<BTreeSet<u64>, CodecError> {
