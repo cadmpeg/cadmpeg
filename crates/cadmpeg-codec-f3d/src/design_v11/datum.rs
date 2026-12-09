@@ -534,10 +534,9 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
 
 /// The inputs of a work plane whose placement has `refType` 3, with their
 /// roles: the origin axis is `Coincident`, and the origin plane is `Angle`
-/// with the `RotateAngle` parameter. The roles are not stated when
-/// `frame_turn` finds that the solved frame contradicts them. For a pair of
-/// `TURNED_PAIRS` they are proven when it finds the signed turn; otherwise
-/// they are stated with the unchecked note. `None` for another `refType` or no
+/// with the `RotateAngle` parameter. For a pair of `TURNED_PAIRS` they are
+/// proven when `frame_turn` finds the signed turn; otherwise they are stated
+/// with an unchecked note that names how the solved frame meets them. `None` for another `refType` or no
 /// unique placement; otherwise why the roles are not stated.
 fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     use crate::design::decode::meta::OriginEntity;
@@ -553,11 +552,7 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
         TURNED_PAIRS.contains(&(axis, plane)),
         frame_turn(source, axis, normal, value),
     ) {
-        (_, Turn::Contradicted) => {
-            return Some(Err(
-                "its solved frame does not hold its origin axis at the RotateAngle value or its supplement to its origin plane",
-            ))
-        }
+        (_, Turn::Contradicted) => Some("the plane states the roles of its inputs from placement refType 3, but its solved frame does not hold its origin axis at the RotateAngle value or its supplement to its origin plane".to_owned()),
         (true, Turn::Signed) => None,
         (true, Turn::Unsigned) => Some("the plane states the roles of its inputs from placement refType 3; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, but its normal is not the turn of the origin plane's normal by the signed value that f3d.md §3.1 states".to_owned()),
         (false, _) => Some("the plane states the roles of its inputs from placement refType 3; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, and the sign of the turn for its origin axis and plane is open (DR-12)".to_owned()),

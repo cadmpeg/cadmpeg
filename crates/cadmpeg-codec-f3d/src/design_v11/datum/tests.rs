@@ -1156,7 +1156,8 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     const TABLE: &str = "its reference table is not the RotateAngle owner";
     const REFERENCES: &str = "its placement names references that the rule does not read";
     const NOT_IN_PLANE: &str = "its origin axis does not lie in its origin plane";
-    const FRAME: &str = "its solved frame does not hold its origin axis at the RotateAngle value";
+    const FRAME: Option<&str> =
+        Some("but its solved frame does not hold its origin axis at the RotateAngle value");
     const CHECKED: Option<&str> = None;
     const OTHER_PAIR: Option<&str> =
         Some("the sign of the turn for its origin axis and plane is open");
@@ -1249,12 +1250,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         Case {
             selections: Some([X_AXIS, XZ_PLANE]),
             stored: Stored::Fixture,
-            ..base(Expect::Reason(FRAME))
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
             selections: Some([X_AXIS, XZ_PLANE]),
             stored: Stored::Moved,
-            ..base(Expect::Reason(FRAME))
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
             rotate: Some(1.0e-8),
@@ -1284,7 +1285,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         },
         Case {
             stored: Stored::Tilted(1.0e-6),
-            ..base(Expect::Reason(FRAME))
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
             stored: Stored::Tilted(1.0e-6),
@@ -1293,11 +1294,11 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         },
         Case {
             stored: Stored::Moved,
-            ..base(Expect::Reason(FRAME))
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
             stored: Stored::Fixture,
-            ..base(Expect::Reason(FRAME))
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
             selections: Some([Z_AXIS, XY_PLANE]),
