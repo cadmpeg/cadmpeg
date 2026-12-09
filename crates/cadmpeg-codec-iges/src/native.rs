@@ -2195,14 +2195,8 @@ fn index_native_inputs<'a>(
     parameters: &'a [ParameterRecord],
 ) -> NativeInputIndexes<'a> {
     let cards = native_cards(scan);
-    let mut by_directory = BTreeMap::new();
-    for record in parameters {
-        by_directory.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let by_directory = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     NativeInputIndexes {
         cards,
         by_directory,

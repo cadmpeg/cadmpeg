@@ -39,7 +39,7 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::design::selection::StepRef;
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -430,6 +430,8 @@ struct Writer<'ir> {
     physics: physics::Plan,
     /// Meshes the faces of bodies with no tessellation.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
+    /// The bodies whose B-rep faces the tessellator meshed ahead.
+    ahead: brep_array::Ahead<'ir>,
     /// The identity index of the model.
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
@@ -626,6 +628,7 @@ impl<'ir> Writer<'ir> {
                 out
             },
             definition_meshes,
+            ahead: brep_array::Ahead::default(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
                 cadmpeg_tessellate::Options::default(),
@@ -753,7 +756,7 @@ impl<'ir> Writer<'ir> {
                                     ..
                                 }
                             );
-                            self.mesh(mesh, &name, None, &placement, &[]);
+                            self.mesh(mesh, &name, None, &placement, &[], None);
                         }
                     }
                 }
@@ -766,7 +769,7 @@ impl<'ir> Writer<'ir> {
                 for tessellation in &self.ir.model.tessellations {
                     if self.is_free_mesh(tessellation) {
                         let name = names.unique(&mesh_name(tessellation));
-                        self.mesh(tessellation, &name, None, &root, &[]);
+                        self.mesh(tessellation, &name, None, &root, &[], None);
                     }
                 }
                 self.free_geometry(&mut names);
@@ -1087,7 +1090,15 @@ impl<'ir> Writer<'ir> {
                     if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence"))
                         && (!has_binding || self.binding_path(&mesh.id.to_string()).is_none()) =>
                 {
-                    self.mesh(mesh, &name, None, &placement, &[]);
+                    let instance = OccurrencePath(
+                        path.iter()
+                            .map(|placed| PathStep {
+                                occurrence: StepRef::Occurrence(placed.id.clone()),
+                                configuration: None,
+                            })
+                            .collect(),
+                    );
+                    self.mesh(mesh, &name, None, &placement, &[], Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();
                     return;
@@ -1217,7 +1228,7 @@ impl<'ir> Writer<'ir> {
                 ),
                 ..Placement::default()
             };
-            self.mesh(mesh, &name, None, &placement, &[]);
+            self.mesh(mesh, &name, None, &placement, &[], None);
         }
     }
 
@@ -1584,13 +1595,13 @@ impl<'ir> Writer<'ir> {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(tessellation, name, Some(body), &placement, &[]);
+                self.mesh(tessellation, name, Some(body), &placement, &[], None);
             }
             Geometry::Meshed(tessellation, faces) => {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.mesh(&tessellation, name, Some(body), &placement, &faces);
+                self.mesh(&tessellation, name, Some(body), &placement, &faces, None);
             }
             Geometry::Patch(face, nurbs) => {
                 let mut placement = placement.clone();
@@ -1721,6 +1732,9 @@ impl<'ir> Writer<'ir> {
         }
     }
 
+    /// Writes `tessellation` as a mesh prim. `instance` is the occurrence
+    /// the prim stands for when the mesh is written as that occurrence, so
+    /// the display color resolves the bindings made on it.
     fn mesh(
         &mut self,
         tessellation: &Tessellation,
@@ -1728,6 +1742,7 @@ impl<'ir> Writer<'ir> {
         body: Option<&Body>,
         placement: &Placement<'_>,
         faces: &[brep::FaceTriangles],
+        instance: Option<OccurrencePath>,
     ) {
         let binding = self
             .binding_path(&tessellation.id.to_string())
@@ -1812,6 +1827,7 @@ impl<'ir> Writer<'ir> {
                 AppearanceTarget::Tessellation(tessellation.id.clone()),
             );
             target.state.clone_from(&tessellation.state);
+            target.path = instance;
             let effective = self.ir.effective_display_color(&target).ok().flatten();
             let own = match &tessellation.of {
                 Meshed::Definition { color, .. } => *color,
@@ -2265,7 +2281,7 @@ impl<'ir> Writer<'ir> {
                     continue;
                 }
                 ([], [], [mesh]) if mesh_named_as(mesh, &name) => {
-                    self.mesh(mesh, &name, None, &Placement::default(), &[]);
+                    self.mesh(mesh, &name, None, &Placement::default(), &[], None);
                     continue;
                 }
                 _ => {}

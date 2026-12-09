@@ -39,6 +39,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Inspect `decoded.report().losses` before consuming geometry. Unreadable partitions and unresolved carriers produce machine-readable losses. Feature history, display attributes, and assembly placements are unimplemented.
 
+Profile curves are stated as design sketch entities. Keypoints, constraints, dimensions and other unread profile items contribute to `sketch.relations-unread`; its note names keypoints.
+
 ## Documentation
 
 - [API documentation][docs]

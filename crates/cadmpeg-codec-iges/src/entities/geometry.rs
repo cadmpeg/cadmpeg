@@ -1110,10 +1110,7 @@ fn consumed_support_sequences(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> BTreeSet<u32> {
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let entries = crate::directory::by_sequence(directory);
     let mut transform_sequences = BTreeSet::new();
     for entry in directory {
         if let Some(sequence) = positive_sequence(entry.transform).filter(|sequence| {
@@ -1540,14 +1537,8 @@ pub(crate) fn project_geometry(
         None
     };
     let directory = admitted_directory.as_deref().unwrap_or(directory);
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut boundary_vertex_derivations = Vec::new();
     let consumed = consumed_support_sequences(directory, &records);
