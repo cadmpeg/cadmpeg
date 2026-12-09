@@ -195,18 +195,16 @@ fn a_mesh_whose_faces_index_no_point_is_unreadable() {
     }
 }
 
-/// A rejected mesh drops the appearance binding that would target its
-/// tessellation with the tessellation's give-up.
+/// A rejected mesh keeps the binding on its occurrence.
 #[test]
-fn a_rejected_mesh_drops_its_appearance_binding_with_it() {
+fn a_rejected_mesh_keeps_its_occurrence_binding() {
     let text = "#usda 1.0\ndef Mesh \"M\"\n{\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\nrel material:binding = </Grey>\n}\ndef Material \"Grey\"\n{\ntoken outputs:surface.connect = </Grey/S.outputs:surface>\ndef Shader \"S\"\n{\nuniform token info:id = \"UsdPreviewSurface\"\ncolor3f inputs:diffuseColor = (0.5, 0.5, 0.5)\ntoken outputs:surface\n}\n}\n";
     let result = decode(text);
-    assert!(result.ir().model.appearance_bindings.is_empty());
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
     let tessellation = crate::ids::tessellation("/M");
     let message = format!(
         "record {tessellation} given up: the mesh states no points, or no face of three \
-         points; dropped=[{}]",
-        crate::ids::appearance_binding("/M")
+         points; dropped=[]"
     );
     assert_given_up_once(
         &result.report().losses,
