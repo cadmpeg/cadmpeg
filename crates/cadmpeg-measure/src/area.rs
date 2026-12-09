@@ -41,7 +41,7 @@ fn antiderivative(chart: &Chart, v: f64) -> Measure<f64> {
 
 /// `∮ (G(v) − G(base)) du` over one loop on an analytic chart, or
 /// `∮ F du` with the generic inner integral `F(u, v) = −∫_base^v |N(u, s)| ds`
-/// on a NURBS or extrusion chart. `scale` is the length the quadrature target
+/// on a NURBS or procedural chart. `scale` is the length the quadrature target
 /// is relative to.
 pub(crate) fn loop_integral(
     eval: &Eval<'_, '_>,
@@ -50,7 +50,11 @@ pub(crate) fn loop_integral(
     base: f64,
     scale: f64,
 ) -> Measure<LoopIntegral> {
-    if matches!(chart, Chart::Nurbs(_) | Chart::Extrusion(_)) {
+    if matches!(
+        chart,
+        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
+    ) || chart.elliptic()
+    {
         return generic_loop_integral(eval, chart, resolved, base, scale);
     }
     cut_loop_integral(eval, chart, resolved, base, None, scale)
@@ -319,14 +323,21 @@ pub(crate) fn region_area(
         else {
             continue;
         };
-        let integral = if matches!(chart, Chart::Extrusion(_)) && resolved.net_shift[0] != 0 {
+        let integral = if (matches!(chart, Chart::Procedural(_) | Chart::Canal(_))
+            || chart.elliptic())
+            && resolved.net_shift[0] != 0
+        {
             loop_integral(eval, chart, resolved, region.base, scale)?
         } else {
             shape.integral
         };
         let turns = f64::from(resolved.net_shift[0]);
         let rebase = match period {
-            Some(period) if turns != 0.0 && !matches!(chart, Chart::Extrusion(_)) => {
+            Some(period)
+                if turns != 0.0
+                    && !matches!(chart, Chart::Procedural(_) | Chart::Canal(_))
+                    && !chart.elliptic() =>
+            {
                 (antiderivative(chart, integral.base)? - antiderivative(chart, region.base)?)
                     * period
                     * turns
@@ -390,4 +401,69 @@ fn closed_region_area(
         value,
         numeric_error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loop_integral;
+    use crate::boundary::piece::Piece;
+    use crate::boundary::{LoopKind, ResolvedLoop};
+    use crate::budget::PassAllowance;
+    use crate::canonical::surface::{Chart, ConeChart};
+    use crate::context::Eval;
+    use crate::test_support::builders::service_context;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    #[test]
+    fn elliptic_cylinder_area_uses_the_surface_density() {
+        let chart = Chart::Cone(ConeChart {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            e1: Vector3::new(1.0, 0.0, 0.0),
+            e2: Vector3::new(0.0, 1.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            rho0: 2.0,
+            tau: 0.0,
+            ratio: 0.5,
+            h: 1.0,
+        });
+        let corners = [
+            [0.0, 0.0],
+            [std::f64::consts::TAU, 0.0],
+            [std::f64::consts::TAU, 3.0],
+            [0.0, 3.0],
+        ];
+        let boundary = ResolvedLoop {
+            kind: LoopKind::Ring,
+            pieces: (0..4)
+                .map(|i| {
+                    Piece::segment(
+                        corners[i],
+                        corners[(i + 1) % 4],
+                        Point3::new(0.0, 0.0, 0.0),
+                        false,
+                    )
+                })
+                .collect(),
+            net_shift: [0, 0],
+            max_gap: 0.0,
+            off_surface: 0.0,
+            deviations: Vec::new(),
+            directed: true,
+            pcurve_order: Vec::new(),
+        };
+        let ir = cadmpeg_ir::CadIr::empty();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 26);
+        let work = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &index,
+            work: &work,
+        };
+        let area = loop_integral(&eval, &chart, &boundary, 0.0, 10.0).unwrap();
+        // The ellipse perimeter is 8 E(3/4), with E the complete elliptic integral.
+        let expected = 3.0 * 9.688_448_220_547_675;
+        assert!((area.value - expected).abs() <= area.error + 1.0e-9);
+    }
 }

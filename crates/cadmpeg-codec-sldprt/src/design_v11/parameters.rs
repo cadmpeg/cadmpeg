@@ -637,7 +637,7 @@ pub(super) fn typed_cache(
 /// The number of a dimension display that states no unit (see
 /// [`display_body`]): the number Keywords shows in the document's unit
 /// (`docs/formats/sldprt.md`).
-pub(super) fn bare_display_number(text: &str) -> Option<f64> {
+pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
     display_body(text)
         .parse::<f64>()
         .ok()
@@ -711,6 +711,10 @@ pub(super) struct Readings<'a> {
     /// The dimensions whose stored value the line that drives them gives,
     /// evaluated over the values stored beside the names it reads.
     pub(super) confirmed: HashSet<ParameterId>,
+    /// The length in metres that a record of the object stream states for a
+    /// dimension whose Keywords text rounds it: the thickness and bend radius
+    /// of a sheet-metal template.
+    pub(super) exact: HashMap<ParameterId, f64>,
 }
 
 impl<'a> Readings<'a> {
@@ -730,6 +734,7 @@ impl<'a> Readings<'a> {
             driven: HashSet::new(),
             manager,
             confirmed: HashSet::new(),
+            exact: HashMap::new(),
         }
     }
 }
@@ -910,6 +915,32 @@ impl<'a> Entries<'a> {
             );
         }
         notes
+    }
+
+    /// Drop the parameters whose owner `gone` names, a feature that leaves the timeline after
+    /// these entries were read (a block instance restated as entities of its host sketch), and
+    /// the note naming them: §5.12 gives a parameter whose owner no design feature states no home.
+    pub(super) fn release(&mut self, gone: impl Fn(&FeatureId) -> bool) -> Option<LossNote> {
+        let mut released = NamedCount::default();
+        let mut kept = Vec::with_capacity(self.list.len());
+        for entry in std::mem::take(&mut self.list) {
+            if entry.owner.as_ref().is_some_and(&gone) {
+                released.push(entry.id.as_str());
+                self.ids.remove(&entry.id);
+                self.held.remove(&entry.id);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.list = kept;
+        self.by_owner.retain(|(owner, _), _| !gone(owner));
+        (!released.is_empty()).then(|| {
+            SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
+                "{} model parameters whose owner is a block instance restated as entities of its \
+                 host sketch state no design parameter: {released}",
+                released.count()
+            ))
+        })
     }
 
     /// The parameter of `owner` named `name`.
@@ -1480,6 +1511,22 @@ fn read(
                 }
             }
         },
+    };
+    let (kind, value) = match (kind, value) {
+        (kind @ (ValueKind::Quantity(Quantity::LENGTH) | ValueKind::Native(_)), None)
+            if !user && !references =>
+        {
+            let stated = shown
+                .zip(readings.exact.get(&entry.id))
+                .and_then(|(shown, stored)| {
+                    manager_rounded(shown, *stored, readings.length_unit, readings.length_places)
+                });
+            match stated {
+                Some(value) => (ValueKind::Quantity(Quantity::LENGTH), Some(value)),
+                None => (kind, None),
+            }
+        }
+        (kind, value) => (kind, value),
     };
     let (kind, value) = match (kind, value, places) {
         (

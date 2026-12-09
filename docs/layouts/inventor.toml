@@ -1206,6 +1206,90 @@ source = "spec"
 anchor = "u32 schema"
 
 [[record]]
+name = "kernel_carrier_header_schema_29"
+kind = "byte"
+section = "5"
+anchor = "Carrier schema 29 has a 22-byte header"
+size = 22
+
+[[record.field]]
+name = "header_state"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 header state"
+
+[[record.field]]
+name = "header_kind"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "u16 header kind"
+
+[[record.field]]
+name = "header_value"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "u32 header value"
+
+[[record.field]]
+name = "schema"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "u32 schema"
+
+[[record.field]]
+name = "value_a"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "Two u32 header values follow the schema"
+
+[[record.field]]
+name = "value_b"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "Two u32 header values follow the schema"
+
+[[record]]
+name = "kernel_carrier_footer_schema_29"
+kind = "byte"
+section = "5"
+anchor = "a 16-byte footer"
+size = 16
+
+[[record.field]]
+name = "kernel_end"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 kernel end"
+
+[[record.field]]
+name = "selected_key"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 selected key"
+
+[[record.field]]
+name = "delta_state"
+offset = 8
+type = "i32"
+source = "spec"
+anchor = "i32 delta state"
+
+[[record.field]]
+name = "history_reference"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "u32 history reference"
+
+[[record]]
 name = "protein_header"
 kind = "byte"
 section = "7"
@@ -1303,6 +1387,69 @@ offset = 47
 type = "bytes[8]"
 source = "spec"
 anchor = "padding bytes[8] = 0"
+
+[[record]]
+name = "pm_app_default_style_compact"
+kind = "byte"
+section = "10"
+anchor = "Segment major version 10 and below use a 51-byte compact payload"
+size = 51
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "header_value u32"
+
+[[record.field]]
+name = "header_id"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "header_id u16"
+
+[[record.field]]
+name = "legacy_value"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "legacy_value u32"
+
+[[record.field]]
+name = "material_reference"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "material_reference u32"
+
+[[record.field]]
+name = "rendering_style_reference"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "rendering_style_reference u32"
+
+[[record.field]]
+name = "related_references"
+offset = 18
+type = "u32[7]"
+source = "spec"
+anchor = "related_references u32[7]"
+
+[[record.field]]
+name = "state"
+offset = 46
+type = "u8"
+source = "spec"
+anchor = "state u8"
+
+[[record.field]]
+name = "terminal_reference"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "terminal_reference u32"
 
 [[record]]
 name = "pm_app_rendering_style_current_prefix"
@@ -1563,7 +1710,7 @@ anchor = "title_count u32"
 name = "assembly_occurrence_prefix"
 kind = "byte"
 section = "9"
-anchor = "Before segment major version 28 the fields from header_value through related_count occupy 50 bytes"
+anchor = "From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes"
 size = 50
 
 [[record.field]]
@@ -1813,7 +1960,7 @@ kind = "byte"
 section = "9"
 anchor = "A visibility-off record has type"
 size = 22
-note = "The occurrence keys follow at offset 22, then one zero trailer byte; later bytes are retained."
+note = "The ordered occurrence keys follow at offset 22. The complete key array and one zero trailer byte fit within the payload; later bytes are retained."
 parsed_by = "crates/cadmpeg-codec-inventor/src/assembly.rs"
 
 [[record.field]]
@@ -2057,6 +2204,7 @@ anchor = "second_operand u32"
 
 [[record]]
 name = "pm_dc_edge_selector_prefix"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs"
 kind = "byte"
 section = "13"
 anchor = "The fixed selector prefix after the content header contains"
@@ -2110,6 +2258,55 @@ offset = 18
 type = "u32"
 source = "spec"
 anchor = "The fixed selector prefix after the content header contains"
+
+[[record]]
+name = "pm_dc_edge_selector_prefix_unqualified"
+kind = "byte"
+section = "13"
+anchor = "In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word."
+size = 18
+
+[[record.field]]
+name = "state"
+offset = 0
+type = "i32"
+source = "spec"
+anchor = "The fixed selector prefix after the content header contains"
+
+[[record.field]]
+name = "enabled"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "The fixed selector prefix after the content header contains"
+
+[[record.field]]
+name = "form"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "The fixed selector prefix after the content header contains"
+
+[[record.field]]
+name = "body_reference"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "The fixed selector prefix after the content header contains"
+
+[[record.field]]
+name = "topology"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "The fixed selector prefix after the content header contains"
+
+[[record.field]]
+name = "naming_form"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word."
 
 [[record]]
 name = "meta_segment_pair"
@@ -6118,3 +6315,353 @@ offset = 9
 type = "u32"
 source = "spec"
 anchor = "`third:u32`"
+
+[[record]]
+name = "am_rx_component_reference"
+kind = "byte"
+section = "9"
+anchor = "is a component reference record"
+size = 19
+note = "Segment major version 10."
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "header_value u32 = 0 header_id u16 version_word u32 = 6 reference_index u32"
+value = 0
+
+[[record.field]]
+name = "header_id"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "header_id u16 version_word u32 = 6 reference_index u32"
+
+[[record.field]]
+name = "version_word"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "version_word u32 = 6 reference_index u32"
+value = 6
+
+[[record.field]]
+name = "reference_index"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "reference_index u32 state u8"
+
+[[record.field]]
+name = "state"
+offset = 14
+type = "u8"
+source = "spec"
+anchor = "reference_index u32 state u8"
+
+[[record.field]]
+name = "value"
+offset = 15
+type = "u32"
+source = "spec"
+anchor = "state u8 value u32"
+
+[[record]]
+name = "assembly_component_state_prefix"
+kind = "byte"
+section = "9"
+anchor = "In segment major version 10, the state-record suffix"
+size = 30
+note = "Segment major 10. The remaining suffix bytes follow the placement key."
+parsed_by = "crates/cadmpeg-codec-inventor/src/assembly.rs"
+
+[[record.field]]
+name = "header_value"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "header_value u32"
+
+[[record.field]]
+name = "header_id"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "header_id u16"
+
+[[record.field]]
+name = "header_version"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "u32 version word 6"
+
+[[record.field]]
+name = "next_reference"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "next_reference u32"
+
+[[record.field]]
+name = "flags"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "flags u32"
+
+[[record.field]]
+name = "flags_version"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "u32 version word 18"
+
+[[record.field]]
+name = "state_value"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "state_value u32"
+
+[[record.field]]
+name = "placement_key"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "placement_key u32"
+
+[[record]]
+name = "long_meta_reference_prefix"
+kind = "byte"
+section = "3"
+anchor = "Each entry starts with a 48-byte prefix"
+size = 48
+parsed_by = "crates/cadmpeg-codec-inventor/src/records/long_references.rs"
+
+[[record.field]]
+name = "identifiers"
+offset = 0
+type = "bytes[48]"
+source = "spec"
+anchor = "three 16-byte identifiers in stored order"
+
+[[record]]
+name = "profile_carrier_header_class_offsets"
+kind = "byte"
+section = "5"
+anchor = "profile kernel carrier has a 22-byte class-offset header"
+size = 22
+
+[[record.field]]
+name = "header_state"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`header_state:u32`"
+
+[[record.field]]
+name = "header_kind"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "`header_kind:u16`"
+
+[[record.field]]
+name = "first_class_offset"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "`first_class_offset:u32`"
+
+[[record.field]]
+name = "header_value"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "`header_value:u32`"
+
+[[record.field]]
+name = "second_class_offset"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "`second_class_offset:u32`"
+
+[[record.field]]
+name = "schema"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "`schema:u32`"
+
+[[record]]
+name = "pm_dc_spatial_sketch_prefix"
+kind = "byte"
+section = "12"
+anchor = "Its state content header is followed by"
+parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/spatial.rs"
+size = 8
+note = "Offsets start after the state content header in segment major version 31. The type-8 entity-reference array follows this prefix."
+
+[[record.field]]
+name = "state"
+offset = 0
+type = "i32"
+source = "spec"
+anchor = "state:i32"
+
+[[record.field]]
+name = "count_value"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "count_value:u32"
+
+[[record]]
+name = "pm_dc_spatial_sketch_tail"
+kind = "byte"
+section = "12"
+anchor = "The record ends after `upper`"
+parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/spatial.rs"
+size = 56
+note = "Offsets start after the type-8 entity-reference array in segment major version 31."
+
+[[record.field]]
+name = "values"
+offset = 0
+type = "u32[2]"
+source = "spec"
+anchor = "values:u32[2]"
+
+[[record.field]]
+name = "lower"
+offset = 8
+type = "f64[3]"
+source = "spec"
+anchor = "lower:f64[3]"
+
+[[record.field]]
+name = "upper"
+offset = 32
+type = "f64[3]"
+source = "spec"
+anchor = "upper:f64[3]"
+
+
+
+[[record]]
+name = "pm_dc_member_curve_weight_lane"
+kind = "slot"
+section = "12"
+anchor = "`weight_count` and `pole_count` bound separate lanes"
+parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs"
+note = "The weight lane follows the variable-length knot lane. Its count is independent of the pole count."
+
+[[record.field]]
+name = "weight_count"
+type = "u32"
+source = "spec"
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "weight_value"
+type = "u32"
+source = "spec"
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "scalar_width"
+type = "u32"
+source = "spec"
+value = 8
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "weights"
+type = "array"
+source = "spec"
+anchor = "`weight_count` f64 values"
+
+[[record]]
+name = "ole_typed_property_header"
+kind = "byte"
+section = "6"
+anchor = "A typed-property header"
+size = 4
+parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type u16"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "zero padding u16"
+
+[[record]]
+name = "ole_code_page_property"
+kind = "byte"
+section = "6"
+anchor = "A code-page property"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type VT_I2"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "zero padding u16"
+
+[[record.field]]
+name = "code_page"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "code-page u16"
+
+[[record.field]]
+name = "value_padding"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "zero value-padding u16"
+
+
+[[record]]
+name = "meta_reverse_header"
+kind = "byte"
+section = "3"
+anchor = "The reverse-section header stores"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/records.rs"
+
+[[record.field]]
+name = "previous_span"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`previous_span:u32`"
+
+[[record.field]]
+name = "discriminator"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`discriminator:u32`"

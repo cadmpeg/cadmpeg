@@ -20,7 +20,9 @@ fn test_context() -> cadmpeg_core::decode::DecodeContext<'static> {
 }
 
 fn end_count(payload: &[u8], resolved_count: Option<u32>) -> i64 {
-    walk(payload, resolved_count, &test_context()).unwrap().end
+    walk(payload, resolved_count, &[], &test_context())
+        .unwrap()
+        .end
 }
 
 /// `moPart_c` and `moNodeName_c` declared, then one more name object. The
@@ -213,8 +215,67 @@ fn a_map_with_two_classes_one_index_apart_does_not_reconcile() {
         stream.extend_from_slice(&opening);
     }
     assert_eq!(end_count(&stream, Some(12)), 12);
-    assert_eq!(class_index_map(&stream, 12, &test_context()).unwrap(), None);
-    assert!(!walk(&stream, Some(12), &test_context())
+    assert_eq!(
+        class_index_map(&stream, 12, &[], &test_context()).unwrap(),
+        None
+    );
+    assert!(!walk(&stream, Some(12), &[], &test_context())
         .unwrap()
         .reconciles(12));
+}
+
+/// A `ResolvedFeatures` stream: a map count, a u16, and one object for each entry, a class
+/// tag and the object's opening.
+fn features_with(objects: &[(u16, [u8; 6])]) -> Vec<u8> {
+    let mut stream = 0_u32.to_le_bytes().to_vec();
+    stream.extend_from_slice(&[0, 0]);
+    for (index, opening) in objects {
+        stream.extend_from_slice(&tag(*index));
+        stream.extend_from_slice(opening);
+    }
+    stream
+}
+
+fn end_with_features(payload: &[u8], features: &[u8]) -> i64 {
+    walk(payload, None, features, &test_context()).unwrap().end
+}
+
+#[test]
+fn a_feature_object_of_the_declared_index_keeps_the_declaration_there() {
+    // `moThing_c` takes 7 at its declaration. Three tags of 12 follow the opening in the
+    // object stream, which moves the class to 12 and opens three objects. A tag of 7
+    // before the opening in the feature stream shows that the class holds 7: the tags of
+    // 12 name no class.
+    let opening = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    let mut stream = named_part();
+    stream.extend(declaration("moThing_c"));
+    stream.extend_from_slice(&opening);
+    for _ in 0..3 {
+        stream.extend_from_slice(&tag(12));
+        stream.extend_from_slice(&opening);
+    }
+    assert_eq!(end_with_features(&stream, &[]), 17);
+    assert_eq!(
+        end_with_features(&stream, &features_with(&[(7, opening)])),
+        9
+    );
+}
+
+#[test]
+fn a_reference_site_does_not_move_a_class_the_feature_stream_holds_at_its_index() {
+    // The tags of 9 move `moThing_c` from 7 to 9 and open four objects. Two tags of 13
+    // follow the opening: without feature evidence they move the class again. The
+    // feature stream holds five objects of the class at 9 and one at 13.
+    let opening = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    let mut stream = named_part();
+    stream.extend(declaration("moThing_c"));
+    stream.extend_from_slice(&opening);
+    for index in [9, 9, 9, 9, 13, 13] {
+        stream.extend_from_slice(&tag(index));
+        stream.extend_from_slice(&opening);
+    }
+    assert_eq!(end_with_features(&stream, &[]), 17);
+    let mut held = vec![(9, opening); 5];
+    held.push((13, opening));
+    assert_eq!(end_with_features(&stream, &features_with(&held)), 15);
 }

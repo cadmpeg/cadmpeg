@@ -67,9 +67,22 @@ pub(crate) fn bind_scalar_operands(
             .iter()
             .flat_map(|history| &history.features)
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
             .filter_map(|feature| Some((names.of(feature)?.offset, feature.id.as_str())))
             .collect::<Vec<_>>();
         starts.sort_unstable_by_key(|left| left.0);
+        if histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .any(|feature| {
+                feature.input_class.as_deref() == Some("moSketchBitmap_c")
+                    && names.of(feature).is_some()
+            })
+        {
+            notes.push(crate::loss::SldprtLossCode::SketchBitmapOwnershipAssumed.note(
+                "Sketch geometry after a picture object uses the enclosing feature interval (EV-165).",
+            ));
+        }
         for (index, &(start, feature_id)) in starts.iter().enumerate() {
             let end = starts.get(index + 1).map(|next| next.0);
             for entity in lane.sketch_entities.iter_mut().filter(|entity| {

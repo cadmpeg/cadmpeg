@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -349,6 +350,43 @@ fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
     .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
+/// The origin axis that the selection of a kind-`8` direction `record` names,
+/// where `direction`, the direction of the run, lies along that axis. An axis
+/// across the direction charges the disagreement of the record.
+fn origin_axis(
+    record: &DesignRectangularPatternDirection,
+    direction: Option<UnitVector3>,
+    source: &mut Source<'_>,
+) -> Option<PrincipalEntity> {
+    if record.selection_kind != 8 {
+        return None;
+    }
+    let axis = source
+        .read
+        .origin_axis(source.scope, record.selection_identity?.value)?;
+    let (entity, name, unit) = [
+        (PrincipalEntity::XAxis, "X", Vector3::new(1.0, 0.0, 0.0)),
+        (PrincipalEntity::YAxis, "Y", Vector3::new(0.0, 1.0, 0.0)),
+        (PrincipalEntity::ZAxis, "Z", Vector3::new(0.0, 0.0, 1.0)),
+    ]
+    .get(axis)
+    .copied()?;
+    let along = direction.is_some_and(|direction| {
+        1.0 - Vector3::from(direction).dot(unit).abs() <= EPS_DIRECTION_AGREEMENT
+    });
+    if !along {
+        source.assume(
+            F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
+            format_args!(
+                "the selection of direction record {} names the origin {name} axis, which does not lie along the direction; the direction pick stays native",
+                record.record_index
+            ),
+        );
+        return None;
+    }
+    Some(entity)
+}
+
 fn run(
     stored: &DesignRectangularPatternConstruction,
     axis: usize,
@@ -377,7 +415,25 @@ fn run(
             Dimension::Parameter(parameter.id.clone())
         });
     let selection = match record {
-        Some(record) => Some(source.records([record.selection_record_index], "a direction")),
+        Some(record) => {
+            let mut pick = source
+                .read
+                .pick(source.scope, record.selection_record_index);
+            // Only a pick that names nothing and caches no geometry takes the axis.
+            let native = pick.target == PickTarget::Native { within: None }
+                && pick.witness.is_none()
+                && pick.resolved.is_none();
+            if let Some(entity) = native
+                .then(|| origin_axis(record, direction, source))
+                .flatten()
+            {
+                pick.target = PickTarget::Principal {
+                    entity,
+                    container: None,
+                };
+            }
+            Some(source.selection(vec![pick], "a direction"))
+        }
         None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
         None if direction.is_none() => Some(super::selections::unread()),
         None => None,
