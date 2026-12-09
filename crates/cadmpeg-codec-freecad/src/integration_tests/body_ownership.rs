@@ -14,12 +14,6 @@ fn link(name: &str, target: &str) -> String {
     )
 }
 
-fn xlink(target: &str) -> String {
-    format!(
-        r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="{target}"/></Property>"#
-    )
-}
-
 fn group(name: &str, members: &[&str]) -> String {
     let mut links = String::new();
     for member in members {
@@ -57,8 +51,8 @@ fn decode(
             "Assembly",
             vec![group("Group", &["LinkA", "LinkB"])],
         ),
-        ("App::Link", "LinkA", vec![xlink("BodyA")]),
-        ("App::Link", "LinkB", vec![xlink("BodyB")]),
+        ("App::Link", "LinkA", vec![link("LinkedObject", "BodyA")]),
+        ("App::Link", "LinkB", vec![link("LinkedObject", "BodyB")]),
         (
             "PartDesign::Body",
             "BodyA",

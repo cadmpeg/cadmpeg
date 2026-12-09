@@ -593,6 +593,12 @@ fn linked_target<'a>(
 ) -> Option<crate::native::LinkTarget> {
     sole(
         stored(owned, name, |property| {
+            let (expected_type, root) =
+                if name == "LinkedObject" && property.type_name == "App::PropertyLink" {
+                    ("App::PropertyLink", "Link")
+                } else {
+                    (expected_type, root)
+                };
             Ok(single_link(property, expected_type, root, name)?.cloned())
         }),
         unreadable,
