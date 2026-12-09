@@ -901,14 +901,18 @@ fn studio_in(
             && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
             && sweep::validate_record(feature).is_ok()
         {
+            let mut charged = Report::default();
             if let Ok(resolved) = features::validate_dependencies(
                 feature,
                 &Operation::Sweep,
                 ordinal,
                 &inputs,
                 &history,
+                &mut charged,
+                name,
             ) {
                 dependencies = resolved;
+                report.notes.append(&mut charged.notes);
             }
         }
         if mapped.is_ok() {
