@@ -62,24 +62,56 @@ fn configuration(row: &Value) -> Option<BTreeMap<String, String>> {
 
 pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a str> {
     let config = configuration(instance)?;
-    entries(manifest).find_map(|(entry, prefix)| {
-        let identity = ["documentId", "elementId"].iter().all(|key| {
+    let identity = |entry: &Value| {
+        ["documentId", "elementId"].iter().all(|key| {
             entry
                 .get(key)
                 .and_then(Value::as_str)
                 .is_some_and(|value| instance.get(key).and_then(Value::as_str) == Some(value))
-        });
-        let (entry_key, instance_key) = if entry.get("versionId").is_some() {
-            ("versionId", "documentVersion")
+        })
+    };
+    let supplied = supplied_microversion(manifest, instance, identity);
+    entries(manifest).find_map(|(entry, prefix)| {
+        let (entry_key, stated) = if entry.get("versionId").is_some() {
+            ("versionId", nonempty(instance, "documentVersion"))
         } else {
-            ("microversionId", "documentMicroversion")
+            (
+                "microversionId",
+                nonempty(instance, "documentMicroversion").or(supplied),
+            )
         };
         let version = entry
             .get(entry_key)
             .and_then(Value::as_str)
-            .is_some_and(|value| instance.get(instance_key).and_then(Value::as_str) == Some(value));
-        (identity && version && configuration(entry).as_ref() == Some(&config)).then_some(prefix)
+            .is_some_and(|value| stated == Some(value));
+        (identity(entry) && version && configuration(entry).as_ref() == Some(&config))
+            .then_some(prefix)
     })
+}
+
+/// The microversion that the external reference entries supply for an
+/// instance that omits `documentMicroversion`: the one `microversionId` of
+/// the entries for the instance's document and element.
+fn supplied_microversion<'a>(
+    manifest: &'a Value,
+    instance: &Value,
+    identity: impl Fn(&Value) -> bool,
+) -> Option<&'a str> {
+    if nonempty(instance, "documentMicroversion").is_some() {
+        return None;
+    }
+    let mut microversions = entries(manifest)
+        .filter(|(entry, _)| identity(entry))
+        .filter_map(|(entry, _)| nonempty(entry, "microversionId"));
+    let first = microversions.next()?;
+    microversions.all(|other| other == first).then_some(first)
+}
+
+fn nonempty<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
@@ -102,6 +134,23 @@ mod tests {
         assert_eq!(resolve(&manifest, &instance), None);
         manifest["external"][0]["fetched"] = json!("external/0");
         manifest["external_format"] = json!(0);
+        assert_eq!(resolve(&manifest, &instance), None);
+    }
+
+    #[test]
+    fn an_omitted_instance_microversion_takes_the_one_entry_microversion() {
+        let mut manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","microversionId":"m","fetched":"external/0"}]});
+        let mut instance = json!({"documentId":"doc","elementId":"studio"});
+        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
+        instance["documentMicroversion"] = json!("");
+        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
+        instance["documentMicroversion"] = json!("other");
+        assert_eq!(resolve(&manifest, &instance), None);
+        instance["documentMicroversion"] = json!("");
+        manifest["external"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"documentId":"doc","elementId":"studio","microversionId":"n","fetched":"external/1"}));
         assert_eq!(resolve(&manifest, &instance), None);
     }
 }
