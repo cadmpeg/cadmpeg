@@ -1916,6 +1916,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-238. Geometry of generated edge identities
+
+**Question.** How does a generated edge identity select its source curve when its hops do not supply the bounding surface identities?
+
+**Known.** A `moEdgeRef_c` record has a 38-byte header with a u32 hop count at +8. Each hop is an object pointer to an identity representation. A `moSimpleEdgeIdRep_c` identity writes a u32 after its `moFR_c` producer reference. Surface identities supply feature, class, and class fields for bounding-face names. A native edge path retains the producer reference and local identifiers when the decoder cannot read these face names.
+
+**Need.** Save a part with a fillet and a chamfer on an edge from an earlier feature. Change only the selected edge, then compare the edge identity, producer reference, source curve, and adjacent face identities.
+
 ### EV-195. Blend edge operands and mark references
 
 **Question.** Which edge vectors select the operands of a blend when every vector lies inside a mark record?
