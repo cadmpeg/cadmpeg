@@ -129,7 +129,7 @@ pub use subd::{
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
 #[doc(hidden)]
 pub use validate::admit::{
-    admit, admit_closed_topology, admit_with_additional_native_identities, admit_with_annotations,
+    admit, admit_closed_topology, admit_with_annotations, admits_with_additional_native_identities,
     Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE,
 };
 pub use validate::{validate_neutral, validate_neutral_with_source_fidelity};
