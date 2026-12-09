@@ -330,7 +330,7 @@ pub(crate) enum F3dLossCode {
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
     DecalPlacementNormalAssumed,
-    /// A Decal placement is read with its image unreflected from the side that the stored normal points away from, or with a set flag byte after `V` as a reversed image axis.
+    /// A Decal placement is read with the stored normal as the outward face normal of the image frame, or with a set flag byte after `V` as a reversed image axis.
     DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
@@ -435,6 +435,10 @@ pub(crate) enum F3dLossCode {
     FeaturePointDirectionInputsUnrepresented,
     HoleParametersIndependentAssumed,
     HoleExtentLeadingWordAssumed,
+    /// A Through All Hole whose face operand after its role-0x5 body has the
+    /// faces of its role-0x4 body as candidates is read with that operand as
+    /// no extent face.
+    HoleThroughAllBodyFaceAssumed,
     /// A tapped Hole without a thread minor diameter keeps its stored diameter.
     HoleTappedDiameterStored,
     /// A Hole with an absent stored diameter uses its Thread minor diameter as the bore.
@@ -953,6 +957,8 @@ pub(crate) enum F3dLossCode {
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
     FeatureSplitToolFaceUnresolved,
+    /// A Split Body tool of Sketch curves is projected along the Sketch normal.
+    FeatureSplitSketchNormalAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -1582,6 +1588,7 @@ impl F3dLossCode {
             }
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
+            Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
             Self::HoleTappedDiameterStored => "feature.hole-tapped-diameter-stored",
             Self::HoleTaperTappedBoreCylindrical => "feature.hole-taper-tapped-bore-cylindrical",
@@ -1956,6 +1963,7 @@ impl F3dLossCode {
             Self::FeatureSplitBodyFaceToolGroupAssumed => {
                 "feature.split-body-face-tool-group-assumed"
             }
+            Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
@@ -2403,6 +2411,7 @@ impl F3dLossCode {
             | Self::FeaturePointDirectionInputsUnrepresented
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
+            | Self::HoleThroughAllBodyFaceAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -2663,6 +2672,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSplitToolFaceUnresolved
+            | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -2983,6 +2993,7 @@ impl F3dLossCode {
             | Self::FeaturePointDirectionInputsUnrepresented
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
+            | Self::HoleThroughAllBodyFaceAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -3233,6 +3244,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSplitToolFaceUnresolved
+            | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3684,6 +3696,7 @@ mod tests {
                 "feature.point-direction-inputs-unrepresented",
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
+                "feature.hole-through-all-body-face-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
                 "feature.hole-taper-tapped-bore-cylindrical",
@@ -3947,6 +3960,7 @@ mod tests {
                 "feature.split-tool-extension-unresolved",
                 "feature.split-body-face-tool-group-assumed",
                 "feature.split-tool-face-unresolved",
+                "feature.split-sketch-normal-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

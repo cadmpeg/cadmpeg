@@ -1684,7 +1684,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** Which surface does a `Split` scope cut with when its role-`0x0000002100000000` tool group has one member that selects a Sketch curve?
 
-**Known.** `f3d.md` §3.1 "A `Split` scope has two nonempty counted construction groups that partition its ordered references" gives the member form: the primary identity names one planar Sketch and the secondary identity names a curve in that Sketch. The decoder projects the member as a Sketch-entity pick of the splitting tool and reports `feature.split-tool-face-unresolved`, because the pick does not state the surface that the split cuts with.
+**Known.** `f3d.md` §3.1 "A `Split` scope has two nonempty counted construction groups that partition its ordered references" gives the member form: the primary identity names one planar Sketch and the secondary identity names a curve in that Sketch. The member selects a Sketch entity. The projection direction has no separately decoded control. The most likely reading projects the curve along its Sketch normal and charges `feature.split-sketch-normal-assumed`.
 
 **Need.** Saves of one Split Body whose tool is a Sketch line, an open Sketch spline, and a closed Sketch profile, each with the stored result bodies and the extension Boolean on and off.
 
@@ -1934,9 +1934,9 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Which face do the `bounded_face` operands of a Hole scope name?
 
-**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references and names no face; `f3d.md` §3.1 "A Through All `Hole` can also store" excludes it from the start-face test.
+**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references. `f3d.md` §3.1 "A Through All `Hole` can also store" gives the form whose face lanes and support contexts are empty. In a second form, the role-`0x0000000400000000` group has one whole-body member, each reference of that member has preceding candidate faces, each of these faces has a numeric slot, and together they are two or more faces. The operand's candidate, unreferenced candidate and preceding candidate lanes each hold exactly these faces, and its changed lane and the active, preceding and changed preceding slots of its support contexts hold only these faces. These lanes do not identify one face. The decoder reads the operand of the second form as no start face and no extent face and reports `feature.hole-through-all-body-face-assumed`. An operand with other face lanes keeps every face operand in the start-face test.
 
-**Need.** A Hole whose start face, end face, and body bottom face are three different faces.
+**Need.** A Hole whose start face, end face, and body bottom face are three different faces. A Through All Hole where that operand's lanes hold only some faces of the body, so that they identify the face that the operand names.
 
 **Conflict.** None.
 

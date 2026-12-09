@@ -297,7 +297,7 @@
             "payload_len": 126,
             "payload_offset": 4,
             "payload_sha256": "4474a8a9e83fcd67903be2ef864c2282573f36f4f0c3b65aa468486f1932d865",
-            "selector": 0,
+            "selector": 256,
             "token": "seg",
             "trailer_len": 0,
             "trailer_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -309,9 +309,9 @@
         "segment_bulk": [
           {
             "compressed_len": 141,
-            "compressed_sha256": "f8c963587cd6d5224db289db2e07a677bcfc616165af9a085a7c2f37a934e270",
+            "compressed_sha256": "39777bc5319e033188220177bbf8353e540b6aa3507e20f63005df1885d3943b",
             "expanded_len": 138,
-            "expanded_sha256": "1a133b9bfcc466cccf67daad148e3033866358db9b6b82b509e13e4f8a53ef86",
+            "expanded_sha256": "94172ddd89db7a40843bbf9c6543034dc4358572fb5ad1634fc07be2227ef967",
             "form": 260,
             "id": "inventor:rse:segment-bulk#seg",
             "prefix": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
@@ -622,18 +622,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "rse.record-selector-assumed",
-            "kind": "noncanonical_source_syntax",
-            "namespace": "inventor"
-          }
-        },
-        "message": "Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "rse.segment-pair-untyped",
             "kind": "record_not_typed",
             "namespace": "inventor"
@@ -659,7 +647,7 @@
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "e531689d06aa6dd0b5465c36aeb99b62e52deedf5cde9f56b1db50cda72bb02a",
+    "decode_digest": "f986c742dda8ea48fca49229e7b7cc48a15951fb14311df7c2ea459817d42a6e",
     "file_digests": {},
     "retained_records": {
       "inventor:kernel:carrier#seg-0": {

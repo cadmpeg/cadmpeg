@@ -1871,38 +1871,47 @@ fn project_with_type_130_policy(
     sequences: &mut super::geometry::SourceSequences,
     only_type_130_children: bool,
 ) -> Result<WireProjectionOutcome, CodecError> {
+    let mut decoded = BTreeSet::new();
+    let mut losses = Vec::new();
+    let mut wire_edges = Vec::new();
     if !directory
         .iter()
         .any(|entry| entry.entity_type == 102 && entry.form == 0)
     {
         return Ok(WireProjectionOutcome {
-            decoded: BTreeSet::new(),
-            losses: Vec::new(),
-            wire_edges: Vec::new(),
+            decoded,
+            losses,
+            wire_edges,
+        });
+    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
+    // Each policy pass projects only its own composites. A pass with none
+    // returns before indexing the document's curves, edges and vertices.
+    let composites = directory
+        .iter()
+        .filter(|entry| {
+            entry.entity_type == 102
+                && entry.form == 0
+                && has_type_130_child(entry.sequence, &entries, &records, global.global_table())
+                    == only_type_130_children
+        })
+        .collect::<Vec<_>>();
+    if composites.is_empty() {
+        return Ok(WireProjectionOutcome {
+            decoded,
+            losses,
+            wire_edges,
         });
     }
     // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
-    let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
-    let mut decoded = BTreeSet::new();
-    let mut losses = Vec::new();
-    let mut wire_edges = Vec::new();
-
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();
 
-    for entry in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 102 && entry.form == 0)
-    {
-        if has_type_130_child(entry.sequence, &entries, &records, global.global_table())
-            != only_type_130_children
-        {
-            continue;
-        }
+    for entry in composites {
         let Some(use_flag) = entry
             .status
             .use_flag(global.global_table())

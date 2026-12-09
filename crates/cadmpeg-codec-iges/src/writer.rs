@@ -155,6 +155,7 @@ mod placement;
 mod rational_support;
 mod shell_groups;
 mod source_global;
+mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
 mod unbounded_uses;
@@ -680,7 +681,8 @@ fn synthesize(
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
-    let resolved = placement::resolve_placed_surfaces(lowering.ir.as_ref());
+    let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
+    let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
     let mut range_losses = Vec::new();
     let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
