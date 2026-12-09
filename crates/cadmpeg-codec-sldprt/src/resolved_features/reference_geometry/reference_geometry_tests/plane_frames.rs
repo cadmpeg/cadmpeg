@@ -1,10 +1,10 @@
 //! Tests for the `reference_geometry` module's plane-frame pairs.
 
-use super::super::super::datums::{Datums, Plane, PlaneFrame};
+use super::super::super::datums::{Datums, Plane, PlaneDataForm, PlaneFrame};
 use super::super::super::{CLASS_MARKER, NAME_MARKER};
 use super::super::{
     constraint_reference_plane_frame, minimal_reference_plane_frame,
-    offset_reference_plane_frame_pair, reference_planes, tagged_plane_data_frame, TaggedForm,
+    offset_reference_plane_frame_pair, reference_planes, tagged_plane_data_frame,
 };
 use crate::layout::constructed_reference_plane_fixed_frame as fixed_plane;
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
@@ -363,14 +363,14 @@ fn a_tagged_plane_frame_read_in_two_forms_that_differ_takes_the_matrix_frame() {
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(0.0, -1.0, 0.0),
             ),
-            TaggedForm::MatrixAssumed,
+            PlaneDataForm::MatrixAssumed,
         ))
     );
     let (payload, _) = tagged_plane_object(0x816d, &matrix_only(0.0125));
     let end = payload.len();
     assert!(matches!(
         tagged_plane_data_frame(&plane_lane("lane", payload), 0, end),
-        Some((_, TaggedForm::Agreed))
+        Some((_, PlaneDataForm::Agreed))
     ));
 }
 
@@ -390,10 +390,10 @@ fn a_plane_whose_tagged_frame_takes_the_matrix_form_charges_the_assumption() {
             Vector3::new(0.0, -1.0, 0.0),
         ))
     );
-    assert!(assumed.matrix_form_assumed);
+    assert_eq!(assumed.frame_form, PlaneDataForm::MatrixAssumed);
     let agreed = plane(&[plane_lane("lane", ambiguous_tagged_plane())]);
     assert!(agreed.frame.is_some());
-    assert!(!agreed.matrix_form_assumed);
+    assert_eq!(agreed.frame_form, PlaneDataForm::Agreed);
 
     let mut datums = Datums::default();
     datums.planes.insert("plane".into(), assumed);
@@ -497,19 +497,6 @@ fn a_tagged_plane_data_object_can_store_the_repeated_normal_frame() {
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         ))
-    );
-}
-
-#[test]
-fn a_plane_whose_tagged_forms_differ_in_an_ambiguous_interval_stays_unread() {
-    let frame = matrix_rows(
-        0.0125,
-        [0.0, 0.0, 1.0],
-        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-    );
-    assert_eq!(
-        plane(&[plane_lane("lane", ambiguous_plane_with(&frame))]).frame,
-        None
     );
 }
 

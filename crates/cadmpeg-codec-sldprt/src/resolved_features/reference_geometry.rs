@@ -3,7 +3,7 @@
 use super::compact_reference_planes::principal_sketch_frame;
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
-    plane_distance, AxesFrame, Axis, Plane, PlaneFace, PlaneFaceIdentity, PlaneFrame,
+    plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity, PlaneFrame,
 };
 use super::scalars::FeatureObjectNames;
 use super::selections::{
@@ -294,7 +294,8 @@ pub(super) fn reference_planes(
                         .then(|| tagged_plane_data_frame(lane, start, end))
                         .flatten();
                     from_tag = frame.is_some();
-                    tag_assumed = frame.is_some_and(|(_, form)| form == TaggedForm::MatrixAssumed);
+                    tag_assumed =
+                        frame.is_some_and(|(_, form)| form == PlaneDataForm::MatrixAssumed);
                     frame.map(|(frame, _)| frame)
                 };
                 match explicit_reference_plane_frame(bytes) {
@@ -553,7 +554,11 @@ pub(super) fn reference_planes(
             plane.constructed = plane.frame.is_some()
                 && unique_u_axis_sources.get(&key)
                     == Some(&SketchPlaneUAxisSource::ConstructedMidPlane);
-            plane.matrix_form_assumed = plane.frame.is_some() && matrix_assumed.contains(&key);
+            plane.frame_form = if plane.frame.is_some() && matrix_assumed.contains(&key) {
+                PlaneDataForm::MatrixAssumed
+            } else {
+                PlaneDataForm::Agreed
+            };
         }
     }
     Ok(planes)
@@ -655,16 +660,6 @@ fn plane_data_head(lane: &FeatureInputLane, start: usize, end: usize) -> Option<
         .find_map(|at| plane_data_head_at(payload, at))
 }
 
-/// How the frame of a plane-data object written as a class token is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TaggedForm {
-    /// Every form that reads at the token gives the frame.
-    Agreed,
-    /// The 121-byte matrix form and the 97-byte fixed form read different
-    /// frames, and the matrix frame owns the fixed form's bytes.
-    MatrixAssumed,
-}
-
 /// The frame at the head of the plane-data object of the reference plane
 /// whose object spans `start..end`, where that object follows a class token
 /// behind six zero bytes (`sldprt.md` §2): the one frame that the 121-byte
@@ -675,7 +670,7 @@ fn tagged_plane_data_frame(
     lane: &FeatureInputLane,
     start: usize,
     end: usize,
-) -> Option<(ReferencePlaneFrame, TaggedForm)> {
+) -> Option<(ReferencePlaneFrame, PlaneDataForm)> {
     let payload = lane
         .native_payload
         .get(..end.min(lane.native_payload.len()))?;
@@ -698,20 +693,20 @@ fn tagged_plane_data_frame(
     let Some(frame) = frames.next() else {
         return bytes(fixed_plane::LEN)
             .and_then(repeated_normal_reference_plane_frame)
-            .map(|frame| (frame, TaggedForm::Agreed));
+            .map(|frame| (frame, PlaneDataForm::Agreed));
     };
     let same = |other: &ReferencePlaneFrame| {
         reference_plane_frame_key(other) == reference_plane_frame_key(&frame)
     };
     if frames.all(|other| same(&other)) {
-        return Some((frame, TaggedForm::Agreed));
+        return Some((frame, PlaneDataForm::Agreed));
     }
     let matrix = matrix?;
     minimal
         .is_none_or(|minimal| {
             reference_plane_frame_key(&minimal) == reference_plane_frame_key(&matrix)
         })
-        .then_some((matrix, TaggedForm::MatrixAssumed))
+        .then_some((matrix, PlaneDataForm::MatrixAssumed))
 }
 
 /// The offset after the name of the feature object that starts at `start`.

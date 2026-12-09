@@ -67,10 +67,20 @@ pub(crate) struct Plane {
     pub(crate) face: Option<PlaneFace>,
     /// The id of the history record that owns the face it names.
     pub(crate) face_owner: Option<String>,
-    /// Whether `frame` is the 121-byte matrix reading of a plane-data object
-    /// written as a class token, whose bytes the 97-byte fixed form reads as
-    /// another frame.
-    pub(crate) matrix_form_assumed: bool,
+    /// How the frame of a plane-data object written as a class token reads.
+    pub(crate) frame_form: PlaneDataForm,
+}
+
+/// How the frame of a plane-data object written as a class token reads
+/// (`sldprt.md` §2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PlaneDataForm {
+    /// Every form that reads at the token gives the frame.
+    #[default]
+    Agreed,
+    /// The 121-byte matrix form and the 97-byte fixed form read different
+    /// frames, and the matrix frame owns the fixed form's bytes.
+    MatrixAssumed,
 }
 
 /// A face that the object of a reference plane names, in the lane `lane` at
@@ -186,7 +196,7 @@ impl Datums {
         let mut planes = self
             .planes
             .iter()
-            .filter(|(_, plane)| plane.matrix_form_assumed)
+            .filter(|(_, plane)| plane.frame_form == PlaneDataForm::MatrixAssumed)
             .map(|(id, _)| id.as_str())
             .collect::<Vec<_>>();
         if planes.is_empty() {
