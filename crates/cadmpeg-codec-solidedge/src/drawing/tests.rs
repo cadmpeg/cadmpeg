@@ -456,7 +456,7 @@ fn dimension_types_units_and_reference_stride() {
         (261, PmiDimensionKind::Diameter, 0, 1000.0),
     ] {
         for count in [1u32, 2] {
-            let at = dh::LEN - shift + count as usize * dr::LEN;
+            let at = dh::LEN - shift + usize::try_from(count).expect("count") * dr::LEN;
             let mut body = vec![0; at + dv::LEN];
             body[dh::KIND..dh::KIND + 2].copy_from_slice(&selector.to_le_bytes());
             let n = dh::REFERENCE_COUNT - shift;

@@ -1066,10 +1066,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..38` (38 B): Unresolved dimension fields.
+| 0 | 38 | `entry` | `bytes[38]` | little | spec | The dimension numeric base |
 
 ## `drawing_dimension_value`
 
