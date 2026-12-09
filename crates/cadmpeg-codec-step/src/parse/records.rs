@@ -50,6 +50,11 @@ impl Records {
         self.position(id).is_some()
     }
 
+    /// The record at `position` in ascending name order.
+    pub(crate) fn at(&self, position: usize) -> &RawRecord {
+        &self.entries[position].1
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -75,7 +80,8 @@ impl Records {
         *self = Self::default();
     }
 
-    fn position(&self, id: u64) -> Option<usize> {
+    /// The position of `id` in ascending name order.
+    pub(crate) fn position(&self, id: u64) -> Option<usize> {
         match &self.lookup {
             Lookup::Search => self
                 .entries
