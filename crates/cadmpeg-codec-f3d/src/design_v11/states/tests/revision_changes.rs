@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::steps::{step_with_revisions, Current, Geometry, RevisionDiff, Versions};
+use super::super::steps::{step_with_revisions, Current, Dirty, Geometry, RevisionDiff, Versions};
+use crate::history::stored_states::patch::DirtyArenas;
 use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -126,6 +127,38 @@ fn changed_edge_uses_archived_value_instead_of_equal_head_value() {
     )
     .unwrap();
     assert_eq!(delta.records.edges, after.edges);
+}
+
+#[test]
+fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
+    let state = topology(edge(32, 5.0));
+    let diff = RevisionDiff::between(
+        Some(&revisions(70)),
+        Some(&revisions(71)),
+        Some(&revisions(70)),
+        &WorkBudget::new(3),
+    )
+    .unwrap();
+    let candidates = DirtyArenas::default();
+    let mut delta = StateDelta::default();
+    step_with_revisions(
+        &state,
+        &state,
+        Geometry {
+            head: &state,
+            current: &state,
+        },
+        &Versions::new(&state, &Current::new(&state)),
+        &diff,
+        Some(Dirty {
+            arenas: &candidates,
+            after_here: true,
+        }),
+        &mut delta,
+    )
+    .unwrap();
+    assert_eq!(delta.records.edges, state.edges);
+    assert!(delta.removed.is_empty());
 }
 
 #[test]
