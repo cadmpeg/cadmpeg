@@ -451,9 +451,11 @@ where
     fn mapped_rolling_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
         let mut at = 1;
         let reference = allocation_reference(bytes, &mut at)?;
-        let record = self.records.get((self.resolve)(support, reference)?)?;
+        let carrier = (self.resolve)(support, reference)?;
+        let record = self.records.get(carrier)?;
         if reference.encoding != AllocationReferenceEncoding::BackwardDistance
             || reference.value != 1
+            || support.checked_sub(1)? != carrier
             || (record.family(), record.class()) != (Family::A, 0x32)
             || !crate::wire::records::records_are_contiguous(
                 self.records.get(support.checked_sub(1)?..=support)?,
