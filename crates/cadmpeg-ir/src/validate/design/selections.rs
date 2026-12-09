@@ -8,7 +8,7 @@
 
 use crate::report::check::Ruled;
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -720,7 +720,7 @@ fn names_unstored_state(index: &DesignIndex<'_>, site: Site<'_>) -> bool {
 /// A stored state a pick resolves in.
 pub(super) enum Stored<'a> {
     /// The extents of current states.
-    Extents(Vec<Rc<Extent<'a>>>),
+    Extents(Vec<Arc<Extent<'a>>>),
     /// A stored evaluation, by id.
     Evaluation(&'a str),
 }
