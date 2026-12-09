@@ -167,7 +167,7 @@ fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
 }
 
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
-/// attribute on `body` (`docs/formats/solidedge.md` §7.1).
+/// attribute on `body` (`docs/formats/solidedge.md` §8.1).
 fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)
         .into_iter()
@@ -539,7 +539,7 @@ struct FaceRead {
 
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its display state
-/// (§7.2); a body whose identifier it does not name has no stated display
+/// (§8.2); a body whose identifier it does not name has no stated display
 /// state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
