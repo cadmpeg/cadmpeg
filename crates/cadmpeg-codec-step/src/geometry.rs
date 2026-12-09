@@ -183,27 +183,31 @@ fn similarity_transform(transform: &Transform) -> Option<SimilarityColumns> {
 
 /// Emit or reuse a `CARTESIAN_POINT`.
 pub(crate) fn point(e: &mut Emitter, p: Point3) -> Ref {
-    let params = format!(
-        "'',({},{},{})",
-        Emitter::real(p.x),
-        Emitter::real(p.y),
-        Emitter::real(p.z)
-    );
-    e.emit_interned("CARTESIAN_POINT", &params)
+    e.emit_interned("CARTESIAN_POINT", &coordinates(&[p.x, p.y, p.z]))
+}
+
+/// The parameters `'',(x,y,…)` of an unnamed point or direction.
+fn coordinates(values: &[f64]) -> String {
+    let mut params = String::with_capacity(8 + 24 * values.len());
+    params.push_str("'',(");
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            params.push(',');
+        }
+        Emitter::push_real(&mut params, *value);
+    }
+    params.push(')');
+    params
 }
 
 pub(crate) fn point2(e: &mut Emitter, p: Point2) -> Ref {
-    let params = format!("'',({},{})", Emitter::real(p.u), Emitter::real(p.v));
-    e.emit_interned("CARTESIAN_POINT", &params)
+    e.emit_interned("CARTESIAN_POINT", &coordinates(&[p.u, p.v]))
 }
 
 fn direction2(e: &mut Emitter, v: Point2) -> Option<Ref> {
     let unit =
         cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()?;
-    Some(e.emit_interned(
-        "DIRECTION",
-        &format!("'',({},{})", Emitter::real(unit.x), Emitter::real(unit.y)),
-    ))
+    Some(e.emit_interned("DIRECTION", &coordinates(&[unit.x, unit.y])))
 }
 
 /// Emit an `AXIS2_PLACEMENT_2D`. With no x axis it states none.
@@ -505,13 +509,7 @@ pub(crate) fn pcurve_in_chart(
 pub(crate) fn direction(e: &mut Emitter, v: DirectionAboveEpsilon) -> Ref {
     let normalized = v.normalized();
     let u = normalized.as_raw();
-    let params = format!(
-        "'',({},{},{})",
-        Emitter::real(u.x),
-        Emitter::real(u.y),
-        Emitter::real(u.z)
-    );
-    e.emit_interned("DIRECTION", &params)
+    e.emit_interned("DIRECTION", &coordinates(&[u.x, u.y, u.z]))
 }
 
 /// Emit an `AXIS2_PLACEMENT_3D` with the given origin, local +Z axis, and local
@@ -864,7 +862,7 @@ fn real_list(xs: &[f64]) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&Emitter::real(*x));
+        Emitter::push_real(&mut out, *x);
     }
     out.push(')');
     out
