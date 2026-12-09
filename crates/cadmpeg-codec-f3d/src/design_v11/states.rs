@@ -188,6 +188,7 @@ pub(crate) fn project(
         Ok(()) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
+            super::input_faces::resolve(ctx, ir, scope, losses)?;
             Ok((carried, projected_ends))
         }
         Err(reason) => {

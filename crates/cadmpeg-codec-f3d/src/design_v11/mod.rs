@@ -46,6 +46,7 @@ mod extrude;
 mod gaps;
 mod hole;
 mod image;
+mod input_faces;
 pub(crate) mod joint;
 mod loft;
 mod move_faces;
