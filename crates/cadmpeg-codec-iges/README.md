@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` for card framing, Global metadata, and native retention without semantic geometry projection. `IgesCodec::inspect` returns section counts, Directory census, and reference findings.
+Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for card framing, Global metadata, and native retention without semantic geometry projection. `IgesCodec::inspect` returns section counts, Directory census, and reference findings.
 
 ## Format and transfer
 

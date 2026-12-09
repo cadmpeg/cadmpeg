@@ -649,6 +649,43 @@ fn refinement_reuses_the_points_of_the_pass_before() {
     assert_eq!(usize::MAX - samples, asked);
 }
 
+#[test]
+fn a_sharp_bend_refines_only_the_patches_around_it() {
+    let mut asked = 0_usize;
+    let mut bend = |u: f64, _: f64| {
+        asked += 1;
+        Some(Point3::new(u, (u - 0.3).hypot(0.01), 0.0))
+    };
+    let mut samples = usize::MAX;
+    let grid = sample(
+        [
+            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
+            Axis::new([0.0, 1.0], &[], 1).unwrap(),
+        ],
+        true,
+        RESIDUAL,
+        &mut samples,
+        usize::MAX,
+        &mut bend,
+    )
+    .expect("patches near the bend reach the residual limit");
+    // Knots past the clamped end knots: each patch end three times.
+    let knots = &grid.knots[0];
+    let breaks: Vec<f64> = knots[1..knots.len() - 1]
+        .iter()
+        .copied()
+        .step_by(3)
+        .collect();
+    let widths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let narrowest = widths.iter().copied().fold(f64::INFINITY, f64::min);
+    let widest = widths.iter().copied().fold(0.0, f64::max);
+    // Far from the bend the curve is a straight line, which one coarse patch holds.
+    assert!(widest >= 64.0 * narrowest, "{widths:?}");
+    let narrow_at = breaks[widths.iter().position(|&width| width == narrowest).unwrap()];
+    assert!((narrow_at - 0.3).abs() < 0.05, "{narrow_at}");
+    assert!(asked < 2_000, "{asked}");
+}
+
 /// Document with a unit cylinder about the Z axis and a bicubic spline surface `z = 0.3 x y`
 /// over `[-2, 2]²`, and a curve whose degree-one chart samples their intersection
 /// coarsely. Returns the document and the curve identity.

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
-use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
+use cadmpeg_core::decode::{DecodeDemand, InspectOptions};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
@@ -505,17 +505,17 @@ pub(crate) fn convert(
             }
         }
 
-        let depth = if conversion.full_decode || conversion.strictness.needs_full_decode() {
-            DecodeDepth::Design
+        let demand = if conversion.full_decode || conversion.strictness.needs_full_decode() {
+            DecodeDemand::everything()
         } else {
-            target.request()
+            target.demand()
         };
         let source = SourceRequest {
             path,
             forced: conversion.forced_input,
             options: cadmpeg_ir::DecodeOptions {
                 strictness: conversion.strictness.decode(),
-                ..args.options_at(depth)
+                ..args.options_for(demand)
             },
             work: args.policy.limits.work_profile(),
             geometry: if conversion.geometry_findings {

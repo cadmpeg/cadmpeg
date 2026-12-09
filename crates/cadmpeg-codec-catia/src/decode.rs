@@ -459,6 +459,7 @@ fn finish_decode(
         ctx,
         &scan.data,
         &consolidated_record_sources,
+        &scan.edge_blocks,
         refusal,
     )?;
     // A geometry-depth decode stores only the native records that the model

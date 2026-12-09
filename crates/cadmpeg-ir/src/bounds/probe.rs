@@ -251,8 +251,10 @@ impl<'c> Probe<'c, '_> {
 
     /// Stored JSON text written as it is at this point.
     fn raw(&mut self, text: &str) {
-        let containers =
-            super::take_balanced(text.len()).unwrap_or_else(|| super::text_depth(text));
+        let containers = match super::take_balanced(text.len()) {
+            Some(super::Balanced::Value { depth }) => depth,
+            Some(super::Balanced::Records { .. }) | None => super::text_depth(text),
+        };
         if self.depth + containers > MAX_DOCUMENT_DEPTH {
             self.places.mark(Bound::Document);
         }
