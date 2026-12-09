@@ -537,14 +537,55 @@ jobs:
       - name: Check
         run: python3 scripts/ci_cargo.py check
 
+  # Verifies every publishable library crate compiles for 32-bit WebAssembly
+  # (catches 64-bit size assertions and non-wasm std usage like #3251 before
+  # merge and on every release bump).
+  wasm32:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || (needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true)) }}
+    name: wasm32 check (stable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI_PACKAGES: ${{ needs.changes.outputs.packages }}
+      CI_FULL: ${{ needs.changes.outputs.full }}
+      CI_CODEC_FEATURES: ${{ needs.changes.outputs.codec_scope }}
+    steps:
+      - name: Require valid gate selection
+        shell: bash
+        run: test "${{ needs.changes.result }}" = success
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install pinned toolchain
+        uses: ./.github/actions/pinned-rust
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Hash the Cargo profiles
+        id: profiles
+        uses: ./.github/actions/cargo-profile-key
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm32
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Match cargo's job count to the runner
+        uses: ./.github/actions/cargo-job-count
+
+      - name: Check library crates for wasm32-unknown-unknown
+        run: python3 scripts/ci_cargo.py check --target wasm32-unknown-unknown --lib
+
   # Byte-level codecs are the code most likely to break across platforms.
-  # These jobs run only for a full gate outside PRs: the nightly run, a manual
-  # dispatch, and a main run whose changes include a manifest, the lock file,
-  # the toolchain, or a gate workflow. The release bump changes
-  # Cargo.toml, so every release passes them.
+  # Temporarily restricted to the nightly run and manual dispatch so macOS
+  # and Windows test runners do not sit on the push-to-main / Cut release
+  # critical path while GitHub's hosted macOS pool is capacity-constrained.
   cross-platform:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
     name: build / test (${{ matrix.os }})
     env:
       CI_PACKAGES: ${{ needs.changes.outputs.packages }}
@@ -652,7 +693,7 @@ jobs:
         run: cargo audit
 
   schedule-alert:
-    needs: [changes, static, lint, test, features, fuzz, msrv, cross-platform, audit]
+    needs: [changes, static, lint, test, features, fuzz, msrv, wasm32, cross-platform, audit]
     if: ${{ always() && github.event_name == 'schedule' }}
     name: report scheduled result
     runs-on: ubuntu-latest
