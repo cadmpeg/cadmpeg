@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly product, placement and mate admission.
-use crate::test_support::{assembly::*, read_bytes, Report};
+use crate::test_support::{assembly::*, read_bytes, Charge, Report};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use std::path::Path;
@@ -560,6 +560,74 @@ fn fetched_external_part_binds_final_part_id() {
                 .find(|part| part.id == occurrence.prototype)
                 .unwrap();
             assert_eq!(!part.bodies.is_empty(), bound);
+        }
+    }
+}
+
+/// A bundle with one fetched external studio. Each instance
+/// and part row names the document `remote` and carries the fields that
+/// `rows` leaves in it.
+fn external_bundle(entry: &serde_json::Value, rows: impl Fn(&mut serde_json::Value)) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut definition = definition();
+    for pointer in ["/rootAssembly/instances", "/parts"] {
+        for row in definition
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+        {
+            row["documentId"] = json!("remote");
+            row["configuration"] = json!("Yj0yO2E9MQ==");
+            rows(row);
+        }
+    }
+    let members = json!({
+        "manifest.json":{"schema":"dutchman.onshape-bundle/1","document":{"id":"document","microversion":"microversion"},"elements":[{"id":"assembly","type":"ASSEMBLY"}],"external_format":1,"external":[entry]},
+        "assemblies/assembly/definition.json":definition,
+        "assemblies/assembly/features.json":{"features":[]},
+        "external/0/features.json":{"features":[]},
+        "external/0/bodydetails.json":{"bodies":[{"id":"part","properties":{"name":"unit cube"}}]}
+    });
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, value) in members.as_object().unwrap() {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(&json::to_vec(value).unwrap()).unwrap();
+    }
+    zip.start_file("external/0/export.step", options).unwrap();
+    zip.write_all(crate::test_support::step()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn omitted_or_empty_instance_microversion_binds_the_entrys() {
+    let entry = json!({"documentId":"remote","elementId":"studio","microversionId":"m","configuration":"YT0xO2I9Mg==","fetched":"external/0"});
+    for stated in [None, Some("")] {
+        let bytes = external_bundle(&entry, |row| {
+            if let Some(value) = stated {
+                row["documentMicroversion"] = json!(value);
+            }
+        });
+        let mut report = Report::default();
+        let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
+        assert!(
+            !report.losses().iter().any(|loss| {
+                loss.states("external.reference-mismatch", Charge::Any)
+                    || loss.states("assembly.reference-unresolved", Charge::Any)
+            }),
+            "{:?}",
+            report.losses()
+        );
+        for occurrence in &model.ir.model.occurrences {
+            let part = model
+                .ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|part| part.id == occurrence.prototype)
+                .unwrap();
+            assert!(!part.bodies.is_empty());
         }
     }
 }
