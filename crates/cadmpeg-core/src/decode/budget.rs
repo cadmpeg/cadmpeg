@@ -162,13 +162,19 @@ impl DecodeBudget {
     pub(super) fn headroom(&self) -> [u64; 3] {
         let [decompressed, retained, entities] = self.pooled();
         [
-            self.policy
-                .limits
-                .max_decompressed_bytes_total
-                .saturating_sub(decompressed),
-            self.retained_allowance().saturating_sub(retained),
-            self.policy.limits.max_entities.saturating_sub(entities),
+            (
+                self.policy.limits.max_decompressed_bytes_total,
+                decompressed,
+            ),
+            (self.retained_allowance(), retained),
+            (self.policy.limits.max_entities, entities),
         ]
+        .map(|(limit, used)| {
+            let Some(left) = limit.checked_sub(used) else {
+                return 0;
+            };
+            left
+        })
     }
 
     /// Draws `amount` of `dimension` from the pool of a forked context.
@@ -188,7 +194,9 @@ impl DecodeBudget {
             .into_iter()
             .zip(before.into_iter().zip(after))
             .all(|(dimension, (before, after))| {
-                self.draw(dimension, after.saturating_sub(before)).is_ok()
+                after
+                    .checked_sub(before)
+                    .is_some_and(|growth| self.draw(dimension, growth).is_ok())
             })
     }
 
