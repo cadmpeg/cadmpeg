@@ -1302,3 +1302,91 @@ fn the_walk_reaches_a_selection_inside_an_operation() {
     drop(into);
     ctx.finish_session().unwrap();
 }
+
+/// The fixture's timeline scope, made the scope of a root definition, and one
+/// `Embedded` component definition that scope spans and that has no scope of
+/// its own (§5.1).
+fn spanning_component(ir: &mut CadIr) -> crate::ids::ProductDefinitionId {
+    let scope = ir.design.scopes[0].definition.clone();
+    let component: crate::ids::ProductDefinitionId = id("product_definition", "component");
+    for definition in &mut ir.model.product_definitions {
+        if definition.id == scope {
+            definition.storage = crate::products::Storage::File {
+                document: crate::products::ExternalDocument::default(),
+                source: None,
+            };
+        }
+    }
+    ir.model
+        .product_definitions
+        .push(crate::products::ProductDefinition::new(
+            component.clone(),
+            crate::products::Storage::Embedded,
+        ));
+    component
+}
+
+/// A datum frame whose one pick resolves `edge`.
+fn resolved_edge_frame(edge: &str) -> Value {
+    json!({
+        "kind": "datum",
+        "value": {
+            "element": {"kind": "frame", "value": {
+                "inputs": [{
+                    "role": {"subject": "whole", "relation": {"kind": "fold"}},
+                    "reference": {"kind": "picks", "value": {
+                        "at": {"kind": "current"},
+                        "picks": {"kind": "named", "value": [{
+                            "target": {"kind": "native", "value": {}},
+                            "native": {"codec": "test", "value": {"kind": "text", "value": edge}},
+                            "resolved": [{"kind": "edge", "value": edge}]
+                        }]}
+                    }}
+                }],
+                "after": [],
+                "resolved_in": {}
+            }},
+            "native_options": {},
+            "source_settings": {}
+        }
+    })
+}
+
+/// The fixture with its first feature a component member that resolves `edge`
+/// at `Current`.
+fn component_member(edge: &str) -> CadIr {
+    let mut ir = super::fixture::document();
+    let component = spanning_component(&mut ir);
+    ir.design.features[0].component = Some(component);
+    ir.design.features[0].definition.operation = from(resolved_edge_frame(edge));
+    ir
+}
+
+#[test]
+fn a_pick_of_a_component_without_a_scope_resolves_in_the_scope_that_spans_it() {
+    let rules = |ir: &CadIr| {
+        findings(ir)
+            .iter()
+            .map(|finding| finding.rule.as_str().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let held = super::fixture::document().geometry.edges[0].id.clone();
+    assert!(
+        !rules(&component_member(held.as_str())).contains("design.resolved-without-stored-state")
+    );
+    assert!(rules(&component_member(&key("edge", "missing")))
+        .contains("design.pick-resolved-entity-not-record-anchored"));
+}
+
+#[test]
+fn a_pick_of_a_component_without_a_scope_and_no_stored_state_is_an_error() {
+    let mut ir = component_member(&key("edge", "missing"));
+    ir.design.scopes[0].current.clear();
+    ir.design.evaluations.clear();
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "stores no state at its anchor",
+    );
+}

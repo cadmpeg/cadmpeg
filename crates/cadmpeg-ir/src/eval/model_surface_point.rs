@@ -270,90 +270,6 @@ pub(super) fn model_surface_point_by_id_inner(
         )
     }
 
-    fn linear_nurbs_support_extension(
-        admission: admission::EvaluationAdmission<'_, '_>,
-        index: &crate::index::ModelIndex<'_>,
-        support: &crate::ids::SurfaceId,
-        u: f64,
-        v: f64,
-    ) -> Option<SurfaceEvaluation> {
-        let support = match index.surfaces(support.as_str(), admission) {
-            Ok(Some(support)) => support,
-            Ok(None) => return None,
-            Err(limit) => return Some(refused(limit)),
-        };
-        let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = support.geometry.solved() else {
-            return None;
-        };
-        let u_degree = usize::try_from(nurbs.u_degree()).ok()?;
-        let v_degree = usize::try_from(nurbs.v_degree()).ok()?;
-        let u_count = nurbs.u_count();
-        let v_count = nurbs.v_count();
-        let u_domain = [
-            *nurbs.u_knots().get(u_degree)?,
-            *nurbs.u_knots().get(u_count)?,
-        ];
-        let v_domain = [
-            *nurbs.v_knots().get(v_degree)?,
-            *nurbs.v_knots().get(v_count)?,
-        ];
-        let boundary = |value: f64, [lower, upper]: [f64; 2]| {
-            if !value.is_finite() || !lower.is_finite() || !upper.is_finite() || lower > upper {
-                return None;
-            }
-            Some(if value < lower {
-                (lower, true)
-            } else if value > upper {
-                (upper, true)
-            } else {
-                (value, false)
-            })
-        };
-        let (boundary_u, u_extended) = boundary(u, u_domain)?;
-        let (boundary_v, v_extended) = boundary(v, v_domain)?;
-        if !u_extended && !v_extended {
-            return None;
-        }
-        let order = match surface_first_order(admission, &support.geometry, boundary_u, boundary_v)
-        {
-            Ok(order) => order,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
-            Err(EvaluationFailure::WorkExhausted) => {
-                return Some(refused(EvaluationRefusal::WorkExhausted))
-            }
-            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => return None,
-        };
-        let partials = match order.partials() {
-            Ok(partials) => partials,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
-            Err(EvaluationFailure::WorkExhausted) => {
-                return Some(refused(EvaluationRefusal::WorkExhausted))
-            }
-            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => return None,
-        };
-        let oriented_normal =
-            match oriented_normal(Ok([partials.du, partials.dv]), nurbs.normal_reversed()) {
-                Ok(normal) => normal,
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Some(refused(limit)),
-                Err(EvaluationFailure::WorkExhausted) => {
-                    return Some(refused(EvaluationRefusal::WorkExhausted))
-                }
-                Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => return None,
-            };
-        let partials = partials.into_raw();
-        let du = u - boundary_u;
-        let dv = v - boundary_v;
-        Some(SurfaceEvaluation {
-            point: evaluated(Point3::new(
-                partials.point.x + du * partials.du.x + dv * partials.dv.x,
-                partials.point.y + du * partials.du.y + dv * partials.dv.y,
-                partials.point.z + du * partials.du.z + dv * partials.dv.z,
-            )),
-            oriented_normal: Ok(oriented_normal),
-            refusal: None,
-        })
-    }
-
     /// The evaluation of `surface_id` at `(u, v)`, with the oriented normal
     /// where `normal` is set: an offset reads its support's normal, and a
     /// placement or subset passes its reader's need on to its support.
@@ -677,12 +593,8 @@ pub(super) fn model_surface_point_by_id_inner(
             Some(ProceduralSurfaceDefinition::Offset(definition_payload)) => {
                 let support = definition_payload.support();
                 let distance = definition_payload.distance();
-                let linear_extension = definition_payload.linear_support_extension() == Some(true);
                 {
-                    let support = linear_extension
-                        .then(|| linear_nurbs_support_extension(admission, index, support, u, v))
-                        .flatten()
-                        .or_else(|| evaluate(admission, index, support, u, v, true))?;
+                    let support = evaluate(admission, index, support, u, v, true)?;
                     if distance.get() == 0.0 || support.refusal.is_some() {
                         return Some(support);
                     }

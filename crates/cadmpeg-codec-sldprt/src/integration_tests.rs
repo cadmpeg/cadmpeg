@@ -2,6 +2,7 @@
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
 mod cam;
+mod construction_order;
 mod scan;
 mod sheet_metal;
 
@@ -798,6 +799,8 @@ mod default_properties;
 
 mod weldment_refusal;
 
+mod class_map_reconciliation;
+
 mod partial_decode;
 
 mod partition_sketches;
@@ -955,3 +958,5 @@ fn ignored_spun_profile_interval_reaches_the_decode_report() {
 }
 
 mod principal_plane_frames;
+
+mod revolve;

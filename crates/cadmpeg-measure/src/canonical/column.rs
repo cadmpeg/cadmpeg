@@ -9,9 +9,11 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::placement::Placement;
+use super::surface::canal::CanalColumn;
 use super::surface::{Chart, Partials};
 use crate::context::Eval;
 use crate::failure::Measure;
+use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
 
 /// The highest degree a column evaluates with stack basis buffers.
 // resource-cap: MAX_COLUMN_DEGREE = N
@@ -27,6 +29,7 @@ pub(crate) struct Column<'a, 'ir> {
     at: f64,
     along_u: bool,
     isoline: Option<Isoline<'a>>,
+    canal: Option<CanalColumn>,
 }
 
 /// A NURBS isoline in homogeneous form, with its `u`-partial.
@@ -65,11 +68,16 @@ impl<'a, 'ir> Column<'a, 'ir> {
             }
             _ => None,
         };
+        let canal = match chart {
+            Chart::Canal(canal) => Some(canal.column(eval, u)?),
+            _ => None,
+        };
         Ok(Self {
             chart,
             at: u,
             along_u: false,
             isoline,
+            canal,
         })
     }
 
@@ -86,11 +94,15 @@ impl<'a, 'ir> Column<'a, 'ir> {
             at: v,
             along_u: true,
             isoline,
+            canal: None,
         })
     }
 
     /// The point and first partials at `(u, s)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, s: f64) -> Measure<Partials> {
+        if let (Some(column), Chart::Canal(canal)) = (&self.canal, self.chart) {
+            return Ok(column.partials(canal, s));
+        }
         if let Some(isoline) = &self.isoline {
             if let Some(partials) = isoline.partials(eval, s)? {
                 return Ok(partials);
@@ -101,6 +113,21 @@ impl<'a, 'ir> Column<'a, 'ir> {
         } else {
             self.chart.partials(eval, self.at, s)
         }
+    }
+}
+
+/// `value` in `[low, high]`, read at the nearer end when it lies outside by
+/// no more than the domain roundoff; `None` farther out.
+fn in_domain(value: f64, [low, high]: [f64; 2]) -> Option<f64> {
+    let slack = DOMAIN_ROUNDOFF_RELATIVE * (high - low).abs().max(1.0);
+    if (low..=high).contains(&value) {
+        Some(value)
+    } else if value < low && low - value <= slack {
+        Some(low)
+    } else if value > high && value - high <= slack {
+        Some(high)
+    } else {
+        None
     }
 }
 
@@ -118,9 +145,9 @@ impl<'a> Isoline<'a> {
         } else {
             u
         };
-        if !(u0..=u1).contains(&u) {
+        let Some(u) = in_domain(u, [u0, u1]) else {
             return Ok(None);
-        }
+        };
         let (Ok(u_degree), Ok(v_degree)) = (
             usize::try_from(surface.u_degree()),
             usize::try_from(surface.v_degree()),
@@ -354,9 +381,9 @@ impl<'a> Isoline<'a> {
         } else {
             s
         };
-        if !(v0..=v1).contains(&s) {
+        let Some(s) = in_domain(s, [v0, v1]) else {
             return Ok(None);
-        }
+        };
         let Some(span) = span(self.knots, self.degree, self.controls.len(), s) else {
             return Ok(None);
         };
@@ -610,9 +637,9 @@ pub(crate) fn nurbs_surface_partials_fast(
     } else {
         v
     };
-    if !(u0..=u1).contains(&u) || !(v0..=v1).contains(&v) {
+    let (Some(u), Some(v)) = (in_domain(u, [u0, u1]), in_domain(v, [v0, v1])) else {
         return Ok(None);
-    }
+    };
     let (Ok(u_degree), Ok(v_degree)) = (
         usize::try_from(surface.u_degree()),
         usize::try_from(surface.v_degree()),
@@ -1068,5 +1095,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A parameter past a domain end by roundoff reads at that end; one
+    /// farther out has no value.
+    #[test]
+    fn a_parameter_past_the_domain_by_roundoff_reads_at_the_end() {
+        use super::in_domain;
+        use crate::tolerance::DOMAIN_ROUNDOFF_RELATIVE;
+
+        let domain = [0.25, 0.75];
+        assert_eq!(in_domain(0.5, domain), Some(0.5));
+        assert_eq!(
+            in_domain(0.25 - 0.5 * DOMAIN_ROUNDOFF_RELATIVE, domain),
+            Some(0.25)
+        );
+        assert_eq!(
+            in_domain(0.75 + 0.5 * DOMAIN_ROUNDOFF_RELATIVE, domain),
+            Some(0.75)
+        );
+        assert_eq!(
+            in_domain(0.75 + 2.0 * DOMAIN_ROUNDOFF_RELATIVE, domain),
+            None
+        );
+        assert_eq!(in_domain(0.25 - 1.0e-6, domain), None);
     }
 }

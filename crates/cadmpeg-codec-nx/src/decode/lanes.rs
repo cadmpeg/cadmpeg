@@ -11,8 +11,8 @@
 //! accepts its resource trace. Then the lane would have run identically in
 //! order. Any other lane runs again in order against the shared state.
 
-use super::geometry_work::LaneGeometryWork;
-use cadmpeg_core::decode::{DecodeArena, DecodeTrace};
+use super::geometry_work::{GeometryWorkBudget, LaneGeometryWork};
+use cadmpeg_core::decode::{DecodeArena, DecodeTrace, ResourceLimit};
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_core::CodecError;
 use std::cell::Cell;
@@ -179,6 +179,113 @@ where
     Ok(())
 }
 
+/// An evaluation run against a session checkpoint and a fresh budget of the
+/// shared budget's remainder, with what it charged and the cache accesses
+/// that produced its outcome.
+struct Evaluation<T> {
+    outcome: Result<T, ResourceLimit>,
+    trace: DecodeTrace,
+    blend: super::blend::BlendCacheLog,
+    consumed: usize,
+    exhausted: bool,
+}
+
+/// Runs `attempt` for each item against `budget` and returns the outcomes in
+/// item order. The outcomes, the session's resource state, `budget` and its
+/// blend-frame cache are those of running the items one after another; the
+/// first error ends the run.
+///
+/// A worker runs an item against a checkpoint of the session and a budget of
+/// the shared budget's remainder when the workers start. Work reaches an
+/// evaluation only through charges that succeed or fail, so an item whose
+/// worker budget was never exhausted runs identically in order when the
+/// shared budget can still pay what it charged. Such an item is accepted
+/// when, in addition, the shared blend-frame cache answers its logged lookups
+/// as the worker's did and the session accepts its resource trace. Any other
+/// item runs again in order.
+pub(super) fn evaluate_in_order<I, T>(
+    budget: &GeometryWorkBudget<'_>,
+    items: &[I],
+    attempt: impl Fn(&I, &GeometryWorkBudget<'_>) -> Result<T, ResourceLimit> + Sync,
+) -> Result<Vec<T>, ResourceLimit>
+where
+    I: Sync,
+    T: Send,
+{
+    let ctx = budget.ctx;
+    let stopped = Cell::new(false);
+    let Ordered { serial, parallel } = Schedule::default().ordered(
+        items.len(),
+        |index| {
+            if stopped.get() {
+                return None;
+            }
+            let outcome = attempt(&items[index], budget);
+            stopped.set(outcome.is_err());
+            Some(outcome)
+        },
+        || (!stopped.get() && !budget.exhausted()).then(|| (ctx.checkpoint(), budget.remaining())),
+        |(checkpoint, limit), index| {
+            let arena = DecodeArena::new();
+            let worker = checkpoint.resume(&arena);
+            let work = GeometryWorkBudget::recording(&worker, *limit);
+            let outcome = attempt(&items[index], &work);
+            let blend = work.blend_frame_cache().borrow_mut().take_log();
+            Evaluation {
+                outcome,
+                consumed: work.consumed(),
+                exhausted: work.exhausted(),
+                trace: worker.take_trace(),
+                blend,
+            }
+        },
+    );
+    let mut outcomes = Vec::with_capacity(items.len());
+    let first = serial.len();
+    for outcome in serial {
+        let Some(outcome) = outcome else {
+            break;
+        };
+        outcomes.push(outcome?);
+    }
+    for (item, evaluation) in items[first..].iter().zip(parallel) {
+        let outcome = match accept_evaluation(budget, evaluation) {
+            Some(outcome) => outcome,
+            None => attempt(item, budget)?,
+        };
+        outcomes.push(outcome);
+    }
+    Ok(outcomes)
+}
+
+/// Commits an evaluation's charges, cache accesses and resource trace when
+/// running it in order against the shared state would have done the same.
+fn accept_evaluation<T>(budget: &GeometryWorkBudget<'_>, evaluation: Evaluation<T>) -> Option<T> {
+    let Evaluation {
+        outcome,
+        trace,
+        blend,
+        consumed,
+        exhausted,
+    } = evaluation;
+    let outcome = outcome.ok()?;
+    if exhausted || budget.exhausted() || budget.remaining() < consumed {
+        return None;
+    }
+    let blend_cache = budget.blend_frame_cache();
+    let blend_undo = blend_cache.borrow_mut().replay(&blend)?;
+    if !budget.ctx.accept_trace(&trace) {
+        blend_cache.borrow_mut().undo(blend_undo);
+        return None;
+    }
+    let charged = budget.charge_by(consumed);
+    debug_assert!(
+        charged,
+        "the shared budget pays what it was checked to afford"
+    );
+    Some(outcome)
+}
+
 /// Commits a speculation's cache accesses and resource trace when the shared
 /// state answers them as the speculation's own state did.
 fn accept<T, K: Ord + Clone, V>(
@@ -209,8 +316,8 @@ fn accept<T, K: Ord + Clone, V>(
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_lanes_in_order, WaveCache};
-    use crate::decode::geometry_work::LaneGeometryWork;
+    use super::{complete_lanes_in_order, evaluate_in_order, WaveCache};
+    use crate::decode::geometry_work::{GeometryWorkBudget, LaneGeometryWork};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use std::time::{Duration, Instant};
 
@@ -272,5 +379,32 @@ mod tests {
             .expect_err("lane 39 fails");
         assert_eq!(committed, (0..39).collect::<Vec<_>>());
         assert!(error.to_string().contains("lane 39"));
+    }
+
+    #[test]
+    fn evaluations_charge_the_shared_budget_as_in_order() {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("empty input opens a session");
+        let items: Vec<usize> = (0..200).collect();
+        // Each item charges one unit per step and stops at the first refused
+        // charge; the shared budget runs out partway through the items.
+        let attempt = |item: &usize, budget: &GeometryWorkBudget<'_>| {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_micros(200) {}
+            let steps = 1 + item % 5;
+            Ok((0..steps).take_while(|_| budget.charge()).count())
+        };
+        let limit = 300;
+        let serial = GeometryWorkBudget::from_context(&ctx, limit);
+        let expected: Vec<usize> = items
+            .iter()
+            .map(|item| attempt(item, &serial).expect("no item fails"))
+            .collect();
+        let shared = GeometryWorkBudget::from_context(&ctx, limit);
+        let outcomes = evaluate_in_order(&shared, &items, attempt).expect("no item fails");
+        assert_eq!(outcomes, expected);
+        assert_eq!(shared.exhausted(), serial.exhausted());
+        assert_eq!(shared.remaining(), serial.remaining());
     }
 }

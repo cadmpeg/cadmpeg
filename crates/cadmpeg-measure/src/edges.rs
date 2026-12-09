@@ -104,7 +104,13 @@ pub(crate) fn measure_edge<'ir>(
             .and_then(|vertex| vertex_tolerance(vertex.as_str())),
     ];
     let alpha = allowance(linear, local.into_iter().flatten());
-    let tau = model_tolerance(linear, local.into_iter().flatten());
+    let fit = edge
+        .carrier
+        .curve()
+        .and_then(|curve| owners.curve(curve.as_str()))
+        .and_then(|curve| owners.curve_cache_fit(curve))
+        .map(|fit| fit * placement.scale);
+    let tau = model_tolerance(linear, local.into_iter().flatten().chain(fit));
     let start = edge
         .start()
         .and_then(|vertex| owners.vertex_position(vertex.as_str()))
@@ -276,7 +282,7 @@ fn pcurve_trace(
             )
         })?;
     let carrier = Carrier::resolve_in(owners, surface, ends.placement)?;
-    let chart = &carrier.chart()?.collapsing_within(ends.tau);
+    let chart = &carrier.chart()?.clone().collapsing_within(ends.tau);
     let (start, end) = match coedge.sense {
         cadmpeg_ir::topology::Sense::Forward => (ends.start, ends.end),
         cadmpeg_ir::topology::Sense::Reversed => (ends.end, ends.start),

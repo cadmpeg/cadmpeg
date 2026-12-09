@@ -110,6 +110,7 @@ fn decode_container<'a>(
     let mut properties = Vec::new();
     let mut property_set_issues = Vec::new();
     let mut malformed_property_set_count = 0;
+    let mut assumed_property_code_pages = 0;
     for descriptor in &container.property_sets {
         match &descriptor.state {
             PropertySetState::Unread => {
@@ -145,6 +146,7 @@ fn decode_container<'a>(
                 });
                 for (section_ordinal, section) in property_set.sections.iter().enumerate() {
                     let Some(section) = section else { continue };
+                    assumed_property_code_pages += usize::from(section.code_page_assumed);
                     let set_name = property_set_name(section);
                     let identity_matches = set_name
                         .as_deref()
@@ -714,6 +716,7 @@ fn decode_container<'a>(
     let mut state_unknowns = Vec::new();
     let mut empty_kernel_stream = false;
     let mut kernel_withheld = Vec::new();
+    let mut kernel_active = None;
     let kernel_brep = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) => match carrier.header.as_ref() {
             Ok(header) => {
@@ -726,6 +729,7 @@ fn decode_container<'a>(
                     Ok(decoded) => {
                         empty_kernel_stream = decoded.model_records == 0;
                         kernel_withheld = decoded.withheld;
+                        kernel_active = decoded.active;
                         apply_kernel_header(
                             &mut ir,
                             carrier.family,
@@ -795,7 +799,7 @@ fn decode_container<'a>(
     };
     let history_read = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) => {
-            crate::feature::history_states::read(ctx, carrier, &history_framing)?
+            crate::feature::history_states::read(ctx, carrier, &history_framing, kernel_active)?
         }
         _ => crate::feature::history_states::Read::Absent,
     };
@@ -1217,6 +1221,14 @@ fn decode_container<'a>(
                 face.face.as_str()
             )));
         }
+        if meta_sections
+            .iter()
+            .any(|section| section.untyped_payload.is_some())
+        {
+            losses.push(InventorLossCode::RseAuxiliarySectionUntyped.note(
+                "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
+            ));
+        }
         let unread_pmdc_records = container
             .rse
             .segments
@@ -1232,6 +1244,36 @@ fn decode_container<'a>(
         if unread_pmdc_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
                 "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
+            )));
+        }
+        let (past_table, unpaged) = container
+            .rse
+            .segments
+            .iter()
+            .filter_map(|segment| match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => Some(table),
+                    crate::rse::RecordFrameState::Unavailable(_) => None,
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => None,
+            })
+            .flat_map(|table| table.records.iter().chain(&table.unread))
+            .filter(|record| record.selector_assumed)
+            .fold((0_usize, 0_usize), |(past, unpaged), record| {
+                if crate::records::paged_index(record.selector).is_some() {
+                    (past + 1, unpaged)
+                } else {
+                    (past, unpaged + 1)
+                }
+            });
+        if unpaged != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {unpaged} RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."
+            )));
+        }
+        if past_table != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {past_table} RSe record(s) from the selector low byte: the paged index is past the type table."
             )));
         }
         if unparsed_derived_records != 0 {
@@ -1497,6 +1539,11 @@ fn decode_container<'a>(
                     .note(format!("{kept} OLE property-set stream(s) are malformed.")),
             );
         }
+        if assumed_property_code_pages != 0 {
+            losses.push(InventorLossCode::PropertySetCodePageAssumed.note(format!(
+                "Decoded text in {assumed_property_code_pages} OLE property section(s) as Windows-1252 because the code-page property is absent."
+            )));
+        }
         if metadata.unmapped != 0 {
             losses.push(InventorLossCode::MetadataPropertyUnmapped.note(format!(
                 "Retained {} property value(s) without neutral metadata mapping.",
@@ -1545,6 +1592,18 @@ fn decode_container<'a>(
                 }
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
+        }
+        if presentation_projection.assumed_diffuse_bindings != 0 {
+            losses.push(InventorLossCode::AppearanceDiffuseSlotAssumed.note(format!(
+                "{} PmGraphics face binding(s) use the second primary-color RGBA vector as diffuse color by assumption.",
+                presentation_projection.assumed_diffuse_bindings
+            )));
+        }
+        if presentation_projection.additional_style_bindings != 0 {
+            losses.push(InventorLossCode::AppearanceAdditionalStyleNative.note(format!(
+                "{} PmGraphics face binding(s) retain additional style references without neutral channel assignments.",
+                presentation_projection.additional_style_bindings
+            )));
         }
         for (cause, count) in &presentation_projection.unresolved_face_overrides {
             losses.push(
