@@ -5395,7 +5395,7 @@ fn decode_graph_inner(
             })
             .map(|face| id_face(face.bridge_attr))
             .filter(|face| emitted_faces.contains_key(face.as_str()))
-            .map(cadmpeg_ir::ids::FaceId::into_string);
+            .map(|face| face.as_str().to_owned());
     }
     for (owner, values) in attrib::unique_payloads(entity_facts.face_payloads) {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {

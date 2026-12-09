@@ -417,7 +417,7 @@ impl Document {
         );
         let transfers = &joined;
         let mut losses = Vec::new();
-        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
+        let projected = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -432,6 +432,7 @@ impl Document {
             )
         })
         .unwrap();
+        let marks = projected.marks;
         let [feature] = features;
         Stated {
             operation: feature.definition.operation,
