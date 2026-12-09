@@ -2156,7 +2156,7 @@ fn extend_related_design_records(
                 recipes: &prereqs.construction_recipes,
                 stream_lengths: &stream_lengths,
             },
-        )?;
+        );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
             scan,
