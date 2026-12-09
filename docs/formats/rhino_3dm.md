@@ -3901,6 +3901,17 @@ Without the final domain, edge domain equals proxy domain. Proxy reversal is
 an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
+The semantic writer writes an open edge that states no parameter range over
+the range that its vertices fix on its curve. A vertex farther from the curve
+than the edge's coincidence allowance has its tolerance raised to that
+distance (`geometry.vertex-tolerance-widened`). Where the curve passes a
+vertex on two arcs, the edge takes the shortest arc that passes neither vertex
+between its ends (`writer.edge-range-assumed`). A line or conic edge whose
+vertex lies beyond the allowance is ranged between the vertices' feet on the
+curve and is charged `export:record.invalid`. A trim or a use curve of the
+edge fixes its direction. An edge for which no range follows from its curve
+and vertices leaves out the faces that use it.
+
 ### 15.3 Trim
 
 Common fields:
