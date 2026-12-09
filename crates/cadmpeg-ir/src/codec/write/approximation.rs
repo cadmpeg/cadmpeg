@@ -1059,7 +1059,7 @@ fn chart_ending_on_edge_vertices(
     chart: &NurbsCurve,
     cache: Option<&crate::geometry::legacy_cache::LegacyCache>,
 ) -> Option<NurbsCurve> {
-    let Some(tolerance) = cache.map(|cache| cache.fit_tolerance.get()) else {
+    let Some(tolerance) = cache.map(|cache| cache.fit_tolerance().get()) else {
         return Some(chart.clone());
     };
     let vertices = ir

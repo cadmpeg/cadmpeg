@@ -168,11 +168,14 @@ pub enum UnavailableReason {
     /// A loop's parameter values are so large that a shift by one period
     /// does not change them.
     BoundaryPeriodUnresolved,
+    /// A face on a polygonal carrier has loops; the region that loops trim
+    /// from a triangle mesh is not classified.
+    RegionPolygonalLoops,
 }
 
 impl UnavailableReason {
     /// Every reason, in declaration order.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::CarrierUnknown,
         Self::CarrierUnresolved,
         Self::CarrierProceduralUnevaluated,
@@ -221,6 +224,7 @@ impl UnavailableReason {
         Self::PlacementOccurrenceBodyRepeated,
         Self::PlacementOccurrenceEmpty,
         Self::BoundaryPeriodUnresolved,
+        Self::RegionPolygonalLoops,
     ];
 
     /// The pinned `family.detail` string.
@@ -275,6 +279,7 @@ impl UnavailableReason {
             Self::PlacementOccurrenceBodyRepeated => "placement.occurrence-body-repeated",
             Self::PlacementOccurrenceEmpty => "placement.occurrence-empty",
             Self::BoundaryPeriodUnresolved => "boundary.period-unresolved",
+            Self::RegionPolygonalLoops => "region.polygonal-loops",
         }
     }
 
@@ -318,6 +323,7 @@ impl UnavailableReason {
             | Self::CarrierEllipticCone
             | Self::BoundaryInversionUnsupported
             | Self::RegionDomainUnsupported
+            | Self::RegionPolygonalLoops
             | Self::VolumeOrientationUnverified
             | Self::SweepUnsupportedCarrier
             | Self::BboxInteriorUnbounded
@@ -419,11 +425,13 @@ pub enum CompareCause {
     /// A signature pair has no vertex on either side, so no compared row
     /// depends on the bodies' positions.
     SignatureUnplaced,
+    /// A pair matched by signature has no disagreeing row.
+    SignaturePair,
 }
 
 impl CompareCause {
     /// Every cause, in declaration order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::OccurrencePlacement,
         Self::Unavailable,
         Self::AmbiguousClass,
@@ -431,6 +439,7 @@ impl CompareCause {
         Self::NothingCompared,
         Self::NoLowerBound,
         Self::SignatureUnplaced,
+        Self::SignaturePair,
     ];
 
     /// The pinned `family.detail` string.
@@ -444,6 +453,7 @@ impl CompareCause {
             Self::NothingCompared => "compare.nothing-compared",
             Self::NoLowerBound => "compare.no-lower-bound",
             Self::SignatureUnplaced => "compare.signature-unplaced",
+            Self::SignaturePair => "compare.signature-pair",
         }
     }
 }
@@ -458,7 +468,7 @@ impl Serialize for CompareCause {
 mod tests {
     use super::{Category, CaveatCode, CompareCause, UnavailableReason};
 
-    const REASONS: [(&str, Option<&str>); 48] = [
+    const REASONS: [(&str, Option<&str>); 49] = [
         ("carrier.unknown", Some("input")),
         ("carrier.unresolved", Some("input")),
         ("carrier.procedural-unevaluated", Some("unsupported")),
@@ -507,6 +517,7 @@ mod tests {
         ("placement.occurrence-body-repeated", Some("placement")),
         ("placement.occurrence-empty", Some("undefined")),
         ("boundary.period-unresolved", Some("input")),
+        ("region.polygonal-loops", Some("unsupported")),
     ];
 
     #[test]
@@ -576,6 +587,7 @@ mod tests {
             "compare.nothing-compared",
             "compare.no-lower-bound",
             "compare.signature-unplaced",
+            "compare.signature-pair",
         ];
         for (cause, text) in CompareCause::ALL.into_iter().zip(expected) {
             assert_eq!(cause.code(), text);
