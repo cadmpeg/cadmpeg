@@ -891,6 +891,8 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) document_kind: V5DocumentKind,
     /// Selected coherent E5 stream in the root image.
     pub(crate) e5_record_range: Option<Range<usize>>,
+    /// Edge-block resolution shared by the decode route and the native records.
+    pub(crate) edge_blocks: crate::families::consolidated::records::EdgeBlockCache,
 }
 
 #[derive(Debug)]
@@ -999,6 +1001,11 @@ pub(crate) fn logical_record_streams<'scan>(
     scan: &'scan ContainerScan<'_>,
 ) -> Result<Vec<Cow<'scan, [u8]>>, CodecError> {
     let mut streams = Vec::new();
+    let unpacked_inner_start = scan
+        .inner
+        .as_ref()
+        .filter(|inner| !inner.descriptors.is_empty())
+        .map(|inner| inner.inner);
     for directory in [scan.outer.as_ref(), scan.inner.as_ref()]
         .into_iter()
         .flatten()
@@ -1020,6 +1027,24 @@ pub(crate) fn logical_record_streams<'scan>(
                 .filter(|descriptor| descriptor.name == "SurfacicReps"),
         );
         for descriptor in &directory.descriptors {
+            if !shared_directory {
+                if let Some(inner_start) = unpacked_inner_start {
+                    let encloses_inner = descriptor.extents.iter().any(|extent| {
+                        directory
+                            .inner
+                            .checked_add(index_from_u32(extent.phys_off))
+                            .and_then(|start| {
+                                start
+                                    .checked_add(index_from_u32(extent.phys_len))
+                                    .map(|end| start <= inner_start && inner_start < end)
+                            })
+                            .unwrap_or(false)
+                    });
+                    if encloses_inner {
+                        continue;
+                    }
+                }
+            }
             let shared =
                 if shared_directory && main.is_some_and(|main| std::ptr::eq(main, descriptor)) {
                     scan.main_data_stream()
@@ -2214,6 +2239,7 @@ pub(crate) fn scan_bytes<'a>(
         variant,
         document_kind,
         e5_record_range,
+        edge_blocks: crate::families::consolidated::records::EdgeBlockCache::default(),
     })
 }
 

@@ -607,9 +607,83 @@ fn breaks_at_carrier_knots_fit_each_quadratic_span_at_the_seed() {
         [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0]
     );
     assert_eq!(grid.rows.len(), 3 * 3 + 1);
-    // One level: the (3 * 3 + 1) by (3 * 4 + 1) grid, and 25 probes in each
-    // of the 3 by 4 patches.
-    assert_eq!(evaluations, 10 * 13 + 3 * 4 * 25);
+    // One level: the (3 * 3 + 1) by (3 * 4 + 1) grid, and the probes of the 3 by 4 patches,
+    // each point once. Neighbouring patches share the probes on their common knot line, so
+    // the probes take 13 parameters along u and 17 along v, and the 4 by 5 probes on knot
+    // crossings are grid points.
+    assert_eq!(evaluations, 10 * 13 + 13 * 17 - 4 * 5);
+}
+
+#[test]
+fn refinement_reuses_the_points_of_the_pass_before() {
+    use std::collections::HashSet;
+    let mut asked = 0_usize;
+    let mut distinct = HashSet::new();
+    let mut torus = |u: f64, v: f64| {
+        asked += 1;
+        distinct.insert((u.to_bits(), v.to_bits()));
+        let ring = 10.0 + 2.0 * v.cos();
+        Some(Point3::new(ring * u.cos(), ring * u.sin(), 2.0 * v.sin()))
+    };
+    let mut samples = usize::MAX;
+    let grid = sample(
+        [
+            Axis::new([0.0, 3.0], &[], SEED_PATCHES).unwrap(),
+            Axis::new([0.0, 2.0], &[], SEED_PATCHES).unwrap(),
+        ],
+        false,
+        RESIDUAL,
+        &mut samples,
+        usize::MAX,
+        &mut torus,
+    )
+    .expect("cubic patches hold a torus to the residual limit");
+    // The fit refines past its seed patches and reuses the grid and probes of the pass before.
+    // Only a probe from two passes back, which the memo no longer holds, is evaluated again.
+    assert!(grid.rows.len() > 3 * SEED_PATCHES + 1);
+    assert!(
+        (asked - distinct.len()) * 20 < distinct.len(),
+        "{asked} evaluations of {} points",
+        distinct.len()
+    );
+    assert_eq!(usize::MAX - samples, asked);
+}
+
+#[test]
+fn a_sharp_bend_refines_only_the_patches_around_it() {
+    let mut asked = 0_usize;
+    let mut bend = |u: f64, _: f64| {
+        asked += 1;
+        Some(Point3::new(u, (u - 0.3).hypot(0.01), 0.0))
+    };
+    let mut samples = usize::MAX;
+    let grid = sample(
+        [
+            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
+            Axis::new([0.0, 1.0], &[], 1).unwrap(),
+        ],
+        true,
+        RESIDUAL,
+        &mut samples,
+        usize::MAX,
+        &mut bend,
+    )
+    .expect("patches near the bend reach the residual limit");
+    // Knots past the clamped end knots: each patch end three times.
+    let knots = &grid.knots[0];
+    let breaks: Vec<f64> = knots[1..knots.len() - 1]
+        .iter()
+        .copied()
+        .step_by(3)
+        .collect();
+    let widths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let narrowest = widths.iter().copied().fold(f64::INFINITY, f64::min);
+    let widest = widths.iter().copied().fold(0.0, f64::max);
+    // Far from the bend the curve is a straight line, which one coarse patch holds.
+    assert!(widest >= 64.0 * narrowest, "{widths:?}");
+    let narrow_at = breaks[widths.iter().position(|&width| width == narrowest).unwrap()];
+    assert!((narrow_at - 0.3).abs() < 0.05, "{narrow_at}");
+    assert!(asked < 2_000, "{asked}");
 }
 
 /// Document with a unit cylinder about the Z axis and a bicubic spline surface `z = 0.3 x y`

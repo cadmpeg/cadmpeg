@@ -1,0 +1,89 @@
+# SolidCraft: Open Items
+
+This document lists the parts of the SolidCraft `.sc` and `.solidcraft` format that are open. The specification `solidcraft.md` gives the parts that we know.
+
+Each item has these parts:
+
+- **Question** — what we must find.
+- **Known** — what the specification and the decoder give now.
+- **Need** — what settles the item.
+- **Conflict** — a disagreement between two documents, or between a document and the decoder. An item with this part needs a decision.
+- **Note** — a defect in the item or in the specification.
+
+When an item is resolved, delete it in the same change that writes the answer into the specification.
+
+This document uses ASD-STE100 Simplified Technical English.
+
+## 1. Container
+
+### SC-01. Container versions after 1
+
+**Question.** What do container markers after `solidcraft-container/1` change?
+
+**Known.** A reader that knows version 1 keeps an unknown marker and every member that it does not read, and writes them back unchanged.
+
+**Need.** The member set and the marker members of the next container version.
+
+## 2. Feature history
+
+### SC-02. Planes built from the model
+
+**Question.** What frame does a sketch plane of type `midplane`, `two_edges`, `axis_point`, `three_points`, `tangent`, `along_path`, `perpendicular`, or `through_point` have?
+
+**Known.** SolidCraft resolves these planes on the evaluated model state, from faces, edges, or points picked by name. A face plane and a construction plane built from fixed values store a frame, and the decoder uses it. For the other types the sketch placement is unresolved (`solidcraft/history.sketch-plane-unresolved`) and the record stays in the retained document.
+
+**Need.** The frame of a named face or edge from the cache decoder.
+
+### SC-03. Variable and spline fillet radii
+
+**Question.** In which order do the stations of a fillet of style `variable` or `spline` run?
+
+**Known.** SolidCraft places the stations per edge, from the end of the edge nearest the `start` position. The neutral stations run along an edge in its own direction, or along a chain from the start vertex of the first edge. The fillet is a native operation.
+
+**Need.** The end vertices of each picked edge from the cache decoder.
+
+### SC-04. Pattern, sweep, and coil forms that stay native
+
+**Question.** What neutral form do these have: a mirror that joins its copies, a path pattern whose copies turn with the path, a sweep held by a direction or by rails, a loft whose rails stretch it, and a coil on a sketch profile?
+
+**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it. A sweep carries its orientation (perpendicular or parallel), twist, and end scale. A loft carries its rails with the default fit.
+
+**Need.** A design for each form, read against the neutral operation, to fix the operand and direction conventions.
+
+### SC-05. Sketch curves and relations without a neutral form
+
+**Question.** What are the pole convention of a periodic spline, the construction of a fit spline with tangent handles, and the neutral relations of the sketch pattern, slot, and arc-length constraints?
+
+**Known.** A conic is the rational quadratic NURBS with the middle weight `rho / (1 - rho)`. A control spline with its own knots and weights is a NURBS entity. A periodic spline and a fit spline with handles have no sketch entity. The three constraint families are native relations.
+
+**Need.** A design with a periodic spline, a design with tangent handles, and the operand order of each constraint family.
+
+## 3. Presentation and application data
+
+### SC-06. Application data without a neutral record
+
+**Question.** Which neutral records hold the look of a whole component, the named views, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
+
+**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. Each other section is a retained record with identity and digest, and a rewrite keeps it.
+
+**Need.** Neutral records for a placed image, a camera view, and the application settings.
+
+## 4. Assembly
+
+### SC-07. Joints and motion without a neutral form
+
+**Question.** What neutral form do these have: a joint whose snap is on geometry, a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind, the joint links, and the motion studies?
+
+**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
+
+**Need.** The frame of a named face or edge from the cache decoder (SC-02), and a design for each other kind to fix its connector frames.
+
+## 5. Earlier formats
+
+### SC-08. Migration defaults and unapplied name-mark steps
+
+**Question.** How should the decoder record exactness and transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
+
+**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, and format-3 body look records with name `"Custom"` and opacity `1.0`. Those upgraded fields currently enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
+
+**Need.** Exactness annotations or migration loss codes for synthesized upgrade defaults, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.

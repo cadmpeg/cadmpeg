@@ -38,13 +38,13 @@ fn remapping_calls_once_per_identity_and_preserves_each_annotation() {
     assert_eq!(calls, ["test:model:point#a", "test:model:point#b"]);
     for (id, note) in &before.provenance {
         assert_eq!(
-            annotations.provenance.get(&format!("{id}-mapped")),
+            annotations.provenance.get(format!("{id}-mapped").as_str()),
             Some(note)
         );
     }
     for (id, note) in before.exactness() {
         assert_eq!(
-            annotations.exactness().get(&format!("{id}-mapped")),
+            annotations.exactness().get(format!("{id}-mapped").as_str()),
             Some(note)
         );
     }

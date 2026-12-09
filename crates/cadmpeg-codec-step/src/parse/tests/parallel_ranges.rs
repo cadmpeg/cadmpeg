@@ -15,8 +15,16 @@ const TRAILER: &str = "ENDSEC;END-ISO-10303-21;\n";
 /// range cut looks for inside strings and comments, and complex records
 /// out of order.
 fn long_exchange(defect: impl Fn(u64) -> Option<String>) -> String {
+    long_exchange_in(1..=120_000_u64, defect)
+}
+
+/// [`long_exchange`] with its records written in the order of `ids`.
+fn long_exchange_in(
+    ids: impl Iterator<Item = u64>,
+    defect: impl Fn(u64) -> Option<String>,
+) -> String {
     let mut text = HEADER.to_owned();
-    for id in 1..=120_000_u64 {
+    for id in ids {
         if let Some(record) = defect(id) {
             text.push_str(&record);
             continue;
@@ -85,6 +93,28 @@ fn ranges_with_given_up_or_repeated_records_parse_as_one_serial_pass_does() {
     let [parallel, serial] = both(&source, &DecodePolicy::service());
     let (exchange, _) = serial.clone().expect("the exchange parses");
     assert!(!exchange.given_up().is_empty());
+    assert_eq!(parallel, serial);
+}
+
+#[test]
+fn ranges_in_descending_name_order_parse_as_one_serial_pass_does() {
+    let source = long_exchange_in((1..=120_000_u64).rev(), |_| None);
+    let [parallel, serial] = both(&source, &DecodePolicy::service());
+    let (exchange, _) = serial.clone().expect("the exchange parses");
+    assert_eq!(exchange.records().len(), 120_000);
+    assert_eq!(parallel, serial);
+}
+
+#[test]
+fn a_name_repeated_in_a_later_descending_range_parses_as_one_serial_pass_does() {
+    let source = long_exchange_in((1..=120_000_u64).rev(), |id| {
+        (id == 10_000).then(|| "#110002=(B()A());\n".to_owned())
+    });
+    let [parallel, serial] = both(&source, &DecodePolicy::service());
+    let (_, diagnostics) = serial.clone().expect("the exchange parses");
+    assert!(diagnostics.iter().any(|diagnostic| diagnostic
+        .message
+        .contains("repeated instance name #110002")));
     assert_eq!(parallel, serial);
 }
 
