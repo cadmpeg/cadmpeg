@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project, revolved,
-    surface_point, traced, ParamMap,
+    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project, projected_pcurve,
+    revolved, surface_point, traced, ParamMap,
 };
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -426,4 +426,48 @@ fn a_pcurve_at_the_pole_of_a_sphere_stays_at_the_pole() {
         [0.0, 0.0, 2.0],
         1e-9
     ));
+}
+
+#[test]
+fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
+    let pi = std::f64::consts::PI;
+    let on_sphere = |u: f64, v: f64| {
+        [
+            2.0 * v.cos() * u.cos(),
+            2.0 * v.cos() * u.sin(),
+            2.0 * v.sin(),
+        ]
+    };
+    let edge = NurbsCurveRecord {
+        order: 2,
+        points: vec![on_sphere(-0.5, 0.3), on_sphere(0.5, 0.3)],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    // The first point is the antipode of the edge's start: half a turn
+    // round and the latitude negated.
+    let guide = NurbsCurveRecord {
+        order: 2,
+        points: vec![[pi - 0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]],
+        weights: vec![1.0; 3],
+        knots: vec![0.0, 0.0, 1e-3, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let identity = [ParamMap::Identity, ParamMap::Identity];
+    let pcurve = projected_pcurve(
+        &sphere_of_two(),
+        &guide,
+        &edge,
+        [0.0, 1.0],
+        true,
+        &identity,
+        1e-9,
+    )
+    .expect("pcurve");
+    for point in &pcurve.points {
+        assert!((-0.5 - 1e-6..=0.5 + 1e-6).contains(&point[0]), "{point:?}");
+    }
+    let start = evaluate(&pcurve, 0.0).expect("start");
+    assert!((start[0] + 0.5).abs() < 1e-9, "{start:?}");
 }

@@ -643,19 +643,8 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let exact = exact_points(brep, face, surface, converted, tolerance);
-    let from_exact = exact.is_some();
-    let pcurves = exact.or_else(|| pcurve_points(brep, face));
-    if let Some(points) = &pcurves {
-        if let Some(r) = span(points.iter().map(|p| p[0])) {
-            if r[1] - r[0] > 30.0 {
-                eprintln!(
-                    "DIAG face_box face={face} kind={:?} u={r:?} exact={from_exact}",
-                    surface.kind
-                );
-            }
-        }
-    }
+    let pcurves = exact_points(brep, face, surface, converted, tolerance)
+        .or_else(|| pcurve_points(brep, face));
     let from_pcurves = |axis: usize| {
         pcurves
             .as_ref()
@@ -1007,18 +996,6 @@ fn traced(
             if index + 1 == spans.len() { 4 } else { 3 },
         ));
     }
-    let big: Vec<usize> = points
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p[0].abs() > 1e4 || p[1].abs() > 1e4)
-        .map(|(i, _)| i)
-        .collect();
-    if !big.is_empty() {
-        let s = (end - start) * 1e-6;
-        eprintln!("DIAG traced [{start},{end}] n={} big={:?} pts={:?} i0={:?} i0+={:?} i.25={:?} i.5={:?} i.75={:?} i1-={:?} i1={:?}",
-            points.len(), &big[..big.len().min(6)], big.iter().take(4).map(|i| points[*i]).collect::<Vec<_>>(),
-            image(start), image(start + s), image(start + (end - start) * 0.25), image(f64::midpoint(start, end)), image(start + (end - start) * 0.75), image(end - s), image(end));
-    }
     Some(NurbsCurveRecord {
         order: 4,
         weights: vec![1.0; points.len()],
@@ -1069,6 +1046,15 @@ fn mapped_pcurve(
     out.points.iter().all(|point| finite(*point)).then_some(out)
 }
 
+/// Whether `point` lies on the axis of `surface`, where the angle about
+/// the axis has no value.
+fn on_axis(surface: &AnalyticSurface, point: V3) -> bool {
+    let (origin, x_axis, y_axis, _) = axes(&surface.frame);
+    let d = sub(point, origin);
+    let radial = dot(d, x_axis).portable_hypot(dot(d, y_axis));
+    radial <= surface.params.first().copied().unwrap_or(1.0).abs() * f64::EPSILON.sqrt()
+}
+
 /// The record parameters of the point on `surface` nearest `point`, with
 /// each angle on the branch nearest the matching coordinate of `guide`.
 /// The angle about the axis at a point on the axis is the guide's.
@@ -1081,9 +1067,7 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         let turns = ((near - angle) / std::f64::consts::TAU).round();
         angle + turns * std::f64::consts::TAU
     };
-    let on_axis =
-        radial <= surface.params.first().copied().unwrap_or(1.0).abs() * f64::EPSILON.sqrt();
-    let u = if on_axis {
+    let u = if on_axis(surface, point) {
         guide[0]
     } else {
         branch(dy.portable_atan2(dx), guide[0])
@@ -1099,9 +1083,83 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     })
 }
 
+/// Samples of an edge that fix the angle branches of its projected pcurve.
+/// The angles of neighbouring samples must differ by less than half a
+/// turn, which holds for an edge of fewer than this many half turns.
+const BRANCH_SAMPLES: usize = 32;
+
+/// The record parameters of `point(fraction)` at [`BRANCH_SAMPLES`] even
+/// steps of the fraction over `[0, 1]`, each angle on the branch nearest
+/// the sample before, then moved by the whole turns that put the most
+/// samples on the branch nearest `guide(fraction)`. A guide can stray by
+/// half a turn at a sample, where a record pcurve has a stray end point,
+/// and the samples stay continuous.
+fn angle_branches(
+    surface: &AnalyticSurface,
+    point: &dyn Fn(f64) -> Option<V3>,
+    guide: &dyn Fn(f64) -> Option<[f64; 2]>,
+) -> Option<Vec<[f64; 2]>> {
+    let count = cadmpeg_core::convert::f64_from_index(BRANCH_SAMPLES)?;
+    let fractions: Vec<f64> = (0..=BRANCH_SAMPLES)
+        .map(|index| cadmpeg_core::convert::f64_from_index(index).map(|index| index / count))
+        .collect::<Option<_>>()?;
+    let guides: Vec<[f64; 2]> = fractions
+        .iter()
+        .map(|fraction| guide(*fraction))
+        .collect::<Option<_>>()?;
+    let mut samples: Vec<[f64; 2]> = Vec::with_capacity(fractions.len());
+    for (fraction, guided) in fractions.iter().zip(&guides) {
+        let near = samples.last().copied().unwrap_or(*guided);
+        samples.push(inverse(surface, point(*fraction)?, near)?);
+    }
+    let periodic = if surface.kind == SurfaceKind::Torus {
+        2
+    } else {
+        1
+    };
+    for axis in 0..periodic {
+        let mut turns: Vec<f64> = samples
+            .iter()
+            .zip(&guides)
+            .map(|(sample, guided)| ((guided[axis] - sample[axis]) / std::f64::consts::TAU).round())
+            .collect();
+        turns.sort_by(f64::total_cmp);
+        let shift = turns
+            .chunk_by(|a, b| a == b)
+            .max_by_key(|run| run.len())
+            .and_then(|run| run.first().copied())?;
+        for sample in &mut samples {
+            sample[axis] += shift * std::f64::consts::TAU;
+        }
+    }
+    Some(samples)
+}
+
+/// The value at `fraction` of the polyline through `samples` at even steps
+/// of the fraction over `[0, 1]`.
+fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
+    let last = samples.len().checked_sub(1)?;
+    let at = fraction.clamp(0.0, 1.0) * cadmpeg_core::convert::f64_from_index(last)?;
+    let low = (0..last)
+        .rev()
+        .find(|index| {
+            cadmpeg_core::convert::f64_from_index(*index).is_some_and(|index| index <= at)
+        })
+        .unwrap_or(0);
+    let weight = at - cadmpeg_core::convert::f64_from_index(low)?;
+    let (a, b) = (
+        samples.get(low)?,
+        samples.get(low + 1).unwrap_or(&samples[low]),
+    );
+    Some(std::array::from_fn(|axis| {
+        a[axis] + (b[axis] - a[axis]) * weight
+    }))
+}
+
 /// The pcurve of an oriented edge on an analytic surface of revolution: the
-/// inverse image of its edge curve, with each angle on the branch of the
-/// record pcurve `guide`, traced within `tolerance`.
+/// inverse image of its edge curve, traced within `tolerance`. Each angle
+/// is on the branch of [`angle_branches`] from the record pcurve `guide`,
+/// and the angle at a point on the axis is the guide's.
 fn projected_pcurve(
     surface: &AnalyticSurface,
     guide: &NurbsCurveRecord<2>,
@@ -1115,27 +1173,31 @@ fn projected_pcurve(
         *guide.knots.get(guide.order - 1)?,
         *guide.knots.get(guide.points.len())?,
     ];
-    let image = |fraction: f64| {
+    let point = |fraction: f64| {
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
         } else {
             range[1] - (range[1] - range[0]) * fraction
         };
-        let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
-        let near = evaluate(guide, along)?;
-        let point = evaluate(curve, t)?;
+        evaluate(curve, t)
+    };
+    let guided = |fraction: f64| {
+        evaluate(
+            guide,
+            guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction,
+        )
+    };
+    let branches = angle_branches(surface, &point, &guided)?;
+    let image = |fraction: f64| {
+        let point = point(fraction)?;
+        let near = if on_axis(surface, point) {
+            guided(fraction)?
+        } else {
+            along_samples(&branches, fraction)?
+        };
         inverse(surface, point, near).map(|uv| mapped_point(uv, maps))
     };
-    let out = traced(&image, 0.0, 1.0, tolerance);
-    if out.as_ref().is_some_and(|c| {
-        c.points
-            .iter()
-            .any(|p| p[0].abs() > 1e4 || p[1].abs() > 1e4)
-    }) {
-        eprintln!("DIAG projected kind={:?} params={:?} forward={forward} range={range:?} maps={maps:?} guide_order={} guide_pts={:?} guide_knots={:?} curve_order={} curve_n={} c0={:?} c1={:?} curve_knots_ends={:?}",
-            surface.kind, surface.params, guide.order, guide.points, guide.knots, curve.order, curve.points.len(), evaluate(curve, range[0]), evaluate(curve, range[1]), (curve.knots.first(), curve.knots.last()));
-    }
-    out
+    traced(&image, 0.0, 1.0, tolerance)
 }
 
 /// The span index and the nonzero basis functions of degree `degree` at
