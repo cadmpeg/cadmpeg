@@ -3491,6 +3491,7 @@ fn project_revolve(
         symmetric,
         op,
         unresolved_control,
+        direction_assumed,
     } = revolve::indexed_operands(source, index).ok()?;
     let boundary = BoundaryProfile::new(source, label, 1, index)?;
     let result = if revolve::is_body_form(source) {
@@ -3529,6 +3530,11 @@ fn project_revolve(
     if unresolved_control {
         losses.push(crate::loss::InventorLossCode::FeatureRevolveControlUnresolved.note(
             "Projected Inventor revolve with its true slot-16 control retained natively with unresolved meaning.",
+        ));
+    }
+    if direction_assumed {
+        losses.push(crate::loss::InventorLossCode::FeatureRevolveDirectionAssumed.note(
+            "Projected Inventor revolve with the most likely reading of its slot-5 direction control: value 1 reverses the work-axis span outside segment major version 16, and value 2 spans the slot-4 total angle symmetrically about the profile plane.",
         ));
     }
     Some(Ok(result))

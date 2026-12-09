@@ -1036,7 +1036,13 @@ fn fixed_angle_direction_selects_forward_reverse_symmetric_or_native() {
             assert!(candidate.is_none());
             continue;
         }
-        assert!(losses.is_empty());
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|note| note.code.local_code() != "feature.revolve-direction-assumed")
+                .count(),
+            0
+        );
         let (operation, _) = candidate.expect("candidate").expect("revolve");
         let Operation::Revolve {
             direction,
@@ -1117,6 +1123,48 @@ fn a_reverse_turn_within_the_full_turn_tolerance_keeps_its_axis() {
         matches!(feature, Operation::Revolve { angle, direction, .. }
         if angle.get() == std::f64::consts::TAU && direction.get() == Vector3::new(0.0, 1.0, 0.0))
     );
+}
+
+#[test]
+fn an_assumed_direction_reading_is_charged_outside_its_settled_form() {
+    for (version, control, charged) in [
+        (16, 0, false),
+        (16, 1, false),
+        (16, 2, true),
+        (15, 0, false),
+        (15, 1, true),
+        (17, 1, true),
+        (21, 1, true),
+        (21, 2, true),
+    ] {
+        let mut losses = Vec::new();
+        generated_revolve_with_losses(
+            1,
+            |source, properties, _, _| {
+                source.edit(|payload| payload.save_version_major = version);
+                let record = properties
+                    .iter_mut()
+                    .find(|p| p.identity.record_ordinal == 9)
+                    .expect("control");
+                *record = test_property(
+                    9,
+                    PmDcFeaturePropertyKind::Enumeration {
+                        family: PmDcFeatureEnumFamily::Auxiliary,
+                        type_value: 3,
+                        value: control,
+                    },
+                );
+            },
+            &mut losses,
+        )
+        .expect("candidate")
+        .expect("revolve");
+        let count = losses
+            .iter()
+            .filter(|note| note.code.local_code() == "feature.revolve-direction-assumed")
+            .count();
+        assert_eq!(count, usize::from(charged), "{version} {control}");
+    }
 }
 
 #[test]

@@ -130,6 +130,8 @@ pub(crate) struct Operands {
     pub(crate) symmetric: bool,
     pub(crate) op: BodyBoolean,
     pub(crate) unresolved_control: bool,
+    /// The direction control applies a reading that no sample settles.
+    pub(crate) direction_assumed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,6 +377,13 @@ pub(crate) fn operands<'a>(
     };
     let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
     let full_turn = (travel - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE;
+    let direction_assumed = extent_value == 1
+        && !full_turn
+        && match control {
+            Some(1) => source.save_version_major != REVOLVE_REVERSE_SETTLED_MAJOR,
+            Some(2) => true,
+            _ => false,
+        };
     if extent_value == 1 && control == Some(1) && !full_turn {
         axis.direction =
             NonzeroVector3::new(axis.direction.get().scale(-1.0)).ok_or(NativeReason::Axis)?;
@@ -385,8 +394,12 @@ pub(crate) fn operands<'a>(
         symmetric: control == Some(2),
         op,
         unresolved_control,
+        direction_assumed,
     })
 }
+
+/// The segment major version at which slot-5 value 1 is a settled reversal.
+const REVOLVE_REVERSE_SETTLED_MAJOR: u8 = 16;
 
 /// The segment major version whose revolves store the 13-slot body form.
 const BODY_FORM_MAJOR: u8 = 10;
