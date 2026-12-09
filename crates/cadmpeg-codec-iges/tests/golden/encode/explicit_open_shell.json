@@ -76,7 +76,7 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 4 native record(s) of `iges` arena `display_attributes`: iges:presentation:display-attributes#D15, iges:presentation:display-attributes#D17, iges:presentation:display-attributes#D19, iges:presentation:display-attributes#D23; that are loops of more than one edge of shells the semantic writer writes as trimmed surfaces, whose boundaries state the edges of a loop as one composite curve: iges:presentation:display-attributes#D19; that are shells the semantic writer writes as separate trimmed surfaces with no shell record: iges:presentation:display-attributes#D23; that are vertex or edge lists of shells the semantic writer writes as trimmed surfaces, whose boundaries state no vertex or edge list: iges:presentation:display-attributes#D15, iges:presentation:display-attributes#D17",
+        "message": "the IGES write omits 4 native record(s) of `iges` arena `display_attributes`: that are loops of more than one edge of shells the semantic writer writes as trimmed surfaces, whose boundaries state the edges of a loop as one composite curve: iges:presentation:display-attributes#D19; that are shells the semantic writer writes as separate trimmed surfaces with no shell record: iges:presentation:display-attributes#D23; that are vertex or edge lists of shells the semantic writer writes as trimmed surfaces, whose boundaries state no vertex or edge list: iges:presentation:display-attributes#D15, iges:presentation:display-attributes#D17",
         "severity": "warning"
       },
       {
@@ -88,7 +88,7 @@
             "namespace": "export"
           }
         },
-        "message": "the IGES write omits 4 native record(s) of `iges` arena `entities`: iges:entity:directory#15, iges:entity:directory#17, iges:entity:directory#19, iges:entity:directory#23; that are loops of more than one edge of shells the semantic writer writes as trimmed surfaces, whose boundaries state the edges of a loop as one composite curve: iges:entity:directory#19; that are shells the semantic writer writes as separate trimmed surfaces with no shell record: iges:entity:directory#23; that are vertex or edge lists of shells the semantic writer writes as trimmed surfaces, whose boundaries state no vertex or edge list: iges:entity:directory#15, iges:entity:directory#17",
+        "message": "the IGES write omits 4 native record(s) of `iges` arena `entities`: that are loops of more than one edge of shells the semantic writer writes as trimmed surfaces, whose boundaries state the edges of a loop as one composite curve: iges:entity:directory#19; that are shells the semantic writer writes as separate trimmed surfaces with no shell record: iges:entity:directory#23; that are vertex or edge lists of shells the semantic writer writes as trimmed surfaces, whose boundaries state no vertex or edge list: iges:entity:directory#15, iges:entity:directory#17",
         "severity": "warning"
       },
       {

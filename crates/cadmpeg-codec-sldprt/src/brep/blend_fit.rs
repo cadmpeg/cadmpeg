@@ -1126,9 +1126,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// the material side of the other, else the nearest point of their edge
     /// with the normal toward `point`.
     fn wedge_foot(wedge: &Wedge<'_>, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
-        for slot in 0..2 {
+        let mut feet = [(point, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0)); 2];
+        for (slot, held) in feet.iter_mut().enumerate() {
             let (foot, normal) =
                 super::evaluation::analytic_surface_foot(wedge.members[slot], point)?;
+            *held = (foot, normal);
             if wedge.outside[slot] * point.vector_from(foot).dot(normal) <= 0.0 {
                 continue;
             }
@@ -1139,7 +1141,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 return Some((foot, normal));
             }
         }
-        let edge = Self::edge_point(wedge, point)?;
+        let edge = Self::edge_point(wedge, point, feet)?;
         let offset = point.vector_from(edge);
         let length = offset.norm();
         (length > 0.0 && length.is_finite()).then(|| {
@@ -1156,12 +1158,23 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     /// The point of a wedge's edge nearest `point`: the point on both
     /// members' tangent planes nearest `point`, until it lies on both
-    /// members.
-    fn edge_point(wedge: &Wedge<'_>, point: Point3) -> Option<Point3> {
+    /// members. `feet` are the members' feet at `point`, which the first
+    /// step starts from.
+    fn edge_point(
+        wedge: &Wedge<'_>,
+        point: Point3,
+        feet: [(Point3, cadmpeg_ir::math::Vector3); 2],
+    ) -> Option<Point3> {
         let mut current = point;
+        let mut first = Some(feet);
         for _ in 0..MAX_EDGE_STEPS {
-            let (a, na) = super::evaluation::analytic_surface_foot(wedge.members[0], current)?;
-            let (b, nb) = super::evaluation::analytic_surface_foot(wedge.members[1], current)?;
+            let [(a, na), (b, nb)] = match first.take() {
+                Some(feet) => feet,
+                None => [
+                    super::evaluation::analytic_surface_foot(wedge.members[0], current)?,
+                    super::evaluation::analytic_surface_foot(wedge.members[1], current)?,
+                ],
+            };
             let cross = na.cross(nb);
             if cross.dot(cross) < MIN_EDGE_TRANSVERSALITY {
                 return None;

@@ -714,40 +714,73 @@ impl Annotations {
         &mut self,
         mut map: impl FnMut(&str) -> Result<String, cadmpeg_core::CodecError>,
     ) -> Result<Result<(), AnnotationIdentityCollision>, cadmpeg_core::CodecError> {
-        let keys = self
+        use std::cmp::Ordering;
+        use std::collections::{HashMap, HashSet};
+
+        use crate::index::FastBuildHasher;
+
+        let mut ids = self
             .provenance
             .keys()
             .chain(self.exactness.keys())
-            .collect::<std::collections::BTreeSet<_>>();
-        let mut mapped = BTreeMap::new();
-        for id in keys
-            .iter()
-            .flat_map(|key| key.ids())
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+            .flat_map(AnnotationKey::ids)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut mapped = HashMap::with_capacity_and_hasher(ids.len(), FastBuildHasher::default());
+        for id in ids {
             mapped.insert(id, map(id)?);
         }
-        let mut targets = std::collections::BTreeSet::new();
-        let mut remapping = Vec::with_capacity(keys.len());
-        for key in keys {
-            let target = key.map(|id| mapped[id].clone());
+        // Walk the keys of both tables as one ordered set; a key in both
+        // tables is one key.
+        let mut provenance_targets = Vec::with_capacity(self.provenance.len());
+        let mut exactness_targets = Vec::with_capacity(self.exactness.len());
+        let mut targets = HashSet::with_capacity_and_hasher(
+            self.provenance.len().max(self.exactness.len()),
+            FastBuildHasher::default(),
+        );
+        let mut provenance = self.provenance.keys().peekable();
+        let mut exactness = self.exactness.keys().peekable();
+        loop {
+            let (key, in_provenance, in_exactness) = match (provenance.peek(), exactness.peek()) {
+                (None, None) => break,
+                (Some(left), None) => (*left, true, false),
+                (None, Some(right)) => (*right, false, true),
+                (Some(left), Some(right)) => match left.cmp(right) {
+                    Ordering::Less => (*left, true, false),
+                    Ordering::Greater => (*right, false, true),
+                    Ordering::Equal => (*left, true, true),
+                },
+            };
+            if in_provenance {
+                provenance.next();
+            }
+            if in_exactness {
+                exactness.next();
+            }
+            let target = key.map(|id| mapped[id].as_str());
             if !targets.insert(target.clone()) {
                 return Ok(Err(AnnotationIdentityCollision {
                     id: target.to_string(),
                 }));
             }
-            remapping.push((key.clone(), target));
-        }
-        let mut remapped = Self::default();
-        for (key, target) in remapping {
-            if let Some(provenance) = self.provenance.remove(&key) {
-                remapped.provenance.insert(target.clone(), provenance);
+            if in_provenance {
+                provenance_targets.push(target.clone());
             }
-            if let Some(exactness) = self.exactness.remove(&key) {
-                remapped.exactness.insert(target, exactness);
+            if in_exactness {
+                exactness_targets.push(target);
             }
         }
-        *self = remapped;
+        self.provenance = std::mem::take(&mut self.provenance)
+            .into_values()
+            .zip(provenance_targets)
+            .map(|(provenance, target)| (target, provenance))
+            .collect();
+        self.exactness = std::mem::take(&mut self.exactness)
+            .into_values()
+            .zip(exactness_targets)
+            .map(|(exactness, target)| (target, exactness))
+            .collect();
         Ok(Ok(()))
     }
 
