@@ -1201,7 +1201,7 @@ fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
 }
 
 #[test]
-fn an_item_followed_only_by_stateless_items_holds_the_current_state() {
+fn a_stored_state_before_a_stateless_suffix_keeps_its_feature_key() {
     let stored = [Stored {
         name: "BREP.x",
         states: &[1, 2],
@@ -1221,9 +1221,11 @@ fn an_item_followed_only_by_stateless_items_holds_the_current_state() {
         &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [a] = outcome.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", outcome.evaluations);
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
     };
+    assert_eq!(b.of, after("b"));
+    assert_eq!(content(b).0, &StateBase::Current(design.scope.at.clone()));
     assert_eq!(a.of, after("a"));
     let design = self::design(&["a", "u", "group"], "group", Vec::new());
     let outcome = run(
@@ -1824,3 +1826,83 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
 }
 
 mod current_body;
+
+#[test]
+fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
+    let mut design = design(&["a", "group"], "group", Vec::new());
+    design.ir.design.features[1].suppressed =
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(true));
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1],
+    }];
+    let histories = histories(&stored);
+    let mut tails = stateless_tails(&[11]);
+    tails.get_mut(&(STREAM, 11)).unwrap().flags = Some(DesignScopeTailFlags {
+        suppression: [true, false],
+        unevaluated: false,
+        wide_state: None,
+        state_offset: 0,
+        no_result: true,
+        rolled_back: false,
+        no_result_offset: 0,
+        envelope_offset: None,
+    });
+    tails.insert(
+        (STREAM, 10),
+        Tail {
+            state: Some(1),
+            previous: None,
+            flags: None,
+            history: None,
+        },
+    );
+    let fidelity = no_fidelity();
+    crate::test_support::with_decode_context(|ctx| {
+        let pairs = std::collections::HashMap::new();
+        let mut losses = Vec::new();
+        let reader = Reader {
+            ctx,
+            ir: &design.ir,
+            fidelity: &fidelity,
+            scope: &design.scope,
+            tails: &tails,
+            pairs: &pairs,
+            bindings: &[],
+            body_states: &BTreeSet::new(),
+            losses: &mut losses,
+        };
+        let entries = design
+            .scope
+            .members
+            .iter()
+            .enumerate()
+            .map(|(position, member)| {
+                reader
+                    .entry(member, position, &histories, None)
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert!(entries[1].stateless);
+        assert_eq!(entries[1].kind, Kind::NoState);
+        assert!(tails.contains_key(&(STREAM, 11)));
+        let outcome = run(
+            &design,
+            entries.into_iter().map(|entry| entry.kind).collect(),
+            &stored,
+            &[Ok(read(1, Topology::default(), Vec::new()))],
+            &[Consumed::default()],
+            &fidelity,
+        );
+        assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+        let [evaluation] = outcome.evaluations.as_slice() else {
+            panic!("one stored evaluation: {:#?}", outcome.evaluations);
+        };
+        assert_eq!(evaluation.of, after("a"));
+        assert_eq!(
+            content(evaluation).0,
+            &StateBase::Current(design.scope.at.clone())
+        );
+    });
+}

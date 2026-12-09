@@ -2486,6 +2486,18 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 tail_form == ScopeTailForm::TypedExtended,
                 label_units,
             ),
+            ScopeTailForm::Fixed
+                if kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty() =>
+            {
+                crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                    .map(|layout| {
+                        let (state, flags) = layout.state_and_flags();
+                        TailStateAt { state, flags }
+                    })
+                    .or_else(|| {
+                        plain_scope_tail(bytes, kind_end, paired_at).map(|plain| plain.state)
+                    })
+            }
             ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
                 .map(|plain| plain.state)
                 .or_else(|| {

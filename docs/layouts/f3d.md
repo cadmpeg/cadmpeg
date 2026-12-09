@@ -10831,7 +10831,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | spec | The 76-byte tail |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | The 76-byte tail |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | spec | The 76-byte tail |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | spec | The 76-byte tail |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | spec | The 76-byte tail |
 | 30 | 4 | `previous_history_state_id` | `u32` | little | spec | The 76-byte tail |
 | 34 | 4 | `first_lane` | `u32` | little | spec | The 76-byte tail |
@@ -10853,7 +10854,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | spec | The 88-byte tail |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | The 88-byte tail |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | spec | The 88-byte tail |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | spec | The 88-byte tail |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | spec | The 88-byte tail |
 | 30 | 11 | `additional_reference` | `bytes[11]` | little | spec | The 88-byte tail |
 | 41 | 4 | `previous_history_state_id` | `u32` | little | spec | The 88-byte tail |
@@ -10902,7 +10904,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `ordinal` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
-| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 4 | 12 | `zero_run` | `bytes[12]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
 | 19 | 11 | `first_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
 | 30 | 1 | `null_reference` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
 | 31 | 4 | `previous_history_state_id` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
@@ -17483,6 +17486,19 @@ Unstated regions:
 
 - `0..216` (216 B): The scope prologue and matrix precede the section fields.
 - `220..231` (11 B): The section fields have eleven intervening bytes.
+
+## `pathless_attributed_external_placement_prefix`
+
+Spec §1.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/xref.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 15 | `indexed_header` | `bytes[15]` | little | spec | Its 20-byte prefix |
+| 15 | 4 | `empty_name` | `u32` | little | spec | Its 20-byte prefix · value `0` |
+| 19 | 1 | `path_flag` | `u8` | little | spec | Its 20-byte prefix · value `0` |
 
 ## Not tabulated
 

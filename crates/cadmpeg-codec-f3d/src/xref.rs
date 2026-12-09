@@ -1955,10 +1955,22 @@ fn legacy_attributed_placement_generation(
     body: &[u8],
     leading_placement: bool,
 ) -> Option<LegacyExternalPlacementDetails<'_>> {
-    let first = legacy_external_placement_prefix(body)?;
-    let attributes = body.get(legacy_prefix::LEN..)?;
+    use crate::layout::pathless_attributed_external_placement_prefix as pathless;
+    let first = legacy_external_placement_prefix(body);
+    let prefix_len = if first.is_some() {
+        legacy_prefix::LEN
+    } else {
+        let (tag, _) = lp_ascii_strict(body, 0, 3..=3)?;
+        if !tag.as_bytes().iter().all(u8::is_ascii_digit)
+            || body.get(pathless::EMPTY_NAME..pathless::LEN)? != [0; 5]
+        {
+            return None;
+        }
+        pathless::LEN
+    };
+    let attributes = body.get(prefix_len..)?;
     let attributes_len = legacy_placement_attributes_len(attributes)?;
-    let members_start = legacy_prefix::LEN + attributes_len;
+    let members_start = prefix_len + attributes_len;
     let leading_len = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
@@ -2022,9 +2034,16 @@ fn legacy_attributed_placement_generation(
     let mut repeated_end = member_offset(legacy_members::REPEATED_TARGET_REFERENCE);
     let repeated = take_legacy_occurrence_reference(members, &mut repeated_end)?;
     if repeated_end != member_offset(legacy_members::IDENTITY_FLAG)
-        || repeated.entity != first.entity
-        || repeated.source_occurrence_identity != first.source_occurrence_identity
-        || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
+        || repeated.entity == 0
+        || repeated.source_occurrence_identity == 0
+        || !repeated
+            .type_guid
+            .eq_ignore_ascii_case(crate::records::feature::occurrence_transfer::COMPONENT_TYPE)
+        || first.as_ref().is_some_and(|first| {
+            repeated.entity != first.entity
+                || repeated.source_occurrence_identity != first.source_occurrence_identity
+                || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
+        })
     {
         return None;
     }

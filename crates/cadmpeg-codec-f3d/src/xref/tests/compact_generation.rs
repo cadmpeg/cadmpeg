@@ -238,3 +238,41 @@ fn compact_legacy_target_binds_its_current_world_pose() {
         assert_eq!(selected.transform.unwrap().rows(), current);
     }
 }
+
+#[test]
+fn restored_pathless_insert_carrier_keeps_its_own_key_and_matrix() {
+    use crate::layout::legacy_attributed_external_placement_empty_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+    use crate::layout::pathless_attributed_external_placement_prefix as pathless;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let matrix = cadmpeg_ir::transform::Transform::identity().rows();
+    let mut frame =
+        crate::test_support::legacy_attributed_external_placement(role, false, Some(matrix));
+    let insert_at = prefix::LEN + attributes::LEN + members::METADATA_GUID_LENGTH;
+    let leading: Vec<_> = std::iter::once(0)
+        .chain(matrix.into_iter().flatten().flat_map(f64::to_le_bytes))
+        .collect();
+    frame.splice(insert_at..insert_at, leading);
+    frame.drain(crate::layout::pathless_attributed_external_placement_prefix::LEN..prefix::LEN);
+    frame[pathless::PATH_FLAG] = 0;
+    let parsed =
+        super::super::attributed_component_insert_carrier(&frame, 0, frame.len(), 10).unwrap();
+    assert_eq!(
+        parsed.occurrence_key.value.as_str(),
+        "66666666-7777-8888-9999-aaaaaaaaaaaa"
+    );
+    assert_eq!(parsed.role, role);
+    assert_eq!(
+        super::super::decode_rigid_matrix(&frame, parsed.transform_offset.unwrap()),
+        Some(matrix),
+    );
+    assert!(
+        super::super::attributed_component_insert_carrier(&frame, 0, frame.len(), 11).is_none()
+    );
+    frame[pathless::PATH_FLAG] = 2;
+    assert!(
+        super::super::attributed_component_insert_carrier(&frame, 0, frame.len(), 10).is_none()
+    );
+}
