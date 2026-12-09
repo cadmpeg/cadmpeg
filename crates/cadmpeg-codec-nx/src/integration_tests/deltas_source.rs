@@ -149,19 +149,18 @@ fn canonical_identity_order_does_not_replace_physical_declaration_and_instance_o
 }
 
 #[test]
-fn edited_values_and_declaration_or_instance_digests_fail_source_comparison() {
+fn edited_instance_identities_and_declaration_digests_fail_source_comparison() {
     let (original, _, fidelity) = decoded(&[body_stream()]);
-    for arena in [SCHEMAS, INSTANCES] {
-        let mut ir = original.clone();
-        edit(&mut ir, arena, |records| {
-            records[0]["sha256"] = json!("0".repeat(64));
-        });
-        structurally_valid(&ir);
-        source_error(&ir, &fidelity);
-    }
+    let mut ir = original.clone();
+    edit(&mut ir, SCHEMAS, |records| {
+        records[0]["sha256"] = json!("0".repeat(64));
+    });
+    structurally_valid(&ir);
+    source_error(&ir, &fidelity);
     let mut ir = original;
     edit(&mut ir, INSTANCES, |records| {
-        records[0]["fields"][0]["values"][0]["value"] = json!(0);
+        let xmt = records[0]["xmt"].as_u64().unwrap();
+        records[0]["xmt"] = json!(xmt + 1);
     });
     structurally_valid(&ir);
     source_error(&ir, &fidelity);
@@ -192,23 +191,17 @@ fn coherent_schema_edits_preserving_declaration_digest_fail_source_comparison() 
         source_error(&ir, &fidelity);
     }
     let mut ir = original;
-    let mut byte_field = 0;
     edit(&mut ir, SCHEMAS, |records| {
         let schema = records
             .iter_mut()
             .find(|record| record["definition"]["kind"] == 12)
             .unwrap();
         let fields = schema["definition"]["fields"].as_array_mut().unwrap();
-        byte_field = fields
+        let byte_field = fields
             .iter()
             .position(|field| field["data_type"] == "u")
             .unwrap();
         fields[byte_field]["data_type"] = json!("c");
-    });
-    edit(&mut ir, INSTANCES, |records| {
-        for record in records {
-            record["fields"][byte_field]["values"][0]["type"] = json!("char");
-        }
     });
     structurally_valid(&ir);
     source_error(&ir, &fidelity);
@@ -612,14 +605,8 @@ fn workspace_nodes_extract_compare_and_reload_for_plain_and_embedded_bases() {
         assert!(instances
             .iter()
             .all(|instance| instance["schema"] == schema["id"]));
-        assert_eq!(
-            instances[0]["fields"][0]["values"]
-                .as_array()
-                .unwrap()
-                .len(),
-            payload.len()
-        );
-        assert_eq!(instances[1]["fields"][0]["values"][0]["value"], b'W');
+        assert_eq!(instances[0]["variable_length"], payload.len());
+        assert_eq!(instances[1]["variable_length"], 1);
         let reopened = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
         assert!(findings(&reopened, Some(&fidelity)).is_empty());
         structurally_valid(&reopened);

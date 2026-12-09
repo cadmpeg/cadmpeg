@@ -3068,11 +3068,15 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "Fit contract of a solved cache that the construction states itself, used by\nconstructions with no revision-gated [`RevisionCacheForm`].",
+  "description": "Fit contract of a solved cache that the construction states itself, used by\nconstructions with no revision-gated [`RevisionCacheForm`].\n\nA stated tolerance, when present, is less than the effective tolerance.",
   "type": "object",
   "properties": {
     "fit_tolerance": {
-      "description": "Fit tolerance of the solved cache.",
+      "description": "Effective fit tolerance of the solved cache.",
+      "$ref": "#/$defs/FitTolerance"
+    },
+    "stated_fit_tolerance": {
+      "description": "Fit tolerance the source record states, present when a completed\ncarrier raised the effective tolerance above it. It is less than\n`fit_tolerance`.",
       "$ref": "#/$defs/FitTolerance"
     }
   },
@@ -9427,6 +9431,10 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Signed tube radius.",
           "type": "number",
           "format": "double"
+        },
+        "parameter_frame": {
+          "description": "The parameter frame, absent for the standard frame.",
+          "$ref": "#/$defs/TorusParameterFrame"
         }
       },
       "additionalProperties": false,
@@ -10989,6 +10997,21 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "required": [
     "pcurves",
     "parameter_range"
+  ]
+}
+```
+
+### `TorusParameterFrame`
+
+```json
+{
+  "description": "A torus parameter frame other than the standard one.",
+  "oneOf": [
+    {
+      "description": "The source parameters run in the opposite handedness.",
+      "type": "string",
+      "const": "reversed"
+    }
   ]
 }
 ```

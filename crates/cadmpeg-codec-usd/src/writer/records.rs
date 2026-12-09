@@ -632,13 +632,28 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
                 torus.frame().reference().as_raw(),
                 vec![major, minor.abs()],
             );
-            let chart = if minor < 0.0 {
-                // S(u, v) at −r is S(u, v + π) at r.
+            // S(u, v) at −r is S(u, v + π) at r.
+            let latitude = if minor < 0.0 { pi } else { 0.0 };
+            let chart = if torus.parameter_frame_reversed() {
+                // S(u, v) in the reversed frame is S(u + π, π − v) in the
+                // standard frame, with the normal reversed.
+                Chart {
+                    u: Affine1 {
+                        scale: 1.0,
+                        offset: pi,
+                    },
+                    v: Affine1 {
+                        scale: -1.0,
+                        offset: pi + latitude,
+                    },
+                    normal_flipped: true,
+                }
+            } else if minor < 0.0 {
                 Chart {
                     u: Affine1::IDENTITY,
                     v: Affine1 {
                         scale: 1.0,
-                        offset: pi,
+                        offset: latitude,
                     },
                     normal_flipped: false,
                 }
