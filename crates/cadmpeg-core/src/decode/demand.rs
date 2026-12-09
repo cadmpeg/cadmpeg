@@ -41,10 +41,10 @@ impl Product {
             .find(|product| product.as_str() == name)
     }
 
-    /// The shallowest depth that holds this product.
-    const fn depth(self) -> DecodeDepth {
+    /// Whether a decode at `depth` holds this product.
+    const fn held_at(self, depth: DecodeDepth) -> bool {
         match self {
-            Self::StoredStates => DecodeDepth::Design,
+            Self::StoredStates => matches!(depth, DecodeDepth::Design),
         }
     }
 
@@ -86,9 +86,13 @@ impl DecodeDemand {
         Self::at(DecodeDepth::Design)
     }
 
-    /// This demand without `product`.
+    /// This demand without `product`. A product the depth does not hold
+    /// leaves the demand as it is.
     #[must_use]
     pub const fn without(self, product: Product) -> Self {
+        if !product.held_at(self.depth) {
+            return self;
+        }
         Self {
             depth: self.depth,
             skipped: self.skipped | product.bit(),
@@ -103,8 +107,8 @@ impl DecodeDemand {
 
     /// Whether this demand reads `product`.
     #[must_use]
-    pub fn wants(self, product: Product) -> bool {
-        self.depth >= product.depth() && self.skipped & product.bit() == 0
+    pub const fn wants(self, product: Product) -> bool {
+        product.held_at(self.depth) && self.skipped & product.bit() == 0
     }
 }
 
@@ -126,7 +130,7 @@ impl From<DecodeDepth> for DecodeDemand {
 /// reads as [`Self::Unknown`] and writes back as read, so a later product is
 /// an additive change: a reader that needs a product treats an unknown name
 /// as a partial document it cannot name.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub enum Omitted {
     /// A product this build knows.
     Product(Product),
@@ -148,6 +152,20 @@ impl Omitted {
 impl From<Product> for Omitted {
     fn from(product: Product) -> Self {
         Self::Product(product)
+    }
+}
+
+impl PartialEq for Omitted {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl Eq for Omitted {}
+
+impl std::hash::Hash for Omitted {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
     }
 }
 
@@ -267,24 +285,6 @@ impl Omissions {
     }
 }
 
-impl FromIterator<Omitted> for Omissions {
-    fn from_iter<T: IntoIterator<Item = Omitted>>(iter: T) -> Self {
-        Self(iter.into_iter().collect())
-    }
-}
-
-impl fmt::Display for Omissions {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, omitted) in self.iter().enumerate() {
-            if index != 0 {
-                f.write_str(", ")?;
-            }
-            fmt::Display::fmt(omitted, f)?;
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{DecodeDemand, DecodeDepth, Omissions, Omitted, Product};
@@ -310,6 +310,8 @@ mod tests {
         );
         assert_eq!(demand.without(Product::StoredStates), demand);
         assert_ne!(demand, DecodeDemand::everything());
+        let geometry = DecodeDemand::at(DecodeDepth::Geometry);
+        assert_eq!(geometry.without(Product::StoredStates), geometry);
     }
 
     #[test]
