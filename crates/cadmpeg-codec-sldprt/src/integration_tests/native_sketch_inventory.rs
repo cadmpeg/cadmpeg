@@ -32,9 +32,12 @@ fn native_sketch_inventory() {
             .filter(|dir| !dir.is_empty())
             .for_each(|dir| walk(Path::new(dir), &mut files)),
         Err(_) => {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
-            walk(&root.join("sldprt"), &mut files);
-            walk(&root.join("nist-pmi/sldprt"), &mut files);
+            for directory in ["../../corpus/sldprt", "../../corpus/nist-pmi/sldprt"] {
+                walk(
+                    &Path::new(env!("CARGO_MANIFEST_DIR")).join(directory),
+                    &mut files,
+                );
+            }
         }
     }
     files.sort();
