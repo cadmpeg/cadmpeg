@@ -525,6 +525,15 @@ pub(crate) fn parse(
     Ok((entries, quarantined))
 }
 
+/// `entries` keyed by sequence; a later entry of a repeated sequence
+/// replaces an earlier one. The map is built in bulk from the sorted keys.
+pub(crate) fn by_sequence(entries: &[DirectoryEntry]) -> BTreeMap<u32, &DirectoryEntry> {
+    entries
+        .iter()
+        .map(|entry| (entry.sequence, entry))
+        .collect()
+}
+
 pub(crate) fn summary_notes(entries: &[DirectoryEntry]) -> Vec<String> {
     let mut census = BTreeMap::<(i64, i64), usize>::new();
     for entry in entries {
