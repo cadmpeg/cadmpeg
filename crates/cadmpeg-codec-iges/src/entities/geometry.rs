@@ -26,7 +26,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 // resource-cap: MAX_TRANSFORM_DEPTH = 4
@@ -1455,14 +1455,14 @@ impl SourceSequences {
     }
 
     /// The points recorded from any of `sequences`.
-    fn points_at(&self, sequences: &BTreeSet<u32>) -> BTreeSet<PointId> {
+    fn points_at(&self, sequences: &BTreeSet<u32>) -> HashSet<&PointId> {
         if sequences.is_empty() {
-            return BTreeSet::new();
+            return HashSet::new();
         }
         self.points
             .iter()
             .filter(|(_, sequence)| sequences.contains(sequence))
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id)
             .collect()
     }
 
@@ -2853,7 +2853,7 @@ pub(crate) fn project_geometry(
     // a vertex stands on it; every other point stays.
     let locations = sequences.points_at(&analytic_surface_locations);
     if !locations.is_empty() {
-        let mut vertex_points = BTreeSet::new();
+        let mut vertex_points = HashSet::new();
         for vertex in &ir.geometry.vertices {
             if locations.contains(&vertex.point) {
                 vertex_points.insert(&vertex.point);
