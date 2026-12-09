@@ -559,6 +559,8 @@ impl<'a> Builder<'a> {
                     });
             }
         }
+        let surface_owners = ir.geometry.procedural_surface_owners();
+        let curve_owners = ir.geometry.procedural_curve_owners();
         let mut builder = Builder {
             approximations: approximation::Approximator::new(ir, context),
             ir,
@@ -640,22 +642,14 @@ impl<'a> Builder<'a> {
                 .procedural_surfaces
                 .iter()
                 .filter_map(|surface| {
-                    Some((
-                        ir.geometry.procedural_surface_owner(&surface.id)?.as_str(),
-                        surface,
-                    ))
+                    Some((surface_owners.get(surface.id.as_str())?.as_str(), surface))
                 })
                 .collect(),
             procedural_curves: ir
                 .geometry
                 .procedural_curves
                 .iter()
-                .filter_map(|curve| {
-                    Some((
-                        ir.geometry.procedural_curve_owner(&curve.id)?.as_str(),
-                        curve,
-                    ))
-                })
+                .filter_map(|curve| Some((curve_owners.get(curve.id.as_str())?.as_str(), curve)))
                 .collect(),
             edge_coedges,
             coedge_faces,

@@ -475,10 +475,11 @@ impl<'ir> Piece<'ir> {
                 duv: [to[0] - from[0], to[1] - from[1]],
             }),
             Source::Pcurve { span, .. } => {
-                let uv = self.pcurve_uv(span.uv(eval, t)?, t);
+                let (uv, duv) = span.uv_duv(eval, t)?;
+                let uv = self.pcurve_uv(uv, t);
                 Ok(Sample {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
-                    duv: span.duv(eval, t)?,
+                    duv,
                 })
             }
             Source::Curve(curve) => {
