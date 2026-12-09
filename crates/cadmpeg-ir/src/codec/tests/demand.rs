@@ -65,7 +65,7 @@ fn a_skipped_product_is_listed_and_charged() {
         .to_canonical_json()
         .expect("the document writes");
     let wire: serde_json::Value = serde_json::from_str(&text).expect("the document is JSON");
-    assert_eq!(wire["omitted"], serde_json::json!(["stored_states"]));
+    assert_eq!(wire["omitted"], cadmpeg_core::json!(["stored_states"]));
     assert_eq!(read_back(result.ir()).omitted(), result.ir().omitted());
 }
 
