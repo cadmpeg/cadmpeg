@@ -7,6 +7,7 @@ const PROFILE_PROGRAM_TOLERANCE: f64 = 1.0e-7;
 mod arrangement_islands;
 mod counted_rings;
 mod identity_unique;
+mod later_curve_boundary;
 
 fn divided_circle(two_dividers: bool) -> (Sketch, Vec<SketchEntity>) {
     let id = SketchId::mint("synthetic:test:id#curve-program").unwrap();
@@ -202,6 +203,7 @@ fn selects_coincident_edge(
 ) -> bool {
     member_selection(sketch, entities, rings)
         .expect("selected rings")
+        .assumptions
         .coincident
 }
 

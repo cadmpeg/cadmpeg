@@ -347,7 +347,7 @@ impl QuarantinedDirectoryRecord {
     }
 }
 
-fn fields(line: &PhysicalLine) -> [[u8; 8]; 9] {
+fn fields(line: &PhysicalLine<'_>) -> [[u8; 8]; 9] {
     let mut fields = [[b' '; 8]; 9];
     for (target, source) in fields.iter_mut().zip(line.payload.chunks_exact(8)) {
         target.copy_from_slice(source);
@@ -415,8 +415,8 @@ fn status(field: [u8; 8]) -> Result<SourceStatus, DirectoryDefect> {
 
 fn parse_pair(
     sequence: u32,
-    first: &PhysicalLine,
-    second: &PhysicalLine,
+    first: &PhysicalLine<'_>,
+    second: &PhysicalLine<'_>,
     global_table: GlobalTable,
 ) -> Result<DirectoryEntry, DirectoryDefect> {
     let first_fields = fields(first);
@@ -470,21 +470,21 @@ fn parse_pair(
 
 /// The byte length from the start of `first` to the end of the card
 /// payload of `last`.
-pub(crate) fn card_span(first: &PhysicalLine, last: &PhysicalLine) -> Option<u64> {
+pub(crate) fn card_span(first: &PhysicalLine<'_>, last: &PhysicalLine<'_>) -> Option<u64> {
     last.offset
         .checked_add(cadmpeg_core::decode::u64_from_index(last.payload.len()))?
         .checked_sub(first.offset)
 }
 
 fn quarantine(
-    first: (u32, &PhysicalLine),
-    rest: &[(u32, &PhysicalLine)],
+    first: (u32, &PhysicalLine<'_>),
+    rest: &[(u32, &PhysicalLine<'_>)],
     defect: DirectoryDefect,
 ) -> QuarantinedDirectoryRecord {
     let mut bytes = Vec::new();
     let mut last = first.1;
     for line in std::iter::once(first.1).chain(rest.iter().map(|(_, line)| *line)) {
-        bytes.extend_from_slice(&line.payload);
+        bytes.extend_from_slice(line.payload);
         last = line;
     }
     QuarantinedDirectoryRecord {

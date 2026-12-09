@@ -368,6 +368,9 @@ pub(super) fn validate_parameter_scopes(
                                 design_stream(binding.id()) == native_stream
                                     && binding.entity_suffix == u64::from(suffix)
                                     && (binding.body.is_some() || binding.history_only)
+                            }) || native.design_body_members.iter().any(|member| {
+                                design_stream(member.id()) == native_stream
+                                    && member.entity_suffix == u64::from(suffix)
                             })
                         })
             }
@@ -992,6 +995,45 @@ pub(super) fn validate_parameter_scopes(
                         })
                         .count()
                         == 1
+                } else if let Some(count) = design::assembly::ownerless_as_built_owner_count(scope)
+                {
+                    alignment
+                        .additional_owner_run
+                        .as_ref()
+                        .map_or(count == 0, |run| {
+                            use crate::layout::assembly_as_built_scope_owner_run as layout;
+                            usize::try_from(run.count.value).ok() == Some(count)
+                                && run.count.offset
+                                    == scope.byte_offset()
+                                        + u64_from_index(layout::ADDITIONAL_OWNER_COUNT)
+                                && run.references.len() == count
+                                && run
+                                    .references
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(ordinal, reference)| {
+                                        reference.offset
+                                            == scope.byte_offset()
+                                                + u64_from_index(
+                                                    layout::ADDITIONAL_OWNER_REFERENCES
+                                                        + 11 * ordinal,
+                                                )
+                                            && scope
+                                                .reference_members()
+                                                .values()
+                                                .filter(|index| **index == reference.value)
+                                                .count()
+                                                == 1
+                                            && native.design_parameter_owners.iter().any(|owner| {
+                                                design_stream(owner.id()) == native_stream
+                                                    && owner.scope_record_index()
+                                                        == scope.record_index
+                                                    && usize::try_from(owner.local_ordinal()).ok()
+                                                        == Some(ordinal)
+                                                    && owner.record_index() == reference.value
+                                            })
+                                    })
+                        })
                 } else if design::assembly::placement_ordered_as_built_scope(scope) {
                     let mut owners = native
                         .design_parameter_owners
@@ -1017,7 +1059,8 @@ pub(super) fn validate_parameter_scopes(
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
-                        || design::assembly::placement_ordered_as_built_scope(scope))
+                        || design::assembly::placement_ordered_as_built_scope(scope)
+                        || design::assembly::ownerless_as_built_scope(scope))
                     && solved_frame_link
                     && operand_qualifiers_link
                     && additional_members_link
@@ -1089,9 +1132,10 @@ pub(super) fn validate_parameter_scopes(
                             .byte_offset()
                             .checked_add(if frame_length == 400 { 50 } else { 54 })
                             .is_some_and(|expected_offset| matrix.scope.offset == expected_offset)
-                            && matrix
+                            && (matrix
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
+                                || construction.carrier_moved())
                     }
                     (393, _, Some(matrix)) => {
                         scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {

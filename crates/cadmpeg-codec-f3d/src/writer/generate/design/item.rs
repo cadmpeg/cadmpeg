@@ -130,12 +130,15 @@ impl<'a> Item<'a> {
             kind,
             role,
             generator,
-            index: None,
+            index,
             ..
         } = name
         else {
             return false;
         };
+        if index.is_some() && *role != Some(GenerationRole::Side) {
+            return false;
+        }
         let matches_role = |written| role.as_ref().is_none_or(|role| *role == written);
         if let (EntityRef::Body(body), NameKind::Body) = (entity, kind) {
             return self.body() == Some(body)
@@ -703,3 +706,6 @@ pub(super) fn new_solid(output: &SolidOutput) -> Result<(), &'static str> {
         Err("it does not make one new solid")
     }
 }
+
+#[cfg(test)]
+mod tests;

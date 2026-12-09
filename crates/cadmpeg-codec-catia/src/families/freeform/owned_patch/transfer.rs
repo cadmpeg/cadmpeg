@@ -691,8 +691,8 @@ fn retry_shared_boundary(
             Some(&(1, face, edge)) => {
                 let prior = &admitted[face].sides[edge];
                 if matches_edge(prior, side).is_none() {
-                    max_gap_mm = max_gap_mm.max(edge_discrepancy(prior, side));
                     if edge_alignment::align(prior, side, &retry.surface).is_none() {
+                        max_gap_mm = max_gap_mm.max(edge_discrepancy(prior, side));
                         matches_edge_within(prior, side, MAX_SHARED_EDGE_SEED_GAP_MM)?;
                         *side =
                             edge_alignment::reproject_corroborated(prior, side, &retry.surface)?;

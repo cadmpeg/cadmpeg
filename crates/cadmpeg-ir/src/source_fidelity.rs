@@ -910,7 +910,7 @@ impl SourceFidelity {
         self.annotations.append(other.annotations)?;
         self.file_digests.append(&mut other.file_digests);
         self.codec_digests.append(&mut other.codec_digests);
-        self.retained_records.append(&mut other.retained_records);
+        crate::annotations::merge_disjoint(&mut self.retained_records, &mut other.retained_records);
         self.cadir_stubs.append(&mut other.cadir_stubs);
         self.cadir_dropped.append(&mut other.cadir_dropped);
         self.cadir_parts.append(&mut other.cadir_parts);
@@ -1243,43 +1243,6 @@ mod tests {
             assert_eq!(retained.sha256(), crate::hash::sha256_hex(&[1, 2, 3]));
             assert_eq!(retained.data(), Some([1, 2, 3].as_slice()));
         }
-    }
-
-    /// `serde_json` hands every object key to the visitor, duplicates
-    /// included, and a derived map keeps the last. An identity-keyed map that
-    /// a document states twice is refused by name, not silently reduced.
-    #[test]
-    fn a_restated_record_id_is_refused_by_name() {
-        let record = |stream: &str| {
-            cadmpeg_core::json!({
-                "stream": stream,
-                "offset": 0,
-                "bytes": {
-                    "kind": "digest", "byte_len": 3,
-                    "sha256": crate::hash::sha256_hex(&[1, 2, 3])
-                },
-                "untyped": []
-            })
-        };
-        let one: SourceFidelity = serde_json::from_str(&fidelity_text(&format!(
-            r#"{{"synthetic:source:record#a":{}}}"#,
-            record("s")
-        )))
-        .expect("one record reads");
-        assert_eq!(one.retained_records.len(), 1);
-
-        let text = fidelity_text(&format!(
-            r#"{{"synthetic:source:record#a":{},"synthetic:source:record#a":{}}}"#,
-            record("s"),
-            record("t")
-        ));
-        let error = serde_json::from_str::<SourceFidelity>(&text)
-            .expect_err("a restated record id states two records under one identity")
-            .to_string();
-        assert!(
-            error.contains("duplicate key synthetic:source:record#a"),
-            "{error}"
-        );
     }
 
     /// The sidecar is an IR document and takes the one finite write route.

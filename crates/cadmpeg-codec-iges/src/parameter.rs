@@ -2891,7 +2891,7 @@ pub(crate) struct ParameterAssembly {
     pub(crate) recoveries: FramingRecoveries,
 }
 
-fn back_pointer(line: &PhysicalLine) -> Option<u32> {
+fn back_pointer(line: &PhysicalLine<'_>) -> Option<u32> {
     let field = line.payload.get(64..72)?;
     if field.first() != Some(&b' ') {
         return None;
@@ -3610,7 +3610,7 @@ struct OwnedParameterBytes {
     card_boundaries: Vec<usize>,
 }
 
-fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine>) -> OwnedParameterBytes {
+fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine<'_>>) -> OwnedParameterBytes {
     let mut bytes = Vec::new();
     let mut card_boundaries = Vec::new();
     for sequence in cards {
@@ -3630,7 +3630,7 @@ fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine>) -> OwnedPara
 fn stream_offset(
     offset: usize,
     cards: &[u32],
-    lines: &BTreeMap<u32, &PhysicalLine>,
+    lines: &BTreeMap<u32, &PhysicalLine<'_>>,
 ) -> Option<u64> {
     let line = lines.get(cards.get(offset / 64)?)?;
     line.offset
@@ -3640,7 +3640,7 @@ fn stream_offset(
 fn quarantine(
     entry: &DirectoryEntry,
     cards: &[u32],
-    lines: &BTreeMap<u32, &PhysicalLine>,
+    lines: &BTreeMap<u32, &PhysicalLine<'_>>,
     defect: ParameterDefect,
     failing_offset: Option<usize>,
 ) -> Result<QuarantinedParameterRecord, CodecError> {
@@ -3654,13 +3654,13 @@ fn quarantine(
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?;
             let mut range = first..range_end;
-            let mut bytes = line.payload.clone();
+            let mut bytes = line.payload.to_vec();
             let mut last = line;
             for (sequence, line) in retained {
                 range.end = sequence.checked_add(1).ok_or_else(|| {
                     CodecError::malformed("IGES parameter card sequence overflow")
                 })?;
-                bytes.extend_from_slice(&line.payload);
+                bytes.extend_from_slice(line.payload);
                 last = line;
             }
             QuarantinedCards::Owned {
@@ -3696,7 +3696,7 @@ struct Ownership<'a> {
 /// conflict between the two statements quarantines both entities.
 fn resolve_ownership<'a>(
     directory: &'a [DirectoryEntry],
-    lines: &BTreeMap<u32, &PhysicalLine>,
+    lines: &BTreeMap<u32, &PhysicalLine<'_>>,
     back_pointers: &BTreeMap<u32, Option<u32>>,
     recoveries: &mut FramingRecoveries,
 ) -> Result<Vec<Ownership<'a>>, CodecError> {

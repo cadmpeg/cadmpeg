@@ -12,6 +12,7 @@ use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::body_reference_tail::{
     BodyTailReference, DesignBodyReferenceTail, DesignBodyReferenceTailWire,
 };
+use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::records::references::DesignClassTag;
 
 mod tail;
@@ -22,6 +23,21 @@ const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 pub(crate) struct DecodedTails {
     pub(crate) records: Vec<DesignBodyReferenceTail>,
     pub(crate) unparsed: usize,
+    /// The body browser nodes that the second reference run of each tail
+    /// names, for tails whose every second reference names one.
+    pub(crate) nodes: Vec<TailBodyNodes>,
+}
+
+/// The body browser nodes that the second reference run of one body-reference
+/// tail names, in run order. Node `n` is the record that the `n`th second
+/// reference of the tail targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TailBodyNodes {
+    /// Identity of the tail record.
+    pub(crate) tail_id: String,
+    /// Record index of the tail.
+    pub(crate) tail_record_index: u64,
+    pub(crate) nodes: Vec<DesignCombineBodyNode>,
 }
 
 fn reference(view: &mut View<'_>) -> Option<()> {
@@ -30,9 +46,18 @@ fn reference(view: &mut View<'_>) -> Option<()> {
     view.seek(view.start().checked_add(cursor)?)
 }
 
-fn uuid(view: &mut View<'_>) -> Option<()> {
-    let (value, end) = lp_utf16_bounded(view.unread(), 0, 36..=36)?;
-    if !is_guid_relaxed(&value) {
+/// Skip an LP-UTF16 UUID of 36 code units. With `braced`, the UUID can also
+/// be 38 code units that enclose the 36 in `{` and `}`.
+fn uuid(view: &mut View<'_>, braced: bool) -> Option<()> {
+    let (value, end) = lp_utf16_bounded(view.unread(), 0, 36..=38)?;
+    let inner = match value
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        Some(inner) if braced => inner,
+        _ => value.as_str(),
+    };
+    if inner.len() != 36 || !is_guid_relaxed(inner) {
         return None;
     }
     view.skip(end)
@@ -63,8 +88,8 @@ fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) ->
     if view.u32_le()? != 1 {
         return None;
     }
-    uuid(&mut view)?;
-    uuid(&mut view)?;
+    uuid(&mut view, false)?;
+    uuid(&mut view, true)?;
     if view.u32_le()? != 2 {
         return None;
     }
@@ -165,6 +190,7 @@ pub(crate) fn decode(
     let mut result = DecodedTails {
         records: Vec::new(),
         unparsed: 0,
+        nodes: Vec::new(),
     };
     for entry in &scan.entries {
         let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
@@ -186,6 +212,9 @@ pub(crate) fn decode(
             continue;
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
+        let nodes = super::body_consumers::entities_of(&meta, |guid| {
+            crate::design::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        });
         let by_entity: std::collections::HashMap<_, _> = frames
             .into_iter()
             .map(|frame| (frame.entity_id, frame))
@@ -209,6 +238,27 @@ pub(crate) fn decode(
                     result.unparsed += 1;
                     continue;
                 };
+                let second_body_nodes = local_targets(root, fields.second)
+                    .and_then(|targets| {
+                        targets
+                            .iter()
+                            .map(|target| {
+                                if !nodes.contains(target) {
+                                    return None;
+                                }
+                                let frame = by_entity.get(target).copied()?;
+                                let node =
+                                    super::body_consumers::node_references(root.window(), frame)?;
+                                let (body, creator) = (node.entity, node.creating_scope?);
+                                Some(DesignCombineBodyNode {
+                                    record_index: u32::try_from(*target).ok()?,
+                                    body_entity_suffix: u32::try_from(body).ok()?,
+                                    creating_scope_record_index: u32::try_from(creator).ok()?,
+                                })
+                            })
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .unwrap_or_default();
                 let record = DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
                     id: super::text::design_record_id(
                         &bulk_name,
@@ -226,6 +276,13 @@ pub(crate) fn decode(
                     trailing_form: fields.trailing,
                 })
                 .map_err(CodecError::Malformed)?;
+                if !second_body_nodes.is_empty() {
+                    result.nodes.push(TailBodyNodes {
+                        tail_id: record.id.clone(),
+                        tail_record_index: record.record_index,
+                        nodes: second_body_nodes,
+                    });
+                }
                 result.records.push(record);
             }
         }

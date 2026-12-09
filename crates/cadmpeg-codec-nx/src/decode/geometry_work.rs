@@ -55,6 +55,18 @@ impl<'a> GeometryWorkBudget<'a> {
         }
     }
 
+    /// A budget of `limit` units that logs its blend-cache accesses, with a
+    /// cache that starts empty, for [`super::lanes`].
+    pub(super) fn recording(ctx: &'a DecodeContext<'_>, limit: usize) -> Self {
+        Self {
+            work: WorkBudget::new(limit),
+            ctx,
+            blend_frame_cache: Rc::new(RefCell::new(
+                super::blend::BlendSurfaceFrameCache::recording(),
+            )),
+        }
+    }
+
     pub(super) fn child_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
         GeometryWorkBudget {
             work: self.work.child_slice(limit),

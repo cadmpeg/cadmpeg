@@ -21,15 +21,6 @@ use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-#[cfg(test)]
-fn source_meta(
-    global: &global::GlobalRecord,
-    representation: Representation,
-    primary: cadmpeg_core::dialect::DialectMatch,
-) -> SourceMeta {
-    source_meta_with_losses(global, representation, primary).0
-}
-
 fn source_meta_with_losses(
     global: &global::GlobalRecord,
     representation: Representation,
@@ -881,35 +872,48 @@ fn decode_with_limits(
         attributed
     };
     let mut transfer_ledger = TransferLedger::default();
+    let native_arenas = native::delivers_native_arenas(ctx);
     for entry in parse
         .directory
         .iter()
         .filter(|entry| entry.entity_type != 0)
     {
         let attributed_loss = attributed.contains(&entry.sequence);
-        let note = if ctx.container_only() {
-            "native record retained; semantic projection was not requested"
+        let projected = if ctx.container_only() {
+            "semantic projection was not requested"
         } else if global_table.is_none_or(|table| {
             !crate::profile::envelope_a_admits(entry.entity_type, entry.form, table)
         }) {
-            "native record retained; entity is outside the declared read envelope"
+            "entity is outside the declared read envelope"
         } else if projection.decoded.contains(&entry.sequence) && attributed_loss {
-            "native record retained; semantic projection emitted with an attributed loss"
+            "semantic projection emitted with an attributed loss"
         } else if projection.decoded.contains(&entry.sequence) {
-            "native record retained; semantic projection emitted"
+            "semantic projection emitted"
         } else if attributed_loss {
-            "native record retained; semantic projection omitted with an attributed loss"
+            "semantic projection omitted with an attributed loss"
         } else if projection.consumed.contains(&entry.sequence) {
-            "native record retained; record was consumed as construction support"
+            "record was consumed as construction support"
         } else {
             // The generic pass attributes every envelope-admitted record that
             // is neither decoded nor consumed, so no decode reaches this arm;
             // it names that state truthfully if a later pass admits it.
-            "native record retained; no standalone neutral projection was required"
+            "no standalone neutral projection was required"
         };
         let source = format!("D{}", entry.sequence);
-        let target = format!("iges:entity:directory#{}", entry.sequence);
-        record_retained_transfer(&mut transfer_ledger, source, target, note);
+        let outcome = if native_arenas {
+            TransferOutcome::Retained {
+                target: format!("iges:entity:directory#{}", entry.sequence),
+                note: Some(format!("native record retained; {projected}")),
+            }
+        } else {
+            TransferOutcome::Omitted {
+                note: Some(format!(
+                    "native record omitted: a geometry-depth decode builds no `native.iges` \
+                     arena; {projected}"
+                )),
+            }
+        };
+        transfer_ledger.record(source, outcome);
     }
     for record in &parse.quarantined_directory {
         let source = format!("D{}", record.sequence);

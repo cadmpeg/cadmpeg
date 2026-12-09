@@ -23,7 +23,7 @@ unreachable_pub = "deny"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -42,6 +42,7 @@ pvz = ["dep:cadmpeg-codec-pvz"]
 edrawings = ["dep:cadmpeg-codec-edrawings"]
 usd = ["dep:cadmpeg-codec-usd"]
 step = ["dep:cadmpeg-codec-step"]
+solidcraft = ["dep:cadmpeg-codec-solidcraft"]
 
 [dependencies]
 libfuzzer-sys = "0.4"
@@ -68,6 +69,7 @@ cadmpeg-codec-edrawings = { path = "../cadmpeg-codec-edrawings", optional = true
 cadmpeg-codec-usd = { path = "../cadmpeg-codec-usd", optional = true }
 cadmpeg-ir = { path = "../cadmpeg-ir" }
 cadmpeg-codec-step = { path = "../cadmpeg-codec-step", optional = true }
+cadmpeg-codec-solidcraft = { path = "../cadmpeg-codec-solidcraft", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
@@ -657,6 +659,13 @@ bench = false
 [[bin]]
 name = "edrawings_stream"
 path = "fuzz_targets/edrawings_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "solidcraft_source"
+path = "fuzz_targets/solidcraft_source.rs"
 test = false
 doc = false
 bench = false

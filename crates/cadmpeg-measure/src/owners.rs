@@ -15,6 +15,8 @@ use cadmpeg_ir::CadIr;
 pub(crate) struct Owners<'ir> {
     pub(crate) ir: &'ir CadIr,
     pub(crate) index: ModelIndex<'ir>,
+    pub(crate) sampled:
+        Option<&'ir BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>>,
     /// Coedges of each edge, in coedge arena order.
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     /// Edges of each body, sorted.
@@ -33,6 +35,7 @@ impl<'ir> Owners<'ir> {
         let mut owners = Self {
             ir,
             index: ModelIndex::new_model_only(ir),
+            sampled: None,
             edge_coedges: HashMap::with_hasher(FastBuildHasher::default()),
             body_edges: BTreeMap::new(),
             edge_owner: HashMap::with_hasher(FastBuildHasher::default()),
@@ -163,6 +166,21 @@ impl<'ir> Owners<'ir> {
             .iter()
             .map(|region| children.complete_shells(region))
             .collect()
+    }
+
+    /// The fit tolerance a procedural curve's solved cache states.
+    pub(crate) fn curve_cache_fit(&self, curve: &Curve) -> Option<f64> {
+        let cadmpeg_ir::geometry::CurveGeometry::Procedural {
+            construction,
+            cache: Some(_),
+        } = &curve.geometry
+        else {
+            return None;
+        };
+        self.index
+            .procedural_curves(construction.as_str(), StandardIndex)
+            .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance)
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
     }
 
     /// The body-local position of a vertex.

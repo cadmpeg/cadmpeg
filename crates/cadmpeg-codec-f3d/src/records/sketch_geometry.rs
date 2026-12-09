@@ -1938,6 +1938,14 @@ pub(crate) enum SketchCurveGeometry {
         /// Admitted degree, fit tolerance, knots and poles; source scalar width is eight.
         geometry: SketchNurbsGeometry,
     },
+    /// A conic: a rational quadratic arc from its start through the pull of
+    /// its apex to its end.
+    Conic {
+        /// Shape ratio in `(0, 1)`.
+        rho: PositiveReal,
+        /// Degree-2 rational poles start, apex and end, in millimetres.
+        geometry: SketchNurbsGeometry,
+    },
 }
 
 #[cfg(test)]
@@ -2004,6 +2012,10 @@ impl Clone for SketchCurveGeometry {
                 subtype_record_index: *subtype_record_index,
                 geometry: geometry.clone(),
             },
+            Self::Conic { rho, geometry } => Self::Conic {
+                rho: *rho,
+                geometry: geometry.clone(),
+            },
         }
     }
 }
@@ -2060,6 +2072,13 @@ impl Serialize for SketchCurveGeometry {
                 degree: u32,
                 fit_tolerance: f64,
                 scalar_width: u32,
+                knots: &'a [f64],
+                weights: NurbsWeights<'a>,
+                control_points: NurbsPoints<'a>,
+            },
+            Conic {
+                rho: f64,
+                degree: u32,
                 knots: &'a [f64],
                 weights: NurbsWeights<'a>,
                 control_points: NurbsPoints<'a>,
@@ -2121,6 +2140,13 @@ impl Serialize for SketchCurveGeometry {
                 degree: geometry.degree,
                 fit_tolerance: geometry.fit_tolerance.get(),
                 scalar_width: 8,
+                knots: &geometry.knots,
+                weights: NurbsWeights(&geometry.poles),
+                control_points: NurbsPoints(&geometry.poles),
+            },
+            Self::Conic { rho, geometry } => WireRef::Conic {
+                rho: rho.get(),
+                degree: geometry.degree,
                 knots: &geometry.knots,
                 weights: NurbsWeights(&geometry.poles),
                 control_points: NurbsPoints(&geometry.poles),
@@ -2312,6 +2338,26 @@ impl SketchCurveGeometry {
             geometry,
         }
     }
+
+    /// A conic: its shape ratio and its three rational quadratic poles.
+    pub(crate) fn conic_from_parts(
+        rho: f64,
+        geometry: SketchNurbsGeometry,
+    ) -> Result<Self, String> {
+        if !(rho > 0.0 && rho < 1.0) {
+            return Err("conic rho must lie strictly between 0 and 1".into());
+        }
+        if geometry.degree != 2
+            || geometry.poles.point_count() != 3
+            || geometry.poles.weights().len() != 3
+        {
+            return Err("conic poles must be three weighted degree-2 poles".into());
+        }
+        Ok(Self::Conic {
+            rho: PositiveReal::new(rho).ok_or("conic rho is not finite")?,
+            geometry,
+        })
+    }
 }
 
 /// Control lanes and their shared source and native admission for one sketch spline.
@@ -2471,6 +2517,19 @@ enum SketchCurveGeometryWire {
         /// Control points in sketch space, millimetres, parallel to `weights`.
         control_points: Vec<Point3>,
     },
+    /// A conic as its rational quadratic poles.
+    Conic {
+        /// Shape ratio in `(0, 1)`.
+        rho: f64,
+        /// Polynomial degree, `2`.
+        degree: u32,
+        /// Knot vector, non-decreasing, length `control_points.len() + degree + 1`.
+        knots: Vec<f64>,
+        /// Pole weights, parallel to `control_points`.
+        weights: Vec<f64>,
+        /// Start, apex and end in sketch space, millimetres.
+        control_points: Vec<Point3>,
+    },
 }
 
 impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
@@ -2535,6 +2594,22 @@ impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
                     SketchNurbsPoles::from_wire(control_points, weights)?,
                 )?,
             ),
+            SketchCurveGeometryWire::Conic {
+                rho,
+                degree,
+                knots,
+                weights,
+                control_points,
+            } => Self::conic_from_parts(
+                rho,
+                SketchNurbsGeometry::from_parts(
+                    degree,
+                    0.0,
+                    8,
+                    knots,
+                    SketchNurbsPoles::from_wire(control_points, weights)?,
+                )?,
+            )?,
         })
     }
 }
@@ -2609,6 +2684,17 @@ impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
                     degree: geometry.degree,
                     fit_tolerance: geometry.fit_tolerance.get(),
                     scalar_width: 8,
+                    knots: geometry.knots,
+                    weights,
+                    control_points,
+                }
+            }
+            SketchCurveGeometry::Conic { rho, geometry } => {
+                let control_points = geometry.poles.points().copied().collect();
+                let weights = geometry.poles.weights().collect();
+                Self::Conic {
+                    rho: rho.get(),
+                    degree: geometry.degree,
                     knots: geometry.knots,
                     weights,
                     control_points,
@@ -3280,5 +3366,48 @@ mod tests {
             "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
         });
         assert!(json::from_value::<SketchCurveGeometry>(geometry).is_err());
+    }
+
+    fn native_conic_wire() -> serde_json::Value {
+        json!({
+            "kind": "conic",
+            "rho": 0.6,
+            "degree": 2,
+            "knots": [0.0, 0.0, 0.0, 4.5, 4.5, 4.5],
+            "weights": [1.0, 1.5, 1.0],
+            "control_points": [
+                {"x": 0.0, "y": 0.0, "z": 0.0},
+                {"x": 20.0, "y": 20.0, "z": 0.0},
+                {"x": 40.0, "y": 0.0, "z": 0.0}
+            ]
+        })
+    }
+
+    #[test]
+    fn native_conic_wire_reads_back_and_matches_the_owned_wire() {
+        let geometry: SketchCurveGeometry = json::from_value(native_conic_wire()).unwrap();
+        assert_eq!(json::to_value(&geometry).unwrap(), native_conic_wire());
+        let owned = super::SketchCurveGeometryWire::from(geometry.clone());
+        assert_eq!(
+            json::to_vec(&geometry).unwrap(),
+            json::to_vec(&owned).unwrap()
+        );
+    }
+
+    #[test]
+    fn native_conic_refuses_a_rho_outside_the_open_unit_interval_or_a_fourth_pole() {
+        for rho in [0.0, 1.0] {
+            let mut wire = native_conic_wire();
+            wire["rho"] = json!(rho);
+            assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
+        }
+        let mut wire = native_conic_wire();
+        wire["knots"] = json!([0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0]);
+        wire["weights"] = json!([1.0, 1.5, 1.5, 1.0]);
+        wire["control_points"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"x": 60.0, "y": 0.0, "z": 0.0}));
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
     }
 }

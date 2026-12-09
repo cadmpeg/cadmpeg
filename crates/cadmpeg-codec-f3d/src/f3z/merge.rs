@@ -13,6 +13,8 @@ use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+mod hidden;
+
 use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
@@ -25,6 +27,7 @@ use crate::xref::{self, XrefTable};
 #[derive(Default)]
 pub(super) struct Stated {
     pub(super) instance_scopes: InstanceScopes,
+    pub(super) histories: std::collections::BTreeMap<String, (String, super::session::RootWalk)>,
     pub(super) joints: Vec<ScopeJoint>,
     /// The linear tolerance of each member by its identity prefix, in
     /// millimetres.
@@ -40,12 +43,13 @@ pub(super) fn merge_archive(
         super::session::OperationPoses,
         &mut crate::scene::Sources,
         Vec<ScopeJoint>,
+        &mut super::derives::Followed,
     ),
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<(usize, Stated), CodecError> {
-    let (operation_poses, scene_sources, joints) = placement;
+    let (operation_poses, scene_sources, joints, followed) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, ir)?;
 
@@ -64,20 +68,25 @@ pub(super) fn merge_archive(
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
+        linked_assets: std::collections::BTreeMap::new(),
         instance_scopes: &mut instance_scopes,
         joints,
         linear_tolerances: std::collections::HashMap::new(),
+        histories: std::collections::BTreeMap::new(),
     };
     let merged = merger.merge(ir, report, fidelity, &table)?;
+    merger.merge_derive_sources(ir, report, fidelity, followed)?;
     let MergeSession {
         joints,
         linear_tolerances,
+        histories,
         ..
     } = merger;
     Ok((
         merged,
         Stated {
             instance_scopes,
+            histories,
             joints,
             linear_tolerances,
         },
@@ -173,6 +182,7 @@ fn member_placements<'a>(
 
 #[derive(Clone)]
 struct MemberDefinition {
+    asset: Option<String>,
     definition: cadmpeg_ir::ids::ProductDefinitionId,
     scope: String,
     occurrences: Vec<cadmpeg_ir::products::Occurrence>,
@@ -196,8 +206,10 @@ struct MergeSession<'r, 'a> {
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
+    linked_assets: std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     instance_scopes: &'r mut InstanceScopes,
     joints: Vec<ScopeJoint>,
+    histories: std::collections::BTreeMap<String, (String, super::session::RootWalk)>,
     linear_tolerances: std::collections::HashMap<String, f64>,
 }
 
@@ -227,6 +239,7 @@ impl MergeSession<'_, '_> {
             parent_ir,
             &mut self.joints,
             &member_roots,
+            &self.linked_assets,
             JointRebind::All,
             &mut parent_report.losses,
         )?;
@@ -420,7 +433,11 @@ impl MergeSession<'_, '_> {
                     reference.relative_path.as_str(),
                     self.decoded,
                 ) {
-                    Ok((component, component_poses, component_sources, component_joints)) => {
+                    Ok((component, component_poses, component_sources, component_joints, walk)) => {
+                        self.histories.insert(
+                            format!("{occurrence}@"),
+                            (reference.relative_path.as_str().to_owned(), walk),
+                        );
                         for (key, pair) in component_sources {
                             let key = rescope(&key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z scene source identity")
@@ -460,6 +477,10 @@ impl MergeSession<'_, '_> {
                     body: mut component_report,
                     source_fidelity: component_fidelity,
                 } = component;
+                let asset = match member {
+                    ClassifiedMember::Scanned { asset, .. } => asset.clone(),
+                    ClassifiedMember::Unreadable(_) => None,
+                };
                 let definition = define_member(
                     self.ctx,
                     &mut component_ir,
@@ -498,6 +519,7 @@ impl MergeSession<'_, '_> {
                     .model
                     .extend_rewritten(component_ir.model, &mut scope)?;
                 let member = MemberDefinition {
+                    asset,
                     definition: scope.rewrite(definition)?,
                     scope: occurrence.clone(),
                     occurrences: parent_ir
@@ -519,6 +541,7 @@ impl MergeSession<'_, '_> {
                         child_table
                     },
                 };
+                crate::cam::project::merge_native(&mut parent_ir.native, &mut component_ir.native);
                 extend_native(
                     self.ctx,
                     &mut parent_ir.native,
@@ -570,8 +593,18 @@ impl MergeSession<'_, '_> {
                     .insert(reference.relative_path.as_str().to_owned(), member.clone());
                 member
             };
-            let (instance, joints) =
+            if let Some(asset) = &member.asset {
+                self.linked_assets
+                    .insert(placement.parent.clone(), asset.to_ascii_lowercase());
+            }
+            let (mut instance, joints) =
                 member.instantiate(self.ctx, &occurrence, &placement.parent)?;
+            hidden::hide_contained(
+                self.ctx,
+                &parent_ir.native,
+                reference,
+                &mut instance.occurrences,
+            )?;
             self.joints.extend(joints);
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
             // Each instance's occurrences sit in the definitions that hold
@@ -631,6 +664,230 @@ impl MergeSession<'_, '_> {
             ));
         }
         Ok(merged)
+    }
+
+    /// Merges each followed derive source as a member definition.
+    fn merge_derive_sources(
+        &mut self,
+        parent_ir: &mut cadmpeg_ir::CadIr,
+        parent_report: &mut cadmpeg_ir::codec::DecodeBody,
+        parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
+        followed: &mut super::derives::Followed,
+    ) -> Result<(), CodecError> {
+        let paths = followed.member_paths();
+        for (index, path) in paths.iter().enumerate() {
+            let scope = format!("derive-{index}");
+            if let Some(member) =
+                self.merge_derive_source(parent_ir, parent_report, parent_fidelity, path, &scope)?
+            {
+                followed.record_merged(path, member.definition, scope);
+            }
+        }
+        Ok(())
+    }
+
+    /// Merges the archive member `path`, the source of a derive, as a member
+    /// definition that no occurrence places. Its records take the scope `scope`.
+    fn merge_derive_source(
+        &mut self,
+        parent_ir: &mut cadmpeg_ir::CadIr,
+        parent_report: &mut cadmpeg_ir::codec::DecodeBody,
+        parent_fidelity: &mut cadmpeg_ir::SourceFidelity,
+        path: &str,
+        scope: &str,
+    ) -> Result<Option<MemberDefinition>, CodecError> {
+        let occurrence = scope.to_owned();
+        let label = path;
+        if self.failed.contains(path) {
+            return Ok(None);
+        }
+        if let Some(member) = self.members.get(path) {
+            return Ok(Some(member.clone()));
+        }
+        let Some(member) = self.archive.members.get(path) else {
+            if let Some(part) = self.scan.give_up_entry(
+                self.ctx,
+                path,
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                crate::design::decode::record::give_up_error(
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    "F3Z member is not an F3D document",
+                ),
+            )? {
+                parent_report.losses.extend(crate::decode::commit_parts(
+                    self.ctx,
+                    [part],
+                    parent_ir,
+                    parent_fidelity,
+                )?);
+                self.failed.insert(path.to_owned());
+            } else {
+                super::push_loss(
+                    &mut parent_report.losses,
+                    F3dLossCode::XrefMemberMissing,
+                    format_args!(
+                        "xref {label}: member {path} is not present in the archive; the occurrence was not resolved"
+                    ),
+                );
+            }
+            return Ok(None);
+        };
+        match member {
+            ClassifiedMember::Scanned { .. } => {}
+            ClassifiedMember::Unreadable(_) => return Ok(None),
+        }
+        let (component, component_joints) =
+            match self.session.take_member(self.ctx, path, self.decoded) {
+                Ok((component, component_poses, component_sources, component_joints, _)) => {
+                    for (key, pair) in component_sources {
+                        let key = rescope(&key, &occurrence).ok_or_else(|| {
+                            CodecError::malformed("invalid F3Z scene source identity")
+                        })?;
+                        self.scene_sources.insert(key, pair);
+                    }
+                    for (key, pose) in &component_poses {
+                        let key = rescope(key, &occurrence).ok_or_else(|| {
+                            CodecError::malformed("invalid F3Z operation-pose identity")
+                        })?;
+                        self.operation_poses.insert(key, pose.clone());
+                    }
+                    (component, component_joints)
+                }
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) => {
+                    let part = self.scan.give_up_entry(
+                        self.ctx,
+                        path,
+                        cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error),
+                        error,
+                    )?;
+                    parent_report.losses.extend(crate::decode::commit_parts(
+                        self.ctx,
+                        part,
+                        parent_ir,
+                        parent_fidelity,
+                    )?);
+                    self.failed.insert(path.to_owned());
+                    return Ok(None);
+                }
+            };
+        let mut child_table = xref_table_from_ir(self.ctx, &component.ir)?;
+        let cadmpeg_ir::codec::Decoded {
+            ir: mut component_ir,
+            body: mut component_report,
+            source_fidelity: component_fidelity,
+        } = component;
+        let definition = define_member(self.ctx, &mut component_ir, label, path)?;
+        self.linear_tolerances.insert(
+            format!("{occurrence}@"),
+            component_ir.tolerances.linear.get(),
+        );
+        let targets = native_record_targets(&component_ir.native, &occurrence);
+        let mut member_parts = std::collections::BTreeSet::new();
+        for stub in component_ir.native_unknowns_iter("f3d") {
+            let stub = stub?;
+            if stub
+                .links
+                .iter()
+                .all(|link| !targets.contains_key(link.as_str()))
+            {
+                if let Some(target) = targets.get(stub.id.as_str()) {
+                    member_parts.insert(target);
+                }
+            }
+        }
+        let native_text = TextReplacements::build(targets.iter())?;
+        let mut scope = OccurrenceScope {
+            native_text: &native_text,
+            ctx: self.ctx,
+            occurrence: &occurrence,
+        };
+        let occurrence_start = parent_ir.model.occurrences.len();
+        parent_ir
+            .geometry
+            .extend_rewritten(component_ir.geometry, &mut scope)?;
+        parent_ir
+            .model
+            .extend_rewritten(component_ir.model, &mut scope)?;
+        let member = MemberDefinition {
+            asset: None,
+            definition: scope.rewrite(definition)?,
+            scope: occurrence.clone(),
+            occurrences: parent_ir
+                .model
+                .occurrences
+                .drain(occurrence_start..)
+                .collect(),
+            joints: component_joints
+                .into_iter()
+                .map(|joint| scope.rewrite(joint))
+                .collect::<Result<_, _>>()?,
+            table: {
+                for reference in &mut child_table.references {
+                    reference.id = rescope(&reference.id, &occurrence)
+                        .ok_or_else(|| CodecError::malformed("invalid F3Z reference identity"))?;
+                }
+                child_table
+            },
+        };
+        // No occurrence places a derive source, so its definitions list no
+        // occurrence of the member.
+        let unplaced = member
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        for definition in &mut parent_ir.model.product_definitions {
+            definition
+                .occurrences
+                .retain(|occurrence| !unplaced.contains(occurrence));
+        }
+        extend_native(
+            self.ctx,
+            &mut parent_ir.native,
+            component_ir.native,
+            &occurrence,
+        )?;
+        let file_digest = component_fidelity.decode_digest.clone();
+        let decode_digest = parent_fidelity.decode_digest.clone();
+        parent_fidelity.append(rescope_fidelity(
+            component_fidelity,
+            &occurrence,
+            decode_digest,
+        )?)?;
+        if component_ir.source.is_some() {
+            parent_fidelity
+                .file_digests
+                .insert(member.definition.clone(), file_digest);
+        }
+        if component_report.transfer.geometry_transferred() {
+            parent_report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+                parent_report.transfer.depth(),
+                true,
+            );
+        }
+        let given_up = targets
+            .iter()
+            .filter(|(id, _)| id.contains(":source:part#"))
+            .collect::<Vec<_>>();
+        for (_, stub) in &given_up {
+            if !member_parts.contains(stub) {
+                return Ok(None);
+            }
+            cadmpeg_ir::unknown::part::link_committed(
+                parent_ir,
+                "f3d",
+                stub,
+                cadmpeg_ir::ids::Identity::from(member.definition.clone()),
+            )?;
+        }
+        for loss in &mut component_report.losses {
+            loss.message = format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+            cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(rescope_text(id, &occurrence)))?;
+        }
+        parent_report.losses.append(&mut component_report.losses);
+        self.members.insert(path.to_owned(), member.clone());
+        Ok(Some(member))
     }
 }
 
@@ -808,6 +1065,7 @@ pub(crate) fn bind_standalone_joints(
         ir,
         joints,
         &std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
         JointRebind::CompleteScopes,
         losses,
     )
@@ -821,6 +1079,7 @@ fn rebind_joint_descent(
         cadmpeg_ir::ids::OccurrenceId,
         cadmpeg_ir::ids::OccurrenceId,
     >,
+    linked_assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
@@ -838,17 +1097,18 @@ fn rebind_joint_descent(
             carrier.map(|carrier| (carrier.id, carrier.occurrence_guid.as_str().to_owned()))
         })
         .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    let external = namespace
+    let references = namespace
         .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        .filter_map(|reference| match reference {
-            Ok(reference) => reference.placement_source.and_then(|source| {
-                source
-                    .occurrence_guid
-                    .map(|guid| Ok((reference.id, guid.as_str().to_owned())))
-            }),
-            Err(error) => Some(Err(error)),
+        .collect::<Result<Vec<_>, _>>()?;
+    let external = references
+        .iter()
+        .filter_map(|reference| {
+            let source = reference.placement_source.as_ref()?;
+            let guid = source.occurrence_guid.as_ref()?;
+            Some((reference.id.clone(), guid.as_str().to_owned()))
         })
-        .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut insertion_keys = external.clone();
     let types = namespace
         .arena_iter_as_for_decode::<crate::records::entity_header::SegmentType>(ctx, "design_types")
         .collect::<Result<Vec<_>, _>>()?;
@@ -859,7 +1119,21 @@ fn rebind_joint_descent(
             "design_parameter_scopes",
         )
     {
-        complete_scopes.add(scope?);
+        let scope = scope?;
+        if let Some(construction) = scope.component_insert_construction() {
+            if let (Some(key), Some(stream)) = (
+                &construction.occurrence_key,
+                crate::ids::native_stream(&scope.id),
+            ) {
+                insertion_keys.insert(scope.id.clone(), key.value.as_str().to_owned());
+                if let Some(reference) =
+                    crate::xref::component_insert_reference(&references, stream, construction)
+                {
+                    insertion_keys.insert(reference.id.clone(), key.value.as_str().to_owned());
+                }
+            }
+        }
+        complete_scopes.add(scope);
     }
     let children = joint_children(
         &ir.model.product_definitions,
@@ -875,6 +1149,35 @@ fn rebind_joint_descent(
         member_roots,
         Some(children.clone()),
     );
+    let root_keys = ir
+        .model
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            let native = occurrence.native_ref.as_ref()?.as_str();
+            let key = insertion_keys
+                .get(native)
+                .or_else(|| carriers.get(native))?;
+            Some((occurrence.id.clone(), key.to_ascii_lowercase()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for joint in joints.iter_mut() {
+        let binding_prefix = format!("joint {}: linked assembly member", joint.id);
+        losses.retain(|note| {
+            note.code != F3dLossCode::AssemblyLinkedMemberUnjoined.kind()
+                || !note.message.contains(&binding_prefix)
+        });
+        for connector in &mut joint.connectors {
+            bind_linked_operand(
+                &mut connector.operand,
+                joint.id.as_str(),
+                linked_assets,
+                &root_keys,
+                &complete_children,
+                losses,
+            );
+        }
+    }
     rebind_joints(
         &mut JointRows {
             occurrences: &ir.model.occurrences,
@@ -887,6 +1190,65 @@ fn rebind_joint_descent(
         losses,
     );
     Ok(())
+}
+
+fn bind_linked_operand(
+    operand: &mut crate::records::feature::scope_joint::Operand,
+    joint: &str,
+    assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
+    root_keys: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
+    children: &JointChildren<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let OperandContainer::External {
+        document: Some(document),
+    } = &operand.container
+    else {
+        return;
+    };
+    let keyed = assets.iter().any(|(root, asset)| {
+        asset.eq_ignore_ascii_case(document.as_str()) && root_keys.contains_key(root)
+    });
+    let mut candidates = std::collections::BTreeSet::new();
+    for (root, asset) in assets {
+        if !asset.eq_ignore_ascii_case(document.as_str()) {
+            continue;
+        }
+        if keyed
+            && !root_keys
+                .get(root)
+                .is_some_and(|key| key.eq_ignore_ascii_case(&operand.object))
+        {
+            continue;
+        }
+        let mut selected = root;
+        let mut complete = true;
+        for key in &operand.subelements {
+            match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
+                Some(Some(child)) => selected = child,
+                _ => {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+        if complete {
+            candidates.insert(selected.clone());
+        }
+    }
+    if candidates.len() == 1 {
+        if let Some(occurrence) = candidates.into_iter().next() {
+            operand.container = OperandContainer::Occurrence {
+                occurrence,
+                occurrence_path: Vec::new(),
+            };
+            operand.subelements.clear();
+        }
+    } else {
+        losses.push(F3dLossCode::AssemblyLinkedMemberUnjoined.note(
+            format!("joint {joint}: linked assembly member has no unique source occurrence under a decoded insertion; its asset and occurrence keys stay unjoined"),
+        ));
+    }
 }
 
 /// The scopes whose joints bind after decode.
@@ -2234,7 +2596,7 @@ impl std::fmt::Display for EscapedOccurrenceComponent<'_> {
 /// placement scope until `member_keys` gives the member its definition key.
 /// The member's own root definition becomes its `File` definition, a record
 /// of the file that places it.
-fn rescope(text: &str, occurrence: &str) -> Option<String> {
+pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     if text == crate::ids::ARCHIVE_PRODUCT_DEFINITION_ID {
         let placing = occurrence.rsplit_once("/xref/").map(|(placing, _)| placing);
         return crate::ids::member_definition_id(placing, occurrence)
@@ -2582,6 +2944,7 @@ fn scope_named_values(
 mod tests {
     mod contained;
     mod fidelity;
+    mod linked_members;
     mod occurrence;
     mod unplaced;
 
