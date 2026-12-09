@@ -2,6 +2,7 @@
 
 use super::super::steps::{step_with_revisions, Current, Dirty, Geometry, RevisionDiff, Versions};
 use crate::history::stored_states::patch::DirtyArenas;
+use crate::history::stored_states::Revisions;
 use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -11,7 +12,6 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
-use std::collections::HashMap;
 
 fn edge(end: i64, parameter: f64) -> Edge {
     Edge {
@@ -36,7 +36,7 @@ fn topology(edge: Edge) -> Topology {
     }
 }
 
-fn revisions(revision: i64) -> HashMap<i64, i64> {
+fn revisions(revision: i64) -> Revisions {
     [(7, revision), (10, 10), (30, 30)].into_iter().collect()
 }
 
