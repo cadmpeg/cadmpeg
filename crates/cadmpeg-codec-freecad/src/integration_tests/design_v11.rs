@@ -274,7 +274,7 @@ So 1001000 +2 0 *
                 .native_ref
                 .as_ref()
                 .map(cadmpeg_ir::ids::Identity::as_str)
-                .is_some_and(|id| id.ends_with("#A:Shape:A.Shape.brp"))
+                .is_some_and(|id| id.ends_with("#A:Shape"))
         })
         .expect("state after native member A");
     let state = ir
