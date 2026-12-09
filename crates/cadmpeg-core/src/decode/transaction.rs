@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use super::tree::XmlNote;
 use super::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ExpandSpec, ResourceDimension,
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ExpandSpec, ResourceDimension,
     ResourceLimit, SpaceId,
 };
 
@@ -154,7 +154,7 @@ impl Charges {
 #[derive(Debug, Clone)]
 pub struct DecodeCheckpoint {
     state: BudgetState,
-    depth: DecodeDepth,
+    demand: DecodeDemand,
     spaces: usize,
 }
 
@@ -237,7 +237,7 @@ impl DecodeTrace {
 impl DecodeCheckpoint {
     /// Starts an independent task and records its resource operations.
     pub fn resume<'a>(&self, arena: &'a DecodeArena) -> DecodeContext<'a> {
-        let ctx = DecodeContext::new(arena, &self.state.policy, self.depth);
+        let ctx = DecodeContext::new(arena, &self.state.policy, self.demand);
         ctx.budget.restore(&self.state);
         ctx.derived_spaces.set(self.spaces);
         *ctx.budget.trace.borrow_mut() = Some(Vec::new());
@@ -305,7 +305,7 @@ impl DecodeContext<'_> {
     pub fn checkpoint(&self) -> DecodeCheckpoint {
         DecodeCheckpoint {
             state: self.budget.state(),
-            depth: self.depth(),
+            demand: self.demand(),
             spaces: self.derived_spaces.get(),
         }
     }

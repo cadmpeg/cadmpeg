@@ -2775,6 +2775,11 @@ pub(crate) fn decode_scanned(
                     Ok(())
                 },
             )?;
+            if projected.states_omitted {
+                decoded
+                    .body
+                    .omit(cadmpeg_core::decode::Product::StoredStates);
+            }
             geometry_admission::record_projected(
                 &mut decoded.body.coverage,
                 projected.line_endpoints,
