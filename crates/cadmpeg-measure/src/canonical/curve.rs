@@ -20,6 +20,10 @@ use crate::geom::{combine, offset};
 use crate::reason::UnavailableReason;
 use crate::report::CurveKind;
 
+/// Gauss-Newton steps that move an accepted curve parameter to the foot point.
+// resource-cap: MAX_FOOT_POINT_STEPS = 4
+const MAX_FOOT_POINT_STEPS: usize = 16;
+
 /// A model-space chart of a curve.
 #[derive(Debug, Clone)]
 pub(crate) enum CurveShape {
@@ -504,7 +508,9 @@ impl<'ir> CurveChart<'ir> {
                         ),
                     }
                     .map_err(MeasureFailure::from_codec)?;
-                    return Ok(found.map(cadmpeg_ir::scalar::FiniteReal::get));
+                    return found
+                        .map(|t| self.foot_parameter(eval, point, t.get()))
+                        .transpose();
                 }
                 let Some(local) = self.body.inverse_point(point) else {
                     return Ok(None);
@@ -520,9 +526,47 @@ impl<'ir> CurveChart<'ir> {
                         tolerance / self.body.scale,
                     )
                     .map_err(MeasureFailure::from_codec)?;
-                Ok(found.map(cadmpeg_ir::scalar::FiniteReal::get))
+                found
+                    .map(|t| self.foot_parameter(eval, point, t.get()))
+                    .transpose()
             }
             _ => Ok(None),
         }
+    }
+
+    /// The parameter nearest to `point`, by Gauss-Newton steps from an
+    /// accepted parameter `t` within the curve domain.
+    fn foot_parameter(&self, eval: &Eval<'_, '_>, point: Point3, t: f64) -> Measure<f64> {
+        if matches!(
+            self.curve.geometry,
+            CurveGeometry::Procedural { cache: None, .. }
+        ) {
+            return Ok(t);
+        }
+        let clamp = |value: f64| {
+            self.domain()
+                .map_or(value, |[lower, upper]| value.clamp(lower, upper))
+        };
+        let mut best = (self.point(eval, t)?.distance(point), t);
+        let mut current = t;
+        for _ in 0..MAX_FOOT_POINT_STEPS {
+            let tangent = self.tangent(eval, current)?;
+            let speed = tangent.dot(tangent);
+            if !speed.is_finite() || speed <= 0.0 {
+                break;
+            }
+            let residual = self.point(eval, current)?.vector_from(point);
+            let next = clamp(current - residual.dot(tangent) / speed);
+            if !next.is_finite() || next == current {
+                break;
+            }
+            let distance = self.point(eval, next)?.distance(point);
+            if distance >= best.0 {
+                break;
+            }
+            best = (distance, next);
+            current = next;
+        }
+        Ok(best.1)
     }
 }

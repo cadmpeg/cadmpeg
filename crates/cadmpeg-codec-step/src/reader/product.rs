@@ -672,7 +672,7 @@ pub(super) fn decode(
             product_definition_ids_by_shape,
             prototypes_by_definition: definition_prototypes,
         },
-        claims: typed,
+        claims: typed.into(),
         losses,
         notes: Vec::new(),
     })

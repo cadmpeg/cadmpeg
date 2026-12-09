@@ -757,6 +757,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn build(&mut self) {
+        self.fit_sampled_surfaces_ahead();
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4894,6 +4895,47 @@ impl<'a> Builder<'a> {
             .is_some_and(|surface| surface.reversed_normal)
     }
 
+    /// Fits the face carriers that [`Self::emit_surface`] samples ahead, in parallel: the
+    /// procedural surfaces that no STEP construction states and whose solved carrier STEP
+    /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
+    /// fitted ahead is fitted when it is asked for.
+    fn fit_sampled_surfaces_ahead(&mut self) {
+        let surfaces: Vec<&str> = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| face.surface.as_str())
+            .filter(|surface| {
+                let constructed = self
+                    .procedural_surfaces
+                    .get(surface)
+                    .is_none_or(|procedural| {
+                        matches!(
+                            procedural.definition(),
+                            ProceduralSurfaceDefinition::LinearSweep(_)
+                                | ProceduralSurfaceDefinition::Extrusion(_)
+                                | ProceduralSurfaceDefinition::AxisRevolution(_)
+                                | ProceduralSurfaceDefinition::ParallelOffset(_)
+                                | ProceduralSurfaceDefinition::Offset(_)
+                                | ProceduralSurfaceDefinition::Subset(_)
+                                | ProceduralSurfaceDefinition::Replica { .. }
+                                | ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                                | ProceduralSurfaceDefinition::Helix { .. }
+                        )
+                    });
+                let supported = self.surfaces.get(surface).is_none_or(|carrier| {
+                    carrier
+                        .geometry
+                        .solved()
+                        .is_some_and(geometry::surface_is_supported)
+                });
+                !constructed && !supported
+            })
+            .collect();
+        self.approximations.fit_ahead(&surfaces);
+    }
+
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
         self.surface_refs
             .get(surface_id)
@@ -5470,12 +5512,15 @@ impl<'a> Builder<'a> {
                 WrittenAnalyticSurface::Carrier(SolvedSurfaceGeometry::Torus(torus_surface)) => {
                     let major_radius = torus_surface.major_radius().get();
                     let minor_radius = torus_surface.minor_radius().get();
-                    minor_radius < 0.0 || minor_radius.abs() > major_radius.abs()
+                    minor_radius < 0.0
+                        || minor_radius.abs() > major_radius.abs()
+                        || torus_surface.parameter_frame_reversed()
                 }
                 // `DEGENERATE_TOROIDAL_SURFACE` holds a tube radius larger than
                 // the major radius, so only the tube radius sign is normalized.
                 WrittenAnalyticSurface::DegenerateTorus(torus_surface) => {
                     torus_surface.minor_radius().get() < 0.0
+                        || torus_surface.parameter_frame_reversed()
                 }
                 WrittenAnalyticSurface::Carrier(_) => false,
             })

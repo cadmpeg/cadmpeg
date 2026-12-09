@@ -70,3 +70,21 @@ pub(crate) mod acisheader_binaryfile4 {
     /// Offset of `flags` (`u32`, little-endian). Spec §1.
     pub(crate) const FLAGS: usize = 27;
 }
+
+/// Byte offsets for the `acis_untagged_naming_block` record.
+///
+/// Spec §2.5. Record length 20 B.
+///
+/// Dialects: `acis:save-format-binary-other`.
+///
+/// ```text
+/// Untagged; the block is not a token and the next item starts at byte 20.
+/// ```
+pub(crate) mod acis_untagged_naming_block {
+    /// Record length in bytes. Spec §2.5.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `zero` (`u32`, little-endian). Spec §2.5.
+    pub(crate) const ZERO: usize = 0;
+    /// Offset of `class_id` (`bytes[16]`). Spec §2.5.
+    pub(crate) const CLASS_ID: usize = 4;
+}

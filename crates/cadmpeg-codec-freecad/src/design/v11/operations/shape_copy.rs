@@ -19,9 +19,9 @@ use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetE
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    across, kinds, unread, unresolved, Boolean, Construction, ConstructionInput, Dimension,
-    EntityRef, FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members,
-    NativeOption, OperationFamily, Stating,
+    across, kinds, unresolved, Boolean, Construction, ConstructionInput, Dimension, EntityRef,
+    FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members, NativeOption,
+    OperationFamily, Stating,
 };
 
 /// The design mirror of `read`, and whether a stored operand is not in it.
@@ -55,12 +55,9 @@ pub(super) fn mirror(
         inputs: read
             .plane
             .iter()
-            .map(|property| ConstructionInput {
+            .map(|selection| ConstructionInput {
                 role: None,
-                reference: Some(InputReference::Picks(unread(
-                    Some(property),
-                    &stating.anchor,
-                ))),
+                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
                 value: None,
                 reversed: None,
             })
