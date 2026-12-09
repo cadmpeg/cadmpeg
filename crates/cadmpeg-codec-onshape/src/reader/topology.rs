@@ -294,26 +294,33 @@ impl<'a> Inputs<'a> {
             .and_then(|s| s.get(native))
             .filter(|v| !v.is_null())
             .map(snapshot_plane);
-        let unread = match snapshot {
-            Some(Ok(plane)) => return Ok(Some(plane)),
-            Some(Err(reason)) => Some(reason),
-            None => None,
+        let (unread, filled) = match snapshot {
+            Some(Ok((plane, None))) => return Ok(Some(plane)),
+            Some(Ok((plane, Some(reason)))) => (reason, Some(plane)),
+            Some(Err(reason)) => (reason, None),
+            None => return self.legacy_sketch_plane(native),
         };
-        let legacy = self.legacy_sketch_plane(native);
-        if let Some(reason) = unread {
-            match legacy {
-                Ok(Some(plane)) => {
-                    self.sampling_report.borrow_mut().push_coded(
-                        native,
-                        crate::loss::OnshapeLossCode::SnapshotUnreadable,
-                        format!("{reason}; used the legacy sketch attachment"),
-                    );
-                    return Ok(Some(plane));
-                }
-                _ => return Err(reason),
+        let charge = |detail: String| {
+            self.sampling_report.borrow_mut().push_coded(
+                native,
+                crate::loss::OnshapeLossCode::SnapshotUnreadable,
+                detail,
+            );
+        };
+        match (self.legacy_sketch_plane(native), filled) {
+            (Ok(Some(plane)), _) => {
+                charge(format!("{unread}; used the legacy sketch attachment"));
+                Ok(Some(plane))
+            }
+            (_, Some(plane)) => {
+                charge(format!("{unread}; read each omitted coordinate as 0"));
+                Ok(Some(plane))
+            }
+            _ => {
+                charge(format!("{unread}; used the support face frame"));
+                Ok(None)
             }
         }
-        legacy
     }
 
     fn legacy_sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
@@ -1226,23 +1233,27 @@ impl State {
 #[cfg(test)]
 mod tests;
 
-/// A snapshot sketch plane with every coordinate of its origin, normal and x
-/// direction stated.
-fn snapshot_plane(plane: &Value) -> Mapping<Value> {
-    let triple = |key: &str, factor: f64| -> Mapping<[f64; 3]> {
+/// A snapshot sketch plane, with the reason it is incomplete when its origin,
+/// normal or x direction omits a coordinate.
+fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
+    let mut omitted = Vec::new();
+    let mut triple = |key: &str, factor: f64| -> Mapping<[f64; 3]> {
         let row = plane
             .get(key)
             .ok_or_else(|| format!("snapshot plane {key} is missing"))?;
         if row.is_object() && ["x", "y", "z"].iter().any(|axis| row.get(axis).is_none()) {
-            return Err(format!(
-                "snapshot plane {key} does not state three coordinates"
-            ));
+            omitted.push(key.to_owned());
         }
         vector(row, factor)
     };
-    Ok(json!({
-        "origin": point(triple("origin", 1000.0)?),
-        "normal": point(unit(triple("normal", 1.0)?)?),
-        "x": point(unit(triple("x", 1.0)?)?),
-    }))
+    let origin = point(triple("origin", 1000.0)?);
+    let normal = point(unit(triple("normal", 1.0)?)?);
+    let x = point(unit(triple("x", 1.0)?)?);
+    let reason = (!omitted.is_empty()).then(|| {
+        format!(
+            "snapshot plane {} does not state three coordinates",
+            omitted.join(", ")
+        )
+    });
+    Ok((json!({"origin": origin, "normal": normal, "x": x}), reason))
 }

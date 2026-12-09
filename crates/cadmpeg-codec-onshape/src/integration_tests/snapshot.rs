@@ -176,24 +176,41 @@ fn snapshot_sketch_plane_that_does_not_read_keeps_the_legacy_attachment() {
 }
 
 #[test]
-fn snapshot_sketch_plane_that_does_not_read_without_legacy_plane_is_refused() {
+fn snapshot_sketch_plane_that_does_not_read_without_legacy_plane_keeps_the_support_frame() {
     let bundle = super::projection::face_sketch_bundle([0.0, 0.0, 1.0], true);
-    for plane in unreadable_planes() {
-        let result = decode(&with_snapshot(&bundle, plane_snapshot(&plane)));
+    let expected = wire(&decode(&with_snapshot(
+        &bundle,
+        plane_snapshot(&Value::Null),
+    )));
+    for plane in &unreadable_planes()[..2] {
+        let result = decode(&with_snapshot(&bundle, plane_snapshot(plane)));
+        assert_eq!(
+            expected["design"]["sketches"],
+            wire(&result)["design"]["sketches"]
+        );
         assert!(charged(&result, OnshapeLossCode::SnapshotUnreadable)
             .iter()
-            .all(|message| !message.contains("used the legacy sketch attachment")));
-        let losses: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.message.clone())
-            .collect();
-        assert!(
-            losses
-                .iter()
-                .any(|message| message.contains("snapshot plane")),
-            "{losses:?}"
-        );
+            .any(|message| message.contains("used the support face frame")
+                && message.ends_with("subject: side-sketch")));
     }
+}
+
+#[test]
+fn snapshot_sketch_plane_omitting_a_coordinate_without_legacy_plane_reads_it_as_zero() {
+    let bundle = super::projection::face_sketch_bundle([0.0, 0.0, 1.0], true);
+    let complete = json!({"origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0},"x":{"x":1.0,"y":0.0,"z":0.0}});
+    let expected = wire(&decode(&with_snapshot(&bundle, plane_snapshot(&complete))));
+    let omitted = &unreadable_planes()[2];
+    let result = decode(&with_snapshot(&bundle, plane_snapshot(omitted)));
+    assert_eq!(
+        expected["design"]["sketches"],
+        wire(&result)["design"]["sketches"]
+    );
+    assert!(charged(&result, OnshapeLossCode::SnapshotUnreadable)
+        .iter()
+        .any(
+            |message| message.contains("snapshot plane origin does not state three coordinates")
+                && message.contains("read each omitted coordinate as 0")
+                && message.ends_with("subject: side-sketch")
+        ));
 }
