@@ -216,6 +216,11 @@ impl Identity {
         &self.0
     }
 
+    /// The shared text, for a key that holds the same text.
+    pub(crate) fn shared_text(&self) -> &Arc<str> {
+        &self.0
+    }
+
     /// Copy the key whose grammar was admitted with this identity.
     #[must_use]
     pub fn key(&self) -> IdentityKey {
