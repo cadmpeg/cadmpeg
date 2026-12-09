@@ -16,7 +16,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::decode::geometry_admission::Note;
 use crate::history::stored_states::patch::{Candidates, DirtyArenas};
-use crate::history::stored_states::{Sink, StateRecords, Want};
+use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
 
 /// What the evaluations use of one state of a history.
 #[derive(Default)]
@@ -85,7 +85,7 @@ pub(super) struct Stepper<'c> {
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
-    revisions: BTreeMap<i64, HashMap<i64, i64>>,
+    revisions: BTreeMap<i64, Revisions>,
     revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Topology,
     /// The sequence number of the head's records.
@@ -105,8 +105,10 @@ pub(super) struct Stepper<'c> {
 }
 
 impl Sink for Stepper<'_> {
-    fn revisions(&mut self, state: i64, revisions: HashMap<i64, i64>) {
-        self.revisions.insert(state, revisions);
+    fn revisions(&mut self, state: i64, revisions: Revisions) {
+        if !matches!(self.changes.last(), Some(Change::Failed(_))) {
+            self.revisions.insert(state, revisions);
+        }
     }
 
     fn head(&mut self, records: Topology, sequence: u64) {
@@ -506,7 +508,7 @@ fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
 fn revised<'p, R: ArenaRecord>(
     arena: &[R],
     candidates: &'p [usize],
-    changed: &HashSet<i64>,
+    changed: &Slots,
 ) -> Cow<'p, [usize]> {
     if changed.is_empty() {
         return Cow::Borrowed(candidates);
@@ -718,15 +720,15 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
 
 #[derive(Default)]
 pub(super) struct RevisionDiff {
-    changed: HashSet<i64>,
-    historical: HashSet<i64>,
+    changed: Slots,
+    historical: Slots,
 }
 
 impl RevisionDiff {
     pub(super) fn between(
-        before: Option<&HashMap<i64, i64>>,
-        after: Option<&HashMap<i64, i64>>,
-        head: Option<&HashMap<i64, i64>>,
+        before: Option<&Revisions>,
+        after: Option<&Revisions>,
+        head: Option<&Revisions>,
         budget: &cadmpeg_core::decode::WorkBudget,
     ) -> Result<Self, String> {
         let Some(after) = after else {
@@ -735,20 +737,15 @@ impl RevisionDiff {
         if !budget.charge_by(after.len()) {
             return Err("the state revision comparison work bound is reached".to_owned());
         }
-        let mut diff = Self::default();
-        for (&slot, revision) in after {
-            if before.and_then(|table| table.get(&slot)) != Some(revision) {
-                diff.changed.insert(slot);
-            }
-            if head.and_then(|table| table.get(&slot)) != Some(revision) {
-                diff.historical.insert(slot);
-            }
-        }
-        Ok(diff)
+        let (changed, historical) = after.changes(before, head);
+        Ok(Self {
+            changed,
+            historical,
+        })
     }
 
-    fn contains(slots: &HashSet<i64>, id: &str) -> bool {
-        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(&slot))
+    fn contains(slots: &Slots, id: &str) -> bool {
+        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(slot))
     }
 }
 
