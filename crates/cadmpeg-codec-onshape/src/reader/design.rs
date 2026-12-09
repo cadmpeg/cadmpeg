@@ -290,6 +290,11 @@ type QuantityRole = (&'static str, &'static str, expression::Dimension);
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
     use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
+        Some("helix") => &[
+            ("revolutions", "Turns", Count),
+            ("helicalPitch", "Pitch", Length),
+            ("height", "Height", Length),
+        ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
             ("thickness", "MidplaneThickness", Length),
