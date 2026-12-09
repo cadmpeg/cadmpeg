@@ -46,6 +46,8 @@ pub(super) struct Losses {
     termination_unread: Vec<FeatureId>,
     /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
+    /// Extrusions whose stored travel along the normal the solid overrules.
+    overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
 }
@@ -98,6 +100,13 @@ impl Losses {
             SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
                 "Extrusion {extrude} travels along the profile normal, as its solid shows, \
                  against the reversal its record states, by its flag or its stored travel."
+            ))
+        }));
+        notes.extend(self.overruled.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels against the profile normal, as its solid shows, \
+                 though its record states no reversal and its stored travel lies along the \
+                 normal."
             ))
         }));
         if !self.reversal_assumed.is_empty() {
@@ -367,8 +376,16 @@ impl Reader<'_> {
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
         if contradicted && !reversed {
-            self.unread("the direction of an extrude that its solid contradicts");
-            return None;
+            if !stored {
+                self.unread("the direction of an extrude that its solid contradicts");
+                return None;
+            }
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.overruled.push(extrude);
+            self.inferred("definition.operation.value.direction");
+            return Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(true)),
+            });
         }
         let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
         if contradicted || confirmed {

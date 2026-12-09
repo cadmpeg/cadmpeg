@@ -624,6 +624,15 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
         // The solid lies along the normal, against the stored travel.
         (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false),
         (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false),
+        // The solid shows the side against the normal, over a stored travel along it.
+        (
+            false,
+            [0.0, 0.0, 1.0],
+            Some(10.0),
+            Some(Dimension::Literal(true)),
+            true,
+            false,
+        ),
         // The solid agrees with the stored travel.
         (
             false,
