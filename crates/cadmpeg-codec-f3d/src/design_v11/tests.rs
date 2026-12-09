@@ -192,7 +192,11 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
             Storage::Embedded,
             &["f3d:brep:entity#2"],
         ),
-        definition(&member, Storage::Embedded, &["f3d:brep:entity#3"]),
+        definition(
+            &member,
+            file_definition(&member).storage,
+            &["f3d:brep:entity#3"],
+        ),
         definition(
             &format!("f3d:{XREF}model:component#b"),
             Storage::Embedded,
@@ -211,13 +215,20 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
         member
     );
     let scopes = BTreeMap::from([
-        (String::new(), (root, ())),
+        (String::new(), (root, super::timeline::Projected::default())),
         (
             XREF.to_owned(),
-            (ProductDefinitionId::mint(&member).unwrap(), ()),
+            (
+                ProductDefinitionId::mint(&member).unwrap(),
+                super::timeline::Projected::default(),
+            ),
         ),
     ]);
-    let spans = super::span(&definitions, &super::Placers::new(&definitions), &scopes);
+    let spans = validator_spans(
+        &definitions,
+        &scopes,
+        &[(&member, &format!("f3d:{XREF}model:component#b"))],
+    );
     let bodies = spans
         .into_iter()
         .map(|(prefix, span)| {
@@ -534,11 +545,12 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
+    let unstated = super::unstated_components(&records, &[], &ir.model.product_definitions);
     super::settle_components(
         &mut ir,
         &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
         &owners,
-        &super::unstated_components(&records),
+        &unstated,
         &mut losses,
     );
     assert!(ir.design.features[..3]
@@ -560,6 +572,127 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
     );
     assert!(loss.message.contains(owner));
     for key in ["base", "cut", "insert"] {
+        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
+    }
+}
+
+#[test]
+fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
+    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use crate::records::feature::base_feature::{
+        DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
+    };
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
+    let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
+    let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#embedded").unwrap();
+    let mut member = file_definition(scope);
+    member.occurrences.push(occurrence.clone());
+    let (mut ir, ids, owners) = component_document(
+        scope,
+        vec![
+            member,
+            definition(owner, Storage::Embedded, &["f3d:brep:entity#1"]),
+        ],
+        &[
+            ("held", owner),
+            ("foreign", owner),
+            ("bodiless", owner),
+            ("insert", owner),
+        ],
+    );
+    ir.model
+        .occurrences
+        .push(cadmpeg_ir::products::Occurrence::new(
+            occurrence,
+            ProductDefinitionId::mint(owner).unwrap(),
+            None,
+        ));
+    let binding = |suffix: u64, body: &str| {
+        DesignBodyBinding::try_from(DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            consumers: Vec::new(),
+            id: format!("{STREAM}:design-body-binding#{}", suffix * 100),
+            stream: "FusionAssetName[Active]/Design1/BulkStream.dat".to_owned(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 7,
+            asm_body_key_offset: suffix * 100,
+            entity_suffix: suffix,
+            entity_suffix_offset: suffix * 100 + 8,
+            blob_name: "BREP.body".to_owned(),
+            blob_name_offset: suffix * 100 + 20,
+            body: Some(BodyId::mint(body).unwrap()),
+        })
+        .unwrap()
+    };
+    let bindings = [
+        binding(20, "f3d:brep:entity#1"),
+        binding(21, "f3d:brep:entity#2"),
+    ];
+    let records = [
+        ("Base Feature", &[20][..]),
+        ("Base Feature", &[21]),
+        ("Base Feature", &[]),
+        ("Component Insert", &[]),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (kind, suffixes))| {
+        let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
+        ir.design.features[index].native_ref =
+            Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
+        let mut record = DesignParameterScope::empty(
+            &id,
+            DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
+            100 + u32::try_from(index).unwrap(),
+        );
+        record.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Component(
+            ProductDefinitionId::mint(owner).unwrap(),
+        ));
+        if let crate::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
+            record.payload_mut()
+        {
+            let entry = |value: u64| DesignBaseFeatureEntry {
+                value,
+                offset: 0,
+                field: [0; 6],
+            };
+            *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
+                parameter_bodies: suffixes.iter().map(|suffix| entry(suffix + 100)).collect(),
+                bodies: suffixes.iter().copied().map(entry).collect(),
+                owner_record: 9,
+                owner_reference_offset: 0,
+                copy_sources: Vec::new(),
+                owner_timeline_name: None,
+            });
+        }
+        record
+    })
+    .collect::<Vec<_>>();
+    let unstated = super::unstated_components(&records, &bindings, &ir.model.product_definitions);
+    let mut losses = Vec::new();
+    super::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
+        &owners,
+        &unstated,
+        &mut losses,
+    );
+    let components = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
+        .collect::<Vec<_>>();
+    assert_eq!(components, [Some(owner), None, None, None]);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert!(!loss.message.contains("f3d:design:feature#held"));
+    for key in ["foreign", "bodiless", "insert"] {
         assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
     }
 }
@@ -700,7 +833,7 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     let scope = super::scope_definition(&definitions, "").unwrap();
     assert_eq!(scope.as_str(), root);
     let scopes = BTreeMap::from([(String::new(), (scope, ()))]);
-    let span = super::span(&definitions, &super::Placers::new(&definitions), &scopes)
+    let span = validator_spans(&definitions, &scopes, &[])
         .remove("")
         .unwrap();
     assert_eq!(
@@ -1638,3 +1771,162 @@ mod member_component;
 mod parameter_display;
 mod timeline_items;
 mod timeline_match;
+
+fn validator_spans<T>(
+    definitions: &[ProductDefinition],
+    scopes: &BTreeMap<String, (ProductDefinitionId, T)>,
+    edges: &[(&str, &str)],
+) -> BTreeMap<String, super::Span> {
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.product_definitions = definitions.to_vec();
+    for (index, (owner, prototype)) in edges.iter().enumerate() {
+        let id =
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{index}")).unwrap();
+        ir.model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| definition.id.as_str() == *owner)
+            .unwrap()
+            .occurrences
+            .push(id.clone());
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                id,
+                ProductDefinitionId::mint(*prototype).unwrap(),
+                None,
+            ));
+    }
+    for (definition, _) in scopes.values() {
+        let (document, _, _) = component_document(definition.as_str(), Vec::new(), &[]);
+        let mut scope = document.design.scopes.into_iter().next().unwrap();
+        scope.roots.clear();
+        ir.design.scopes.push(scope);
+    }
+    let expected = ir.spanned_definitions_of_scopes();
+    let spans = super::span(&ir.model.product_definitions, &expected, scopes);
+    for (prefix, (definition, _)) in scopes {
+        assert_eq!(
+            spans[prefix]
+                .definitions
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect::<BTreeSet<_>>(),
+            expected[definition.as_str()]
+        );
+    }
+    spans
+}
+
+#[test]
+fn embedded_root_scope_spans_only_placed_components() {
+    let root = "f3d:model:component#root";
+    let child = "f3d:model:component#child";
+    let detached = "f3d:model:component#detached";
+    let definitions = [
+        definition(root, Storage::Embedded, &["f3d:brep:entity#1"]),
+        definition(child, Storage::Embedded, &["f3d:brep:entity#2"]),
+        definition(detached, Storage::Embedded, &["f3d:brep:entity#3"]),
+    ];
+    let scopes = BTreeMap::from([(
+        String::new(),
+        (ProductDefinitionId::mint(root).unwrap(), ()),
+    )]);
+    let span = validator_spans(&definitions, &scopes, &[(root, child)])
+        .remove("")
+        .unwrap();
+    assert_eq!(
+        span.definitions,
+        BTreeSet::from([
+            ProductDefinitionId::mint(root).unwrap(),
+            ProductDefinitionId::mint(child).unwrap(),
+        ])
+    );
+    assert_eq!(
+        span.bodies,
+        BTreeSet::from([
+            BodyId::mint("f3d:brep:entity#1").unwrap(),
+            BodyId::mint("f3d:brep:entity#2").unwrap(),
+        ])
+    );
+}
+
+#[test]
+fn linked_design_bodies_follow_the_settled_host_scope_span() {
+    let root = "f3d:model:component#root";
+    let child = "f3d:model:component#child";
+    let linked = "f3d:xref:product-definition#linked.f3d";
+    let (mut ir, _, owners) = component_document(
+        root,
+        vec![
+            definition(root, Storage::Embedded, &["f3d:brep:entity#1"]),
+            definition(child, Storage::Embedded, &[]),
+            definition(
+                linked,
+                file_definition(linked).storage,
+                &["f3d:linked.f3d@brep:entity#2"],
+            ),
+            definition(
+                "f3d:model:component#detached",
+                Storage::Embedded,
+                &["f3d:brep:entity#3"],
+            ),
+        ],
+        &[("child", child)],
+    );
+    for (index, prototype) in [child, linked].into_iter().enumerate() {
+        let occurrence =
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{index}")).unwrap();
+        ir.model.product_definitions[0]
+            .occurrences
+            .push(occurrence.clone());
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence,
+                ProductDefinitionId::mint(prototype).unwrap(),
+                None,
+            ));
+    }
+    let projected = super::timeline::Projected {
+        features: std::mem::take(&mut ir.design.features),
+        containers: std::mem::take(&mut ir.design.containers),
+        ..Default::default()
+    };
+    ir.design.scopes.clear();
+    let mut scopes = BTreeMap::from([(
+        String::new(),
+        (ProductDefinitionId::mint(root).unwrap(), projected),
+    )]);
+    let mut losses = Vec::new();
+    let spanned = super::settle_projected_components(
+        &mut ir,
+        &mut scopes,
+        &owners,
+        &BTreeSet::new(),
+        &mut losses,
+    );
+    let span = super::span(&ir.model.product_definitions, &spanned, &scopes)
+        .remove("")
+        .unwrap();
+    assert_eq!(
+        span.definitions,
+        [root, child, linked]
+            .into_iter()
+            .map(|id| ProductDefinitionId::mint(id).unwrap())
+            .collect()
+    );
+    assert_eq!(
+        span.bodies,
+        ["f3d:brep:entity#1", "f3d:linked.f3d@brep:entity#2"]
+            .into_iter()
+            .map(|id| BodyId::mint(id).unwrap())
+            .collect()
+    );
+    assert!(losses.is_empty());
+    assert!(ir.design.scopes.is_empty());
+    assert!(ir.design.features.is_empty());
+    assert!(ir.design.containers.is_empty());
+}
+
+mod rollback;

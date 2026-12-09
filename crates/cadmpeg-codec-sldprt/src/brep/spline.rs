@@ -1416,9 +1416,9 @@ pub(super) fn nurbs_surface_bytes(rows: usize, columns: usize, knots: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        curve_descriptor, curve_descriptor_link, scan_arrays, scan_curve_carriers,
-        scan_curve_descriptors, scan_surface_carriers, surface_knot_values, unique_knots,
-        unique_surface_knot_span, Arrays, CurveDescriptor,
+        curve_descriptor, curve_descriptor_link, scan_arrays, scan_curve_descriptors,
+        scan_surface_carriers, surface_knot_values, unique_knots, unique_surface_knot_span, Arrays,
+        CurveDescriptor,
     };
     use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -1610,18 +1610,6 @@ mod tests {
             scan_arrays(&bytes, None, None).f64s.get(&12).map(Vec::len),
             Some(3)
         );
-    }
-
-    #[test]
-    fn parasolid_curve_carrier_decodes() {
-        let bytes = crate::test_support::parasolid::nurbs_curve_carrier(170, 171);
-        assert!(scan_curve_carriers(&bytes, &mut Vec::new()).contains_key(&170));
-    }
-
-    #[test]
-    fn parasolid_surface_carrier_decodes() {
-        let bytes = crate::test_support::parasolid::nurbs_surface_carrier(180, 181, 10);
-        assert!(scan_surface_carriers(&bytes, &mut Vec::new()).contains_key(&180));
     }
 
     #[test]

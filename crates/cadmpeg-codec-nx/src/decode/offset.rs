@@ -6,6 +6,7 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget, BlendParameterGrid,
 };
 use super::geometry_work::GeometryWorkBudget;
+use super::lanes::WaveCache;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::support_uv::{linear_knots, missing_support_parameter};
 use crate::framing::node_kind::NodeKind;
@@ -1700,7 +1701,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     fit_tolerance: f64,
     seeds: [Option<Point2>; 2],
     geometry_budget: &GeometryWorkBudget<'_>,
-    blend_parameter_grids: &mut BTreeMap<&'a str, Option<Vec<(Point2, Point3)>>>,
+    blend_parameter_grids: &mut WaveCache<&'a str, Option<Vec<(Point2, Point3)>>>,
 ) -> Result<Option<[Vec<Point2>; 2]>, cadmpeg_core::decode::ResourceLimit> {
     if chart.len() < 2
         || surfaces[0] == surfaces[1]
@@ -1743,7 +1744,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
                 if offset.is_some() {
                     return Ok(offset);
                 }
-                if !blend_parameter_grids.contains_key(surface.as_str()) {
+                if !blend_parameter_grids.contains_key(&surface.as_str()) {
                     let grid = blend_surface_parameter_grid_with_index_and_budget(
                         index,
                         surface,
@@ -1755,7 +1756,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
                     }
                 }
                 let grid = blend_parameter_grids
-                    .get(surface.as_str())
+                    .get(&surface.as_str())
                     .and_then(Option::as_deref)
                     .map_or(BlendParameterGrid::Disabled, BlendParameterGrid::Provided);
                 blend_surface_parameters_for_fit_with_grid_and_budget(

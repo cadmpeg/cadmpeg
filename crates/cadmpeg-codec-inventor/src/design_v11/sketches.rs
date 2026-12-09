@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
     SketchEntity, SketchPlane, SketchSolve,
@@ -49,6 +49,7 @@ pub(super) fn project(
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
+    let centers = center_roles(&reads.entities, &reads.constraints, tolerance);
     for (source, partial) in reads
         .sketches
         .iter()
@@ -144,7 +145,7 @@ pub(super) fn project(
                     solved: None,
                 },
             };
-            let point_roles = match (&entity.curve.planar, entity.native_ref.as_deref()) {
+            let mut point_roles = match (&entity.curve.planar, entity.native_ref.as_deref()) {
                 (Some(PlanarCurve::Point(position)), Some(native))
                     if stored_points.get(&(&entity.sketch, native)) == Some(&Some(&entity.id)) =>
                 {
@@ -152,6 +153,9 @@ pub(super) fn project(
                 }
                 _ => Vec::new(),
             };
+            if let Some(center_of) = centers.roles.get(&entity.id) {
+                point_roles.extend(center_of.iter().cloned());
+            }
             let construction = if entity.construction
                 || matches!(entity.curve.planar, Some(PlanarCurve::Line { .. }))
             {
@@ -202,11 +206,9 @@ pub(super) fn project(
                 native_ref: native_record_id(native.to_owned()),
             });
         }
-        for constraint in reads
-            .constraints
-            .iter()
-            .filter(|item| item.design.sketch == source.id)
-        {
+        for constraint in reads.constraints.iter().filter(|item| {
+            item.design.sketch == source.id && !centers.stated.contains(&item.design.id)
+        }) {
             ctx.charge_entities(1, "project Inventor v11 sketch constraint")?;
             losses.extend(constraint.loss.clone());
             ir.design.sketch_constraints.push(constraint.design.clone());
@@ -216,6 +218,59 @@ pub(super) fn project(
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(losses)
+}
+
+/// The center roles that circle-center records state, by point entity, and
+/// the records they take the place of.
+struct CenterRoles {
+    roles: HashMap<SketchEntityId, Vec<EntityRole<Planar>>>,
+    stated: HashSet<SketchConstraintId>,
+}
+
+/// Bind each circle-center record whose point lies at its curve's center within
+/// `tolerance`. A record whose point lies elsewhere stays a native relation.
+fn center_roles(
+    entities: &[crate::sketch::read::ReadEntity],
+    constraints: &[crate::sketch::read::ReadConstraint],
+    tolerance: f64,
+) -> CenterRoles {
+    let planar = entities
+        .iter()
+        .filter_map(|entity| Some((&entity.id, entity.curve.planar.as_ref()?)))
+        .collect::<HashMap<_, _>>();
+    let mut centers = CenterRoles {
+        roles: HashMap::new(),
+        stated: HashSet::new(),
+    };
+    for constraint in constraints {
+        let Some(binding) = &constraint.center else {
+            continue;
+        };
+        let (
+            Some(PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. }),
+            Some(PlanarCurve::Point(point)),
+        ) = (
+            planar.get(&binding.curve).copied(),
+            planar.get(&binding.point).copied(),
+        )
+        else {
+            continue;
+        };
+        let distance = (center.u - point.u).portable_hypot(center.v - point.v);
+        if distance > tolerance {
+            continue;
+        }
+        let role = EntityRole {
+            of: binding.curve.clone(),
+            role: DefiningRole::Center,
+        };
+        let roles = centers.roles.entry(binding.point.clone()).or_default();
+        if !roles.contains(&role) {
+            roles.push(role);
+        }
+        centers.stated.insert(constraint.design.id.clone());
+    }
+    centers
 }
 
 /// The curve ends that name each endpoint record. The curves of one sketch

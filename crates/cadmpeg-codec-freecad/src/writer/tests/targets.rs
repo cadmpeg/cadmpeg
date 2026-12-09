@@ -52,59 +52,57 @@ pub(crate) fn write_target_and_source_requirements_are_explicit() {
         "unknown_explicit"
     );
 
-    // A STEP document with no retained FCStd graph gives this writer, which
-    // has no synthesis path, nothing to write.
-    let mut step_source = cadmpeg_ir::CadIr::empty();
-    step_source.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("step:ap242"),
-        )),
-        std::collections::BTreeMap::new(),
-    ));
-    let missing_graph = FcstdCodec
-        .plan(EncodeInput::new(&step_source, None))
-        .and_then(|plan| plan.write_to(&mut Vec::new()))
-        .expect_err("missing graph must fail");
-    let EncodeError::UnsupportedTarget(refusal) = &missing_graph else {
-        panic!("expected a target refusal, got {missing_graph}");
-    };
-    assert_eq!(
-        json::to_value(refusal).expect("serialize refusal")["refusal"],
-        cadmpeg_core::json!({
-            "kind": "default_unavailable",
-            "target": "fcstd:schema-4",
-            "source": {"kind": "foreign_format", "value": "step"},
-            "reason": "the document holds no FCStd archive entry with a readable Document.xml, \
-                       and this writer regenerates no Document.xml, so the target cannot be \
-                       written",
-        })
-    );
-    assert_eq!(refusal.format(), "fcstd");
+    let neutral = cadmpeg_ir::CadIr::empty();
+    let mut bytes = Vec::new();
+    FcstdCodec
+        .plan(EncodeInput::new(&neutral, None))
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded.ir().geometry.bodies.is_empty());
 
-    // An explicit replay row that the document cannot reach is refused
-    // naming that row.
-    let replay = FcstdCodec
-        .plan(
-            EncodeInput::new(&step_source, None)
-                .with_target(TargetRequest::Explicit("fcstd:schema-2")),
-        )
-        .expect_err("a replay row with no retained Document.xml is refused");
-    let EncodeError::UnsupportedTarget(refusal) = &replay else {
-        panic!("expected a target refusal, got {replay}");
-    };
-    let wire = cadmpeg_core::serde_erase::json::to_value(refusal).expect("serialize refusal");
-    assert_eq!(
-        (
-            &wire["refusal"]["kind"],
-            &wire["refusal"]["target"],
-            &wire["refusal"]["requested"],
-        ),
-        (
-            &cadmpeg_core::json!("explicit_unavailable"),
-            &cadmpeg_core::json!("fcstd:schema-2"),
-            &cadmpeg_core::json!("fcstd:schema-2"),
-        )
-    );
+    for requested in ["fcstd:schema-2", "fcstd:schema-3"] {
+        let plan = FcstdCodec
+            .plan(EncodeInput::new(&neutral, None).with_target(TargetRequest::Explicit(requested)))
+            .expect("a replay request falls back to schema-4 construction");
+        assert_eq!(
+            wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
+                plan.report(),
+                "identity/target"
+            )
+            .as_ref()
+            .map(ToString::to_string),
+            Some("fcstd:schema-4".to_owned())
+        );
+        let charged: Vec<_> = plan
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code().starts_with("target."))
+            .collect();
+        assert_eq!(charged.len(), 1);
+        assert_eq!(charged[0].code.local_code(), "target.request-displaced");
+        assert!(charged[0].message.contains(requested));
+        assert!(charged[0].message.contains("fcstd:schema-4"));
+        let mut written = Vec::new();
+        plan.write_to(&mut written).unwrap();
+        let decoded = FcstdCodec
+            .decode(&mut Cursor::new(written), &DecodeOptions::default())
+            .unwrap();
+        assert_eq!(
+            decoded
+                .report()
+                .dialects()
+                .unwrap()
+                .primary()
+                .dialect()
+                .as_str(),
+            "fcstd:schema-4"
+        );
+    }
 }
 
 /// A schema-2 `Document.xml`, in the `Features`/`FeatureData` vocabulary
@@ -175,8 +173,9 @@ fn inherit_preserves_a_schema_four_source_entry_for_entry() {
 /// The canonical §8.2 case, in its preserving half: a schema-2 source with a
 /// usable retained document graph writes back as schema 2.
 ///
-/// `fcstd:schema-2` is not in `targets()` and never will be — this writer
-/// regenerates no `Document.xml`. Preservation is the other capability, and
+/// `fcstd:schema-2` is not in `targets()`: construction writes only schema 4,
+/// so a schema-2 `Document.xml` is only ever patched from a retained one.
+/// Preservation is the other capability, and
 /// it reaches every dialect the codec reads. Before the resolution existed,
 /// `plan` once hardcoded schema 4, and this source was either rewritten as
 /// schema 4 or refused.
@@ -386,8 +385,9 @@ fn an_explicit_target_writes_fcstd_entries_under_a_source_of_another_format() {
 /// An explicit `--to` that the retained graph cannot deliver is written as the
 /// dialect the retained graph declares (§3.4, Refusals).
 ///
-/// This writer patches the retained `Document.xml` and regenerates none, so a
-/// schema-2 source asked for schema 4 is written as schema 2. The report names
+/// A source with a retained archive entry is written by patching its
+/// `Document.xml`, not by schema-4 construction, so a schema-2 source asked for
+/// schema 4 is written as schema 2. The report names
 /// that dialect, `fcstd/target.request-displaced` names both, and the output
 /// decodes back as schema 2.
 #[test]
@@ -670,7 +670,7 @@ fn inherit_writes_a_source_that_records_no_dialect_as_its_declared_dialect() {
 /// The assertion is against the bytes, not against the report twice, and
 /// not against entry payloads. `target` comes from the resolution's write
 /// options; the `SchemaVersion` in the output comes from the retained
-/// `Document.xml`, which this writer patches and never regenerates. Those
+/// `Document.xml`, which the retained-document path patches and does not rebuild. Those
 /// values originate in the same native scan; the CADIR reader rejects a wire
 /// document that makes them disagree, and the writer consumes the resolved
 /// source witness without classifying the retained record again. Both bands
@@ -855,8 +855,9 @@ fn a_geometry_document_is_patched_and_its_edits_reported_unverified() {
     }
 }
 
-/// A `Container` document retains no archive entry, so this writer, which has
-/// no synthesis path, holds no source bytes to write.
+/// A `Container` document retains no archive entry and its model holds no
+/// body, so the writer has neither source bytes to patch nor topology to
+/// construct from.
 #[test]
 fn a_container_document_is_an_unsupported_target() {
     let decoded = decode_at(DecodeDepth::Container);

@@ -890,12 +890,11 @@ fn a_guide_path_is_one_connected_chain() {
 fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
     let revolve = |ir: &CadIr, profile: &[usize], side: WallSide, corners: Option<CornerRound>| {
         let wall = ThinWall {
-            thickness: Thickness::OneSide {
+            corner_round: corners,
+            ..ThinWall::new(Thickness::OneSide {
                 value: Some(positive(1.0)),
                 side: Some(side),
-            },
-            ends: None,
-            corner_round: corners,
+            })
         };
         FeatureOperation::Revolve(Box::new(Revolve {
             profile: current(edges(ir, profile)),

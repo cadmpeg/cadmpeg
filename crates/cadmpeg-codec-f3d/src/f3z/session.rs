@@ -70,16 +70,32 @@ pub struct F3zDecodedMember {
     operation_poses: OperationPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
+    walk: RootWalk,
     trace: DecodeTrace,
+}
+
+/// What the decode of a member keeps for the stored states of its scopes.
+#[derive(Debug, Default)]
+pub(super) struct RootWalk {
+    /// The native ids of the ASM history states that hold a body.
+    pub(super) body_states: std::collections::BTreeSet<String>,
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    /// The owner that the component-ownership rule gives each history-only
+    /// body-map pair, by pair id.
+    pub(super) history_owners:
+        std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
 }
 
 /// Definition-local operation poses collected from one member document.
 pub(super) type OperationPoses = BTreeMap<String, crate::xref::operation_pose::OperationPose>;
+
 type MemberDecoded = (
     Decoded,
     OperationPoses,
     crate::scene::Sources,
     Vec<ScopeJoint>,
+    RootWalk,
 );
 
 impl F3zDecodedMember {
@@ -105,6 +121,22 @@ impl F3zDecodedMember {
         for key in self.scene_sources.keys() {
             bytes.add(key.len())?;
             bytes.add(16)?;
+        }
+        for state in &self.walk.body_states {
+            bytes.add(state.len())?;
+        }
+        for (scope, history) in &self.walk.scope_histories {
+            bytes.add(scope.len())?;
+            bytes.add(history.len())?;
+        }
+        for (pair, owner) in &self.walk.history_owners {
+            bytes.add(pair.len())?;
+            for peer in &owner.peers {
+                bytes.add(peer.as_str().len())?;
+            }
+            if let Some(definition) = &owner.definition {
+                bytes.add(definition.as_str().len())?;
+            }
         }
         bytes.add(self.id.len())?;
         bytes.add_u64(self.trace.retained_bytes_estimate())?;
@@ -175,13 +207,15 @@ impl<'a> F3zSession<'a> {
                 "archive session requires F3Z".into(),
             ));
         }
-        let (model_root, omitted_drawing_root, mut archive) =
+        let mut identity_losses = Vec::new();
+        let (model_root, omitted_drawing_root, identities, mut archive) =
             super::observer::phase(super::observer::F3zPhase::Classify, || {
                 let (model_root, omitted_drawing_root) = archive::model_root(ctx, &scan)?;
-                let archive = archive::classify_members(ctx, &scan, true)?;
-                Ok((model_root, omitted_drawing_root, archive))
+                let identities = archive::document_identities(ctx, &scan, &mut identity_losses)?;
+                let archive = archive::classify_members(ctx, &scan, &identities, true)?;
+                Ok((model_root, omitted_drawing_root, identities, archive))
             })?;
-        let identities = archive::document_identities(ctx, &scan, &mut archive.losses)?;
+        archive.losses.append(&mut identity_losses);
         let (checkpoint, mut members) =
             super::observer::phase(super::observer::F3zPhase::SessionOpen, || {
                 archive.member_checkpoint(&model_root)?;
@@ -237,6 +271,14 @@ impl<'a> F3zSession<'a> {
         })
     }
 
+    /// The identity the archive's design description states for the member `path`.
+    pub(super) fn document_identity(
+        &self,
+        path: &str,
+    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+        self.identities.get(path)
+    }
+
     /// Members in deterministic list order, with the model root first.
     pub fn members(&self) -> &[F3zMember] {
         &self.members
@@ -272,10 +314,12 @@ impl<'a> F3zSession<'a> {
         let mut operation_poses = OperationPoses::new();
         let mut scene_sources = crate::scene::Sources::new();
         let mut joints = Vec::new();
+        let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources, scope_joints)| {
+                |(decoded, poses, sources, scope_joints, root_walk)| {
                     joints = scope_joints;
+                    walk = root_walk;
                     scene_sources = sources;
                     operation_poses = poses;
                     decoded
@@ -290,6 +334,7 @@ impl<'a> F3zSession<'a> {
             operation_poses,
             scene_sources,
             joints,
+            walk,
             trace: ctx.take_trace(),
         })
     }
@@ -367,6 +412,7 @@ impl<'a> F3zSession<'a> {
                             result.operation_poses,
                             result.scene_sources,
                             result.joints,
+                            result.walk,
                         )
                     });
                 }
@@ -396,6 +442,7 @@ impl<'a> F3zSession<'a> {
             ctx.with_arena(&arena, |local| {
                 let mut decoded =
                     crate::decode::decode_archive_member(local, scan, &self.archive.layers)?;
+                crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {
                     use cadmpeg_ir::products::Storage;
@@ -434,7 +481,12 @@ impl<'a> F3zSession<'a> {
                 let poses = std::mem::take(&mut decoded.operation_poses);
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
-                Ok((decoded.into_decoded(), poses, sources, joints))
+                let walk = RootWalk {
+                    body_states: std::mem::take(&mut decoded.records.body_states),
+                    scope_histories: std::mem::take(&mut decoded.scope_histories),
+                    history_owners: std::mem::take(&mut decoded.history_owners),
+                };
+                Ok((decoded.into_decoded(), poses, sources, joints, walk))
             })
         })
     }

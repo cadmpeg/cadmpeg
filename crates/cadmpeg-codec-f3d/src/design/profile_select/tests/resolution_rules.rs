@@ -1409,7 +1409,9 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
         // so the unresolved group member resolves via transition_profile_selection to
         // SketchRegions([Loops { outer: 0, holes: [1] }]).
         // Because explicit_profiles is Some(vec![0, 1]) (both loops 0 and 1 selected as regions),
-        // the binder must reject the A-with-hole-B candidate and preserve SketchProfiles([0, 1]).
+        // the binder must reject the A-with-hole-B candidate and keep both loops. Region 0 holds
+        // loop 1 without listing it as a hole, so the bind divides the selection into the atomic
+        // regions that cover the same area.
         let group = extrude_group(vec![10]);
         let member = make_member(group.record_index, 0, 10, None);
         let topo0 = AsmHistoricalTopology::default();
@@ -1478,7 +1480,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
         let members = [member];
         let histories = [history];
         let work = ProfileGeometryWork::new();
-        crate::design::profile_select::bind_extrude_profile_selections(
+        let losses = crate::design::profile_select::bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
             &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &groups,
@@ -1515,13 +1517,15 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 PlanarProfileRef::sketch_regions(
                     sketch.id,
                     vec![
-                        SketchProfileRegion::loops(0, vec![]).unwrap(),
+                        SketchProfileRegion::loops(0, vec![1]).unwrap(),
                         SketchProfileRegion::loops(1, vec![]).unwrap(),
                     ]
                 )
                 .unwrap()
             )
         );
+        assert!(losses.iter().any(|note| note.code
+            == crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
     });
 }
 
