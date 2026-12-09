@@ -98,7 +98,8 @@ fn unbound(features: &[Feature]) -> serde_json::Value {
             _ => {}
         }
     }
-    let mut value = serde_json::to_value(features).expect("serialize the features");
+    let mut value =
+        cadmpeg_core::serde_erase::json::to_value(features).expect("serialize the features");
     strip(&mut value);
     value
 }
