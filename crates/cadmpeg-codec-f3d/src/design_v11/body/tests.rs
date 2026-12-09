@@ -383,7 +383,8 @@ impl Document {
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
-        let read = Read::new(&index, &self.sketches, &ids, scope);
+        let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
