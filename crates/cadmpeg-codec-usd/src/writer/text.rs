@@ -230,6 +230,48 @@ impl Emitter {
         self.outdent();
         self.line(&format!("]{tail}"));
     }
+
+    /// Writes `items` as [`Self::array`] writes their texts, each appended
+    /// by `item`, one line at a time. No item text may hold a value past
+    /// the binary32 range.
+    pub(crate) fn values<T: Copy>(
+        &mut self,
+        head: &str,
+        items: &[T],
+        tail: &str,
+        item: impl Fn(&mut String, T),
+    ) {
+        let joined = |line: &mut String, chunk: &[T]| {
+            for (at, value) in chunk.iter().enumerate() {
+                if at > 0 {
+                    line.push_str(", ");
+                }
+                item(line, *value);
+            }
+        };
+        if items.len() <= VALUES_PER_LINE {
+            let mut line = format!("{head} = [");
+            joined(&mut line, items);
+            line.push(']');
+            line.push_str(tail);
+            self.line(&line);
+            return;
+        }
+        self.line(&format!("{head} = ["));
+        self.depth += 1;
+        let mut line = String::new();
+        let last = items.len().div_ceil(VALUES_PER_LINE) - 1;
+        for (index, chunk) in items.chunks(VALUES_PER_LINE).enumerate() {
+            line.clear();
+            joined(&mut line, chunk);
+            if index < last {
+                line.push(',');
+            }
+            self.line(&line);
+        }
+        self.outdent();
+        self.line(&format!("]{tail}"));
+    }
 }
 
 /// The layer text `text` without the attribute lines whose value is the
@@ -566,14 +608,28 @@ fn non_finite(value: f64) -> &'static str {
 
 /// A binary64 value in the shortest text that reads back to it.
 pub(super) fn real(value: f64) -> String {
+    let mut out = String::new();
+    push_real(&mut out, value);
+    out
+}
+
+/// Appends `arguments` formatted to `out`.
+pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_>) {
+    // A `String` accepts every write.
+    std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
+}
+
+/// Appends [`real`] of `value` to `out`.
+pub(super) fn push_real(out: &mut String, value: f64) {
     if !value.is_finite() {
-        return non_finite(value).to_owned();
+        out.push_str(non_finite(value));
+        return;
     }
     let magnitude = value.abs();
     if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
-        format!("{value}")
+        push_formatted(out, format_args!("{value}"));
     } else {
-        format!("{value:e}")
+        push_formatted(out, format_args!("{value:e}"));
     }
 }
 
@@ -635,14 +691,21 @@ pub(super) fn point32(values: &[f64]) -> String {
 
 /// A tuple of binary64 values.
 pub(super) fn tuple(values: &[f64]) -> String {
-    format!(
-        "({})",
-        values
-            .iter()
-            .map(|value| real(*value))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
+    let mut out = String::new();
+    push_tuple(&mut out, values);
+    out
+}
+
+/// Appends [`tuple`] of `values` to `out`.
+pub(super) fn push_tuple(out: &mut String, values: &[f64]) {
+    out.push('(');
+    for (at, value) in values.iter().enumerate() {
+        if at > 0 {
+            out.push_str(", ");
+        }
+        push_real(out, *value);
+    }
+    out.push(')');
 }
 
 /// A tuple of binary32 values.

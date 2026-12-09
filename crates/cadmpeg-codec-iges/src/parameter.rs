@@ -3507,6 +3507,27 @@ fn tokenize_with_limits(
     }
 }
 
+/// The tokens of an entity's assembled Parameter Data `bytes`, read as the
+/// decoder read them under `global`. Every Parameter Data card contributes
+/// its 64 data columns, so a card boundary falls at each multiple of 64.
+/// `None` when the bytes do not tokenize, as for a quarantined record.
+pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>> {
+    let card_boundaries = (64..bytes.len())
+        .step_by(64)
+        .chain(std::iter::once(bytes.len()))
+        .collect::<Vec<_>>();
+    tokenize_with_limits(
+        bytes,
+        &card_boundaries,
+        global.parameter_delimiter,
+        global.record_delimiter,
+        global.global_table(),
+        global.numeric_limits(),
+    )
+    .ok()
+    .map(|(tokens, _)| tokens)
+}
+
 #[cfg(test)]
 fn tokenize(
     bytes: &[u8],

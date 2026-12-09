@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result as AnyResult};
 use cadmpeg_core::decode::{DecodeDepth, ResourceLimits};
 use cadmpeg_ir::codec::write::{
-    target::TargetRequest, EncodeError, EncodeInput, Encoder, ExportPlan, MissingStateForm,
-    OutputNames, Outputs,
+    target::TargetRequest, EncodeError, Encoder, ExportPlan, MissingStateForm, OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -526,7 +525,9 @@ impl PreparedConversion {
         // already names the requested id and the whole catalog, and it
         // reflects this build's feature set. Restating it here would be a
         // second vocabulary to keep in step with the first.
-        let mut input = EncodeInput::new(&self.document.ir, self.document.fidelity())
+        let mut input = self
+            .document
+            .encode_input()
             .with_assets(&self.assets)
             .with_target(self.selection.request())
             .with_limits(self.limits)
