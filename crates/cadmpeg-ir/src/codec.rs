@@ -1080,7 +1080,9 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         strictness: &Strictness,
         digest: ContentDigest,
     ) -> Result<DecodeResult, DecodeFailure> {
-        let mut decoded = self.decode_impl(ctx, root)?;
+        let arena = DecodeArena::new();
+        let mut decoded = ctx.with_arena(&arena, |ctx| self.decode_impl(ctx, root))?;
+        drop(arena);
         if digest == ContentDigest::Record {
             self.record_codec_digests(ctx, &mut decoded)?;
         }

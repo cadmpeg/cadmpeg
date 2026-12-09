@@ -86,6 +86,9 @@ impl<'a> Bundle<'a> {
                 prefixes.push(root);
             }
         }
+        prefixes.extend(
+            crate::reader::external::entries(&manifest).map(|(_, prefix)| format!("{prefix}/")),
+        );
         let mut members = BTreeMap::new();
         let mut json = BTreeMap::from([("manifest.json".to_owned(), manifest)]);
         let mut remaining = EXPANDED_BYTES;
@@ -363,13 +366,23 @@ impl<'a> Bundle<'a> {
             if path.strip_suffix("manifest.json").is_some() {
                 continue;
             }
+            let external_pin = self.json.get("manifest.json").and_then(|manifest| {
+                crate::reader::external::entries(manifest).find_map(|(entry, prefix)| {
+                    path.strip_prefix(prefix)
+                        .filter(|tail| tail.starts_with('/'))
+                        .map(|_| entry.get("microversionId").and_then(Value::as_str))
+                })
+            });
+            if external_pin == Some(None) {
+                continue;
+            }
             let owner = studios
                 .iter()
                 .filter(|(prefix, _)| path.starts_with(prefix.as_str()))
                 .max_by_key(|(prefix, _)| prefix.len())
                 .map(|(_, folder)| *folder);
             let expected = match owner {
-                Some("") | None => expected,
+                Some("") | None => external_pin.flatten().unwrap_or(expected),
                 Some(folder) => match pins.get(folder) {
                     Some(mid) => mid.as_str(),
                     None => {
@@ -450,7 +463,7 @@ impl<'a> Bundle<'a> {
         let mut count = 0usize;
         let mut omitted = Vec::new();
         for (path, response) in &self.json {
-            if !path.contains("/bodydetails/") {
+            if !path.contains("/bodydetails/") && !path.ends_with("/bodydetails.json") {
                 continue;
             }
             let Some(bodies) = response.get("bodies").and_then(Value::as_array) else {
@@ -732,6 +745,7 @@ fn schema_response(name: &str, prefix: &str) -> bool {
     if matches!(
         member,
         "features.json"
+            | "bodydetails.json"
             | "featurescript.json"
             | "sketches.json"
             | "configuration.json"

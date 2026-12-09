@@ -1528,6 +1528,12 @@ impl ExportPlan {
         self.annotations.as_ref()
     }
 
+    /// Moves the annotations of the root output's written document out of
+    /// the plan ([`Self::annotations`]).
+    pub fn take_annotations(&mut self) -> Option<crate::annotations::Annotations> {
+        self.annotations.take()
+    }
+
     /// The error findings of `report` that name something this payload may carry.
     ///
     /// `ir` is the document this plan was built from. Only findings at or above

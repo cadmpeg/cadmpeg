@@ -710,7 +710,7 @@ fn plan_refusal(
 /// This operation performs artifact I/O only. The returned outcome carries
 /// every fact the command layer needs for presentation.
 pub(crate) fn emit_export_plan(
-    plan: ExportPlan,
+    mut plan: ExportPlan,
     format: Format,
     destination: &ResolvedDestination,
     origin: &LoadOrigin,
@@ -722,7 +722,7 @@ pub(crate) fn emit_export_plan(
             LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
         );
     if let ResolvedDestination::File(path) = destination {
-        let annotations = plan.annotations().cloned();
+        let annotations = plan.take_annotations();
         let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
         let sidecar = match written.iter().find(|file| &file.path == path) {
             Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(

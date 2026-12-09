@@ -162,7 +162,7 @@ fn measured_rendering(
         spool.restart();
     }
     let mut rendered = Rendered {
-        sha: Sha256::new(),
+        sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
         spool,
     };
     let mut measure = crate::bounds::Measure::new(&mut rendered);
@@ -171,7 +171,10 @@ fn measured_rendering(
             ir.serialize_pretty_erased(serializer, admission)
         });
     let measured = measure.finish();
-    (written.map(|()| Rendering(rendered.sha)), measured)
+    (
+        written.map(|()| Rendering(rendered.sha.finalize())),
+        measured,
+    )
 }
 
 /// The SHA-256 state after the canonical JSON of a document (§2.5).
@@ -222,7 +225,7 @@ impl std::fmt::Debug for Rendering {
 
 /// A canonical JSON walk's destination: its SHA-256 and the caller's spool.
 struct Rendered<'s> {
-    sha: Sha256,
+    sha: cadmpeg_core::digest_stream::Sha256Stream,
     spool: Option<&'s dyn Spool>,
 }
 
