@@ -391,7 +391,14 @@ fn prim_of(target: &str) -> &str {
 /// and a line whose targets are all left out is not written. A joint that
 /// names such a prim, and a prim whose composition arc reaches one, needs
 /// it, so it is left out too, as are the links that name it.
-pub(super) fn cut_links(text: &str, left_out: &[String]) -> Cut {
+pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
+    if left_out.is_empty() {
+        return Cut {
+            text,
+            needing: Vec::new(),
+            links: Vec::new(),
+        };
+    }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut prims: Vec<Prim> = Vec::new();
     let mut owners: Vec<Option<usize>> = Vec::with_capacity(lines.len());
