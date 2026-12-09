@@ -120,6 +120,16 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
 
+### DR-1076. Unnamed boundary curves of a counted region
+
+**Question.** Does a boundary curve of a selected face that no member of its counted list names show that the Sketch gained the curve after the feature stored the list?
+
+**Known.** A counted list can match no arrangement walk because the face boundary holds a curve with tail marker `0` that no member names. A Revolve selection can name the outline of a face except for a curve whose persistent identity is above every named identity. The face has no island, and each neighbouring face across that curve has no named curve. Higher-identity curves can also divide the named region into two faces. Named curves, higher-identity curves, and tail marker `1` curves bound those faces. Each face has no island.
+
+**Need.** Save a Sketch and a Revolve that selects its closed region. Add a curve that divides the region after the Revolve. Save again, then edit the Revolve and select both resulting faces. Compare the counted member lists and persistent curve identities across the three saves.
+
+**Note.** A Revolve whose counted list matches no walk, and which no certificate settles, takes the one atomic face that holds every named curve, when every other boundary curve has an identity above every named identity or has tail marker `1`, at least one such curve has the higher identity, and the face has no island. A neighbouring face across a higher-identity curve that holds a named curve joins the selection as a further region when named curves, higher-identity curves and tail marker `1` curves bound it and it has no island; any other such neighbour leaves the selection native. The reading carries `feature.profile-later-curve-boundary-assumed`.
+
 ### DR-500. Counted profile incidence ordinals and curve partitions
 
 **Question.** Which curve partition does the second incidence word select, and what does the third incidence word count?
@@ -3379,11 +3389,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-328. Extrude auxiliary and surface selections
 
-**Question.** What geometry and ordering does a role-`0x0000004300000000` group select in a surface Extrude, and what does a role-`0x0000000500000000` group select in a distance and through-all Extrude?
+**Question.** What geometry and ordering does a role-`0x0000004300000000` group select in a surface Extrude, and what does a role-`0x0000000500000000` group select in a distance Extrude?
 
-**Known.** A surface Extrude scope can reference one such group with multiple members. The decoder retains the group and reads it as the profile with `feature.extrude-surface-profile-assumed`. A distance and through-all scope can carry a role-`0x0000000500000000` group; its selection stays native with `feature.extrude-auxiliary-selection-native`.
+**Known.** A surface Extrude scope can reference one such group with multiple members. The decoder retains the group and reads it as the profile with `feature.extrude-surface-profile-assumed`. A distance scope can carry a role-`0x0000000500000000` group; its selection stays native with `feature.extrude-auxiliary-selection-native`. A through-all cut uses whole-body groups of this role as its participant selection.
 
-**Need.** Controlled surface Extrudes that vary the selected curves and their ordering, and distance and through-all Extrudes that vary the auxiliary selection.
+**Need.** Controlled surface Extrudes that vary the selected curves and their ordering, and distance Extrudes that vary the auxiliary selection.
 
 **Conflict.** None.
 
@@ -4415,6 +4425,14 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Need.** A mesh import saved by Fusion 2706.1.17, and a `MeshTessellate` feature saved by an earlier Fusion version.
 
 **Note.** The mesh graph requires a Scene node in that slot. The decoder gives up the `.paramesh` entries of such a design with `record.undecoded`.
+
+### DR-1074. Visible bodies named by Remove Body scopes
+
+**Question.** Why does a solved body that a `RemoveBody` scope names stay visible in the BREP blob of the design?
+
+**Known.** A `RemoveBody` scope stores no history state. The second reference run of the reference tail of its body group names body browser nodes, and the body-map pair of each node entity suffix has a solved body. In one design with 41 such nodes, 24 solved bodies have a body-visibility record that hides them and 17 have no visibility record.
+
+**Need.** A saved design in which a `RemoveBody` removes a body that no later feature restores, with the final BREP and its body-visibility records, and a design in which the removed body is absent from the final BREP.
 
 ### DR-1083. Pose of an external occurrence below a local owner
 

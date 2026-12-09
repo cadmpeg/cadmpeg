@@ -6252,6 +6252,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                 if selected.is_some() {
                                     return Ok((selected, false));
                                 }
+                                let later_curve = region_members::resolve_later_curve_boundary(
+                                    stream,
+                                    &profile,
+                                    source,
+                                    resolution.curve_identities,
+                                    resolution.sketch_entities,
+                                    scoped,
+                                )?;
+                                if later_curve.is_some() {
+                                    profile_work.finish_selection();
+                                    return Ok((later_curve, false));
+                                }
                                 let bridged = region_members::resolve_arc_bridges(
                                     stream,
                                     &profile,

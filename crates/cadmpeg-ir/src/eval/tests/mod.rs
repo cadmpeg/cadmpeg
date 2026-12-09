@@ -1161,7 +1161,7 @@ fn recursive_offsets_use_exact_support_normals_at_large_parameters() {
 }
 
 #[test]
-fn linear_offset_support_extension_uses_the_boundary_tangent_plane() {
+fn linear_offset_support_extension_continues_the_end_span_polynomial() {
     let support_id = SurfaceId::mint("test:model:entity#support").expect("valid identity");
     let offset_id = SurfaceId::mint("test:model:entity#offset").expect("valid identity");
     let construction =
@@ -1216,10 +1216,12 @@ fn linear_offset_support_extension_uses_the_boundary_tangent_plane() {
     .expect("linearly extended offset")
     .get();
 
+    // The support continues its end span outside the knot rectangle: the
+    // quadratic span in v is (y, z) = (v, v²), so v = 1.2 gives z = 1.44.
     let epsilon = 64.0 * f64::EPSILON;
     assert!((point.x - 0.25).abs() <= epsilon);
     assert!((point.y - 1.2).abs() <= epsilon);
-    assert!((point.z - 1.4).abs() <= epsilon);
+    assert!((point.z - 1.2 * 1.2).abs() <= epsilon);
 }
 
 #[test]
