@@ -6233,11 +6233,12 @@ pub(crate) fn seal_for_test(
         &TestBackend(decoded),
         &mut std::io::Cursor::new(Vec::<u8>::new()),
         &DecodeOptions {
-            depth: if container_only {
+            demand: if container_only {
                 cadmpeg_core::decode::DecodeDepth::Container
             } else {
                 cadmpeg_core::decode::DecodeDepth::Design
-            },
+            }
+            .into(),
             ..DecodeOptions::default()
         },
     )

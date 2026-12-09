@@ -1854,3 +1854,5 @@ fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
     let bytes = detail_folder_with_tail(&[2, 0]);
     assert!(read_detail_folder(&bytes).is_err());
 }
+
+mod pattern;

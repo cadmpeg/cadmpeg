@@ -115,7 +115,7 @@ fn malformed_redirections_are_reported_by_complete_and_container_routes() {
     for options in [
         DecodeOptions::default(),
         DecodeOptions {
-            depth: cadmpeg_core::decode::DecodeDepth::Container,
+            demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
             ..DecodeOptions::default()
         },
     ] {
@@ -165,7 +165,7 @@ fn redirections_property_keys_are_not_collapsed_before_admission() {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let decoded = EditableDecodeResult::from(F3dCodec.decode(
                 &mut Cursor::new(&document),
-                &DecodeOptions { depth, ..DecodeOptions::default() },
+                &DecodeOptions { demand: depth.into(), ..DecodeOptions::default() },
             ).expect("property refusal preserves the source document"));
             let losses = decoded.report().losses.iter()
                 .filter(|loss| crate::test_support::xref_table_given_up(loss))

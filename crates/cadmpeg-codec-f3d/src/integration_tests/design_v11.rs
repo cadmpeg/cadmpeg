@@ -110,7 +110,7 @@ fn geometry_depth_keeps_the_model_without_projecting_the_design_timeline() {
     let geometry = crate::test_support::archive_session::decode(
         &mut Cursor::new(bytes),
         &DecodeOptions {
-            depth: DecodeDepth::Geometry,
+            demand: DecodeDepth::Geometry.into(),
             ..DecodeOptions::default()
         },
     )
@@ -204,7 +204,7 @@ fn a_geometry_scope_decode_states_no_design_scope() {
         crate::test_support::archive_session::decode(
             &mut Cursor::new(bytes),
             &cadmpeg_ir::codec::DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
                 ..cadmpeg_ir::codec::DecodeOptions::default()
             },
         )

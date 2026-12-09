@@ -252,13 +252,20 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let feature = reader.feature.id.clone();
         reader.out.extrudes.draft_sense.push(feature);
     }
-    if spec.is_some_and(|spec| spec.reversed) && !matches!(op, Some(BooleanOp::Join)) {
+    let sketch = reader.profile_sketch();
+    let stored = spec
+        .and_then(|spec| spec.travel)
+        .zip(sketch.as_ref())
+        .and_then(|(travel, sketch)| reader.stored_reversal(sketch, travel));
+    if stored.is_none()
+        && spec.is_some_and(|spec| spec.reversed)
+        && !matches!(op, Some(BooleanOp::Join))
+    {
         reader.unread("the side of a reversed cut");
     }
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
-    let sketch = reader.profile_sketch();
     let direction = if let Some(value) = record.properties.get("Direction") {
         match parse_vector3(value)
             .filter(|direction| valid_direction(*direction))
@@ -273,6 +280,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 None
             }
         }
+    } else if let Some(stored) = stored {
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: stored.then_some(Dimension::Literal(true)),
+        })
     } else {
         let swept = sketch
             .as_ref()
@@ -319,10 +330,25 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The largest departure from `1` of the cosine between a stored travel and
+/// the profile normal, or its negative, where the travel lies on that line.
+const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
+
 /// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
 impl Reader<'_> {
+    /// Whether the stored `travel` of the first direction lies against the
+    /// normal of the profile `sketch`, where the travel lies along the
+    /// normal or against it.
+    fn stored_reversal(&self, sketch: &SketchId, travel: [f64; 3]) -> Option<bool> {
+        let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
+        let normal = normal.get();
+        let cosine = normal.x * travel[0] + normal.y * travel[1] + normal.z * travel[2];
+        let length = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+        (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine < 0.0)
+    }
+
     /// The direction of an extrude whose record states that it is
     /// `reversed`, as the solid settles it for the extrude `swept`.
     fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {

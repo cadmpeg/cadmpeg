@@ -65,6 +65,7 @@ mod scene;
 mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
+mod state_picks;
 mod tracking_path_headers;
 mod treatment_losses;
 
@@ -450,7 +451,7 @@ fn geometry_depth_cuts_only_documents_that_agree_without_design_intent() {
             let result = crate::test_support::archive_session::decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                    demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -486,7 +487,7 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
             .decode(
                 &mut Cursor::new(bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )
