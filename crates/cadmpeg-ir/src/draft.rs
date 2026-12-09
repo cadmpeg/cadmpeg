@@ -164,6 +164,14 @@ impl<T> HashIndex<T> {
             .chain(self.later.get(&hash).into_iter().flatten())
     }
 
+    /// The values stored under `hash`, mutably, in insertion order.
+    fn get_mut(&mut self, hash: u64) -> impl Iterator<Item = &mut T> {
+        self.first
+            .get_mut(&hash)
+            .into_iter()
+            .chain(self.later.get_mut(&hash).into_iter().flatten())
+    }
+
     /// Removes the values under `hash` that `keep` rejects, keeping the
     /// insertion order of the rest.
     fn retain(&mut self, hash: u64, mut keep: impl FnMut(&T) -> bool) {
@@ -349,6 +357,41 @@ impl<A> ModelDraft<A> {
         index.insert(hash, slot);
         T::arena_mut(&mut self.staged).push(entity);
         Ok(())
+    }
+
+    /// Removes the staged entities of arena `T` that `keep` rejects. The
+    /// insertion index stays current, so commit does not rebuild it.
+    pub fn retain<T: ArenaEntity>(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let mut moved = Vec::new();
+        let mut position = 0_usize;
+        let mut kept = 0_usize;
+        T::arena_mut(&mut self.staged).retain(|entity| {
+            let retained = keep(entity);
+            if !retained || kept != position {
+                moved.push((
+                    identity_hash(entity.identity()),
+                    position,
+                    retained.then_some(kept),
+                ));
+            }
+            position += 1;
+            kept += usize::from(retained);
+            retained
+        });
+        let Some(index) = &mut self.insertion_index else {
+            return;
+        };
+        for (hash, old, new) in moved {
+            let at_old = |slot: &IdentitySlot| slot.kind == T::KIND && slot.index == old;
+            match new {
+                Some(new) => {
+                    if let Some(slot) = index.get_mut(hash).find(|slot| at_old(slot)) {
+                        slot.index = new;
+                    }
+                }
+                None => index.retain(hash, |slot| !at_old(slot)),
+            }
+        }
     }
 
     /// Returns the staged geometry for coordinated multi-arena construction.
@@ -1383,6 +1426,54 @@ mod tests {
         index.retain(7, |_| false);
         assert_eq!(index.get(7).count(), 0);
         assert_eq!(index.get(9).copied().collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn retained_draft_entities_keep_their_insertion_identity_slots() {
+        let mut draft = ModelDraft::new();
+        for index in 0..6 {
+            draft
+                .insert(point(&format!("test:model:point#{index}")))
+                .unwrap();
+        }
+        draft.retain::<Point>(|point| {
+            !matches!(
+                point.id.as_str(),
+                "test:model:point#1" | "test:model:point#4"
+            )
+        });
+        assert!(draft.insertion_index.is_some());
+        draft.insert(point("test:model:point#1")).unwrap();
+        for kept in [0, 2, 3, 5] {
+            assert!(matches!(
+                draft.insert(point(&format!("test:model:point#{kept}"))),
+                Err(DraftError::IdentityCollision(_))
+            ));
+        }
+        let mut ir = CadIr::empty();
+        draft
+            .commit_model(
+                &mut ir,
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+            )
+            .unwrap()
+            .unwrap();
+        let ids: Vec<&str> = ir
+            .geometry
+            .points
+            .iter()
+            .map(|point| point.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "test:model:point#0",
+                "test:model:point#2",
+                "test:model:point#3",
+                "test:model:point#5",
+                "test:model:point#1",
+            ]
+        );
     }
 
     #[test]
