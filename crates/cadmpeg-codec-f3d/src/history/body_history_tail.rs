@@ -362,7 +362,8 @@ fn changed_after_with_cache(
     else {
         return true;
     };
-    for id in chain.states {
+    // Walk oldest first: each state then materializes from the one before.
+    for id in chain.states.into_iter().rev() {
         let Some(state) = states.get(&id).copied().flatten() else {
             return true;
         };
@@ -398,14 +399,14 @@ fn changed_after_with_cache(
                     let Some(topology) = history.topology(target_state) else {
                         return CachedStateTouch::MissingTopology;
                     };
-                    let Some(slots) = topology_slots(topology) else {
+                    let Some(slots) = topology_slots(&topology) else {
                         work.exhaust();
                         return CachedStateTouch::Bounded;
                     };
                     if !work.charge_by(work_units(slots)) {
                         return CachedStateTouch::Bounded;
                     }
-                    let bodies = super::body_closures::bodies_touching(topology, &[&changed])
+                    let bodies = super::body_closures::bodies_touching(&topology, &[&changed])
                         .and_then(|touched| touched.into_iter().next())
                         .map(|bodies| {
                             bodies
@@ -448,8 +449,8 @@ fn same_body(
     let (Some(left), Some(right)) = (history.topology(before), history.topology(after)) else {
         return false;
     };
-    let Some(cost) = topology_slots(left)
-        .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right)))
+    let Some(cost) = topology_slots(&left)
+        .and_then(|left| topology_slots(&right).and_then(|right| left.checked_add(right)))
     else {
         work.exhaust();
         return false;
@@ -466,7 +467,7 @@ fn same_body(
         })?;
         Some(slots)
     };
-    let (Some(left_slots), Some(right_slots)) = (closure(left), closure(right)) else {
+    let (Some(left_slots), Some(right_slots)) = (closure(&left), closure(&right)) else {
         return false;
     };
     if left_slots != right_slots {

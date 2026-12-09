@@ -820,7 +820,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     ));
     assert_eq!(
         miss - hit,
-        topology_slots(history.topology(&history.states()[0]).unwrap()).unwrap() + initial
+        topology_slots(&history.topology(&history.states()[0]).unwrap()).unwrap() + initial
             - comparison.remaining()
     );
 }
@@ -831,7 +831,7 @@ fn delta_slot_counts_size_the_shared_allowance() {
     let slots = history
         .states()
         .iter()
-        .map(|state| topology_slots(history.topology(state).unwrap()).unwrap())
+        .map(|state| topology_slots(&history.topology(state).unwrap()).unwrap())
         .sum();
     assert_eq!(
         tail_work(std::slice::from_ref(&history)).remaining(),

@@ -323,7 +323,7 @@ fn reconstructs_every_family_in_both_scopes() {
     for scope in [AsmTopologyScope::Complete, AsmTopologyScope::Retained] {
         for state in history.states() {
             assert_eq!(
-                history.topology(state),
+                history.topology(state).as_deref(),
                 expected_topology(state.state_id, scope).as_ref(),
                 "{scope:?} state {}",
                 state.state_id
@@ -351,19 +351,15 @@ fn reconstructs_every_family_in_both_scopes() {
 #[test]
 fn cache_only_materializes_requested_members_and_resets() {
     let mut history = chain();
-    assert!(history.materialized.states.get().is_none());
+    assert_eq!(history.materialized_state_count(), 0);
     assert!(history.topology(&history.states()[0]).is_some());
-    let cache = history.materialized.states.get().unwrap();
-    assert_eq!(
-        cache.iter().filter(|entry| entry.get().is_some()).count(),
-        1
-    );
+    assert_eq!(history.materialized_state_count(), 1);
     let outsider = history.states()[0].clone();
     assert!(history.topology(&outsider).is_none());
     assert!(history.entity_versions(&outsider).is_empty());
-    assert!(history.clone().materialized.states.get().is_none());
+    assert_eq!(history.clone().materialized_state_count(), 0);
     history.release_topologies();
-    assert!(history.materialized.states.get().is_none());
+    assert_eq!(history.materialized_state_count(), 0);
 }
 
 #[test]
@@ -407,7 +403,9 @@ fn advancing_moves_the_nearest_older_materialization_forward() {
         history.advance_topology(index(&history, state_id));
         assert_eq!(history.materialized_state_count(), 1, "state {state_id}");
         assert_eq!(
-            history.topology(&history.states()[index(&history, state_id)]),
+            history
+                .topology(&history.states()[index(&history, state_id)])
+                .as_deref(),
             expected(&history, state_id).as_ref(),
             "state {state_id}"
         );
@@ -422,7 +420,9 @@ fn advancing_moves_the_nearest_older_materialization_forward() {
     history.advance_topology(index(&history, 3));
     assert_eq!(history.materialized_state_count(), 1);
     assert_eq!(
-        history.topology(&history.states()[index(&history, 3)]),
+        history
+            .topology(&history.states()[index(&history, 3)])
+            .as_deref(),
         expected(&history, 3).as_ref()
     );
 
@@ -456,10 +456,10 @@ fn transition_and_history_serde_preserve_data_and_clear_cache() {
     let bytes = json::to_vec(&history).unwrap();
     let decoded: AsmHistory = json::from_slice(&bytes).unwrap();
     assert_eq!(decoded, history);
-    assert!(decoded.materialized.states.get().is_none());
+    assert_eq!(decoded.materialized_state_count(), 0);
     for state in decoded.states() {
         assert_eq!(
-            decoded.topology(state),
+            decoded.topology(state).as_deref(),
             expected_topology(state.state_id, AsmTopologyScope::Complete).as_ref()
         );
     }
@@ -776,7 +776,7 @@ fn older_materialization_does_not_validate_newer_deltas() {
         .find(|state| state.state_id == 2)
         .unwrap();
     assert_eq!(
-        history.topology(older),
+        history.topology(older).as_deref(),
         expected_topology(older.state_id, AsmTopologyScope::Complete).as_ref()
     );
     assert_eq!(
@@ -817,7 +817,7 @@ fn cached_older_state_keeps_record_revision_validation() {
         .find(|state| state.state_id == 2)
         .unwrap();
     assert_eq!(
-        history.topology(older),
+        history.topology(older).as_deref(),
         expected_topology(older.state_id, AsmTopologyScope::Complete).as_ref()
     );
     let newer = history
@@ -1280,7 +1280,7 @@ fn states_mut_invalidates_materializations_before_mutation() {
         .as_mut()
         .unwrap()
         .previous_state_id = Some(-1);
-    assert!(history.materialized.states.get().is_none());
+    assert_eq!(history.materialized_state_count(), 0);
     assert!(history.topology(&history.states()[index]).is_none());
     assert_eq!(
         history.check_transitions(),
@@ -1338,7 +1338,7 @@ fn assert_identity_query(history: &mut AsmHistory, requested: &std::collections:
     assert_eq!(query.revisions, expected_revisions);
     assert_eq!(query.entities, expected_entities);
     assert_eq!(query.all_states_available, all_states_available);
-    assert!(history.materialized.states.get().is_none());
+    assert_eq!(history.materialized_state_count(), 0);
 }
 
 #[test]
@@ -1471,14 +1471,17 @@ fn visiting_states_matches_their_materializations() {
             history.visit_topologies(&wanted, |index, topology| {
                 assert!(visited.insert(index, topology.cloned()).is_none());
             });
-            assert!(history.materialized.states.get().is_none());
+            assert_eq!(history.materialized_state_count(), 0);
             let expected = wanted
                 .iter()
                 .map(|&index| {
                     let state = history.states().get(index);
                     (
                         index,
-                        state.and_then(|state| history.topology(state)).cloned(),
+                        state
+                            .and_then(|state| history.topology(state))
+                            .as_deref()
+                            .cloned(),
                     )
                 })
                 .collect::<BTreeMap<_, _>>();
