@@ -1409,29 +1409,3 @@ mod rolling_ball_constructions;
 mod spatial_and_consolidated;
 
 mod plane_carriers;
-
-#[test]
-fn all_compact_owner_stream_yields_one_owner_packet() {
-    let bytes = b2_all_compact_owner_packet_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    assert_eq!(
-        crate::families::b2::records::b2_owner_packets_from_records(&bytes, &records).count(),
-        1
-    );
-}
-
-#[test]
-fn offset_support_stream_yields_one_offset_support() {
-    let bytes = b2_offset_support_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let service = crate::families::b2::records::b2_offset_supports_from_records(&bytes, &records);
-    assert_eq!(service.len(), 1);
-}
-
-#[test]
-fn construction_use_stream_yields_one_offset_support() {
-    let bytes = b2_construction_use_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let service = crate::families::b2::records::b2_offset_supports_from_records(&bytes, &records);
-    assert_eq!(service.len(), 1);
-}

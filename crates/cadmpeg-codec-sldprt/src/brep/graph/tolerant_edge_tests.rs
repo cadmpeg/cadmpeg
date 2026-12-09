@@ -17,6 +17,9 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
+const EPS_SAME_POINT_E7: f64 = 1.0e-7;
+const EPS_SAME_POINT_E6: f64 = 1.0e-6;
+
 fn ctx() -> cadmpeg_core::decode::DecodeContext<'static> {
     cadmpeg_core::decode::test_support::service_decode_context()
 }
@@ -190,7 +193,7 @@ fn an_sp_curve_on_a_spun_surface_is_emitted_as_its_fitted_curve() {
         let at = cadmpeg_ir::eval::decode::curve_point_solved(&ctx(), fitted, t)
             .expect("in the domain")
             .get();
-        assert!(at.distance(expected) < 1.0e-6, "t {t}: {at:?}");
+        assert!(at.distance(expected) < EPS_SAME_POINT_E6, "t {t}: {at:?}");
     }
 }
 
@@ -296,7 +299,7 @@ fn a_surface_curve_retains_a_known_support_without_a_face() {
     let point = cadmpeg_ir::eval::decode::curve_point_solved(&ctx, curve, 0.5)
         .unwrap()
         .get();
-    assert!(point.distance(Point3::new(0.5, 0.0, 0.0)) < 1.0e-7);
+    assert!(point.distance(Point3::new(0.5, 0.0, 0.0)) < EPS_SAME_POINT_E7);
 }
 
 #[test]

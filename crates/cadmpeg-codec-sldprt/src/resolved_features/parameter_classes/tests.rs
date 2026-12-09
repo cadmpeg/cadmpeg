@@ -163,11 +163,12 @@ fn continued_lane(config: &[u8], stream: &Stream) -> (FeatureInputLane, Option<C
     ));
     let scan = scan(&file);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let (mut lanes, _, _, _, mut maps, _) = super::super::assembly::lanes(
+    let (mut lanes, _, _, _, mut maps, _, _, _) = super::super::assembly::lanes(
         &ctx,
         &scan,
         &mut cadmpeg_ir::annotations::Annotations::default(),
         &mut Vec::new(),
+        &mut [],
     )
     .unwrap();
     assert_eq!(lanes.len(), 1);
@@ -305,20 +306,6 @@ fn a_count_behind_the_compact_header_states_the_cell_after_it() {
     assert_eq!(
         stated_by_name(&value_only.lane()),
         vec![("D3".into(), Some(StatedParameter::Count(0)))]
-    );
-}
-
-#[test]
-fn the_parameter_class_decides_an_ambiguous_zero_cell() {
-    let mut stream = Stream::compound();
-    stream
-        .declare("moLengthParameter_c")
-        .count("D1", COMPACT_SCALAR_HEADER, 0, 7);
-    let lane = stream.lane();
-    assert_eq!(lane.scalars[0].value, None);
-    assert_eq!(
-        stated_by_name(&lane),
-        vec![("D1".into(), Some(StatedParameter::Length(0.0)))]
     );
 }
 

@@ -698,3 +698,149 @@ fn a_geodesic_triangle_with_a_corner_inside_the_pole_allowance() {
     let allowed = area.numeric_error().get() + area.model_uncertainty().get();
     assert!((area.value().value.get() - radius * radius * excess).abs() <= allowed);
 }
+
+#[test]
+fn detached_pole_markers_preserve_cap_area_and_solid_volume() {
+    for (height, rim, latitude) in [(0.0, 10.0, 0.0), (6.0, 8.0, 0.6_f64.asin())] {
+        for pole_z in [-10.0, 10.0] {
+            let mut builder = Builder::new();
+            let vertex = builder.vertex([rim, 0.0, height]);
+            let circle = builder.circle(
+                [0.0, 0.0, height],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                rim,
+                &vertex,
+            );
+            let pole = builder.vertex([0.0, 0.0, pole_z]);
+            let marker = builder.degenerate_edge(&pole);
+            let sphere = builder.sphere(Frame::z_up([0.0; 3]), 10.0);
+            let face = builder.face(
+                &sphere,
+                Sense::Forward,
+                &[vec![
+                    (marker, Sense::Forward),
+                    (circle.clone(), Sense::Forward),
+                ]],
+                false,
+            );
+            builder.line_pcurve(
+                &face,
+                [0, 0],
+                [0.0, pole_z.signum() * FRAC_PI_2],
+                [1.0, 0.0],
+                [0.0, 2.0 * PI],
+            );
+            let plane = builder.plane([0.0, 0.0, height], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+            builder.face(
+                &plane,
+                Sense::Forward,
+                &[vec![(circle, Sense::Reversed)]],
+                true,
+            );
+            let ir = builder.finish(BodyKind::Solid);
+            let report = measure(&ir, &Selection::default());
+            let body = &report.bodies()[0];
+            let h = 10.0 - height;
+            assert_measured(
+                body.volume().as_ref().expect("volume"),
+                PI * h * h * (10.0 - h / 3.0),
+                1000.0,
+            );
+            assert_measured(
+                body.area().as_ref().expect("area"),
+                20.0 * PI * h + PI * rim * rim,
+                100.0,
+            );
+            let report = measure(&ir, &faces());
+            let dome = report
+                .faces()
+                .iter()
+                .find(|face| face.carrier().kind == crate::select::SurfaceKind::Sphere)
+                .expect("sphere");
+            assert_measured(dome.measures().area(), 20.0 * PI * h, 100.0);
+            assert_range(
+                dome.measures().latitude_range().as_ref(),
+                [latitude, FRAC_PI_2],
+                1.0,
+            );
+            assert_eq!(dome.measures().loops()[0].coedges().len(), 2);
+            let listed = (*dome.measures().loops()[0].listed_order())
+                .expect("a chained ring states its listed order");
+            assert_eq!(
+                dome.caveats()
+                    .iter()
+                    .any(|caveat| caveat.code() == CaveatCode::BoundaryRingOrder),
+                listed != crate::report::ListedOrder::Traversal,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_detached_point_away_from_a_pole_keeps_the_chain_unavailable() {
+    let mut builder = Builder::new();
+    let vertex = builder.vertex([8.0, 0.0, 6.0]);
+    let circle = builder.circle(
+        [0.0, 0.0, 6.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        8.0,
+        &vertex,
+    );
+    let other = builder.vertex([-8.0, 0.0, 6.0]);
+    let marker = builder.degenerate_edge(&other);
+    let sphere = builder.sphere(Frame::z_up([0.0; 3]), 10.0);
+    builder.face(
+        &sphere,
+        Sense::Forward,
+        &[vec![(circle, Sense::Forward), (marker, Sense::Forward)]],
+        false,
+    );
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &faces());
+    assert!(
+        matches!(only_face(&report).measures().area(), Quantity::Unavailable(value) if value.reason() == crate::reason::UnavailableReason::BoundaryRingChainFailed)
+    );
+}
+
+#[test]
+fn a_three_arc_octant_with_a_detached_pole_has_its_geometric_area() {
+    let radius = 5.0;
+    for sense in [Sense::Forward, Sense::Reversed] {
+        let mut builder = Builder::new();
+        let corners = [[radius, 0.0, 0.0], [0.0, 0.0, -radius], [0.0, radius, 0.0]];
+        let vertices = corners.map(|point| builder.vertex(point));
+        let axes = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]];
+        let references = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]];
+        let mut ring = Vec::new();
+        for index in 0..3 {
+            let edge = builder.arc(
+                Circle {
+                    frame: Frame {
+                        origin: [0.0; 3],
+                        axis: axes[index],
+                        reference: references[index],
+                    },
+                    radius,
+                },
+                [0.0, FRAC_PI_2],
+                &vertices[index],
+                &vertices[(index + 1) % 3],
+            );
+            ring.push((edge, sense));
+        }
+        let north = builder.vertex([0.0, 0.0, radius]);
+        let marker = builder.degenerate_edge(&north);
+        ring.push((marker, Sense::Forward));
+        let sphere = builder.sphere(Frame::z_up([0.0; 3]), radius);
+        builder.face(&sphere, sense, &[ring], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let report = measure(&ir, &faces());
+        assert_measured(
+            only_face(&report).measures().area(),
+            PI * radius * radius / 2.0,
+            radius * radius,
+        );
+    }
+}

@@ -55,6 +55,7 @@ mod joints;
 mod native_values;
 pub(crate) mod omissions;
 mod operations;
+mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
@@ -103,6 +104,13 @@ pub(crate) fn project(
         .values()
         .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
+    ownership::assign(
+        &mut features,
+        objects,
+        properties,
+        &assembly.nodes.records,
+        &ir.model.product_definitions,
+    );
     let mut grouped = history
         .features
         .keys()
@@ -284,6 +292,18 @@ pub(crate) fn project(
         .chain(body_containers.keys())
         .cloned()
         .collect::<BTreeSet<_>>();
+    // Top-level sketches outside every Body keep their shapes in `ir.geometry`
+    // as unproduced scope bodies, which `Anchor::Current` holds (§5.5).
+    let unproduced_features = features
+        .iter()
+        .filter(|feature| {
+            let read = history.features.get(&feature.id);
+            grouped.contains(&Member::Feature(feature.id.clone()))
+                && matches!(feature.definition.operation, FeatureOperation::Sketch(_))
+                && read.is_some_and(|read| !read.outputs.is_empty())
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
     let operation_context = operations::Context {
         parameters: &parameters,
         sketches: &sketches.sketches,
@@ -291,6 +311,7 @@ pub(crate) fn project(
         features: &history.features,
         stated_features: &stated_features,
         current_features: &current_features,
+        unproduced_features: &unproduced_features,
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,

@@ -166,7 +166,7 @@ impl ProductPrereqs {
             design_work_plane_inferred_axes: _,
             design_joint_motions,
             design_unbound_motions: _,
-            design_hidden_occurrences: _,
+            design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
             design_record_losses: _,
@@ -193,6 +193,7 @@ impl ProductPrereqs {
         native.design_component_paths = design_component_paths;
         native.design_parameter_scopes = design_parameter_scopes;
         native.design_joint_motions = design_joint_motions;
+        native.design_hidden_occurrences = design_hidden_occurrences;
         native.design_component_naming_spaces = design_component_naming_spaces;
         native.design_body_bindings = design_body_bindings;
         native.design_body_members = design_body_members;
@@ -316,7 +317,7 @@ pub(super) fn decode(
     } = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
     let design_body_members = crate::design::decode::body::decode_body_members(scan)?;
     let mut xref_unread = Vec::new();
-    let xref = match crate::xref::decode_with_scopes(
+    let mut xref = match crate::xref::decode_with_scopes(
         ctx,
         scan,
         &design_parameter_scopes,
@@ -343,6 +344,12 @@ pub(super) fn decode(
                 .and_then(Option::as_ref)
                 .map_or(&[], |table| table.references.as_slice()),
         )?;
+    if let Ok(Some(table)) = &mut xref {
+        crate::design::decode::hidden_occurrences::record_contained(
+            &mut table.references,
+            &design_hidden_occurrences,
+        );
+    }
     Ok(ProductPrereqs {
         given_up,
         construction_recipes,

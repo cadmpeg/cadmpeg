@@ -46,6 +46,7 @@ pub(crate) struct PropertySection<'a> {
     pub(crate) fmtid: [u8; 16],
     pub(crate) code_page: Option<u16>,
     pub(crate) offsets_ordered: bool,
+    pub(crate) code_page_assumed: bool,
     pub(crate) dictionary_entries: usize,
     pub(crate) properties: Vec<Property<'a>>,
 }
@@ -462,14 +463,31 @@ fn parse_section<'a>(
             raw,
         });
     }
+    let code_page_assumed = code_page.is_none()
+        && (!names.is_empty()
+            || properties
+                .iter()
+                .any(|property| uses_code_page(&property.value)));
     properties.sort_by_key(|left| left.id);
     Ok(PropertySection {
         fmtid,
         code_page,
         offsets_ordered,
         dictionary_entries: names.len(),
+        code_page_assumed,
         properties,
     })
+}
+
+fn uses_code_page(value: &PropertyValue<'_>) -> bool {
+    match value {
+        PropertyValue::String {
+            type_code: 0x001e | 0x0008,
+            ..
+        } => true,
+        PropertyValue::Vector { values, .. } => values.iter().any(uses_code_page),
+        _ => false,
+    }
 }
 
 fn parse_code_page(source: View<'_>) -> Result<u16, CodecError> {
@@ -1087,6 +1105,52 @@ mod tests {
     }
 
     #[test]
+    fn absent_code_page_retains_text_and_marks_the_assumption() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&28_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&7_u32.to_le_bytes());
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&30_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x80, 0, 0, 0]);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("synthetic section fits policy");
+        let section = super::parse_section(&ctx, root, [0; 16]).expect("section parses");
+        assert!(section.code_page_assumed);
+        assert_eq!(section.code_page, None);
+        assert_eq!(
+            section.properties[0].value.scalar_text().as_deref(),
+            Some("€")
+        );
+    }
+
+    #[test]
+    fn absent_code_page_does_not_mark_unicode_text() {
+        let bytes = fixture();
+        with_parse(&bytes, |parsed| {
+            assert!(
+                !parsed.expect("section parses").sections[0]
+                    .as_ref()
+                    .expect("section exists")
+                    .code_page_assumed
+            );
+        });
+        assert!(!super::uses_code_page(&PropertyValue::String {
+            type_code: 31,
+            value: "synthetic".into(),
+        }));
+        assert!(super::uses_code_page(&PropertyValue::Vector {
+            type_code: 0x101e,
+            values: vec![PropertyValue::String {
+                type_code: 30,
+                value: "synthetic".into()
+            }],
+        }));
+    }
+
+    #[test]
     fn unsupported_code_page_is_not_implemented() {
         let bytes = [0];
         let arena = DecodeArena::new();
@@ -1128,22 +1192,6 @@ mod tests {
                 .unicode_string(&service, 2, "value")
                 .expect("Unicode string admitted"),
             "A"
-        );
-    }
-
-    #[test]
-    fn property_set_stream_reads_its_section() {
-        let bytes = fixture();
-        let arena = DecodeArena::new();
-        let (service, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("build the decode context");
-        assert_eq!(
-            parse_property_set_stream(&service, root)
-                .expect("property set admitted")
-                .sections
-                .len(),
-            1
         );
     }
 

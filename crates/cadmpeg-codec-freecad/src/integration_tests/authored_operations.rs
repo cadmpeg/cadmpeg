@@ -167,18 +167,29 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     assert_link("Draft", "NeutralPlane", "DatumPlane", &[""]);
     assert_link("Draft", "PullDirection", "DatumAxis", &[""]);
     let draft = operation("Draft");
-    assert_eq!(
-        draft["value"]["sets"][0]["faces"]["picks"]["value"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert!(draft["value"]["sets"][0]["faces"]["picks"]["value"]
+    let draft_state = crate::test_support::state_of(ir, "DraftBase", false).unwrap();
+    let draft_picks = draft["value"]["sets"][0]["faces"]["picks"]["value"]
         .as_array()
-        .unwrap()
-        .iter()
-        .all(|pick| pick.get("resolved").is_none()));
+        .unwrap();
+    assert_eq!(draft_picks.len(), 2);
+    let mut resolved_faces = std::collections::BTreeSet::new();
+    for pick in draft_picks {
+        let resolved = pick["resolved"][0]["value"].as_str().unwrap();
+        assert_eq!(pick["resolved"][0]["kind"], "face");
+        assert!(draft_state
+            .geometry
+            .faces
+            .iter()
+            .any(|face| face.id.as_str() == resolved));
+        assert!(!ir
+            .geometry
+            .faces
+            .iter()
+            .any(|face| face.id.as_str() == resolved));
+        resolved_faces.insert(resolved);
+    }
+    assert_eq!(resolved_faces.len(), 2);
+    assert_eq!(draft["value"]["neutral"]["resolved"]["normal"]["z"], 1.0);
     assert_eq!(draft["value"]["pull"]["resolved"]["z"], -1.0);
     assert_link("Thickness", "Faces", "ThicknessBase", &["Face6"]);
     assert_eq!(

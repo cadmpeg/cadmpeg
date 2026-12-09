@@ -960,6 +960,8 @@ When `pointWeights` is authored, it has one entry per point and the curves are r
 
 A closed or periodic NURBS curve is written as an open curve whose first and last points coincide, with the knot vector that gives the required continuity.
 
+This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola, alone or under a placement that keeps lengths in proportion and orientation, as the exact rational form of that curve. The form runs on the stated parameter range. An edge with no stated range runs between the parameters of its two vertex positions, increasing by one turn on a circle or ellipse, and the written curve must reach each vertex within the linear tolerance. An edge whose two ends are one vertex is one full turn from that vertex. A closed edge with no vertex, or a free curve with no range, is one full turn from angle 0 on a circle or ellipse. A circle or ellipse spans at most one turn. Any other case is not written.
+
 ## 14. NurbsPatch
 
 A `NurbsPatch` prim is a tensor-product NURBS surface with optional trim curves.
@@ -1311,6 +1313,15 @@ When `BrepCurveUvNurbAPI` holds one curve for each edgeuse, curve `i` is the tri
 The surface normal of a face is `N = ∂S/∂u × ∂S/∂v`. The faceuse with `faceuse:orientationType = same` is the side of the face toward `N`; the faceuse with `opposite` is the other side. A `solidRegion` is in the B-rep; a `voidRegion` is outside it. A face that bounds a solid region and a void region has its outward normal toward the void region. A face whose two faceuses are in void regions is a sheet face.
 
 The edgeuses of a loop are head to tail. An edgeuse with `edgeuse:orientationType = same` goes from the start vertex of its edge to the end vertex; one with `opposite` goes from the end vertex to the start vertex. Seen from the side toward `N`, the outer loop of a face goes counterclockwise and each inner loop clockwise: the face is to the left of each loop. A seam edge, which a face uses on two sides, has two edgeuses in the loop. A loop with no edgeuses is a vertex loop, at the vertex `loop:vertexIndex`, such as a pole or an apex. An edge whose start and end vertex are the same vertex and whose curve stays at that vertex is degenerate. An edgeuse of a degenerate edge in a loop with other edgeuses is a pole of the loop: the boundary passes through the vertex there, and the trim curve of the edgeuse is the side of the face's parameter domain that collapses to the vertex. The `loop:vertexIndex` of a loop with edgeuses has no meaning.
+
+This codec writes an edge that has no curve and one vertex at both ends as a degenerate edge: its curve has order 2 and two control vertices at the vertex, on the range `[0, 1]`. It writes this curve only when all of these are true:
+
+- The edge has an edgeuse, and each edgeuse has a pcurve with positive weights.
+- On a sphere or cone face, each pcurve keeps one `v` on all its control points. Its image is then on the circle of that latitude or height. The radius of that circle plus the distance from its center to the vertex is at most the larger of the B-rep tolerance and the edge tolerance.
+- On a NURBS face, each pcurve keeps one parameter at a clamped end of the domain of the surface, and its other parameter stays inside the domain. The surface control points at that end all have positive weights and lie within the larger of the B-rep tolerance and the edge tolerance of the vertex. The image of the pcurve is then a convex combination of these control points.
+- The B-rep has a trim curve for each edgeuse.
+
+Otherwise it writes no `BrepArray` prim for the body.
 
 `edgeuse:nextRadialEUIndex` is the next edgeuse in a right-hand traversal about the direction of the edge. An edgeuse of an edge that bounds one face once is its own next edgeuse. `edgeuse:thisRadialEntryType = topEntry` states that the traversal enters the face of the edgeuse from its `same` side, and `bottomEntry` from its `opposite` side.
 

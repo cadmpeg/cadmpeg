@@ -19,6 +19,8 @@ use crate::test_support::parasolid::triangle_body;
 use crate::test_support::pmi::pmi_semantic_payload_record;
 use crate::SldprtCodec;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
     ir.design
         .features
@@ -732,7 +734,7 @@ fn semantic_writer_applies_design_edits_beside_geometry_edits() {
         "18mm"
     );
     assert!(
-        matches!(parameter(regenerated.ir(), "Depth").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 18.0).abs() < 1e-12)
+        matches!(parameter(regenerated.ir(), "Depth").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 18.0).abs() < EPS_VALUE)
     );
 }
 
@@ -779,7 +781,7 @@ fn semantic_writer_accepts_matching_resolved_feature_edits() {
     );
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     assert!(
-        matches!(parameter(regenerated.ir(), "D1").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 50.0).abs() < 1e-12)
+        matches!(parameter(regenerated.ir(), "D1").value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 50.0).abs() < EPS_VALUE)
     );
 }
 
@@ -1115,7 +1117,7 @@ fn semantic_writer_updates_linked_resolved_feature_scalar() {
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let parameter = parameter(regenerated.ir(), "D1");
     assert!(
-        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 50.0).abs() < 1e-12)
+        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 50.0).abs() < EPS_VALUE)
     );
     let native = sldprt_native(regenerated.ir());
     assert!(native
@@ -1156,7 +1158,7 @@ fn semantic_writer_types_resolved_relation_scalar() {
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let parameter = parameter(regenerated.ir(), "D1");
     assert!(
-        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 500.0).abs() < 1e-12)
+        matches!(parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 500.0).abs() < EPS_VALUE)
     );
     let native = sldprt_native(regenerated.ir());
     assert!(native
