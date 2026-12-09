@@ -177,6 +177,9 @@ pub(crate) mod net_blend;
 
 pub(crate) mod construction_order;
 
+pub(crate) mod imported;
+pub(crate) mod split;
+
 pub(crate) mod split_body;
 
 pub(crate) mod walked_profiles;

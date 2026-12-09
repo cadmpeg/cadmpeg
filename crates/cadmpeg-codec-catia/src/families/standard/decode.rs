@@ -3064,7 +3064,7 @@ fn try_decode_standard_population(
     let mut consolidated_curve_bindings = match append_freeform_surface_pools(
         &mut ir,
         &mut annotations,
-        (&scan.data, sources),
+        (&scan.data, sources, &scan.edge_blocks),
         consolidated_records,
         surface_alias_tags,
         refusal,
@@ -5487,9 +5487,13 @@ fn attach_standard_topology_inner(
             .iter()
             .map(|support| support.faces)
             .collect::<Vec<_>>();
-        let Some(mut edge_faces) =
-            missing_edge::resolve_standard_edge_faces(ctx, spine, &serialized_edge_faces)
-                .map_err(StandardTopologyError::Codec)?
+        let Some(mut edge_faces) = missing_edge::resolve_standard_edge_faces(
+            ctx,
+            spine,
+            &serialized_edge_faces,
+            &mesh_cache,
+        )
+        .map_err(StandardTopologyError::Codec)?
         else {
             return Err(StandardTopologyFailure::EdgeFaceAssignment.into());
         };
@@ -6013,6 +6017,7 @@ fn attach_standard_topology_inner(
                     spine,
                     &edge_faces,
                     &allowed_faces,
+                    &mesh_cache,
                 )
                 .map_err(StandardTopologyError::Codec)?
             };
@@ -6248,11 +6253,12 @@ fn attach_standard_topology_inner(
                     }
                 }
                 let boundary_domains = if options.iter().all(|domain| !domain.is_empty()) {
-                    missing_edge::standard_mesh_prune_endpoint_candidates(
+                    missing_edge::standard_mesh_prune_endpoint_candidates_with_cache(
                         ctx,
                         spine,
                         &edge_faces,
                         options,
+                        &mesh_cache,
                     )
                     .map_err(StandardTopologyError::Codec)?
                 } else {

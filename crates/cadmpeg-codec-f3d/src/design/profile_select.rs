@@ -165,9 +165,16 @@ pub(crate) fn bind_extrude_profile_selections(
     inputs: &ExtrudeBindInputs<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let mut losses = Vec::new();
-    for extrusion in extrusions {
-        bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
-    }
+    inputs.resolution.profile_work.sharing_arrangements(
+        inputs.sketches,
+        inputs.resolution.entities,
+        || {
+            for extrusion in extrusions {
+                bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
+            }
+            Ok::<(), CodecError>(())
+        },
+    )?;
     Ok(losses)
 }
 
@@ -5652,12 +5659,12 @@ fn spatial_profile_member_entity<'a>(
     spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
 ) -> Option<&'a crate::design::sketches::SpatialSketchEntity> {
     let mut curves = curve_identities.iter().filter(|curve| {
-        native_stream(&curve.id) == Some(stream)
-            && curve.owner_reference == Some(owner_reference)
+        curve.owner_reference == Some(owner_reference)
             && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
             && member
                 .curve_secondary_id
                 .is_none_or(|secondary| curve.secondary_id == u64::from(secondary.get()))
+            && native_stream(&curve.id) == Some(stream)
     });
     let curve = curves.next()?;
     if curves.next().is_some() {
@@ -5684,12 +5691,12 @@ fn sketch_profile_member_entity<'a>(
     sketch_entities: &'a [crate::design::sketches::SketchEntity],
 ) -> Option<&'a cadmpeg_ir::design::ids::SketchEntityId> {
     let mut curves = curve_identities.iter().filter(|curve| {
-        native_stream(&curve.id) == Some(stream)
-            && curve.owner_reference == Some(owner_reference)
+        curve.owner_reference == Some(owner_reference)
             && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
             && member
                 .curve_secondary_id
                 .is_none_or(|secondary| curve.secondary_id == u64::from(secondary.get()))
+            && native_stream(&curve.id) == Some(stream)
     });
     let curve = curves.next()?;
     if curves.next().is_some() {
@@ -6251,6 +6258,18 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                 )?;
                                 if selected.is_some() {
                                     return Ok((selected, false));
+                                }
+                                let later_curve = region_members::resolve_later_curve_boundary(
+                                    stream,
+                                    &profile,
+                                    source,
+                                    resolution.curve_identities,
+                                    resolution.sketch_entities,
+                                    scoped,
+                                )?;
+                                if later_curve.is_some() {
+                                    profile_work.finish_selection();
+                                    return Ok((later_curve, false));
                                 }
                                 let bridged = region_members::resolve_arc_bridges(
                                     stream,

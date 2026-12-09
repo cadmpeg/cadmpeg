@@ -2448,7 +2448,7 @@ fn lane_section(lane: &crate::records::FeatureInputLane, annotations: &Annotatio
     };
     let source = annotations
         .provenance
-        .get(&lane.id)
+        .get(lane.id.as_str())
         .map(cadmpeg_ir::Provenance::stream);
     match (source, lane.configuration.as_deref()) {
         (Some(stream), None) => stream.to_owned(),

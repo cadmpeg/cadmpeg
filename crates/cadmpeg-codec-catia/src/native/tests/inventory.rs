@@ -60,6 +60,7 @@ fn native_finjpl_segment_retains_its_bytes() {
             ctx,
             &bytes,
             &[],
+            &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })

@@ -47,6 +47,16 @@ impl Admission {
             && self.rules.contains(&finding.rule)
     }
 
+    /// Whether this route lists a rule of `family`, the part of a rule name
+    /// before its first `.`.
+    pub(crate) fn lists_family(&self, family: &str) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.as_str()
+                .split_once('.')
+                .is_some_and(|(listed, _)| listed == family)
+        })
+    }
+
     /// The rules of this route.
     #[must_use]
     pub const fn rules(&self) -> &'static [RuleName] {
@@ -215,7 +225,11 @@ pub fn admit(
     ir: &CadIr,
     allowed: &Admission,
 ) -> Result<ValidationReport, CodecError> {
-    Ok(filter_rules(super::validate_model(ctx, ir)?, allowed))
+    let index = crate::index::ModelIndex::build(ir);
+    Ok(filter_rules(
+        super::validate_model_with_index(ctx, ir, &index, super::Scope::Route(allowed))?,
+        allowed,
+    ))
 }
 
 /// Admit with borrowed annotations under the caller's live session.
@@ -226,23 +240,23 @@ pub fn admit_with_annotations(
     allowed: &Admission,
 ) -> Result<ValidationReport, CodecError> {
     Ok(filter_rules(
-        super::validate_model_with_annotations(ctx, ir, annotations)?,
+        super::validate_model_with_annotations(ctx, ir, annotations, super::Scope::Route(allowed))?,
         allowed,
     ))
 }
 
-/// Admit while treating staged native identities as resolvable in scoped indexes.
-pub fn admit_with_additional_native_identities<'a>(
+/// Whether `allowed` admits `ir` under the caller's live session, treating
+/// staged native identities as resolvable in scoped indexes. Validation
+/// stops after the first pass that reports an Error finding `allowed` admits.
+pub fn admits_with_additional_native_identities<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     additional: impl IntoIterator<Item = &'a str>,
     allowed: &Admission,
-) -> Result<ValidationReport, CodecError> {
+) -> Result<bool, CodecError> {
     let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-    Ok(filter_rules(
-        super::validate_model_with_index(ctx, ir, &index)?,
-        allowed,
-    ))
+    let report = super::validate_model_with_index(ctx, ir, &index, super::Scope::Verdict(allowed))?;
+    Ok(filter_rules(report, allowed).is_ok())
 }
 
 /// Admit source records through a borrowed replacement of one native unknown arena.
@@ -259,7 +273,8 @@ pub fn admit_with_native_unknowns(
         Err(error) => return Ok(Err(error)),
     };
     let index = crate::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report = super::validate_model_with_index(ctx, ir, &index)?;
+    let mut report =
+        super::validate_model_with_index(ctx, ir, &index, super::Scope::Route(allowed))?;
     if let Some(annotations) = annotations {
         super::validate_annotations(
             ctx,
@@ -285,7 +300,8 @@ pub(crate) fn admit_annotation_delta(
         Err(error) => return Ok(Err(error)),
     };
     let index = crate::index::ModelIndex::with_native_unknowns(ir, format, records, &positions);
-    let mut report = super::validate_model_with_index(ctx, ir, &index)?;
+    let mut report =
+        super::validate_model_with_index(ctx, ir, &index, super::Scope::Route(allowed))?;
     let mut old = Vec::new();
     super::validate_annotations(
         ctx,
@@ -442,6 +458,30 @@ mod tests {
         .is_ok());
     }
 
+    /// The yes-or-no admission agrees with the route's report.
+    #[test]
+    fn a_verdict_agrees_with_the_routes_report() {
+        let fixtures = [
+            accepted_empty(),
+            rejected_missing_point("test:model").expect("valid identity"),
+            rejected_missing_region("test:model").expect("valid identity"),
+        ];
+        for ir in &fixtures {
+            for allowed in [DRAFT_CORE, RHINO_DRAFT] {
+                let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+                let report = admit(&ctx, ir, allowed).expect("admit the model");
+                let verdict = super::admits_with_additional_native_identities(
+                    &ctx,
+                    ir,
+                    std::iter::empty(),
+                    allowed,
+                )
+                .expect("judge the model");
+                assert_eq!(verdict, report.is_ok());
+            }
+        }
+    }
+
     #[test]
     fn a_route_ignores_findings_of_rules_it_does_not_list() {
         const IDENTITY_ONLY: &[RuleName] = &[crate::rule_name!("test.identity-only")];
@@ -565,12 +605,13 @@ mod tests {
             let result = match route {
                 0 => admit(&ctx, &ir, DRAFT_CORE),
                 1 => super::admit_with_annotations(&ctx, &ir, &annotations, RHINO_DRAFT),
-                _ => super::admit_with_additional_native_identities(
+                _ => super::admits_with_additional_native_identities(
                     &ctx,
                     &ir,
                     std::iter::empty(),
                     DRAFT_CORE,
-                ),
+                )
+                .map(|_| unreachable!("a refused session admits nothing")),
             };
             let Err(CodecError::ResourceLimit(limit)) = result else {
                 panic!("live session must refuse admission");

@@ -319,3 +319,5 @@ fn spline_inside_circle_and_touching_spline() {
         }
     }
 }
+
+mod circular_boundaries;

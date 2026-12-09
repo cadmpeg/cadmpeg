@@ -544,7 +544,7 @@ pub(super) fn cyclic_point_subsequence(
     reversed_matches
 }
 
-pub(super) fn active_brep_face_matches_source(
+pub(crate) fn active_brep_face_matches_source(
     face: &cadmpeg_ir::ids::FaceId,
     source: &str,
 ) -> bool {

@@ -686,7 +686,9 @@ fn synthesize(
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
-    let admitted = |surface: &str| !brep || dissimilar.contains(surface);
+    let reversed = reversed_torus_supports(ranged.as_ref());
+    let admitted =
+        |surface: &str| !brep || dissimilar.contains(surface) || reversed.contains(surface);
     let stated = exact::state_pcurves(ctx, ranged.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
@@ -1282,6 +1284,24 @@ fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
         return Err(naming(body)(CodecError::NotImplemented(message)));
     }
     Ok(())
+}
+
+/// Each torus support whose parameter frame is reversed. Type 198 states
+/// the standard frame only, so the writer restates these supports as rational
+/// B-spline surfaces in their stated parameters.
+fn reversed_torus_supports(ir: &CadIr) -> BTreeSet<&str> {
+    ir.geometry
+        .surfaces
+        .iter()
+        .filter(|surface| {
+            matches!(
+                &surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
+                    if torus.parameter_frame_reversed()
+            )
+        })
+        .map(|surface| surface.id.as_str())
+        .collect()
 }
 
 fn is_analytic_surface(surface: &Surface) -> bool {
@@ -6703,6 +6723,11 @@ fn surface_entities(
             if minor_radius <= 0.0 || minor_radius >= major_radius {
                 return Err(CodecError::NotImplemented(
                     "IGES torus radii must satisfy 0 < minor < major".into(),
+                ));
+            }
+            if torus_surface.parameter_frame_reversed() {
+                return Err(CodecError::NotImplemented(
+                    "IGES Type 198 states no reversed torus parameter frame".into(),
                 ));
             }
             let (mut entities, location, axis, reference) =
