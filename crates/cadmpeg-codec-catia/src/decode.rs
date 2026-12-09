@@ -459,6 +459,7 @@ fn finish_decode(
         ctx,
         &scan.data,
         &consolidated_record_sources,
+        &scan.edge_blocks,
         refusal,
     )?;
     // Drain lane refusals from a successful native decode before transfers run.

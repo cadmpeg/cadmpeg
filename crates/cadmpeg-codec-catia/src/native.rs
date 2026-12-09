@@ -8994,6 +8994,7 @@ impl CatiaNative {
             &ctx,
             bytes,
             &sources,
+            &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("decode the records")
@@ -9004,13 +9005,15 @@ impl CatiaNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
         sources: &[Vec<crate::wire::records::SourceExtent>],
+        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let consolidated_records = crate::wire::records::consolidated_records_in_sources(
             bytes,
             sources.iter().map(|source| source.iter()),
         )?;
-        let mut native = Self::decode_with_records(ctx, bytes, &consolidated_records, refusal)?;
+        let mut native =
+            Self::decode_with_records(ctx, bytes, &consolidated_records, edge_blocks, refusal)?;
         native.sampled_parameter_maps =
             parameter_map::derive(ctx, bytes, sources, &consolidated_records)?;
         Ok(native)
@@ -9020,6 +9023,7 @@ impl CatiaNative {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
         consolidated_records: &[ConsolidatedRecord],
+        edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let outer_directory = container::parse_outer_stream_directory(bytes);
@@ -9406,6 +9410,7 @@ impl CatiaNative {
             consolidated_records,
             &consolidated_pcurves,
             &consolidated_edge_nodes,
+            edge_blocks,
             refusal,
         )?;
         let consolidated_vertex_identities =

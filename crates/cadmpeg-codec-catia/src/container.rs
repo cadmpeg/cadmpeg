@@ -891,6 +891,8 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) document_kind: V5DocumentKind,
     /// Selected coherent E5 stream in the root image.
     pub(crate) e5_record_range: Option<Range<usize>>,
+    /// Edge-block resolution shared by the decode route and the native records.
+    pub(crate) edge_blocks: crate::families::consolidated::records::EdgeBlockCache,
 }
 
 #[derive(Debug)]
@@ -2237,6 +2239,7 @@ pub(crate) fn scan_bytes<'a>(
         variant,
         document_kind,
         e5_record_range,
+        edge_blocks: crate::families::consolidated::records::EdgeBlockCache::default(),
     })
 }
 
