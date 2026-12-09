@@ -458,6 +458,7 @@ pub(crate) fn decode_parameter_scopes_for(
                                 }
                             }),
                             work_plane_construction: None,
+                            input_selections: None,
                         });
                     }
                 }

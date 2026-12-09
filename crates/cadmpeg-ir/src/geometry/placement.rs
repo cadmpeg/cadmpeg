@@ -1,32 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Places a carrier under a rigid placement chain directly in its own
-//! coordinates, so the writer emits the placed carrier instead of a
-//! `CURVE_REPLICA` or `SURFACE_REPLICA` over its basis.
+//! Placement of a carrier directly in its own coordinates.
 //!
-//! The placed carrier has the parameterization of the replica it replaces: an
-//! affine map keeps that of a NURBS carrier, a line pcurve, a polyline and a
+//! A placed carrier states the parameterization of the placed form it replaces:
+//! an affine map keeps that of a NURBS carrier, a line pcurve, a polyline and a
 //! point, and a proper rigid motion keeps that of every analytic carrier. Any
-//! other placement is not made here, and the writer keeps the replica.
+//! other placement returns `None`, and the caller keeps the placed form.
 
-use cadmpeg_ir::geometry::{
-    analytic::{
-        CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
-        LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
-    },
-    pcurve::PcurveGeometry,
-    pcurve::{CirclePcurve, EllipsePcurve, HyperbolaPcurve, LinePcurve, ParabolaPcurve},
-    SolvedCurveGeometry, SolvedSurfaceGeometry,
+use super::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
+    LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
-use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
+use super::pcurve::{
+    CirclePcurve, EllipsePcurve, HyperbolaPcurve, LinePcurve, ParabolaPcurve, PcurveGeometry,
+};
+use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::transform::{Transform, Transform2};
+use crate::units::FinitePoint3;
+use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 
 /// Tolerance of the two-dimensional proper rigid test, the one
 /// [`Transform::is_proper_rigid`] uses in three dimensions.
 const EPS_PROPER_RIGID_2D: f64 = 1.0e-9;
 
 /// The composition of `placements`, outermost first.
-pub(super) fn chain(placements: &[&Transform]) -> Option<Transform> {
+#[must_use]
+pub fn composed(placements: &[&Transform]) -> Option<Transform> {
     let mut composed = Transform::identity();
     for transform in placements {
         composed = composed.compose(**transform).ok()?;
@@ -50,7 +48,8 @@ fn placed_frame(transform: Transform, frame: OrthonormalFrame3) -> Option<Orthon
 /// point, so each is placed under any finite `transform`. An analytic carrier
 /// is written from a unit frame and its radii, so it is placed only under a
 /// proper rigid motion.
-pub(super) fn placed_curve(
+#[must_use]
+pub fn placed_curve(
     transform: Transform,
     basis: &SolvedCurveGeometry,
 ) -> Option<SolvedCurveGeometry> {
@@ -117,7 +116,7 @@ pub(super) fn placed_curve(
                         *point = transform
                             .apply_point(*point)
                             .ok_or_else(|| {
-                                cadmpeg_ir::geometry::sampled::GeometryLayoutError::EditRefused(
+                                super::sampled::GeometryLayoutError::EditRefused(
                                     "a placed polyline point is not finite".into(),
                                 )
                             })?
@@ -138,7 +137,8 @@ pub(super) fn placed_curve(
 ///
 /// A NURBS surface is placed under any finite `transform`; an analytic surface
 /// only under a proper rigid motion, as [`placed_curve`] places curves.
-pub(super) fn placed_surface(
+#[must_use]
+pub fn placed_surface(
     transform: Transform,
     basis: &SolvedSurfaceGeometry,
 ) -> Option<SolvedSurfaceGeometry> {
@@ -169,12 +169,15 @@ pub(super) fn placed_surface(
             placed_frame(transform, *sphere.frame())?,
             sphere.radius(),
         )),
-        SolvedSurfaceGeometry::Torus(torus) => SolvedSurfaceGeometry::Torus(TorusSurface::new(
-            placed_point(transform, torus.center())?,
-            placed_frame(transform, *torus.frame())?,
-            torus.major_radius(),
-            torus.minor_radius(),
-        )),
+        SolvedSurfaceGeometry::Torus(torus) => {
+            SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+                placed_point(transform, torus.center())?,
+                placed_frame(transform, *torus.frame())?,
+                torus.major_radius(),
+                torus.minor_radius(),
+                torus.parameter_frame_reversed(),
+            ))
+        }
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             let mut nurbs = nurbs.clone();
             nurbs
@@ -226,10 +229,8 @@ fn placed_axis_2d(transform: Transform2, axis: FinitePoint2) -> Option<FinitePoi
 /// either is placed under any finite `transform`. A conic is written from its
 /// center, first axis and radii, so it is placed only under a proper rigid
 /// motion.
-pub(super) fn placed_pcurve(
-    transform: Transform2,
-    geometry: &PcurveGeometry,
-) -> Option<PcurveGeometry> {
+#[must_use]
+pub fn placed_pcurve(transform: Transform2, geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let center = |point: &FinitePoint2| placed_point_2d(transform, *point);
     let axis = |point: &FinitePoint2| placed_axis_2d(transform, *point);
     let conic = is_proper_rigid_2d(transform);
@@ -285,3 +286,6 @@ pub(super) fn placed_pcurve(
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests;
