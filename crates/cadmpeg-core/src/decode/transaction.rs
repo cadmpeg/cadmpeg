@@ -153,7 +153,7 @@ impl Charges {
 /// original context until that context accepts the task's trace.
 #[derive(Debug, Clone)]
 pub struct DecodeCheckpoint {
-    state: BudgetState,
+    pub(super) state: BudgetState,
     depth: DecodeDepth,
     spaces: usize,
 }
@@ -228,6 +228,11 @@ impl DecodeTrace {
         Self { events, refused }
     }
 
+    /// Whether the task ended refused, so that no context accepts it.
+    pub(super) fn refused(&self) -> bool {
+        self.refused
+    }
+
     /// Storage estimate: event count times the event type size, excluding allocator overhead.
     pub fn retained_bytes_estimate(&self) -> u64 {
         super::u64_from_index(std::mem::size_of_val(self.events.as_slice()))
@@ -276,7 +281,8 @@ impl DecodeContext<'_> {
         arena: &'b DecodeArena,
         work: impl FnOnce(&DecodeContext<'b>) -> T,
     ) -> T {
-        let local = checkpoint.resume(arena);
+        let mut local = checkpoint.resume(arena);
+        local.budget.fork.clone_from(&self.budget.fork);
         *local.budget.trace.borrow_mut() = self.budget.trace.borrow_mut().take();
         let result = work(&local);
         self.budget.restore(&local.budget.state());
@@ -349,6 +355,23 @@ impl DecodeContext<'_> {
         &self,
         trace: &DecodeTrace,
         rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
+    ) -> bool {
+        self.accept(trace, rebind, true)
+    }
+
+    /// Applies the operations of a fork of this context's fan-out, whose
+    /// charges the fork already drew from the pool.
+    pub(super) fn accept_fork(&self, trace: &DecodeTrace) -> bool {
+        self.accept(trace, DecodeSpaceRebinding::is_identity, false)
+    }
+
+    /// Applies a task's operations. With `draw`, a forked context draws
+    /// the charges they add from its pool.
+    fn accept(
+        &self,
+        trace: &DecodeTrace,
+        rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
+        draw: bool,
     ) -> bool {
         if trace.refused || self.resource_refusal().is_some() {
             return false;
@@ -423,7 +446,13 @@ impl DecodeContext<'_> {
                 return false;
             }
         }
-        if exact_observation || !rebind(&spaces) {
+        if exact_observation
+            || draw
+                && !self
+                    .budget
+                    .draw_growth(self.budget.pooled(), candidate.budget.pooled())
+            || !rebind(&spaces)
+        {
             return false;
         }
         if let Some(events) = self.budget.trace.borrow_mut().as_mut() {

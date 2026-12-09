@@ -799,6 +799,8 @@ mod default_properties;
 
 mod weldment_refusal;
 
+mod class_map_reconciliation;
+
 mod partial_decode;
 
 mod partition_sketches;
@@ -956,5 +958,7 @@ fn ignored_spun_profile_interval_reaches_the_decode_report() {
 }
 
 mod principal_plane_frames;
+
+mod native_sketch_inventory;
 
 mod revolve;

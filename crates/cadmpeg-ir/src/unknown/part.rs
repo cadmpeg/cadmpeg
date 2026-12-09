@@ -884,6 +884,44 @@ impl GivenUpPart {
         Ok(())
     }
 
+    /// Renames the records the loss names as dropped and marked through
+    /// `rename`, for a decoder that rewrites the ids of the records it
+    /// decoded after it gave the part up.
+    ///
+    /// # Errors
+    ///
+    /// A resource refusal for the restated loss text.
+    pub fn rename_released(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        mut rename: impl FnMut(&str) -> String,
+    ) -> Result<(), CodecError> {
+        let Some(tail) = self.tail.as_mut() else {
+            return Ok(());
+        };
+        let mut renamed = |ids: &mut Vec<String>| {
+            for id in ids.iter_mut() {
+                *id = rename(id);
+            }
+            ids.sort_unstable();
+            ids.dedup();
+        };
+        renamed(&mut tail.dropped);
+        if let Some(marked) = tail.marked.as_mut() {
+            renamed(marked);
+        }
+        let restated = message(&self.head, Some(tail));
+        ctx.retain_bytes(u64_from_index(restated.len()), "given-up part loss")?;
+        self.loss.message = restated;
+        if self.loss.give_up.is_some() {
+            self.loss.give_up = Some(Box::new(GiveUpIds::Charge {
+                named: Identity::from(self.stub.id.clone()),
+                tail: tail.clone(),
+            }));
+        }
+        Ok(())
+    }
+
     /// The part's retained record: its bytes, or their length and digest.
     #[must_use]
     pub const fn retained(&self) -> &RetainedSourceRecord {
