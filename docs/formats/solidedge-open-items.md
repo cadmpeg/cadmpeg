@@ -32,13 +32,13 @@
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
-### DR-1015. Feature suppression, rollback and folders
+### DR-1017. Group feature kind and feature operands
 
-**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
+**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where do swept, lofted, hole, round, chamfer and thin-wall features store their operands?
 
-**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
+**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
+**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 ### DR-1097. Body role values and the position of body records
 

@@ -267,3 +267,5 @@ fn a_complete_split_circle_is_a_hole_but_an_incomplete_one_is_not() {
     assert_eq!(selected(TAU * 0.75, true), None);
     assert_eq!(selected(TAU, false), None);
 }
+
+mod circular_boundaries;

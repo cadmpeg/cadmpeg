@@ -615,13 +615,13 @@ fn deltas_events_for_stream(
                 let index = schemas
                     .get(&instance.definition().declaration().start)
                     .ok_or_else(|| CodecError::Malformed("missing NX Deltas schema join".into()))?;
-                let value = ParasolidDeltasInstance::from_owned(
+                let (value, family) = ParasolidDeltasInstance::from_owned(
                     source,
                     ordinal_u32,
                     event,
                     &events.schemas[*index],
                 )?;
-                if let Some(family) = value.project_record(&events.schemas[*index]) {
+                if let Some(family) = family {
                     events.records.push(ParasolidDeltasRecord {
                         id: deltas_event_id(
                             ordinal,

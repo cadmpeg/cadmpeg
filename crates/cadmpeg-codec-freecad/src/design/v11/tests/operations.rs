@@ -288,10 +288,10 @@ fn patterns_preserve_nonuniform_and_composite_runs() {
 }
 
 #[test]
-fn multitransform_stage_keeps_unread_link_and_flip() {
+fn multitransform_stage_keeps_typed_link_and_flip() {
     use cadmpeg_ir::design::construction::{InputReference, PostStep};
     use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout};
-    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="5"><Object type="PartDesign::Feature" name="Seed"/><Object type="PartDesign::Plane" name="Plane"/><Object type="PartDesign::LinearPattern" name="Stage"/><Object type="PartDesign::Mirrored" name="Mirror"/><Object type="PartDesign::MultiTransform" name="Multi"/></Objects><ObjectData Count="5">
 <Object name="Seed"><Properties Count="0"/></Object><Object name="Plane"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
 <Object name="Stage"><Properties Count="5"><Property name="Direction" type="App::PropertyLinkSub"><LinkSub value="Plane" count="1"><Sub value=""/></LinkSub></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="true"/></Property><Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property><Property name="Length" type="App::PropertyLength"><Float value="8"/></Property><Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property></Properties></Object>
@@ -314,7 +314,7 @@ fn multitransform_stage_keeps_unread_link_and_flip() {
         panic!("linear")
     };
     assert!(
-        matches!(&linear.first.direction.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.is_none())
+        matches!(&linear.first.direction.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Datum { feature, part: None } if feature.as_str().ends_with("#Plane"))) && selection.native.is_none())
     );
     assert!(matches!(
         linear.first.direction.after.as_slice(),
@@ -325,7 +325,7 @@ fn multitransform_stage_keeps_unread_link_and_flip() {
         panic!("mirror")
     };
     assert!(
-        matches!(&mirror.plane.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.is_none())
+        matches!(&mirror.plane.inputs[0].reference, Some(InputReference::Picks(selection)) if matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Datum { feature, part: None } if feature.as_str().ends_with("#Plane"))) && selection.native.is_none())
     );
     let plane = mirror.plane.resolved.as_ref().unwrap();
     assert_eq!(
@@ -482,7 +482,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         ));
         assert!((z + 1.0).abs() < EPS_AXIS_COMPONENT);
         assert!(
-            matches!(&inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(property)))
+            matches!(&inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Datum { feature, part: None } if feature.as_str().ends_with("#Plane"))) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(property)))
         );
     }
     let feature = linked_ir
@@ -498,7 +498,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         panic!("mirror")
     };
     assert!(
-        matches!(&mirror.plane.inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(":MirrorPlane")))
+        matches!(&mirror.plane.inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(&selection.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Datum { feature, part: None } if feature.as_str().ends_with("#Plane"))) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(":MirrorPlane")))
     );
     let plane = mirror.plane.resolved.as_ref().unwrap();
     assert_eq!(

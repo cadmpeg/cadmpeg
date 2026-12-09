@@ -505,7 +505,8 @@ pub(crate) fn project_inventory_fixture(
             identifier: "0".repeat(32),
             name: String::new(),
             members: reference_list(&[]),
-            values: [0; 15],
+            values: vec![0; 15],
+            identifiers: Vec::new(),
             parameter_table: reference(0),
             brep_segment: "PmBRepSegment".into(),
             scale: cadmpeg_ir::scalar::FiniteReal::ZERO,
@@ -703,4 +704,50 @@ fn legacy_normal_fillet_accepts_its_false_fifth_control() {
             .iter()
             .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
     ));
+}
+
+/// A segment-major-10 fillet: ten slots, the edge sets in slot 0, no fillet
+/// form, and an edge set without a continuity reference.
+fn formless_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+    let (_, mut properties) = fixture();
+    change(&mut properties[2], |kind| {
+        if let PmDcFeaturePropertyKind::FilletEdgeSet { continuity, .. } = kind {
+            *continuity = reference(0);
+        }
+    });
+    (
+        crate::feature::tests::test_feature_at(10, 100, 10, &[(0, 2)]),
+        properties,
+    )
+}
+
+#[test]
+fn a_segment_major_10_fillet_reads_its_constant_radius_without_a_form_slot() {
+    let (source, properties) = formless_fixture();
+    let sets = read(&source, &properties, 2.5, false).expect("segment-major-10 fillet");
+    assert_eq!(sets.len(), 1);
+    assert!(sets[0].direct);
+    assert!((sets[0].radius.get() - 2.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_segment_major_10_fillet_requires_ten_slots_and_null_slots_1_and_9() {
+    let (_, properties) = formless_fixture();
+    let long = crate::feature::tests::test_feature_at(10, 100, 15, &[(0, 2)]);
+    assert_eq!(
+        read(&long, &properties, 2.5, false).err(),
+        Some(NativeReason::Slots)
+    );
+    let filled = crate::feature::tests::test_feature_at(10, 100, 10, &[(0, 2), (9, 3)]);
+    assert_eq!(
+        read(&filled, &properties, 2.5, false).err(),
+        Some(NativeReason::Slot(9))
+    );
+    // Other segment major versions keep the continuity check.
+    let (_, properties) = formless_fixture();
+    let (source, _) = fixture();
+    assert_eq!(
+        read(&source, &properties, 2.5, false).err(),
+        Some(NativeReason::Continuity)
+    );
 }
