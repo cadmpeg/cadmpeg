@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod point_edges;
 mod reversed_torus;
 
 use cadmpeg_ir::geometry::analytic::{
