@@ -469,6 +469,11 @@ impl Derivation<'_, '_, '_, '_, '_> {
             keep(b, out);
             return Ok(());
         };
+        let gap = distance(on_curve, on_chord);
+        if gap <= self.tolerance || depth >= PCURVE_DEPTH {
+            keep(b, out);
+            return Ok(());
+        }
         let projected = self.carrier.project(on_curve, seed)?.unwrap_or(seed);
         let projected = [
             self.carrier.nearest_branch(0, projected[0], seed[0]),
@@ -480,17 +485,13 @@ impl Derivation<'_, '_, '_, '_, '_> {
             .carrier
             .point(projected)?
             .map_or(0.0, |on_surface| distance(on_curve, on_surface));
-        match distance(on_curve, on_chord) {
-            gap if gap > self.tolerance + off && depth < PCURVE_DEPTH => {
-                let mid = (middle, projected, on_curve);
-                self.bisect(a, mid, depth + 1, out)?;
-                self.bisect(mid, b, depth + 1, out)
-            }
-            _ => {
-                keep(b, out);
-                Ok(())
-            }
+        if gap <= self.tolerance + off {
+            keep(b, out);
+            return Ok(());
         }
+        let mid = (middle, projected, on_curve);
+        self.bisect(a, mid, depth + 1, out)?;
+        self.bisect(mid, b, depth + 1, out)
     }
 }
 
