@@ -4,6 +4,7 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::evaluation::StateDelta;
@@ -15,7 +16,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::decode::geometry_admission::Note;
 use crate::history::stored_states::patch::{Candidates, DirtyArenas};
-use crate::history::stored_states::{Sink, StateRecords, Want};
+use crate::history::stored_states::{Revisions, Sink, Slots, StateRecords, Want};
 
 /// What the evaluations use of one state of a history.
 #[derive(Default)]
@@ -84,7 +85,7 @@ pub(super) struct Stepper<'c> {
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
-    revisions: BTreeMap<i64, HashMap<i64, i64>>,
+    revisions: BTreeMap<i64, Revisions>,
     revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Topology,
     /// The sequence number of the head's records.
@@ -104,8 +105,10 @@ pub(super) struct Stepper<'c> {
 }
 
 impl Sink for Stepper<'_> {
-    fn revisions(&mut self, state: i64, revisions: HashMap<i64, i64>) {
-        self.revisions.insert(state, revisions);
+    fn revisions(&mut self, state: i64, revisions: Revisions) {
+        if !matches!(self.changes.last(), Some(Change::Failed(_))) {
+            self.revisions.insert(state, revisions);
+        }
     }
 
     fn head(&mut self, records: Topology, sequence: u64) {
@@ -500,6 +503,29 @@ fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
     }
 }
 
+/// The positions `candidates` of `arena`, together with the position of
+/// each record of `arena` whose slot is in `changed`, in order.
+fn revised<'p, R: ArenaRecord>(
+    arena: &[R],
+    candidates: &'p [usize],
+    changed: &Slots,
+) -> Cow<'p, [usize]> {
+    if changed.is_empty() {
+        return Cow::Borrowed(candidates);
+    }
+    let mut positions = candidates.to_vec();
+    positions.extend(
+        arena
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| RevisionDiff::contains(changed, record.record_identity()))
+            .map(|(at, _)| at),
+    );
+    positions.sort_unstable();
+    positions.dedup();
+    Cow::Owned(positions)
+}
+
 /// The candidate positions of the states stepped from and into.
 fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
     if after_here {
@@ -513,8 +539,8 @@ fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
 /// of one blob: each record of `after` that `before` does not hold as it is,
 /// and the removal of each record of `before` that `after` does not hold. A
 /// record that the blob's head holds as it is takes the current geometry's
-/// version. Where `dirty` names the records that may differ, only those are
-/// compared. The error names a procedural construction of the change whose
+/// version. Where `dirty` names the records that may differ, only those and
+/// the records of the slots whose revision changed are compared. The error names a procedural construction of the change whose
 /// owner `after` does not state.
 pub(super) fn step_with_revisions(
     before: &Topology,
@@ -526,22 +552,20 @@ pub(super) fn step_with_revisions(
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     let Geometry { head, current } = geometry;
-    let dirty = if revisions.changed.is_empty() {
-        dirty
-    } else {
-        None
-    };
     macro_rules! diff {
         ($($field:ident $arm:ident),*) => {$({
             let (from, into) = match dirty {
                 Some(dirty) => {
                     let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
-                    (Some(from), Some(into))
+                    (
+                        Some(revised(&before.$field, from, &revisions.changed)),
+                        Some(revised(&after.$field, into, &revisions.changed)),
+                    )
                 }
                 None => (None, None),
             };
-            let before_records = at(&before.$field, from);
-            let after_records = at(&after.$field, into);
+            let before_records = at(&before.$field, from.as_deref());
+            let after_records = at(&after.$field, into.as_deref());
             let earlier = before_records.iter()
                 .map(|record| (record.record_identity(), *record))
                 .collect::<HashMap<_, _>>();
@@ -696,15 +720,15 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
 
 #[derive(Default)]
 pub(super) struct RevisionDiff {
-    changed: HashSet<i64>,
-    historical: HashSet<i64>,
+    changed: Slots,
+    historical: Slots,
 }
 
 impl RevisionDiff {
     pub(super) fn between(
-        before: Option<&HashMap<i64, i64>>,
-        after: Option<&HashMap<i64, i64>>,
-        head: Option<&HashMap<i64, i64>>,
+        before: Option<&Revisions>,
+        after: Option<&Revisions>,
+        head: Option<&Revisions>,
         budget: &cadmpeg_core::decode::WorkBudget,
     ) -> Result<Self, String> {
         let Some(after) = after else {
@@ -713,20 +737,15 @@ impl RevisionDiff {
         if !budget.charge_by(after.len()) {
             return Err("the state revision comparison work bound is reached".to_owned());
         }
-        let mut diff = Self::default();
-        for (&slot, revision) in after {
-            if before.and_then(|table| table.get(&slot)) != Some(revision) {
-                diff.changed.insert(slot);
-            }
-            if head.and_then(|table| table.get(&slot)) != Some(revision) {
-                diff.historical.insert(slot);
-            }
-        }
-        Ok(diff)
+        let (changed, historical) = after.changes(before, head);
+        Ok(Self {
+            changed,
+            historical,
+        })
     }
 
-    fn contains(slots: &HashSet<i64>, id: &str) -> bool {
-        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(&slot))
+    fn contains(slots: &Slots, id: &str) -> bool {
+        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(slot))
     }
 }
 

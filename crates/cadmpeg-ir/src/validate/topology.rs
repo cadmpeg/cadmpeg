@@ -536,6 +536,9 @@ pub(super) fn check_references_with<'ir>(
                     }
                 }
             }
+            if attribute.target.state.is_some() {
+                continue;
+            }
             match &attribute.target.entity {
                 AttributeTarget::Document => {}
                 AttributeTarget::Configuration(id) if !records.holds_configuration(id) => {

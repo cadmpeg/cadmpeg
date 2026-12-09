@@ -15,7 +15,7 @@
 //! decoded as tasks of the decode: one whose charges the decode's resource
 //! limits left refuse is not read, and the decode goes on.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
@@ -29,6 +29,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_asm::brep::units::{Decoded, Origins, Source, StreamUnits, NEW};
 use cadmpeg_asm::brep::AsmBrep;
 
+use super::binding::{FastMap, FastSet};
 use crate::brep::Brep;
 use crate::decode::geometry_admission::{self, Note};
 use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
@@ -144,10 +145,55 @@ pub(crate) struct Read {
     pub(crate) head_unread: Option<String>,
 }
 
+/// The revision of each slot of a record table at one state.
+pub(crate) struct Revisions(FastMap<i64, i64>);
+
+/// Slots of a record table.
+#[derive(Default)]
+pub(crate) struct Slots(FastSet<i64>);
+
+impl Revisions {
+    /// The number of its slots.
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Its slots whose revision `before` does not hold, and those whose
+    /// revision `head` does not hold.
+    pub(crate) fn changes(&self, before: Option<&Self>, head: Option<&Self>) -> (Slots, Slots) {
+        let (mut changed, mut historical) = (Slots::default(), Slots::default());
+        for (slot, revision) in &self.0 {
+            if before.and_then(|table| table.0.get(slot)) != Some(revision) {
+                changed.0.insert(*slot);
+            }
+            if head.and_then(|table| table.0.get(slot)) != Some(revision) {
+                historical.0.insert(*slot);
+            }
+        }
+        (changed, historical)
+    }
+}
+
+impl FromIterator<(i64, i64)> for Revisions {
+    fn from_iter<I: IntoIterator<Item = (i64, i64)>>(revisions: I) -> Self {
+        Self(revisions.into_iter().collect())
+    }
+}
+
+impl Slots {
+    pub(crate) fn contains(&self, slot: i64) -> bool {
+        self.0.contains(&slot)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// What takes the records of the head of a history and of its wanted
 /// states as the walk reads them.
 pub(crate) trait Sink {
-    fn revisions(&mut self, _state: i64, _revisions: HashMap<i64, i64>) {}
+    fn revisions(&mut self, _state: i64, _revisions: Revisions) {}
     /// Takes the records of the head that the current bodies reach, and
     /// their sequence number.
     fn head(&mut self, records: Topology, sequence: u64);

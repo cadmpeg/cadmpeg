@@ -505,6 +505,11 @@ cadmpeg_core::named_optional_field!(
     "work_plane_construction"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_work_plane_input_selections,
+    Vec<DesignWorkPlaneInputSelection>,
+    "work_plane_input_selections"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_work_plane_reference,
     u32,
     "work_plane_reference"
@@ -1955,6 +1960,9 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_construction")]
     #[serde(rename = "work_plane_construction")]
     construction: Option<DesignWorkPlaneConstruction>,
+    #[serde(default, deserialize_with = "deserialize_work_plane_input_selections")]
+    #[serde(rename = "work_plane_input_selections")]
+    input_selections: Option<Vec<DesignWorkPlaneInputSelection>>,
 }
 
 fn deserialize_work_plane_frame<'de, D>(
@@ -1979,13 +1987,20 @@ where
         }
     };
     match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.construction.is_none() => Ok(None),
+        (None, None)
+            if reference.is_none()
+                && wire.construction.is_none()
+                && wire.input_selections.is_none() =>
+        {
+            Ok(None)
+        }
         (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
             Ok(Some(DesignWorkPlaneTransform {
                 work_plane_transform,
                 work_plane_transform_offset,
                 reference,
                 work_plane_construction: wire.construction,
+                input_selections: wire.input_selections,
             }))
         }
         _ => Err(serde::de::Error::custom(
@@ -2364,6 +2379,26 @@ pub(crate) struct DesignWorkPlaneTransform {
     /// Exact construction rule carried by this `WorkPlane` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_construction: Option<DesignWorkPlaneConstruction>,
+    /// The persistent entity selections among the scope's reference-table
+    /// members, in table order, when any member is one.
+    #[serde(
+        rename = "work_plane_input_selections",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) input_selections: Option<Vec<DesignWorkPlaneInputSelection>>,
+}
+
+/// A persistent entity selection that a `WorkPlane` scope's reference table
+/// names: its record and the primary persistent identity it selects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignWorkPlaneInputSelection {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Primary persistent identity of the selected entity.
+    pub(crate) primary_identity: u64,
+    /// Byte offset of `primary_identity`.
+    pub(crate) primary_identity_offset: u64,
 }
 
 /// Construction record named by a `WorkPlane` frame.
@@ -4963,6 +4998,7 @@ impl DesignParameterScope {
             work_plane_transform_offset: 0,
             reference: None,
             work_plane_construction: None,
+            input_selections: None,
         }));
     }
 

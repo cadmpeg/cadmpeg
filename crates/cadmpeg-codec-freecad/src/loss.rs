@@ -152,7 +152,7 @@ pub(crate) enum FreecadLossCode {
     /// A primitive style size could not enter the neutral appearance.
     AppearancePrimitiveSizeNotTransferred,
     /// The appearance or mesh of a shape held outside the current geometry
-    /// remains in its GUI or shape payload record.
+    /// remains in its GUI record or side entry.
     AppearanceStateNotTransferred,
     /// The declared persistence schema names no dialect this codec has a strategy for.
     SourceDialectUnverified,

@@ -4,8 +4,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, LineCurve, PlaneSurface,
-    SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve,
+    PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
@@ -333,6 +333,27 @@ impl Builder {
         )
     }
 
+    /// An elliptical arc edge from `start` to `end` on the parameter interval
+    /// `range` of `c + a·cos t·major + b·sin t·(axis × major)`.
+    pub(crate) fn ellipse_arc(
+        &mut self,
+        frame: Frame,
+        [major, minor]: [f64; 2],
+        range: [f64; 2],
+        start: &VertexId,
+        end: &VertexId,
+    ) -> EdgeId {
+        let (center, axis, reference) = frame.vectors();
+        let curve = self.curve(SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(center, axis, reference, major, minor).expect("ellipse"),
+        ));
+        self.edge(
+            EdgeCarrier::new(Some(curve), Some(range)).expect("carrier"),
+            start.clone(),
+            end.clone(),
+        )
+    }
+
     /// A closed edge on the degree-1 B-spline through `corners` and back to
     /// the first, on `[0, corners.len()]` with one knot per corner, whose
     /// one vertex is `vertex`. It stores no parameter range.
@@ -383,6 +404,35 @@ impl Builder {
         let last = f64::from(u32::try_from(segments).expect("segment count"));
         self.edge(
             EdgeCarrier::new(Some(curve), Some([0.0, last])).expect("carrier"),
+            start.clone(),
+            end.clone(),
+        )
+    }
+
+    /// An open edge from `start` to `end` on the degree-1 B-spline through
+    /// `corners`, on `[0, corners.len() - 1]` with one knot per corner. It
+    /// stores no parameter range.
+    pub(crate) fn open_polyline(
+        &mut self,
+        corners: &[[f64; 3]],
+        start: &VertexId,
+        end: &VertexId,
+    ) -> EdgeId {
+        let points = corners
+            .iter()
+            .map(|&[x, y, z]| Point3::new(x, y, z))
+            .collect();
+        let curve = self.curve(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                polyline_knots(corners.len() - 1),
+                NurbsPoles3::from_lanes(points, None).expect("poles"),
+                false,
+            )
+            .expect("polyline"),
+        ));
+        self.edge(
+            EdgeCarrier::unbounded(Some(curve)),
             start.clone(),
             end.clone(),
         )

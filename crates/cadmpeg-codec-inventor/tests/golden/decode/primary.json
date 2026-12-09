@@ -38,7 +38,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -616,6 +616,18 @@
           }
         },
         "message": "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "rse.record-selector-assumed",
+            "kind": "noncanonical_source_syntax",
+            "namespace": "inventor"
+          }
+        },
+        "message": "Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31.",
         "severity": "warning"
       },
       {
