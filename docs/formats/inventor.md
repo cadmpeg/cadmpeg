@@ -154,7 +154,7 @@ The external-reference table contains counted UTF-16LE paths and names, state gr
 
 The embedded-reference table follows the external-reference table. It starts with a u32 record count. Each record contains a u32 value, u64 FILETIME, u32 value, an additional u32 value when section-version entry 15 is 7 or later, another u32 value, counted UTF-16LE path, i32 library identifier, counted UTF-16LE library name, u16 state, counted UTF-16LE display name, and eight state bytes. Section-version entry 15 values of 6 or later add a zero-byte table terminator.
 
-The occurrence table follows the embedded-reference table. It starts with a u32 count and a reserved u32. The reserved u32 is 0 for saves before 2026 and 0 or 1 for saves from 2026 onward. The records follow. Each record starts with:
+The occurrence table follows the embedded-reference table. It starts with a u32 count and a reserved u32. The reserved u32 is 0 for saves before 2026 and 0 or 1 for saves from 2026 onward. The records follow. A record that does not match the known layout ends the table read, the occurrences before it are kept, the unparsed tail starts at that record, and the decoder reports the loss `assembly.occurrence-record-unread`. Each record starts with:
 
 ```text
 reference_id u32

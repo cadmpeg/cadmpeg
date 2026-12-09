@@ -323,6 +323,9 @@ pub(crate) enum InventorLossCode {
     AssemblyPlacementNotTransferred,
     /// Occurrences hidden below a root occurrence stay in native records.
     AssemblyVisibilityNestedNative,
+    /// An occurrence record does not match the known layout, so the table read
+    /// ends and the remaining bytes stay unread.
+    AssemblyOccurrenceRecordUnread,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -573,6 +576,7 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
+            Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -631,6 +635,7 @@ impl InventorLossCode {
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
             | Self::UfrxTableMalformed
+            | Self::AssemblyOccurrenceRecordUnread
             | Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
@@ -974,6 +979,7 @@ mod tests {
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
+                "assembly.occurrence-record-unread",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
