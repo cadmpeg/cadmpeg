@@ -49,3 +49,11 @@
 **Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
+
+### DR-1258. Type declaration relation word
+
+**Question.** Which class relationship does the finite declaration relation word select?
+
+**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three.
+
+**Need.** Save the same part before and after a change to a class relationship. Compare the relation word, class GUIDs and compact links.
