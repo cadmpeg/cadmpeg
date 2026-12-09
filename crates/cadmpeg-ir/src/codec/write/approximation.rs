@@ -102,10 +102,15 @@ impl<'c> FitEvaluation<'c> {
         };
         let pools = drawn.pools;
         let spent = self.work.consumed();
-        pools
+        // A counter's consumption only grows.
+        if let Some(added) = spent.checked_sub(drawn.work.replace(spent)) {
+            pools.work.add(drawn.item, added);
+        }
+        let over = pools
             .work
-            .add(drawn.item, spent.saturating_sub(drawn.work.replace(spent)));
-        if pools.work.through(drawn.item) > pools.start_work || !draw(&pools.samples, samples) {
+            .through(drawn.item)
+            .is_none_or(|work| work > pools.start_work);
+        if over || !draw(&pools.samples, samples) {
             self.work.exhaust();
         }
     }
@@ -175,20 +180,25 @@ impl PrefixSums {
         let mut node = item + 1;
         while let Some(counter) = self.0.get(node - 1) {
             counter.fetch_add(work, Ordering::Relaxed);
-            node += node & node.wrapping_neg();
+            node += lowest_bit(node);
         }
     }
 
-    /// The work of the items up to and including `item`.
-    fn through(&self, item: usize) -> usize {
+    /// The work of the items up to and including `item`, or `None` past `usize::MAX`.
+    fn through(&self, item: usize) -> Option<usize> {
         let mut node = item + 1;
         let mut sum = 0_usize;
         while let Some(counter) = node.checked_sub(1).and_then(|at| self.0.get(at)) {
-            sum = sum.saturating_add(counter.load(Ordering::Relaxed));
-            node -= node & node.wrapping_neg();
+            sum = sum.checked_add(counter.load(Ordering::Relaxed))?;
+            node -= lowest_bit(node);
         }
-        sum
+        Some(sum)
     }
+}
+
+/// The lowest set bit of a positive `node`.
+fn lowest_bit(node: usize) -> usize {
+    1 << node.trailing_zeros()
 }
 
 /// Takes `amount` from `pool`, or nothing where it holds less.
@@ -220,7 +230,7 @@ impl AheadPools {
         (item, surface): (usize, &str),
     ) -> Option<AheadFit> {
         let (work, start) = (self.start_work, self.start);
-        if self.work.through(item) >= work {
+        if self.work.through(item).is_none_or(|spent| spent >= work) {
             return None;
         }
         let evaluation = FitEvaluation {
@@ -1741,7 +1751,10 @@ fn sample(
         }
         let width = 3 * patches[0] + 1;
         let height = if curve { 1 } else { 3 * patches[1] + 1 };
-        let count = width.saturating_mul(height);
+        let Some(count) = width.checked_mul(height) else {
+            budget.largest_grid = usize::MAX;
+            return None;
+        };
         budget.largest_grid = budget.largest_grid.max(count);
         if count > poles_left {
             return None;
