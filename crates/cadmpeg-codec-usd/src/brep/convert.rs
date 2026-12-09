@@ -643,8 +643,19 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let pcurves = exact_points(brep, face, surface, converted, tolerance)
-        .or_else(|| pcurve_points(brep, face));
+    let exact = exact_points(brep, face, surface, converted, tolerance);
+    let from_exact = exact.is_some();
+    let pcurves = exact.or_else(|| pcurve_points(brep, face));
+    if let Some(points) = &pcurves {
+        if let Some(r) = span(points.iter().map(|p| p[0])) {
+            if r[1] - r[0] > 30.0 {
+                eprintln!(
+                    "DIAG face_box face={face} kind={:?} u={r:?} exact={from_exact}",
+                    surface.kind
+                );
+            }
+        }
+    }
     let from_pcurves = |axis: usize| {
         pcurves
             .as_ref()
@@ -996,6 +1007,18 @@ fn traced(
             if index + 1 == spans.len() { 4 } else { 3 },
         ));
     }
+    let big: Vec<usize> = points
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p[0].abs() > 1e4 || p[1].abs() > 1e4)
+        .map(|(i, _)| i)
+        .collect();
+    if !big.is_empty() {
+        let s = (end - start) * 1e-6;
+        eprintln!("DIAG traced [{start},{end}] n={} big={:?} pts={:?} i0={:?} i0+={:?} i.25={:?} i.5={:?} i.75={:?} i1-={:?} i1={:?}",
+            points.len(), &big[..big.len().min(6)], big.iter().take(4).map(|i| points[*i]).collect::<Vec<_>>(),
+            image(start), image(start + s), image(start + (end - start) * 0.25), image(f64::midpoint(start, end)), image(start + (end - start) * 0.75), image(end - s), image(end));
+    }
     Some(NurbsCurveRecord {
         order: 4,
         weights: vec![1.0; points.len()],
@@ -1103,7 +1126,16 @@ fn projected_pcurve(
         let point = evaluate(curve, t)?;
         inverse(surface, point, near).map(|uv| mapped_point(uv, maps))
     };
-    traced(&image, 0.0, 1.0, tolerance)
+    let out = traced(&image, 0.0, 1.0, tolerance);
+    if out.as_ref().is_some_and(|c| {
+        c.points
+            .iter()
+            .any(|p| p[0].abs() > 1e4 || p[1].abs() > 1e4)
+    }) {
+        eprintln!("DIAG projected kind={:?} params={:?} forward={forward} range={range:?} maps={maps:?} guide_order={} guide_pts={:?} guide_knots={:?} curve_order={} curve_n={} c0={:?} c1={:?} curve_knots_ends={:?}",
+            surface.kind, surface.params, guide.order, guide.points, guide.knots, curve.order, curve.points.len(), evaluate(curve, range[0]), evaluate(curve, range[1]), (curve.knots.first(), curve.knots.last()));
+    }
+    out
 }
 
 /// The span index and the nonzero basis functions of degree `degree` at
