@@ -2,10 +2,9 @@
 //! Recursive BREP geometry nesting contracts.
 
 use super::{
-    BinaryCursor, FinitePoint3, FiniteReal, FiniteVector3, ShapePayload, ShapePayloadRecord,
-    TextCurve, TextCurve2d, TextSurface, TokenCursor,
+    BinaryCursor, FinitePoint3, FiniteReal, FiniteVector3, TextCurve, TextCurve2d, TextSurface,
+    TokenCursor,
 };
-use cadmpeg_core::serde_erase::json;
 
 /// `wrappers` offset surface records over one plane leaf, as text tokens.
 fn text_offset_surface_tokens(wrappers: usize) -> Vec<String> {
@@ -264,51 +263,4 @@ fn a_directrix_and_its_surface_share_one_nesting_count() {
     let error = super::super::NestedCurve::try_new(curve)
         .expect_err("a directrix over the whole count leaves no record for the surface");
     assert_eq!(error, "3D curve nesting exceeds 64");
-}
-
-#[test]
-fn a_cadir_document_cannot_carry_a_surface_chain_past_the_bound() {
-    let facts = super::super::ShapeSet {
-        locations: Vec::new(),
-        curve2ds: Vec::new(),
-        curves: Vec::new(),
-        polygons3d: Vec::new(),
-        polygons_on_triangulations: Vec::new(),
-        surfaces: vec![
-            nested_offset_surface(super::super::MAX_GEOMETRY_NESTING_DEPTH)
-                .expect("the bound is admitted"),
-        ],
-        triangulations: Vec::new(),
-        tshapes: Vec::new().into(),
-        roots: Vec::new(),
-    };
-    let record = ShapePayloadRecord {
-        id: "fcstd:native:shape_payload#1".to_owned(),
-        property: "fcstd:native:property#1".to_owned(),
-        entry: "Shape.brp".to_owned(),
-        payload: ShapePayload::Binary {
-            version: super::super::BinaryTopologyVersion::V4,
-            facts,
-        },
-    };
-
-    let admitted = json::to_value(&record).expect("a retained payload serializes");
-    assert_eq!(
-        json::from_value::<ShapePayloadRecord>(admitted.clone()).expect("the bound round-trips"),
-        record
-    );
-
-    let mut refused = admitted;
-    let basis = refused["binary"]["surfaces"][0].take();
-    refused["binary"]["surfaces"][0] = cadmpeg_core::json!({
-        "kind": "offset",
-        "distance": 1.0,
-        "basis": basis,
-    });
-    let error = json::from_value::<ShapePayloadRecord>(refused)
-        .expect_err("one record past the bound is refused");
-    assert!(
-        error.to_string().contains("surface nesting exceeds 64"),
-        "{error}"
-    );
 }

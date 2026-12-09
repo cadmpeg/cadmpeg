@@ -60,7 +60,7 @@ pub(super) fn decode(
     if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
             value: (),
-            claims,
+            claims: claims.into(),
             notes: Vec::new(),
             losses,
         });
@@ -218,7 +218,7 @@ pub(super) fn decode(
     ir.model.attributes.extend(attributes);
     Ok(StageOutcome {
         value: (),
-        claims,
+        claims: claims.into(),
         notes: Vec::new(),
         losses,
     })

@@ -1663,7 +1663,8 @@ impl<'a> F3dDecodeSession<'a> {
             &mut ir.up_axis,
             &mut report.losses,
         );
-        geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        let projected_ends = geometry_admission::admit(ctx, &mut ir, &mut report.losses)?;
+        geometry_admission::record_projected(&mut report.coverage, projected_ends);
         // ASM transfer already charged its delta; keep the running counter in
         // sync so a later admit_entities call cannot double-count those bodies.
         let mut admitted_entities = u64_from_index(ir.entity_count());
@@ -2767,12 +2768,17 @@ pub(crate) fn decode_scanned(
                         crate::design_v11::Reads {
                             document: Some(&sources),
                             walk: Some(&walk),
+                            retain_member_scopes: false,
                         },
                         losses,
                     )?;
                     Ok(())
                 },
             )?;
+            geometry_admission::record_projected(
+                &mut decoded.body.coverage,
+                projected.line_endpoints,
+            );
             refresh_parameter_unit_loss(ctx, &decoded.ir, &mut decoded.body.losses)?;
             decoded.source_fidelity.attach_native_unknown_records(
                 &mut decoded.ir,
@@ -2802,7 +2808,6 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember(dialects.clone()),
     )?;
-    decoded.records = crate::design_v11::records::Records::default();
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;

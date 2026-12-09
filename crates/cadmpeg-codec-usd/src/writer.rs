@@ -48,7 +48,7 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationMesh, TextureCoordinateAddressing,
+    ColorAddressing, Meshed, Tessellation, TessellationMesh, TextureCoordinateAddressing,
 };
 use cadmpeg_ir::topology::{Body, Color, FaceBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
@@ -420,6 +420,8 @@ struct Writer<'ir> {
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
+    /// Occurrences written as a prim, whether or not their path is unique.
+    written_occurrences: BTreeSet<OccurrenceId>,
     /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     /// The prim path of each relationship-target placeholder.
@@ -608,6 +610,7 @@ impl<'ir> Writer<'ir> {
             stack: Vec::new(),
             occurrence_active: Vec::new(),
             ambiguous_occurrences,
+            written_occurrences: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
@@ -865,6 +868,29 @@ impl<'ir> Writer<'ir> {
             .cloned()
     }
 
+    fn occurrence_binding(
+        &self,
+        occurrence: &Occurrence,
+    ) -> Option<&cadmpeg_ir::appearance::AppearanceBinding> {
+        self.ir.model.appearance_bindings.iter().find(|binding| {
+            binding.target.entity == AppearanceTarget::Occurrence(occurrence.id.clone())
+                && binding.target.path.is_none()
+                && binding.target.state.is_none()
+        })
+    }
+
+    fn occurrence_relationship(&self, occurrence: &Occurrence) -> Option<String> {
+        let binding = self.occurrence_binding(occurrence)?;
+        let path = self.materials.get(&binding.appearance.to_string())?;
+        let strength = match binding.precedence {
+            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            _ => "weakerThanDescendants",
+        };
+        Some(format!(
+            "rel material:binding = <{path}> (bindMaterialAs = \"{strength}\")"
+        ))
+    }
+
     /// Writes an occurrence and its descendants. The root occurrence names
     /// the root prim `root` and holds the `Looks` scope.
     fn occurrence(
@@ -1033,10 +1059,24 @@ impl<'ir> Writer<'ir> {
         } else {
             self.definition_meshes(&occurrence.prototype)
         };
+        let has_binding = self.occurrence_binding(occurrence).is_some();
+        if has_binding {
+            self.written_occurrences.insert(occurrence.id.clone());
+            placement
+                .metadata
+                .push("prepend apiSchemas = [\"MaterialBindingAPI\"]".to_owned());
+        }
+        if root.is_none() {
+            if let Some(relationship) = self.occurrence_relationship(occurrence) {
+                placement.properties.push(relationship);
+            }
+        }
         if root.is_none() && children.is_empty() && !shared {
             match (bodies.as_slice(), meshes.as_slice()) {
                 ([body], []) => {
-                    if named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence")) {
+                    if !has_binding
+                        && named_as(body, occurrence.name.as_deref().unwrap_or("Occurrence"))
+                    {
                         self.body(body, names, &placement, Some(&name));
                         self.stack.pop();
                         self.occurrence_active.pop();
@@ -1044,7 +1084,8 @@ impl<'ir> Writer<'ir> {
                     }
                 }
                 ([], [mesh])
-                    if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence")) =>
+                    if mesh_named_as(mesh, occurrence.name.as_deref().unwrap_or("Occurrence"))
+                        && (!has_binding || self.binding_path(&mesh.id.to_string()).is_none()) =>
                 {
                     self.mesh(mesh, &name, None, &placement, &[]);
                     self.stack.pop();
@@ -1070,6 +1111,11 @@ impl<'ir> Writer<'ir> {
         self.placement(&placement);
         if root.is_some() {
             self.looks(root);
+        }
+        if root.is_some() {
+            if let Some(relationship) = self.occurrence_relationship(occurrence) {
+                self.out.line(&relationship);
+            }
         }
         let mut child_names = Names::default();
         child_names.reserve(LOOKS);
@@ -1221,7 +1267,7 @@ impl<'ir> Writer<'ir> {
         }) || child.visible.is_some()
             || child.suppressed == Some(true)
             || !child.overrides.is_empty();
-        if placed || !self.children(child).is_empty() {
+        if placed || self.occurrence_binding(child).is_some() || !self.children(child).is_empty() {
             return None;
         }
         let target = document
@@ -1733,10 +1779,50 @@ impl<'ir> Writer<'ir> {
             self.out.line(")");
         }
         self.out.array("point3f[] points", &points, "");
-        self.color_primvars(body.and_then(|body| body.color).or(match &tessellation.of {
-            Meshed::Definition { color, .. } => *color,
-            _ => None,
-        }));
+        if let Some(colors) = tessellation.colors() {
+            let interpolation = match colors.addressing {
+                ColorAddressing::Vertex => "vertex",
+                ColorAddressing::Corner => "faceVarying",
+                ColorAddressing::Triangle => "uniform",
+            };
+            let rgb: Vec<_> = colors
+                .values
+                .iter()
+                .map(|c| {
+                    floats(&[
+                        crate::color::decode(c.r()),
+                        crate::color::decode(c.g()),
+                        crate::color::decode(c.b()),
+                    ])
+                })
+                .collect();
+            let alpha: Vec<_> = colors.values.iter().map(|c| float(c.a())).collect();
+            self.out
+                .array("color3f[] primvars:displayColor", &rgb, " (");
+            self.out
+                .line(&format!("    interpolation = {}", quoted(interpolation)));
+            self.out.line(")");
+            self.out
+                .array("float[] primvars:displayOpacity", &alpha, " (");
+            self.out
+                .line(&format!("    interpolation = {}", quoted(interpolation)));
+            self.out.line(")");
+        } else {
+            let mut target = cadmpeg_ir::references::InstanceTarget::new(
+                AppearanceTarget::Tessellation(tessellation.id.clone()),
+            );
+            target.state.clone_from(&tessellation.state);
+            let effective = self.ir.effective_display_color(&target).ok().flatten();
+            let own = match &tessellation.of {
+                Meshed::Definition { color, .. } => *color,
+                _ => None,
+            };
+            let body_color = body.and_then(|body| {
+                target.entity = AppearanceTarget::Body(body.id.clone());
+                self.ir.effective_display_color(&target).ok().flatten()
+            });
+            self.color_primvars(own.or(effective).or(body_color));
+        }
         for set in tessellation.texture_coordinates() {
             let values: Vec<String> = set
                 .values
@@ -2406,6 +2492,11 @@ impl<'ir> Writer<'ir> {
             .appearance_bindings
             .iter()
             .filter(|binding| match &binding.target.entity {
+                AppearanceTarget::Occurrence(id)
+                    if binding.target.path.is_none() && binding.target.state.is_none() =>
+                {
+                    !self.written_occurrences.contains(id)
+                }
                 AppearanceTarget::Tessellation(_)
                 | AppearanceTarget::Body(_)
                 | AppearanceTarget::TriangleGroup { .. } => false,

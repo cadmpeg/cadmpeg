@@ -21,6 +21,8 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureKindUnknown,
     FeatureRollbackUnread,
     FeatureFolderUnread,
+    FeatureFolderNameUnread,
+    FeatureSuppressionUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -78,6 +80,14 @@ impl SolidEdgeLossCode {
             Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
             Self::FeatureFolderUnread => (
                 "feature.folder-unread",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureFolderNameUnread => (
+                "feature.folder-name-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeatureSuppressionUnread => (
+                "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::FeatureRollbackUnread => (

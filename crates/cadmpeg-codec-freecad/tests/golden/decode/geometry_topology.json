@@ -17232,7 +17232,6 @@
           "physical_ledger": 113,
           "product_nodes": 0,
           "properties": 124,
-          "shape_payloads": 12,
           "string_tables": 1
         }
       },
@@ -17256,7 +17255,6 @@
           "physical_ledger": "a9b0c401cc7f12777a841b0a21df64ba8a75e85cf3acbbf7cf38717a05b93a1a",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "e074839e327813728e57a997f034f6eb8534d4c8e7b07b21ccc46b860877f4cb",
-          "shape_payloads": "a09637d898f23ea979b80558e34171b86c619afdd02f75d33fd43c1943104269",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
       },

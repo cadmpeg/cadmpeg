@@ -249,6 +249,12 @@ mod tests {
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
 
         bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
+        for offset in [24, 147, 252] {
+            bytes[offset + 13..offset + 49]
+                .copy_from_slice(b"E8063467-BC05-4688-8196-AECB90F0EFEE");
+        }
+        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
+
         bytes[265] = b'0';
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
