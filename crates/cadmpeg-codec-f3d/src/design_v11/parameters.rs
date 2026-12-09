@@ -21,6 +21,9 @@
 //! diameter presentation for its bound parameter. Other diameter and radius
 //! presentations stay in the parameter's `display`.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
