@@ -3338,6 +3338,7 @@ fn build_one(
     let mut poly_points = BTreeSet::<(u64, u64)>::new();
     let mut implicit_surface_ids = BTreeSet::new();
     let mut admissions = Vec::new();
+    let mut earlier_face_steps = HashSet::new();
     for &shell_reference in shell_steps {
         let (shell_step, shell_forward) = if root.partial("FACE_BASED_SURFACE_MODEL").is_some() {
             typed.insert(shell_reference);
@@ -3406,12 +3407,17 @@ fn build_one(
         }
         let sid = shell_identity(id, shell_step, scope_root);
         let first_face = faces.len();
+        let first_loop = loops.len();
+        let first_coedge = coedges.len();
         let mut face_ids = vec![];
+        let mut shell_poly_edges = Vec::new();
+        let mut repeats_face = false;
         for face_step in face_steps.iter().filter_map(Value::reference) {
             if used_faces.contains(&(shell_step, face_step)) {
                 continue;
             }
             used_faces.insert((shell_step, face_step));
+            repeats_face |= earlier_face_steps.contains(&face_step);
             let fr = require_carrier(
                 exchange.records().get(face_step),
                 failure,
@@ -3650,9 +3656,13 @@ fn build_one(
                                 scope_root,
                             ),
                         ));
-                        poly_edges
-                            .entry((shell_step, edge_id.clone()))
-                            .or_insert((canonical_start, canonical_end));
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            poly_edges.entry((shell_step, edge_id.clone()))
+                        {
+                            entry.insert((canonical_start, canonical_end));
+                            shell_poly_edges
+                                .push((edge_id.clone(), (canonical_start, canonical_end)));
+                        }
                         for point in [start_point, end_point] {
                             poly_points.insert((shell_step, point));
                         }
@@ -3968,10 +3978,7 @@ fn build_one(
             typed.insert(face_step);
         }
         let mut component_edge_vertices = BTreeMap::new();
-        for (used_shell, edge_id) in &used_e {
-            if *used_shell != shell_step {
-                continue;
-            }
+        for (_, edge_id) in used_e.range((shell_step, 0)..=(shell_step, u64::MAX)) {
             let Some(edge) = edefs.get(edge_id) else {
                 continue;
             };
@@ -3984,10 +3991,7 @@ fn build_one(
                 ),
             );
         }
-        for ((used_shell, edge_id), (start, end)) in &poly_edges {
-            if *used_shell != shell_step {
-                continue;
-            }
+        for (edge_id, (start, end)) in &shell_poly_edges {
             component_edge_vertices.insert(
                 edge_id.as_str().to_owned(),
                 (
@@ -3998,8 +4002,23 @@ fn build_one(
                 ),
             );
         }
-        let components =
-            connected_face_components(&face_ids, &loops, &coedges, &component_edge_vertices, ctx)?;
+        let (component_loops, component_coedges) = if repeats_face {
+            (&loops[..], &coedges[..])
+        } else {
+            (&loops[first_loop..], &coedges[first_coedge..])
+        };
+        earlier_face_steps.extend(
+            used_faces
+                .range((shell_step, 0)..=(shell_step, u64::MAX))
+                .map(|&(_, face_step)| face_step),
+        );
+        let components = connected_face_components(
+            &face_ids,
+            component_loops,
+            component_coedges,
+            &component_edge_vertices,
+            ctx,
+        )?;
         if components.len() > 1 {
             let note = StepLossCode::ShellDisconnectedFaces.note(format!(
                     "source {shell_type} #{shell_step} contains {} disconnected face components across {} faces",
