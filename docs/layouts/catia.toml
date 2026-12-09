@@ -5795,3 +5795,69 @@ type = "f64[3]"
 source = "derived"
 anchor = "Selector `08 d8 1b` stores origin"
 note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record]]
+name = "sheet_plane_08_00_18_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 00 18` stores origin XYZ"
+size = 75
+note = "Selector bytes followed by the stated binary64 fields; no bounds are stored."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 00 18` stores origin XYZ"
+value = [0x08, 0x00, 0x18]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 18` stores origin XYZ"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_u"
+offset = 27
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 18` stores origin XYZ"
+note = "Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record.field]]
+name = "direction_v"
+offset = 51
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 00 18` stores origin XYZ"
+note = "Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 24 bytes."
+
+[[record]]
+name = "sheet_plane_08_e8_1d_payload"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs"
+kind = "byte"
+section = "6.4"
+anchor = "Selector `08 e8 1d` stores origin XYZ"
+size = 27
+note = "Selector bytes followed by the stated binary64 fields; no bounds are stored."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[3]"
+source = "spec"
+anchor = "Selector `08 e8 1d` stores origin XYZ"
+value = [0x08, 0xe8, 0x1d]
+
+[[record.field]]
+name = "origin"
+offset = 3
+type = "f64[3]"
+source = "derived"
+anchor = "Selector `08 e8 1d` stores origin XYZ"
+note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes."

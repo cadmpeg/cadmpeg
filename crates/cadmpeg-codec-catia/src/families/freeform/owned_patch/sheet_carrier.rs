@@ -1281,6 +1281,36 @@ mod tests {
         }
     }
     #[test]
+    fn unrestricted_plane_selectors_distinguish_stored_and_implicit_directions() {
+        for (prefix, axes, expected) in [
+            (
+                [8, 0, 0x18],
+                &[-1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0][..],
+                Point3::new(1.0, 7.0, 5.0),
+            ),
+            ([8, 0xe8, 0x1d], &[][..], Point3::new(5.0, 7.0, 5.0)),
+        ] {
+            let mut bytes = prefix.to_vec();
+            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()) {
+                bytes.extend(value.to_le_bytes());
+            }
+            let plane = SpatialPlane::read(&bytes).expect("unrestricted plane");
+            assert!(plane.bounds.is_none());
+            let point = Carrier::Plane(plane)
+                .evaluate([2.0, 3.0])
+                .expect("plane point");
+            assert!(point.distance(expected) < 1e-12);
+            let mut truncated = bytes.clone();
+            truncated.pop();
+            assert!(SpatialPlane::read(&truncated).is_none());
+            for value in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+            assert!(SpatialPlane::read(&bytes).is_none());
+        }
+    }
+
+    #[test]
     fn unbounded_plane_decodes_compact_direction_frames() {
         for (prefix, axes, expected) in [
             (
