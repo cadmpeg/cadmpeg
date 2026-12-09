@@ -1096,6 +1096,10 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         Moved,
         /// The origin plane turned by the value plus this many radians.
         Tilted(f64),
+        /// The turned plane turned again by this many radians about the
+        /// origin plane's normal, so that it meets the origin plane at the
+        /// value but does not hold the axis.
+        Swung(f64),
         /// The fixture placement's frame.
         Fixture,
     }
@@ -1297,6 +1301,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
+            selections: Some([Y_AXIS, XY_PLANE]),
+            rotate: Some(40.0_f64.to_radians()),
+            stored: Stored::Swung(1.0e-3),
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
+        },
+        Case {
             stored: Stored::Fixture,
             ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
@@ -1418,6 +1428,18 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                     turned.scale(-1.0)
                 } else {
                     turned
+                };
+                let (turn, normal) = match case.stored {
+                    Stored::Swung(swing) => {
+                        let (sin, cos) = swing.portable_sin_cos();
+                        let about = |vector: Vector3| {
+                            vector.scale(cos)
+                                + canonical.cross(vector).scale(sin)
+                                + canonical.scale(canonical.dot(vector) * (1.0 - cos))
+                        };
+                        (about(turn), about(normal))
+                    }
+                    _ => (turn, normal),
                 };
                 let y = normal.cross(turn);
                 let origin = if case.stored == Stored::Moved {

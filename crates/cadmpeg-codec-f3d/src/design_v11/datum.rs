@@ -552,10 +552,10 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
         TURNED_PAIRS.contains(&(axis, plane)),
         frame_turn(source, axis, normal, value),
     ) {
-        (_, Turn::Contradicted) => Some("the plane states the roles of its inputs from placement refType 3, but its solved frame does not hold its origin axis at the RotateAngle value or its supplement to its origin plane".to_owned()),
+        (_, Turn::Contradicted) => Some("the plane states the roles of its inputs from placement refType 3, by the rule of the documented generation for every generation, but its solved frame does not hold its origin axis at the RotateAngle value or its supplement to its origin plane".to_owned()),
         (true, Turn::Signed) => None,
-        (true, Turn::Unsigned) => Some("the plane states the roles of its inputs from placement refType 3; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, but its normal is not the turn of the origin plane's normal by the signed value that f3d.md §3.1 states".to_owned()),
-        (false, _) => Some("the plane states the roles of its inputs from placement refType 3; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, and the sign of the turn for its origin axis and plane is open (DR-12)".to_owned()),
+        (true, Turn::Unsigned) => Some("the plane states the roles of its inputs from placement refType 3, by the rule of the documented generation for every generation; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, but its normal is not the turn of the origin plane's normal by the signed value that f3d.md §3.1 states".to_owned()),
+        (false, _) => Some("the plane states the roles of its inputs from placement refType 3, by the rule of the documented generation for every generation; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, and the sign of the turn for its origin axis and plane is open (DR-12)".to_owned()),
     };
     let inputs = inputs
         .into_iter()
