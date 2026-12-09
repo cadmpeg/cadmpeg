@@ -1057,8 +1057,7 @@ fn decode_transfers_point_plane_cylinder_line() {
     );
     assert_eq!(
         {
-            let note =
-                &result.source_fidelity().annotations.exactness()[&unknowns[0].id.to_string()];
+            let note = &result.source_fidelity().annotations.exactness()[unknowns[0].id.as_str()];
             note.fields().get("links").copied().unwrap_or(note.entity())
         },
         Exactness::Derived

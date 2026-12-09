@@ -563,6 +563,192 @@ fn the_sketch_handle_rule_reads_its_slot() {
     );
 }
 
+/// Runs the rule that dispatch selects for `class` over `body`, and returns the result and the
+/// number of bytes read.
+fn run_class_rule(class: &str, body: &[u8]) -> (super::reader::Res<super::reader::V>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let rule = super::rules::rule(class).expect("the class has a rule");
+    let mut reader = reader_over(&ctx, body);
+    let result = rule(&mut reader);
+    (result, reader.p)
+}
+
+/// A handle body: the u16 slot, the second word and the u32.
+fn handle_body(slot: u16, second: u32, third: u32) -> Vec<u8> {
+    let mut body = slot.to_le_bytes().to_vec();
+    body.extend_from_slice(&second.to_le_bytes());
+    body.extend_from_slice(&third.to_le_bytes());
+    body
+}
+
+const SKETCH_HANDLE_CLASSES: [&str; 6] = [
+    "sgPointHandle",
+    "sgLineHandle",
+    "sgArcHandle",
+    "sgEllipseHandle",
+    "sgSplineHandle",
+    "sgTextHandle",
+];
+
+#[test]
+fn a_handle_accepts_minus_one_minus_two_and_a_small_index_with_zero() {
+    use super::reader::V;
+    for class in SKETCH_HANDLE_CLASSES {
+        for (second, third) in [
+            (u32::MAX, 0),
+            (u32::MAX, 9),
+            (0xffff_fffe, 0),
+            (0xffff_fffe, 5),
+            (0, 0),
+            (7, 0),
+            (4095, 0),
+        ] {
+            let body = handle_body(0x1234, second, third);
+            assert_eq!(
+                run_class_rule(class, &body),
+                (Ok(V::Int(0x1234)), 10),
+                "{class} {second:#x} {third}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_handle_refuses_a_second_word_that_is_none_of_the_accepted_forms() {
+    use super::reader::Stop;
+    for class in SKETCH_HANDLE_CLASSES {
+        for (second, third) in [(4096, 0), (0x8000_0000, 0), (7, 1), (4095, 0xffff_ffff)] {
+            let body = handle_body(3, second, third);
+            assert_eq!(
+                run_class_rule(class, &body).0,
+                Err(Stop::Bad("handle -1".to_owned())),
+                "{class} {second:#x} {third}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_handle_shorter_than_ten_bytes_stops_at_the_end() {
+    use super::reader::Stop;
+    for class in SKETCH_HANDLE_CLASSES {
+        let body = handle_body(3, u32::MAX, 0);
+        for len in [0, 1, 2, 5, 9] {
+            let (result, _) = run_class_rule(class, &body[..len]);
+            assert!(matches!(result, Err(Stop::End(_))), "{class} {len}");
+        }
+    }
+}
+
+#[test]
+fn an_entity_handle_reads_its_slot_two_words_and_a_zero_u16() {
+    use super::reader::{Stop, V};
+    let mut body = 9_u16.to_le_bytes().to_vec();
+    body.extend_from_slice(&0x1111_2222_u32.to_le_bytes());
+    body.extend_from_slice(&0x3333_4444_u32.to_le_bytes());
+    body.extend_from_slice(&[0, 0]);
+    assert_eq!(run_class_rule("sgEntHandle", &body), (Ok(V::Int(9)), 12));
+
+    let mut nonzero = body.clone();
+    nonzero[10] = 1;
+    assert!(matches!(
+        run_class_rule("sgEntHandle", &nonzero).0,
+        Err(Stop::Bad(_))
+    ));
+    assert!(run_class_rule("sgEntHandle", &body[..11]).0.is_err());
+}
+
+/// A slot handle body: a handle's ten bytes, then the twelve-byte cell.
+fn slot_handle_body(cell_tail: [u8; 8]) -> Vec<u8> {
+    slot_handle_with_first_cell(u32::MAX, 0xabcd, cell_tail)
+}
+
+/// A slot handle body whose handle bytes are the slot `5`, `first` and `third`.
+fn slot_handle_with_first_cell(first: u32, third: u32, cell_tail: [u8; 8]) -> Vec<u8> {
+    let mut body = handle_body(5, first, third);
+    body.extend_from_slice(&2_u16.to_le_bytes());
+    body.extend_from_slice(&6_u16.to_le_bytes());
+    body.extend_from_slice(&cell_tail);
+    body
+}
+
+#[test]
+fn a_slot_handle_reads_its_handle_and_the_second_cell() {
+    use super::reader::V;
+    let body = slot_handle_body([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    assert_eq!(
+        run_class_rule("sgSlotHandle", &body),
+        (Ok(V::List(vec![V::Int(5), V::Int(2), V::Int(6)])), 22)
+    );
+}
+
+#[test]
+fn a_slot_handle_refuses_a_cell_without_minus_one_and_zero() {
+    use super::reader::Stop;
+    for tail in [
+        [0xff, 0xff, 0xff, 0xfe, 0, 0, 0, 0],
+        [0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0],
+        [0; 8],
+    ] {
+        let body = slot_handle_body(tail);
+        assert!(
+            matches!(run_class_rule("sgSlotHandle", &body).0, Err(Stop::Bad(_))),
+            "{tail:?}"
+        );
+    }
+
+    let whole = slot_handle_body([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    assert!(run_class_rule("sgSlotHandle", &whole[..21]).0.is_err());
+}
+
+#[test]
+fn a_slot_handle_reads_a_polygon_placeholder_in_its_first_cell() {
+    use super::reader::V;
+    let body =
+        slot_handle_with_first_cell(0xffff_fffe, 0xabcd, [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    assert_eq!(
+        run_class_rule("sgSlotHandle", &body),
+        (Ok(V::List(vec![V::Int(5), V::Int(2), V::Int(6)])), 22)
+    );
+}
+
+#[test]
+fn a_slot_handle_reads_a_small_index_and_zero_in_its_first_cell() {
+    use super::reader::V;
+    let body = slot_handle_with_first_cell(3, 0, [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    assert_eq!(
+        run_class_rule("sgSlotHandle", &body),
+        (Ok(V::List(vec![V::Int(5), V::Int(2), V::Int(6)])), 22)
+    );
+}
+
+#[test]
+fn a_slot_handle_refuses_a_first_cell_no_handle_form_admits() {
+    use super::reader::Stop;
+    for (first, third) in [(3, 0xabcd), (4096, 0), (0xffff_fffd, 0)] {
+        let body = slot_handle_with_first_cell(first, third, [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+        assert!(
+            matches!(run_class_rule("sgSlotHandle", &body).0, Err(Stop::Bad(_))),
+            "{first:#x} {third:#x}"
+        );
+    }
+}
+
+#[test]
+fn dispatch_maps_the_sketch_handle_classes_and_no_other_sg_handle_name() {
+    for class in SKETCH_HANDLE_CLASSES
+        .into_iter()
+        .chain(["sgEntHandle", "sgSlotHandle"])
+    {
+        assert!(super::rules::rule(class).is_some(), "{class}");
+    }
+    for class in ["sgCircleHandle", "sgHandle", "sgPointHandle_c"] {
+        assert!(super::rules::rule(class).is_none(), "{class}");
+    }
+}
+
 #[test]
 fn the_reference_rule_reads_an_empty_hop_list() {
     const MARKER: [u8; 16] = [
@@ -985,6 +1171,385 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
             other_sources: false,
         }]
     );
+}
+
+fn base_body_stream(trailer: bool) -> Vec<u8> {
+    base_body_stream_with_values(trailer, &[])
+}
+
+fn base_body_stream_with_values(trailer: bool, values: &[u32]) -> Vec<u8> {
+    base_body_stream_with_parts(trailer, values, true)
+}
+
+fn base_body_stream_with_parts(trailer: bool, values: &[u32], mark: bool) -> Vec<u8> {
+    let class = "moBaseBody_c";
+    let mut rest = vec![0xff, 0xff, 0x01, 0x00];
+    rest.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+    rest.extend_from_slice(class.as_bytes());
+    rest.extend(feature_head("Base"));
+    rest.extend(base_body_head_bytes(values));
+    if !mark {
+        return stream(3, &rest);
+    }
+    rest.extend(base_body_tail_bytes(trailer));
+    stream(3, &rest)
+}
+
+fn base_body_head_bytes(values: &[u32]) -> Vec<u8> {
+    base_body_head_bytes_with_inputs(values, &[])
+}
+
+fn base_body_head_bytes_with_inputs(values: &[u32], inputs: &[u16]) -> Vec<u8> {
+    let input_bytes = inputs
+        .iter()
+        .flat_map(|input| input.to_le_bytes())
+        .collect::<Vec<_>>();
+    base_body_head_parts(
+        values,
+        &input_bytes,
+        u16::try_from(inputs.len()).unwrap(),
+        18,
+    )
+}
+
+fn base_body_head_parts(
+    values: &[u32],
+    input_bytes: &[u8],
+    input_count: u16,
+    padding: usize,
+) -> Vec<u8> {
+    let mut head = Vec::new();
+    head.extend_from_slice(&[0; 6]);
+    head.extend_from_slice(&1_u16.to_le_bytes());
+    head.extend_from_slice(&0_u16.to_le_bytes());
+    head.extend_from_slice(&input_count.to_le_bytes());
+    head.extend_from_slice(input_bytes);
+    head.extend_from_slice(&0_u32.to_le_bytes());
+    head.extend_from_slice(&0_u16.to_le_bytes());
+    head.extend_from_slice(&u32::try_from(values.len()).unwrap().to_le_bytes());
+    for value in values {
+        head.extend_from_slice(&value.to_le_bytes());
+    }
+    head.extend_from_slice(&[0; 12]);
+    head.extend_from_slice(&0_u16.to_le_bytes());
+    head.extend_from_slice(&1_u16.to_le_bytes());
+    head.extend(std::iter::repeat_n(0, padding));
+    head.extend_from_slice(&1_u32.to_le_bytes());
+    head
+}
+
+fn base_body_tail_bytes(trailer: bool) -> Vec<u8> {
+    let mut tail = Vec::new();
+    tail.extend_from_slice(&[2, 0x80]);
+    for word in [31_u32, 1, 0, 0, 0, 20, 0, 20, 0, 0, 0, 0] {
+        tail.extend_from_slice(&word.to_le_bytes());
+    }
+    if trailer {
+        tail.extend(cstring(""));
+        tail.extend_from_slice(&7_u32.to_le_bytes());
+        tail.extend(cstring("Body"));
+    }
+    tail
+}
+
+#[test]
+fn base_body_head_values_survive_the_walk() {
+    let bytes = base_body_stream(false);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.base_bodies.len(), 1);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.name, "Base");
+    for key in ["n", "f", "m", "t", "g", "e", "x"] {
+        assert_eq!(body.properties[&format!("BaseBodyHead_{key}")], "0");
+    }
+    assert_eq!(body.properties["BaseBodyHead_h"], "1");
+    assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
+}
+
+#[test]
+fn base_body_trailer_values_survive_the_walk() {
+    let bytes = base_body_stream(true);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known);
+    assert_eq!(walk.status, Status::End);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.properties["BaseBodyTrailerText"], "");
+    assert_eq!(body.properties["BaseBodyTrailerWord"], "7");
+    assert_eq!(body.properties["BaseBodyTrailerName"], "Body");
+}
+
+#[test]
+fn base_body_head_list_values_survive_the_walk() {
+    let bytes = base_body_stream_with_values(false, &[17, 19]);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known);
+    assert_eq!(walk.status, Status::End);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.properties["BaseBodyHead_m"], "2");
+    assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
+    assert_eq!(body.properties["BaseBodyHead_M_1"], "19");
+}
+
+#[test]
+fn a_complete_body_head_survives_an_incomplete_trailer() {
+    let mut bytes = base_body_stream(true);
+    bytes.truncate(bytes.len() - 2);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known);
+    assert!(matches!(walk.status, Status::Stop(_)));
+    assert_eq!(walk.base_bodies.len(), 1);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.properties["BaseBodyHead_h"], "1");
+    assert_eq!(body.properties["BaseBodyTrailerWord"], "7");
+    assert!(!body.properties.contains_key("BaseBodyTrailerName"));
+}
+
+fn imported_name_offset() -> usize {
+    stream(0, &[]).len() + crate::layout::mfc_new_class_header::LEN + "moBaseBody_c".len()
+}
+
+#[test]
+fn a_standalone_imported_head_uses_its_named_field_classes() {
+    let bytes = base_body_stream(true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let body = super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
+        .unwrap()
+        .unwrap();
+    assert!(body.assumed);
+    assert_eq!(body.name, "Base");
+    assert_eq!(body.properties["BaseBodyHead_h"], "1");
+    assert_eq!(body.properties["BaseBodyTrailerWord"], "7");
+    assert_eq!(body.properties["BaseBodyTrailerName"], "Body");
+}
+
+#[test]
+fn a_standalone_imported_head_keeps_fields_before_an_unread_mark() {
+    let bytes = base_body_stream_with_parts(false, &[], false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let body = super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
+        .unwrap()
+        .unwrap();
+    assert!(body.assumed);
+    assert_eq!(body.properties["BaseBodyHead_h"], "1");
+    assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
+}
+
+#[test]
+fn a_standalone_imported_head_does_not_bind_another_name() {
+    let bytes = base_body_stream(true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    assert!(
+        super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Other", Some(17000))
+            .unwrap()
+            .is_none()
+    );
+}
+
+fn short_base_body_stream(mark: bool) -> Vec<u8> {
+    use crate::layout::feature_object_block_tail_short as short;
+
+    let normal = base_body_stream(false);
+    let mut bytes = normal[..imported_name_offset()].to_vec();
+    bytes.extend_from_slice(&[1, 0x80]);
+    bytes.extend(cstring("Base"));
+    bytes.extend_from_slice(&[0x55; 19]);
+    let mut tail = vec![0, 0xff, 0xff, 0, 0, 1];
+    tail.extend_from_slice(&[0xff; 8]);
+    tail.extend_from_slice(&(-1_f32).to_le_bytes());
+    tail.extend_from_slice(&[0; 24]);
+    tail.extend_from_slice(&0_u32.to_le_bytes());
+    tail.extend_from_slice(&0_u32.to_le_bytes());
+    tail.extend_from_slice(&0_u32.to_le_bytes());
+    tail.extend_from_slice(&2_u16.to_le_bytes());
+    tail.extend_from_slice(&0_u32.to_le_bytes());
+    assert_eq!(tail.len(), short::LEN);
+    bytes.extend(tail);
+    bytes.extend(base_body_head_bytes(&[17, 19]));
+    if mark {
+        bytes.extend(base_body_tail_bytes(true));
+    }
+    bytes
+}
+
+#[test]
+fn a_short_block_tail_locates_a_checked_imported_head() {
+    let bytes = short_base_body_stream(true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let body = super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
+        .unwrap()
+        .unwrap();
+    assert!(body.assumed);
+    assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
+    assert_eq!(body.properties["BaseBodyHead_M_1"], "19");
+    assert_eq!(body.properties["BaseBodyTrailerWord"], "7");
+}
+
+#[test]
+fn a_short_block_tail_keeps_a_head_before_an_unread_mark() {
+    let bytes = short_base_body_stream(false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let body = super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
+        .unwrap()
+        .unwrap();
+    assert_eq!(body.properties["BaseBodyHead_m"], "2");
+    assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
+}
+
+#[test]
+fn a_short_block_tail_requires_its_two_field() {
+    use crate::layout::feature_object_block_tail_short as short;
+
+    let mut bytes = short_base_body_stream(true);
+    let marker = imported_name_offset() + 2 + cstring("Base").len() + 19;
+    bytes[marker + short::TWO..marker + short::TWO + 2].copy_from_slice(&3_u16.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    assert!(
+        super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn base_body_head_archive_references_remain_native_indices() {
+    let bytes = base_body_head_bytes_with_inputs(&[], &[0, 17]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = super::reader::Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, Some(17000));
+    let properties = super::rules::feature::basebody_head_fields(&mut reader).unwrap();
+    assert_eq!(properties["BaseBodyHead_n"], "2");
+    assert_eq!(properties["BaseBodyHead_N_Ref_0"], "0");
+    assert_eq!(properties["BaseBodyHead_N_Ref_1"], "17");
+}
+
+fn compact_base_body_stream(mark: bool) -> Vec<u8> {
+    use crate::layout::{
+        atom_compact_null_header as atom, atom_data, feature_body_head_compact_end as end,
+        feature_object_block_tail_compact as tail,
+    };
+
+    let normal = base_body_stream(false);
+    let mut bytes = normal[..imported_name_offset()].to_vec();
+    bytes.extend_from_slice(&[1, 0x80]);
+    bytes.extend(cstring("Base"));
+    bytes.extend_from_slice(&[0x55; 19]);
+    let mut block_tail = vec![0x33; tail::LEN];
+    block_tail[..5].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
+    bytes.extend(block_tail);
+    let class = "moAtom_c";
+    let mut input = vec![0xff, 0xff, 1, 0];
+    input.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+    input.extend_from_slice(class.as_bytes());
+    let mut header = vec![0x55; atom::LEN];
+    header[..2].copy_from_slice(&0_u16.to_le_bytes());
+    input.extend(header);
+    input.extend(std::iter::repeat_n(0xa5, atom_data::LEN));
+    bytes.extend(base_body_head_parts(
+        &[17],
+        &input,
+        1,
+        end::LAST_ONE - end::DATA,
+    ));
+    if mark {
+        bytes.extend(base_body_tail_bytes(false));
+    }
+    bytes
+}
+
+#[test]
+fn compact_imported_heads_retain_inline_atom_regions() {
+    let bytes = compact_base_body_stream(true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let body = super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", None)
+        .unwrap()
+        .unwrap();
+    assert!(body.assumed);
+    assert!(!body.tail_unread);
+    assert_eq!(body.properties["BaseBodyHead_N_Atom_Class_0"], "moAtom_c");
+    assert_eq!(
+        body.properties["BaseBodyHead_N_Atom_header_0"],
+        format!("hex:0000{}", "55".repeat(14))
+    );
+    assert_eq!(
+        body.properties["BaseBodyHead_N_Atom_data_0"],
+        format!("hex:{}", "a5".repeat(64))
+    );
+    assert_eq!(
+        body.properties["BaseBodyHead_XData"],
+        format!("hex:{}", "00".repeat(10))
+    );
+    assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
+    assert!(!body.properties.contains_key("BaseBodyHead_N_Ref_0"));
+}
+
+#[test]
+fn compact_imported_heads_keep_fields_before_an_unread_tail() {
+    let bytes = compact_base_body_stream(false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let body = super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", None)
+        .unwrap()
+        .unwrap();
+    assert!(body.tail_unread);
+    assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
+}
+
+#[test]
+fn a_standard_atom_keeps_its_named_header_and_data() {
+    use crate::layout::atom_data;
+
+    let mut bytes = vec![0, 0];
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0x40]);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend(cstring(""));
+    let header = bytes.clone();
+    bytes.extend(std::iter::repeat_n(0xa5, atom_data::LEN));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, Some(17000));
+    let value = super::rules::feature::atom(&mut reader).unwrap();
+    assert_eq!(value.get("header"), &super::reader::V::Bytes(header));
+    assert_eq!(
+        value.get("data"),
+        &super::reader::V::Bytes(vec![0xa5; atom_data::LEN])
+    );
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_compact_atom_requires_a_null_name_pointer() {
+    use crate::layout::{atom_compact_null_header as atom, atom_data};
+
+    let mut bytes = vec![0; atom::LEN + atom_data::LEN];
+    bytes[..2].copy_from_slice(&1_u16.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, None);
+    reader.compact_base_body = true;
+    assert!(super::rules::feature::atom(&mut reader).is_err());
 }
 
 /// A class declaration: `ff ff`, a schema u16, the name length and the name.

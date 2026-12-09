@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::units::FinitePoint2;
+use serde::ser::{self, Serialize};
+use serde_json::Error;
 
 use super::graph::InverseResolution;
 
@@ -64,8 +66,288 @@ impl Drop for Scope {
     }
 }
 
-pub(super) fn key(value: &impl serde::Serialize) -> Option<Vec<u8>> {
-    serde_json::to_vec(value).ok()
+/// The key of `value`: its serde data model written as raw little-endian
+/// bits, so two values of one type have equal keys exactly when their
+/// serialized data are equal.
+pub(super) fn key(value: &impl Serialize) -> Option<Vec<u8>> {
+    let mut bits = Bits(Vec::new());
+    value.serialize(&mut bits).ok()?;
+    Some(bits.0)
+}
+
+const END: u8 = 0;
+const ELEMENT: u8 = 1;
+const SKIPPED: u8 = 2;
+
+struct Bits(Vec<u8>);
+
+impl Bits {
+    fn put(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn sized(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let len = u64::try_from(bytes.len()).map_err(ser::Error::custom)?;
+        self.put(&len.to_le_bytes());
+        self.put(bytes);
+        Ok(())
+    }
+
+    fn element(&mut self, value: &(impl Serialize + ?Sized)) -> Result<(), Error> {
+        self.0.push(ELEMENT);
+        value.serialize(self)
+    }
+}
+
+impl ser::Serializer for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    type SerializeSeq = Self;
+    type SerializeTuple = Self;
+    type SerializeTupleStruct = Self;
+    type SerializeTupleVariant = Self;
+    type SerializeMap = Self;
+    type SerializeStruct = Self;
+    type SerializeStructVariant = Self;
+
+    fn serialize_bool(self, value: bool) -> Result<(), Error> {
+        self.0.push(u8::from(value));
+        Ok(())
+    }
+    fn serialize_i8(self, value: i8) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_i16(self, value: i16) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_i32(self, value: i32) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_i64(self, value: i64) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_i128(self, value: i128) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_u8(self, value: u8) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_u16(self, value: u16) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_u32(self, value: u32) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_u64(self, value: u64) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_u128(self, value: u128) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_f32(self, value: f32) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_f64(self, value: f64) -> Result<(), Error> {
+        self.put(&value.to_le_bytes());
+        Ok(())
+    }
+    fn serialize_char(self, value: char) -> Result<(), Error> {
+        self.put(&u32::from(value).to_le_bytes());
+        Ok(())
+    }
+    fn serialize_str(self, value: &str) -> Result<(), Error> {
+        self.sized(value.as_bytes())
+    }
+    fn serialize_bytes(self, value: &[u8]) -> Result<(), Error> {
+        self.sized(value)
+    }
+    fn serialize_none(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn serialize_unit(self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        index: u32,
+        _variant: &'static str,
+    ) -> Result<(), Error> {
+        self.serialize_u32(index)
+    }
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        index: u32,
+        _variant: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.put(&index.to_le_bytes());
+        value.serialize(self)
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self, Error> {
+        Ok(self)
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<Self, Error> {
+        Ok(self)
+    }
+    fn serialize_tuple_struct(self, _name: &'static str, _len: usize) -> Result<Self, Error> {
+        Ok(self)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self, Error> {
+        self.put(&index.to_le_bytes());
+        Ok(self)
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self, Error> {
+        Ok(self)
+    }
+    fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<Self, Error> {
+        Ok(self)
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self, Error> {
+        self.put(&index.to_le_bytes());
+        Ok(self)
+    }
+}
+
+impl ser::SerializeSeq for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+}
+
+impl ser::SerializeTuple for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+}
+
+impl ser::SerializeTupleStruct for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+}
+
+impl ser::SerializeTupleVariant for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+}
+
+impl ser::SerializeMap for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
+        self.element(key)
+    }
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        value.serialize(&mut **self)
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+}
+
+impl ser::SerializeStruct for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        _key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn skip_field(&mut self, _key: &'static str) -> Result<(), Error> {
+        self.0.push(SKIPPED);
+        Ok(())
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
+}
+
+impl ser::SerializeStructVariant for &mut Bits {
+    type Ok = ();
+    type Error = Error;
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        _key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        self.element(value)
+    }
+    fn skip_field(&mut self, _key: &'static str) -> Result<(), Error> {
+        self.0.push(SKIPPED);
+        Ok(())
+    }
+    fn end(self) -> Result<(), Error> {
+        self.0.push(END);
+        Ok(())
+    }
 }
 
 fn reuse<V: Copy>(
@@ -133,5 +415,20 @@ mod tests {
         assert!(surface(key(), || panic!("repeated surface evaluated"))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn keys_are_equal_exactly_when_the_values_are() {
+        assert_eq!(key(&(0.5_f64, [1_u64, 2])), key(&(0.5_f64, [1_u64, 2])));
+        assert_ne!(key(&0.0_f64), key(&-0.0_f64));
+        assert_ne!(
+            key(&(vec![1.0_f64], vec![2.0_f64])),
+            key(&(vec![1.0_f64, 2.0], Vec::<f64>::new()))
+        );
+        assert_ne!(
+            key(&(None::<f64>, Some(1.0_f64))),
+            key(&(Some(1.0_f64), None::<f64>))
+        );
+        assert_ne!(key(&("ab", "c")), key(&("a", "bc")));
     }
 }

@@ -55,6 +55,7 @@ pub(crate) mod body_recipe_operands;
 mod cache;
 pub(crate) mod chamfer_blends;
 pub(crate) mod compact_lineage;
+mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;
 pub(crate) mod edge_recipe_scope;

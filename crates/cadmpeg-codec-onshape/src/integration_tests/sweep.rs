@@ -465,3 +465,47 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
         review::validate(result);
     }
 }
+
+fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
+    let extra = extra.to_vec();
+    let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
+        if path.ends_with("/features.json") {
+            source["features"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .extend(extra.clone());
+        }
+    });
+    let result = review::decode(&bytes);
+    assert_eq!(
+        review::design_operation(result.ir(), "swept-body")["kind"],
+        "sweep"
+    );
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| OnshapeLossCode::SweepScaleAssumed.matches(loss))
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_sweep_scale_charges_the_interpolation_assumption_naming_the_feature() {
+    let losses = sweep_scale_losses(&[
+        json!({"parameterId":"hasScale","value":true}),
+        json!({"parameterId":"scaleFactor","expression":"2"}),
+    ]);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].contains("subject: Sweep"), "{losses:?}");
+}
+
+#[test]
+fn a_sweep_without_scale_charges_no_interpolation_assumption() {
+    assert!(sweep_scale_losses(&[]).is_empty());
+    assert!(sweep_scale_losses(&[json!({"parameterId":"hasScale","value":false})]).is_empty());
+}

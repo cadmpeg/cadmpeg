@@ -20,7 +20,7 @@ use crate::schema::ArenaRecord;
 pub(super) fn check_appearance_attributes_with<'ir>(
     ir: &'ir CadIr,
     ids: &ModelIndex<'_>,
-    doc_records: &std::cell::OnceCell<DesignRecords<'ir>>,
+    doc_records: &std::sync::OnceLock<DesignRecords<'ir>>,
     findings: &mut Vec<Finding>,
 ) {
     check_native_refs(ir, ids, findings);

@@ -454,7 +454,9 @@ pub(crate) fn principal_plane_in_history(
         }
     }
 
-    let mut triplets = history_features.windows(4).filter_map(|records| {
+    let mut source_features = history_features.iter().collect::<Vec<_>>();
+    source_features.sort_by_key(|feature| feature.source_ordinal());
+    let mut triplets = source_features.windows(4).filter_map(|records| {
         let [front, top, right, successor] = records else {
             return None;
         };
@@ -471,8 +473,8 @@ pub(crate) fn principal_plane_in_history(
                 && record.tree_parent.is_none()
         }) || front.kind != top.kind
             || front.kind != right.kind
-            || top.ordinal != front.ordinal + 1
-            || right.ordinal != top.ordinal + 1
+            || top.source_ordinal() != front.source_ordinal() + 1
+            || right.source_ordinal() != top.source_ordinal() + 1
             || !successor.xml_tag.eq_ignore_ascii_case("Feature")
             || !successor.parameters.is_empty()
             || !successor.properties.is_empty()
@@ -482,12 +484,12 @@ pub(crate) fn principal_plane_in_history(
             })
             || successor.source_id.is_some()
             || successor.tree_parent.is_some()
-            || successor.ordinal != right.ordinal + 1
+            || successor.source_ordinal() != right.source_ordinal() + 1
             || successor.kind == front.kind
         {
             return None;
         }
-        Some([front, top, right])
+        Some([*front, *top, *right])
     });
     let [front, top, right] = triplets.next()?;
     if triplets.next().is_some() {
@@ -524,4 +526,41 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
 pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
     matches_alnum_ascii(&feature.kind, b"revolvethin")
         || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::principal_plane_in_history;
+    use crate::history::tests::feature;
+    use std::collections::HashMap;
+
+    #[test]
+    fn idless_planes_keep_source_classification_after_origin_moves_first() {
+        let mut records = (0..4)
+            .map(|ordinal| {
+                feature(
+                    &format!("sldprt:history:feature#0:{ordinal}"),
+                    None,
+                    ordinal,
+                )
+            })
+            .collect::<Vec<_>>();
+        records[3].kind = "Other".into();
+        records.rotate_right(1);
+        for (ordinal, feature) in records.iter_mut().enumerate() {
+            feature.ordinal = u32::try_from(ordinal).unwrap();
+        }
+        assert_eq!(
+            principal_plane_in_history(&records[1], &HashMap::new(), &records),
+            Some(crate::classification::PrincipalPlane::Front)
+        );
+        assert_eq!(
+            principal_plane_in_history(&records[2], &HashMap::new(), &records),
+            Some(crate::classification::PrincipalPlane::Top)
+        );
+        assert_eq!(
+            principal_plane_in_history(&records[3], &HashMap::new(), &records),
+            Some(crate::classification::PrincipalPlane::Right)
+        );
+    }
 }

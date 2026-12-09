@@ -3,6 +3,8 @@
 //! parameters, dimensions, bodies, fillets, sheet metal, patterns and
 //! geometry records.
 
+use cadmpeg_core::decode::View;
+
 use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V};
 use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
@@ -20,6 +22,7 @@ use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
 use crate::layout::display_object_lead as display_lead;
+use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
@@ -567,9 +570,18 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     let head_ = reader.u16()?;
     reader.expect_bytes(&[0, 0], "")?;
     let count_ = reader.u16()?;
-    for _ in 0..count_ {
-        reader.ptr(None)?;
-    }
+    let inputs = if class == "moBaseBody_c" {
+        let mut inputs = reader.object_list_storage(u32::from(count_))?;
+        for input in &mut inputs {
+            *input = V::from(reader.ptr(None)?);
+        }
+        Some(inputs)
+    } else {
+        for _ in 0..count_ {
+            reader.ptr(None)?;
+        }
+        None
+    };
     let flag = reader.u32()?;
     if flag != 0 && flag != 1 {
         return Err(bad(format!("{class} head f")));
@@ -584,9 +596,9 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.expect_bytes(&[0, 0], "")?;
     }
     let mask = reader.u32()?;
-    let mut big_m = Vec::new();
-    for _ in 0..mask {
-        big_m.push(V::from(reader.u32()?));
+    let mut big_m = reader.u32_list_storage(mask)?;
+    for value in &mut big_m {
+        *value = V::from(reader.u32()?);
     }
     let kind = reader.u32()?;
     let groups = reader.u32()?;
@@ -612,7 +624,7 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             }
             bodies.push(reader.ptr(None)?);
         }
-        return Ok(V::map([
+        let mut head = V::map([
             ("h", V::from(head_)),
             ("n", V::from(count_)),
             ("f", V::from(flag)),
@@ -620,23 +632,37 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             ("t", V::from(kind)),
             ("g", V::from(groups)),
             ("bodies", V::from(bodies)),
-        ]));
+        ]);
+        if let Some(inputs) = inputs {
+            head.set("N", V::from(inputs));
+            head.set("M", V::from(big_m));
+        }
+        return Ok(head);
     }
     let entry = reader.u32()?;
     let x_value = reader.u16()?;
+    let mut padding = V::None;
     if x_value == 0 {
         reader.expect_bytes(&[1, 0], "")?;
-        if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
+        let count = if reader.compact_base_body && class == "moBaseBody_c" {
+            use crate::layout::feature_body_head_compact_end as end;
+            end::LAST_ONE - end::DATA
+        } else if !reader.eq(reader.p + 18, &[1, 0, 0, 0])
             && reader.zeros(reader.p, 14)
             && reader.eq(reader.p + 14, &[1, 0, 0, 0])
         {
-            reader.skip(14);
+            14
         } else {
-            reader.skip(18);
+            18
+        };
+        if class == "moBaseBody_c" {
+            padding = V::Bytes(reader.read_bytes(count)?);
+        } else {
+            reader.skip(count);
         }
         reader.expect_bytes(&[1, 0, 0, 0], "")?;
     }
-    Ok(V::map([
+    let mut head = V::map([
         ("h", V::from(head_)),
         ("n", V::from(count_)),
         ("f", V::from(flag)),
@@ -646,7 +672,12 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         ("e", V::from(entry)),
         ("x", V::from(x_value)),
         ("M", V::List(big_m)),
-    ]))
+    ]);
+    if let Some(inputs) = inputs {
+        head.set("N", V::from(inputs));
+        head.set("XData", padding);
+    }
+    Ok(head)
 }
 
 /// `isver`: a u32 that looks like a `SolidWorks` version.
@@ -961,7 +992,10 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
                     r.ptr(None)?;
                 }
             }
-            r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
+            // Parts of `swVersion` 10000 end the lists at the next object (EV-54).
+            if !objat(r, r.p) {
+                r.expect_bytes(&[0, 0, 0, 0], "geometry trailer 4 zero")?;
+            }
         } else {
             let zz = [8_usize, 4]
                 .into_iter()
@@ -1674,6 +1708,9 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     }
     Ok(n)
 }
+
+/// The most bytes from the four strings of a placement block to the first string of its short form.
+const PLACEMENT_SHORT_MAX: usize = 200;
 
 /// `moLengthParameter_c`, `moAngleParameter_c`, `moScalerParameter_c`
 /// (`integer` false) and, through `intparameter`, `moIntegerParameter_c`.
@@ -2616,6 +2653,25 @@ const SHORT_BLOCK_LEAD: usize = 4;
 const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 
 fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
+    if ver_or(reader, 99999) == 10000
+        && reader.zeros(
+            reader.p + compact_drafted_tail::LEADING_ZEROS,
+            compact_drafted_tail::FLAG,
+        )
+        && reader.pu32(reader.p + compact_drafted_tail::FLAG)? == compact_drafted_tail::FLAG_VALUE
+        && reader.zeros(
+            reader.p + compact_drafted_tail::TRAILING_ZEROS,
+            compact_drafted_tail::LEN - compact_drafted_tail::TRAILING_ZEROS,
+        )
+        && objat(reader, reader.p + compact_drafted_tail::LEN)
+        && isclass(
+            reader,
+            reader.p + compact_drafted_tail::LEN,
+            &["moFromEndSpec_c"],
+        )?
+    {
+        return Ok(Some(compact_drafted_tail::LEN));
+    }
     let t = reader.slice(reader.p, 34);
     let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
     let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
@@ -2636,6 +2692,9 @@ fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
 fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
     reader.skip(40);
     reader.ptr(None)?;
+    if isclass(reader, reader.p, DISPLAY)? {
+        reader.ptr(Some(DISPLAY))?;
+    }
     let Some(tail) = drafted_tail_len(reader)? else {
         return Err(bad("drafted extrusion block tail"));
     };
@@ -2822,20 +2881,24 @@ fn pmark_record(r: &mut Reader<'_>) -> Res<V> {
         r.skip(z);
     }
     let mut hops = 0_u32;
-    let k = r.u32()?;
-    for _ in 0..k {
-        r.ptr(None)?;
-        hops += 1;
-        if r.eq(r.p, &[0, 0, 0xff, 0xfe, 0xff]) {
-            r.skip(2);
-            r.cstring()?;
-        }
-    }
     let mut refs = 0_u32;
-    let k = r.u16()?;
-    for _ in 0..k {
-        r.ptr(None)?;
-        refs += 1;
+    // A part of `swVersion` 10000 can write the face list at once, with no hop and reference counts (EV-53).
+    let counted = !isclass(r, r.p, &["suObList"])?;
+    if counted {
+        let k = r.u32()?;
+        for _ in 0..k {
+            r.ptr(None)?;
+            hops += 1;
+            if r.eq(r.p, &[0, 0, 0xff, 0xfe, 0xff]) {
+                r.skip(2);
+                r.cstring()?;
+            }
+        }
+        let k = r.u16()?;
+        for _ in 0..k {
+            r.ptr(None)?;
+            refs += 1;
+        }
     }
     let n2 = if r.p + 20 <= r.len() {
         r.pu32(r.p + 16)?
@@ -3407,6 +3470,19 @@ fn placement(r: &mut Reader<'_>) -> Res<()> {
     for _ in 0..4 {
         r.cstring()?;
     }
+    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) && ver_or(r, 99999) < 11000 {
+        // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
+        // (EV-53).
+        let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
+            return Err(bad("feature dim placement: no short block"));
+        };
+        r.p = at;
+        r.cstring()?;
+        r.cstring()?;
+        r.skip(12);
+        r.cstring()?;
+        return Ok(());
+    }
     let short = r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF);
     r.skip(if short { 234 } else { 262 });
     r.cstring()?;
@@ -3669,14 +3745,117 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
 /// when present, a `CString`, a u32 and the name. The next object follows
 /// directly.
 pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
+    let (owner, mut properties) = basebody_head(r)?;
+    let result = basebody_tail(r, &mut properties);
+    if let Some(name) = owner {
+        r.base_bodies.push(super::super::reader::BaseBody {
+            lane: String::new(),
+            name,
+            properties,
+            assumed: false,
+            tail_unread: result.is_err(),
+        });
+    }
+    result
+}
+
+pub(crate) fn basebody_head(
+    r: &mut Reader<'_>,
+) -> Res<(Option<String>, std::collections::BTreeMap<String, String>)> {
     feature(r, "moBaseBody_c")?;
-    bodyhead(r, "moBaseBody_c")?;
+    let owner = r.open.last().and_then(|(_, at)| r.names.get(at)).cloned();
+    Ok((owner, basebody_head_fields(r)?))
+}
+
+pub(crate) fn basebody_head_fields(
+    r: &mut Reader<'_>,
+) -> Res<std::collections::BTreeMap<String, String>> {
+    let head = bodyhead(r, "moBaseBody_c")?;
+    let mut properties = std::collections::BTreeMap::new();
+    for key in ["h", "n", "f", "m", "t", "g", "e", "x"] {
+        if let Some(value) = head.get(key).as_int() {
+            properties.insert(format!("BaseBodyHead_{key}"), value.to_string());
+        }
+    }
+    if let V::Bytes(bytes) = head.get("XData") {
+        properties.insert("BaseBodyHead_XData".into(), r.hex_bytes(bytes)?);
+    }
+    if let V::List(inputs) = head.get("N") {
+        for (index, input) in inputs.iter().enumerate() {
+            let reference = match input {
+                V::Ptr(pointer) => match &**pointer {
+                    Ptr::Null => Some(0),
+                    Ptr::Ref { index, .. } => Some(*index),
+                    Ptr::Obj { .. } => None,
+                },
+                _ => None,
+            };
+            if let Some(reference) = reference {
+                properties.insert(format!("BaseBodyHead_N_Ref_{index}"), reference.to_string());
+            }
+            if let V::Ptr(pointer) = input {
+                if let Ptr::Obj { class, value } = &**pointer {
+                    if &**class == "moAtom_c" {
+                        properties.insert(
+                            format!("BaseBodyHead_N_Atom_Class_{index}"),
+                            class.to_string(),
+                        );
+                        for key in ["header", "data"] {
+                            if let V::Bytes(bytes) = value.get(key) {
+                                properties.insert(
+                                    format!("BaseBodyHead_N_Atom_{key}_{index}"),
+                                    r.hex_bytes(bytes)?,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let V::List(values) = head.get("M") {
+        for (index, value) in values.iter().enumerate() {
+            if let Some(value) = value.as_int() {
+                properties.insert(format!("BaseBodyHead_M_{index}"), value.to_string());
+            }
+        }
+    }
+    Ok(properties)
+}
+
+pub(crate) fn atom(r: &mut Reader<'_>) -> Res<V> {
+    use crate::layout::{atom_compact_null_header as compact, atom_data};
+
+    let header = if r.compact_base_body {
+        let bytes = r.read_bytes(compact::LEN)?;
+        if View::u16_le_at(&bytes, compact::NAME_TAG) != Some(0) {
+            return Err(bad("compact atom name pointer is not null"));
+        }
+        bytes
+    } else {
+        let at = r.p;
+        named(r)?;
+        r.copy_bytes(at, r.p - at)?
+    };
+    let data = r.read_bytes(atom_data::LEN)?;
+    Ok(V::map([
+        ("header", V::Bytes(header)),
+        ("data", V::Bytes(data)),
+    ]))
+}
+
+pub(crate) fn basebody_tail(
+    r: &mut Reader<'_>,
+    properties: &mut std::collections::BTreeMap<String, String>,
+) -> Res<V> {
     r.ptr(Some(PMARK))?;
     let mut nm = V::None;
     if r.eq(r.p, &FFFEFF) {
-        r.cstring()?;
-        r.u32()?;
-        nm = V::from(r.cstring()?);
+        properties.insert("BaseBodyTrailerText".into(), r.cstring()?);
+        properties.insert("BaseBodyTrailerWord".into(), r.u32()?.to_string());
+        let name = r.cstring()?;
+        properties.insert("BaseBodyTrailerName".into(), name.clone());
+        nm = V::from(name);
     }
     Ok(V::map([("name", nm)]))
 }
@@ -3771,6 +3950,71 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("fillet end block"));
     };
     r.skip(end);
+    Ok(n)
+}
+
+/// The most bytes from the end of a shell's mark record to the next named object.
+const SHELL_TAIL_MAX: usize = 1200;
+
+/// The most bytes from the end of a shell's thickness to its second placement block and from there to its
+/// second face list.
+const SHELL_LIST_MAX: usize = 400;
+
+/// The most non-zero bytes between the second placement block of a shell and its second face list.
+const SHELL_LIST_NONZERO_MAX: usize = 8;
+
+/// The start of the first named object at or after `from` and before `from + limit`: a class tag, the name
+/// object's class tag and a Unicode `CString`.
+fn next_named_head(reader: &Reader<'_>, from: usize, limit: usize) -> Option<usize> {
+    let end = from.checked_add(limit)?;
+    (from.max(4)..end).find_map(|cursor| {
+        if cursor + 8 >= reader.len() || !reader.eq(cursor, &[0xff, 0xfe, 0xff]) {
+            return None;
+        }
+        let first = reader.pu16(cursor - 4).ok()?;
+        let class = reader.pu16(cursor - 2).ok()?;
+        (first & 0x8000 != 0
+            && class & 0x8000 != 0
+            && reader
+                .known
+                .get(&u32::from(class & 0x7fff))
+                .is_some_and(|name| &**name == "moNodeName_c"))
+        .then_some(cursor - 4)
+    })
+}
+
+/// `moShell_c`: the feature, the 58 bytes and the mark record of a fillet (its `suObList` of faces included),
+/// then a block whose fields are open (EV-53) and the thickness, a `moLengthParameter_c` shown as a feature
+/// dimension. The block is framed by the thickness, the next named object.
+pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moShell_c")?;
+    r.skip(58);
+    r.ptr(Some(PMARK))?;
+    let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
+        return Err(bad("shell tail: no thickness"));
+    };
+    r.p = thickness;
+    if !isclass(r, r.p, &["moLengthParameter_c"])? {
+        return Err(bad("shell tail: thickness class"));
+    }
+    r.st.core.featdim.push(true);
+    let parameter = r.ptr(None);
+    r.st.core.featdim.pop();
+    parameter?;
+    let Some(second) = r.find(&FFFEFF, r.p, r.p + SHELL_LIST_MAX) else {
+        return Err(bad("shell tail: no second placement block"));
+    };
+    r.p = second;
+    placement(r)?;
+    let Some(list) = (r.p..r.p + SHELL_LIST_MAX).find(|&at| {
+        r.slice(r.p, at - r.p).iter().filter(|&&b| b != 0).count() <= SHELL_LIST_NONZERO_MAX
+            && matches!(isclass(r, at, SUOBLIST), Ok(true))
+    }) else {
+        return Err(bad("shell tail: no second face list"));
+    };
+    r.p = list;
+    r.ptr(Some(SUOBLIST))?;
+    r.expect_bytes(&[0, 0], "shell list zero")?;
     Ok(n)
 }
 
@@ -4488,7 +4732,7 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     };
     r.p = j;
     let table = r.cstring()?;
-    r.skip(5);
+    let allowance = [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?];
     let mut d2 = Vec::new();
     displays(r, &mut d2)?;
     sheet_metal_flags(r)?;
@@ -4503,7 +4747,14 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
         }
         upto(r, 120)?;
     }
-    Ok(V::map([("n", n), ("table", V::from(table))]))
+    if let Some(name) = n.get("name").as_str() {
+        r.sheet_allowances.push((name.to_owned(), allowance));
+    }
+    Ok(V::map([
+        ("n", n),
+        ("table", V::from(table)),
+        ("allowance", V::Bytes(allowance.to_vec())),
+    ]))
 }
 
 /// `moEdgeFlange_c`: the feature; its block's trailing block is framed by the next named object.

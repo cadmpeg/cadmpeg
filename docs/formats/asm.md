@@ -100,7 +100,7 @@ The stream is a tag-typed SAB (ACIS binary) token stream.
 - Positions (`0x13`) and length-bearing vectors are centimetres; see §4.
 - Identifier and sub-identifier payloads are valid UTF-8, and their lengths count bytes. An invalid UTF-8 sequence in an identifier makes the stream malformed at its first invalid byte.
 - String payloads (`0x07`/`0x08`/`0x09`/`0x12`) count bytes and are UTF-8 or Windows-1252. A string payload that is not valid UTF-8 is Windows-1252; it does not make the stream malformed.
-- The tag space is closed at `0x17`. A byte outside the table at an item position is not an item: it means framing lost synchronization earlier in the stream. The two length prefixes that are `ref_size` rather than fixed — `0x09` and `0x12` — are the usual cause, because reading either as a fixed four bytes in a `ref_size` 8 stream both starts four bytes early and stops four bytes short, leaving the payload's trailing bytes to be read as tags. `0x17` is the one tag whose payload width does not follow `ref_size`; it is 8 bytes in either width.
+- The tag space is closed at `0x17`. A byte outside the table at an item position is not an item, except the first byte of the untagged naming block (§2.5): it means framing lost synchronization earlier in the stream. The two length prefixes that are `ref_size` rather than fixed — `0x09` and `0x12` — are the usual cause, because reading either as a fixed four bytes in a `ref_size` 8 stream both starts four bytes early and stops four bytes short, leaving the payload's trailing bytes to be read as tags. `0x17` is the one tag whose payload width does not follow `ref_size`; it is 8 bytes in either width.
 
 ### 2.2 Record names and the RecordTable
 
@@ -125,6 +125,21 @@ RecordTable index 0 is the first record after the header extension. The stream s
 A record whose fields 1 and 2 are integers and whose field 3 is a reference has the extended entity prefix of §7.6: the attribute reference, the entity-id integer, the extension integer, and the pattern reference. The shared entity prefix of §§5–6 is this prefix without the extension integer. An attribute record stores the attribute reference, one integer, and its chain references; its field 2 is a reference. A `body` record stores one integer between the pattern reference and the first lump. The fields of §5.2 follow these integers. A `vertex` record stores no endpoint-index integer, and a `coedge` record stores no reserved integer (§7.4).
 
 In `body`, `lump`, `shell`, `face`, `loop`, and `edge` records, a tail follows the fields of §5.2. A tail starts with a boolean; when it is `TRUE`, two positions follow. A `face` tail continues with a second boolean; when it is `TRUE`, four doubles follow. A `loop` tail continues with an enumeration value; when it is nonzero, a reference and a boolean follow.
+
+---
+
+### 2.5 Untagged naming block
+
+An ACIS-branch stream of save format 21100 can store an untagged 20-byte naming block at an item position:
+
+| Bytes    | Meaning                                                                 |
+| -------- | ----------------------------------------------------------------------- |
+| `0..4`   | little-endian u32 zero                                                  |
+| `4..20`  | class identifier `08 ac 26 ae 33 cd d3 11 b5 89 00 90 27 07 c6 f2`      |
+
+The block is not a token and has no tag. It is not a payload field: it does not count in the record's field positions. Its first byte is `0x00`, which is outside the tag table (§2.1). The complete 20 bytes identify the block, and the next item starts at byte 20 of the block. A `0x00` byte at an item position that does not start the complete block makes the stream malformed at that byte.
+
+The block occurs in `NamingMatching` attribute records, including a record that an `End-of-ACIS-History-Section` name chain wraps (§3.2). In an `NMx_Matched_Entity-NamingMatching-attrib` or `NMx_edge_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib` record, the block follows the integer `-1` that ends the record's name-integer list, and one or more integers follow the block before the record terminator.
 
 ---
 
@@ -159,7 +174,7 @@ The class lineage is `Begin-of-ASM-History-Data`; `history_stream` is the second
 
 `stream_size_duplicate` is equal to `stream_size` or larger. `stream_size` is not always the `state_id` of the head `delta_state` (see `asm-open-items.md` HS-01).
 
-An ACIS 217/218 history partition begins directly with the first exact `delta_state` record. The record framer establishes the preceding solved-record boundary; identifier bytes inside payload strings do not select it.
+An ACIS 217/218 history partition begins with the framed `Begin-of-ACIS-History-Data` record or directly with the first exact `delta_state` record. The ACIS preamble has the name chain `0e 05 "Begin" 0e 02 "of" 0e 04 "ACIS" 0e 07 "History" 0d 04 "Data"` and the leaf token `history_stream`. Its body has the four integers and four references of the ASM preamble body. The record framer establishes the preceding solved-record boundary; identifier bytes inside payload strings do not select it.
 
 ### 3.2 `delta_state` records
 
@@ -182,7 +197,7 @@ Each history node is a linked construction state:
 
 Each `delta_state` body contains a BulletinBoard chain. A bulletin entry stores an old and new entity reference: null→entity is insertion, entity→null is deletion, and entity→entity is update.
 
-The BulletinBoard chain closes with its tagged-zero terminator. A second `04 0 11` sequence separates the state body from the following record sequence. On every `delta_state` record but the last, that `0x11` is the next `delta_state` record delimiter and the state owns no intervening entity records. The last `delta_state` record is followed by `End-of-ASM-History-Section`, the retained history entity snapshot, and `End-of-ASM-data`. These records use the ordinary SAB name-chain and payload grammar. An `End-of-ASM-History-Section` name chain immediately followed by an entity name chain wraps that snapshot record. The embedded name contains one or more components. The fields after its terminal identifier use the ordinary payload layout. Their ordered `0x0c` entity-reference tokens, including `-1` null references, use the construction-history revision namespace and are retained independently of the snapshot's local record ordinal. The old references across the BulletinBoard changes form a unique contiguous interval immediately after the active RecordTable. Snapshot local ordinal zero has the interval's first revision identity, and each following snapshot record increments that identity by one. `End-of-ASM-data` is excluded from the interval.
+The BulletinBoard chain closes with its tagged-zero terminator. A second `04 0 11` sequence separates the state body from the following record sequence. On every `delta_state` record but the last, that `0x11` is the next `delta_state` record delimiter and the state owns no intervening entity records. The last `delta_state` record is followed by `End-of-ASM-History-Section`, the retained history entity snapshot, and `End-of-ASM-data`. On the ACIS branch these records are `End-of-ACIS-History-Section`, the snapshot, and `End-of-ACIS-data`, with the same grammar. A snapshot can hold no record; the history-section name chain then wraps the end record directly. These records use the ordinary SAB name-chain and payload grammar. An `End-of-ASM-History-Section` name chain immediately followed by an entity name chain wraps that snapshot record. The embedded name contains one or more components. The fields after its terminal identifier use the ordinary payload layout. Their ordered `0x0c` entity-reference tokens, including `-1` null references, use the construction-history revision namespace and are retained independently of the snapshot's local record ordinal. The old references across the BulletinBoard changes form a unique contiguous interval immediately after the active RecordTable. Snapshot local ordinal zero has the interval's first revision identity, and each following snapshot record increments that identity by one. `End-of-ASM-data` is excluded from the interval.
 
 The linked `delta_state` chain runs from the current model toward the initial model. Historical entity membership is reconstructed from the identity map of the active RecordTable. Reversing an update `old -> new` keeps stable entity slot `new` and changes its record revision to `old`. Reversing an insertion `null -> new` removes slot `new`. Reversing a deletion `old -> null` adds slot `old` with record revision `old`. A complete chain accepts every transition without a missing slot or record revision and terminates at the singleton map `0 -> 0` for `asmheader`. The entity-slot-to-record-revision map of a state is the map before its own changes are reversed.
 
@@ -208,6 +223,12 @@ An analytic surface is untrimmed; its extent is independent of the face's vertex
 ```
 body → lump → shell → [subshell] → face → loop → coedge → edge → vertex → point
 ```
+
+An ACIS sheet shell can own faces with no shared edge or vertex. The native
+shell is an ownership container. CADIR represents each connected face component
+as a shell in the same region. Connectivity uses shared edge and vertex
+identities. Coincident positions do not join components. Each face keeps its
+native record identity; the lump and body ownership stay unchanged.
 
 Authoritative binding links:
 
