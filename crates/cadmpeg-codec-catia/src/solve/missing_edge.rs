@@ -2464,7 +2464,7 @@ fn standard_mesh_missing_edge_assignment_domains(
             // The search spends its states in the same order as the recorded
             // one, so it spends the same states, or all remaining ones when
             // fewer remain.
-            *remaining_states = remaining_states.saturating_sub(states);
+            *remaining_states = remaining_states.checked_sub(states).unwrap_or(0);
             return Ok(None);
         }
         let states_before = *remaining_states;
