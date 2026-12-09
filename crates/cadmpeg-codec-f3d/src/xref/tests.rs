@@ -208,6 +208,7 @@ fn external_reference_placements_project_as_root_occurrences_in_millimetres() {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0-occurrence-0".into(),
             ordinal: 0,
             occurrence_ordinal: 0,
@@ -681,7 +682,8 @@ fn local_occurrence_paths_belong_to_the_local_component_decoder() {
         .collect();
     assert!(!local_records.is_empty());
     let (placements, failures) =
-        super::occurrence_placements_with_failures(&bulk, &local_records, None, None).unwrap();
+        super::occurrence_placements_with_failures(&bulk, &local_records, None, None, None)
+            .unwrap();
     assert!(placements.is_empty());
     assert!(failures.is_empty());
     let mut root = Vec::new();
@@ -696,7 +698,7 @@ fn local_occurrence_paths_belong_to_the_local_component_decoder() {
         end: root.len(),
     }];
     let (placements, failures) =
-        super::occurrence_placements_with_failures(&root, &records, None, None).unwrap();
+        super::occurrence_placements_with_failures(&root, &records, None, None, None).unwrap();
     assert!(placements.is_empty());
     assert!(failures.is_empty());
 }
@@ -1054,6 +1056,120 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
     }
 }
 
+/// Insert `leading` path elements, each stored as its bytes and a u32
+/// discriminator, before the target of an attributed legacy placement.
+fn with_leading_path_elements(frame: &[u8], leading: &[Vec<u8>]) -> Vec<u8> {
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let mut body = frame.to_vec();
+    let count = u32::try_from(leading.len() + 1).unwrap();
+    body[prefix::PATH_COUNT..prefix::PATH_COUNT + 4].copy_from_slice(&count.to_le_bytes());
+    let mut inserted = Vec::new();
+    for element in leading {
+        inserted.extend_from_slice(element);
+        inserted.extend_from_slice(&2_u32.to_le_bytes());
+    }
+    body.splice(prefix::TARGET_REFERENCE..prefix::TARGET_REFERENCE, inserted);
+    body
+}
+
+#[test]
+fn attributed_legacy_placements_read_leading_path_elements_and_control_word_one() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+    use crate::test_support::legacy_attributed_external_placement;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let matrix = [
+        [0.0, -1.0, 0.0, 2.0],
+        [1.0, 0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0, 4.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let base = legacy_attributed_external_placement(role, true, Some(matrix));
+    let target = base[prefix::TARGET_REFERENCE..prefix::PATH_DISCRIMINATOR].to_vec();
+    let mut control_one = base.clone();
+    control_one[prefix::LEN + attributes::LEN + members::CONTROL] = 1;
+    for (frame, leading) in [
+        (control_one.clone(), Vec::new()),
+        (base.clone(), vec![vec![0]]),
+        (base.clone(), vec![target.clone()]),
+        (control_one, vec![vec![0], target.clone()]),
+    ] {
+        let frame = with_leading_path_elements(&frame, &leading);
+        let document = document_with_placement(role, frame.clone());
+        let decoded = F3dCodec
+            .decode(&mut Cursor::new(document), &DecodeOptions::default())
+            .unwrap();
+        let native = f3d_native(decoded.ir());
+        let reference = &native.xref_references[0];
+        assert_eq!(
+            reference
+                .transform
+                .map(crate::records::xref::XrefPlacementTransform::rows),
+            Some(matrix)
+        );
+        let source = reference.placement_source.as_ref().unwrap();
+        assert_eq!(source.carrier_record_index, 10);
+        assert_eq!(source.owner.as_ref().unwrap().target, 7);
+        let mut expected_frame = frame;
+        expected_frame[4..7].copy_from_slice(b"256");
+        assert_eq!(source.frame_bytes, expected_frame);
+        assert!(super::placement_source_matches(reference).unwrap());
+        let losses = &decoded.report().losses;
+        assert!(!losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::XrefPlacementMetadataNative.kind())
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn attributed_legacy_placement_refuses_a_leading_path_element_that_names_another_target() {
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+    use crate::layout::legacy_occurrence_target_reference as target;
+    use crate::test_support::legacy_attributed_external_placement;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let base = legacy_attributed_external_placement(role, true, None);
+    let stored = base[prefix::TARGET_REFERENCE..prefix::PATH_DISCRIMINATOR].to_vec();
+    let mut other_entity = stored.clone();
+    other_entity[target::TARGET_ENTITY..target::TARGET_ENTITY + 8]
+        .copy_from_slice(&4_u64.to_le_bytes());
+    let mut other_source = stored;
+    other_source[target::SOURCE_OCCURRENCE_IDENTITY..target::SOURCE_OCCURRENCE_IDENTITY + 8]
+        .copy_from_slice(&5_u64.to_le_bytes());
+    for frame in [
+        with_leading_path_elements(&base, &[other_entity]),
+        with_leading_path_elements(&base, &[other_source]),
+    ] {
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(document_with_placement(role, frame)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let native = f3d_native(decoded.ir());
+        assert!(native.xref_references[0].placement_source.is_none());
+        assert_eq!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind())
+                .count(),
+            1
+        );
+    }
+}
+
 #[test]
 fn attributed_legacy_placement_without_a_container_role_reports_its_loss() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
@@ -1192,6 +1308,7 @@ fn malformed_legacy_typed_placement_reports_its_role() {
         &super::indexed_records(&bytes),
         None,
         None,
+        None,
     )
     .unwrap();
 
@@ -1244,7 +1361,7 @@ fn malformed_role_placement_is_retained_as_a_decode_failure() {
     let records = super::indexed_records(&bytes);
 
     let (placements, failures) =
-        super::occurrence_placements_with_failures(&bytes, &records, None, None).unwrap();
+        super::occurrence_placements_with_failures(&bytes, &records, None, None, None).unwrap();
 
     assert!(placements.is_empty());
     assert_eq!(failures.len(), 1);
@@ -1522,164 +1639,6 @@ fn a_role_that_no_path_element_names_places_nothing() {
     assert_eq!(
         super::occurrence_transforms(&placements, "other"),
         Vec::new()
-    );
-}
-
-#[test]
-fn exact_component_insert_carriers_precede_structured_placements() {
-    let direct = [
-        [1.0, 0.0, 0.0, 7.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let structured = OccurrencePlacement {
-        frame_bytes: {
-            let mut frame = repeated_target_occurrence_record("role", 23, 27, None);
-            let owner = local_reference(8);
-            let start = frame.len() - owner.len();
-            frame[start..].copy_from_slice(&owner);
-            frame
-        },
-        occurrence_guid: Some(
-            "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-        ),
-        carrier_record_index: 23,
-        owner: Some(crate::records::xref::XrefLocalOwner {
-            target: 8,
-            type_guid: None,
-        }),
-        link_names: vec!["role".into()],
-        transform: Some([
-            [1.0, 0.0, 0.0, -5.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]),
-    };
-
-    let other = OccurrencePlacement {
-        frame_bytes: Vec::new(),
-        carrier_record_index: 24,
-        transform: None,
-        ..structured.clone()
-    };
-    let selected = super::occurrence_transforms_with_precedence(
-        vec![(23, direct), (23, direct)],
-        &[structured.clone(), other.clone()],
-        "role",
-    );
-    assert_eq!(selected.len(), 2);
-    assert_eq!(selected[0].transform, Some(direct));
-    assert_eq!(selected[0].carrier_record_index, 23);
-    assert_eq!(selected[0].owner, structured.owner);
-    assert_eq!(selected[0].occurrence_guid, structured.occurrence_guid);
-    assert_eq!(selected[0].frame_bytes, structured.frame_bytes);
-    assert_eq!(selected[1], other);
-    assert_eq!(
-        super::superseded_placement_count(&[(23, direct)], &[structured, other], "role"),
-        1
-    );
-    assert_eq!(
-        super::occurrence_transforms_with_precedence(vec![(25, direct)], &selected, "role").len(),
-        3
-    );
-}
-
-#[test]
-fn component_insert_selection_uses_stream_and_role_not_class_tag() {
-    let selected = [
-        [1.0, 0.0, 0.0, 7.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let ignored = [
-        [1.0, 0.0, 0.0, 9.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let selected_construction =
-        crate::records::feature::assembly_features::DesignComponentInsertConstruction {
-            relation_record_index: 1,
-            carrier_record_index: 2,
-            occurrence_identity: None,
-            neutron_role: "role".into(),
-            neutron_role_offset: 0,
-            occurrence_key: None,
-            placement: Some(
-                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
-                    scope: crate::records::identity::Located {
-                        value: selected.try_into().unwrap(),
-                        offset: 0,
-                    },
-                    carrier_offset: Some(0),
-                },
-            ),
-        };
-    let ignored_construction =
-        crate::records::feature::assembly_features::DesignComponentInsertConstruction {
-            neutron_role: "other".into(),
-            placement: Some(
-                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
-                    scope: crate::records::identity::Located {
-                        value: ignored.try_into().unwrap(),
-                        offset: 0,
-                    },
-                    carrier_offset: Some(0),
-                },
-            ),
-            ..selected_construction.clone()
-        };
-
-    assert_eq!(
-        super::select_component_insert_transforms(
-            [
-                ("stream", &selected_construction),
-                ("stream", &ignored_construction),
-                ("other-stream", &selected_construction),
-            ],
-            "stream",
-            "role"
-        ),
-        vec![(2, selected)]
-    );
-    let mut reference = super::parse(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        redirections_json("root.f3d", &[("part.f3d", "role")]).as_bytes(),
-    )
-    .unwrap()
-    .references
-    .remove(0);
-    reference.placement_source = Some(crate::records::xref::XrefPlacementSource {
-        frame_bytes: Vec::new().into(),
-        occurrence_guid: None,
-        stream: "stream".into(),
-        carrier_record_index: 2,
-        owner: None,
-    });
-    reference.transform = Some(selected.try_into().unwrap());
-    let mut other = reference.clone();
-    other.ordinal = 1;
-    other
-        .placement_source
-        .as_mut()
-        .unwrap()
-        .carrier_record_index = 3;
-    let references = [other, reference];
-    assert_eq!(
-        super::component_insert_reference(&references, "stream", &selected_construction)
-            .unwrap()
-            .ordinal,
-        0
-    );
-    assert!(
-        super::component_insert_reference(&references, "other-stream", &selected_construction)
-            .is_none()
     );
 }
 
@@ -1990,5 +1949,9 @@ mod legacy_path_pose;
 mod reference_rows;
 
 mod compact_generation;
+mod compact_legacy_placement;
 mod local_path_closure;
 mod partial_tables;
+
+mod component_insert_selection;
+mod legacy_moved_carrier;

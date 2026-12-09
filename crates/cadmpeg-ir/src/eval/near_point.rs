@@ -4,6 +4,7 @@
 
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
+use super::pole_hull_bounds;
 #[cfg(test)]
 use super::tests;
 use super::{
@@ -17,6 +18,7 @@ use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::ResourceLimit;
+use std::cmp::Ordering;
 
 /// [`super::nurbs_surface_parameter_near_point`], with the local evaluation
 /// at the candidate when it has one. `start` is a local evaluation that may
@@ -68,7 +70,7 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                 )
             }
             None => {
-                let mut best = None;
+                let mut nodes = Vec::new();
                 for u_index in 0..=COARSE_GRID {
                     let Some(u_index) = f64_from_index(u_index) else {
                         return Ok(None);
@@ -87,21 +89,46 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
                         else {
                             return Ok(None);
                         };
-                        let at = FinitePoint2::from_coordinates(u, v);
-                        let Some((candidate, local)) = finite_or_refusal(
-                            nurbs_surface_point_keeping(admission, surface, at, None),
-                        )?
-                        else {
-                            return Ok(None);
-                        };
-                        let distance = candidate.distance(point);
-                        if best.is_none_or(|(_, best_distance)| distance < best_distance) {
-                            best = Some((at, distance));
-                            accepted_local = local;
-                        }
+                        nodes.push((u, v));
                     }
                 }
-                let Some((best, _)) = best else {
+                // A node whose lower bound exceeds the best distance found
+                // cannot be the first minimum, so it is not evaluated.
+                let bounds =
+                    pole_hull_bounds::coarse_node_lower_bounds(admission, surface, &nodes, point)?
+                        .unwrap_or_else(|| nodes.iter().map(|_| 0.0).collect());
+                let mut order = (0..nodes.len()).collect::<Vec<_>>();
+                order.sort_by(|left, right| {
+                    bounds[*left]
+                        .total_cmp(&bounds[*right])
+                        .then(left.cmp(right))
+                });
+                let mut best: Option<(usize, FinitePoint2, f64)> = None;
+                for index in order {
+                    if best.is_some_and(|(_, _, best_distance)| bounds[index] > best_distance) {
+                        break;
+                    }
+                    let (u, v) = nodes[index];
+                    let at = FinitePoint2::from_coordinates(u, v);
+                    let Some((candidate, local)) = finite_or_refusal(nurbs_surface_point_keeping(
+                        admission, surface, at, None,
+                    ))?
+                    else {
+                        return Ok(None);
+                    };
+                    let distance = candidate.distance(point);
+                    if best.is_none_or(|(best_index, _, best_distance)| {
+                        match distance.partial_cmp(&best_distance) {
+                            Some(Ordering::Less) => true,
+                            Some(Ordering::Equal) => index < best_index,
+                            _ => false,
+                        }
+                    }) {
+                        best = Some((index, at, distance));
+                        accepted_local = local;
+                    }
+                }
+                let Some((_, best, _)) = best else {
                     return Ok(None);
                 };
                 best

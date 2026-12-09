@@ -186,7 +186,8 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         .is_some_and(|a| !a.is_empty())
         && !whole_sketch_region_query(query)
     {
-        return Err("deterministic sketch-region subsets are not supported yet".into());
+        return single_region_subset(query, inputs)
+            .map_err(|_| "deterministic sketch-region subsets are not supported yet".into());
     }
     if !matches!(
         query.get("btType").and_then(Value::as_str),
@@ -217,6 +218,31 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
     }
     Ok(Profile::Sketch(sketch))
 }
+
+fn single_region_subset(query: &Value, inputs: &topology::Inputs<'_>) -> Reading<Profile> {
+    if query.get("btType").and_then(Value::as_str) != Some("BTMIndividualSketchRegionQuery-140")
+        || !matches!(
+            query.get("filterInnerLoops"),
+            None | Some(Value::Bool(false))
+        )
+    {
+        return Err("the sketch-region subset is unresolved".into());
+    }
+    let sketch_id = id("sketch", text(query, "featureId")?);
+    let sketches = inputs.sketches.borrow();
+    let solved = sketch::find(&sketches, &sketch_id)
+        .ok_or("the selected sketch has no resolved geometry and plane")?;
+    if solved.has_native_geometry() {
+        return Err("the selected sketch contains unresolved geometry".into());
+    }
+    let sketch = solved.id.clone();
+    drop(sketches);
+    if !super::regions::single_region(&sketch, inputs)? {
+        return Err("the sketch-region subset is unresolved".into());
+    }
+    Ok(Profile::Sketch(sketch))
+}
+
 /// A sketch-region query whose query string selects every region of its sketch. Its
 /// `deterministicIds` are the regions that string resolved to at the last regeneration, so the
 /// string, not the list, is the selection.
@@ -618,6 +644,10 @@ pub(super) fn validate_dependencies(
                 query.get("deterministicIds").is_some()
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
+                // A creation query names the feature that made the operand; a later
+                // feature may have re-identified it, and that feature produces the
+                // stored id.
+                let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
@@ -627,7 +657,9 @@ pub(super) fn validate_dependencies(
                         .as_str()
                         .ok_or("feature dependency deterministic id must be a string")?;
                     let producer = inputs.producer(ordinal, selected, kind)?;
-                    if explicit.iter().any(|named| named != &producer) {
+                    if explicit.iter().any(|named| {
+                        named != &producer && !(created && inputs.created_before(named, &producer))
+                    }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
                                 .into(),
@@ -638,6 +670,13 @@ pub(super) fn validate_dependencies(
                         .or_default()
                         .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
+                }
+                if created {
+                    for named in explicit.iter().rev() {
+                        if !producers.contains(named) {
+                            producers.insert(0, named.clone());
+                        }
+                    }
                 }
             } else {
                 producers = explicit;
@@ -799,6 +838,33 @@ pub(super) fn map(
                 Some("LENGTH") => ("lengthValue", Dimension::Length),
                 Some("ANGLE") => ("angleValue", Dimension::Angle),
                 Some("NUMBER") => ("numberValue", Dimension::Scalar),
+                Some("ANY") => {
+                    let source = parameter(feature, "anyValue")?;
+                    let dimensions = [Dimension::Scalar, Dimension::Length, Dimension::Angle];
+                    let dimension = dimensions
+                        .into_iter()
+                        .find(|dimension| {
+                            source
+                                .get("expression")
+                                .and_then(Value::as_str)
+                                .is_some_and(|text| {
+                                    super::expression::evaluate(text, *dimension, history).is_ok()
+                                })
+                        })
+                        .or_else(|| {
+                            dimensions.into_iter().find(|dimension| {
+                                super::expression::stored(source, *dimension).is_some()
+                                    && (*dimension != Dimension::Scalar
+                                        || source
+                                            .get("units")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("")
+                                            .is_empty())
+                            })
+                        })
+                        .ok_or("the ANY variable is not a supported numeric quantity")?;
+                    ("anyValue", dimension)
+                }
                 _ => return Err("this variable type is not supported yet".into()),
             };
             let source = parameter(feature, key)?;
@@ -810,7 +876,8 @@ pub(super) fn map(
                     .and_then(|expression| {
                         super::expression::evaluate(expression, dimension, history).ok()
                     });
-            let cached = super::expression::stored(source, dimension);
+            let cached = super::expression::stored(source, dimension)
+                .or_else(|| inputs.variable_value(name, dimension));
             if !suppressed && evaluated.is_none() && cached.is_none() {
                 super::expression::evaluate(text(source, "expression")?, dimension, history)?;
             }
@@ -836,7 +903,7 @@ pub(super) fn map(
                 usage.account(&["description"]);
             }
             usage.account(&["mode", "name", "variableType", key]);
-            for inactive in ["lengthValue", "angleValue", "numberValue"] {
+            for inactive in ["lengthValue", "angleValue", "numberValue", "anyValue"] {
                 if inactive != key {
                     usage.account(&[inactive]);
                 }
@@ -1024,6 +1091,9 @@ pub(super) fn map(
             let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
             shell(feature, ordinal, &state, history, staged)
         }
+        "loft" => Err(Refusal::form(
+            "loft: stored geometry replay is unresolved; design sections are projected separately",
+        )),
         other => Err(format!("{other} features are not supported yet").into()),
     }
 }

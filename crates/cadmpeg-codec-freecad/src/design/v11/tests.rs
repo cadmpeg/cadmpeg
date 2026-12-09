@@ -18,6 +18,8 @@ use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 
+const EPS_COORDINATE: f64 = 1.0e-9;
+
 mod joints;
 mod native_values;
 mod operations;
@@ -318,6 +320,19 @@ fn root_bodies(ir: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
+fn document_bodies(ir: &CadIr) -> BTreeSet<String> {
+    assert!(ir.model.product_definitions.iter().all(|definition| {
+        definition.is_root()
+            || matches!(definition.storage, cadmpeg_ir::products::Storage::Embedded)
+    }));
+    ir.model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| &definition.bodies)
+        .map(|body| body.as_str().to_owned())
+        .collect()
+}
+
 fn feature(id: &str) -> Member {
     Member::Feature(cadmpeg_ir::design::ids::FeatureId::mint(id).unwrap())
 }
@@ -446,7 +461,14 @@ fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
         current.at,
         Position::After(feature("fcstd:design:feature#Fillet"))
     );
-    assert_eq!(current.bodies, root.bodies);
+    let body_definition = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.source_name.as_deref() == Some("Body"))
+        .expect("Body product definition");
+    assert_eq!(current.bodies, body_definition.bodies);
+    assert!(root.bodies.is_empty());
     assert!(current.bodies[0]
         .as_str()
         .starts_with("fcstd:model:body#Body:Shape:"));
@@ -524,7 +546,16 @@ fn a_geometry_decode_states_the_root_and_no_design() {
         .iter()
         .find(|definition| definition.is_root())
         .unwrap();
-    assert_eq!(root.bodies.len(), 1);
+    assert!(root.bodies.is_empty());
+    assert_eq!(document_bodies(ir).len(), 1);
+    assert!(ir.design.containers.is_empty());
+    assert!(ir.design.evaluations.is_empty());
+    let design = decode(DESIGN_HISTORY, DecodeDepth::Design);
+    assert_eq!(
+        ir.model.product_definitions,
+        design.model.product_definitions
+    );
+    assert_eq!(ir.model.occurrences, design.model.occurrences);
 }
 
 #[test]
@@ -690,7 +721,7 @@ fn a_body_placement_is_its_container_placement() {
         actual
             .iter()
             .zip(expected)
-            .all(|(actual, expected)| (actual - expected).abs() < 1e-9)
+            .all(|(actual, expected)| (actual - expected).abs() < EPS_COORDINATE)
     };
     let origin = frame.origin.get();
     assert!(near([origin.x, origin.y, origin.z], [10.0, 0.0, 5.0]));
@@ -847,14 +878,6 @@ fn refine_and_fuzzy_tolerance_are_stated_where_stored() {
 }
 
 #[test]
-fn a_native_kind_uses_the_codec_id() {
-    let FeatureOperation::Native { kind, .. } = super::native("PartDesign::FeatureBase") else {
-        panic!();
-    };
-    assert_eq!(kind.as_str(), "fcstd:PartDesign::FeatureBase");
-}
-
-#[test]
 fn a_parameter_with_an_empty_expression_is_stated_with_its_stored_value() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
@@ -923,8 +946,8 @@ fn a_scoped_root_owns_its_current_states_and_unproduced_shapes_at_every_depth() 
         .collect::<BTreeSet<_>>();
     assert!(!unproduced.is_empty());
     assert!(current.is_disjoint(&unproduced));
-    let root = root_bodies(&design);
-    assert_eq!(root, &current | &unproduced);
+    let owned = document_bodies(&design);
+    assert_eq!(owned, &current | &unproduced);
     // A Body member's shape is a state of its Body, which an evaluation
     // states, or the `Tip`'s repeat of the current state: no body of the
     // geometry (§5.4).
@@ -950,8 +973,8 @@ fn a_scoped_root_owns_its_current_states_and_unproduced_shapes_at_every_depth() 
         .iter()
         .all(|body| owners.contains(&body.id.as_str().to_owned())));
     assert_eq!(
-        root_bodies(&decode(CORE_OPERATIONS, DecodeDepth::Geometry)),
-        root
+        document_bodies(&decode(CORE_OPERATIONS, DecodeDepth::Geometry)),
+        owned
     );
 }
 

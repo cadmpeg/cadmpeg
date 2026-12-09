@@ -40,6 +40,8 @@ use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, FaceReference, SecondDirection, Termination,
 };
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 /// `Boss` of a part, with its state, its notes, its dimensions by name, and
 /// the quantity of each dimension bound.
 struct Boss {
@@ -319,7 +321,7 @@ fn a_depth_that_only_the_lanes_hold_is_a_literal() {
     );
     assert!(matches!(
         ends(&boss).1,
-        Limit::Amount(Dimension::Literal(depth)) if (depth.get() - 12.0).abs() < 1e-12
+        Limit::Amount(Dimension::Literal(depth)) if (depth.get() - 12.0).abs() < EPS_VALUE
     ));
     assert_eq!(boss.unstated, None);
 }
@@ -379,7 +381,7 @@ fn a_two_direction_extrude_binds_only_the_depth_its_record_lists() {
     let (start, end) = ends(&boss);
     assert!(boss.holds(start, "D2"));
     assert!(matches!(end, Limit::Amount(Dimension::Literal(depth))
-        if (depth.get() - 10.0).abs() < 1e-12));
+        if (depth.get() - 10.0).abs() < EPS_VALUE));
     assert_eq!(
         boss.bound.get(&boss.dimensions["D2"]),
         Some(&ValueKind::Quantity(Quantity::LENGTH))
@@ -586,6 +588,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             linear: ir.tolerances.linear.get(),
             configured: &configured,
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -620,4 +623,25 @@ fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     let held = boss(&[("D1", "10")], None, |_, _| {});
     assert!(!held.unread(free));
     assert!(!held.unread("the body form of an extrude"));
+}
+
+#[test]
+fn a_picture_before_a_base_extrude_does_not_supply_a_boolean_target() {
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Picture" Type="Sketch Picture" id="20"/><Extrusion Name="Boss" Type="BossExtrude" id="21" Operation="Join"><Dimension Name="Depth">2mm</Dimension></Extrusion></Keywords>"#,
+        &[("moSketchBitmap_c", "Picture", 20), ("moExtrusion_c", "Boss", 21)],
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
 }

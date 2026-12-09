@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::super::steps::{step_with_revisions, Current, Geometry, RevisionDiff, Versions};
+use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
+use cadmpeg_ir::design::evaluation::{
+    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+};
+use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
+use std::collections::HashMap;
+
+fn edge(end: i64, parameter: f64) -> Edge {
+    Edge {
+        id: EdgeId::mint("f3d:brep:entity#7").unwrap(),
+        carrier: EdgeCarrier::new(
+            Some(CurveId::mint("f3d:brep:entity#10").unwrap()),
+            Some([0.0, parameter]),
+        )
+        .unwrap(),
+        ends: Some(EdgeEnds::new(
+            VertexId::mint("f3d:brep:entity#30").unwrap(),
+            VertexId::mint(format!("f3d:brep:entity#{end}")).unwrap(),
+        )),
+        tolerance: None,
+    }
+}
+
+fn topology(edge: Edge) -> Topology {
+    Topology {
+        edges: vec![edge],
+        ..Topology::default()
+    }
+}
+
+fn revisions(revision: i64) -> HashMap<i64, i64> {
+    [(7, revision), (10, 10), (30, 30)].into_iter().collect()
+}
+
+#[test]
+fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
+    let current = topology(edge(31, 20.0));
+    let target = topology(edge(32, 5.0));
+    let head_versions = revisions(70);
+    let target_versions = revisions(71);
+    let diff = RevisionDiff::between(
+        Some(&head_versions),
+        Some(&target_versions),
+        Some(&head_versions),
+        &WorkBudget::new(3),
+    )
+    .unwrap();
+    let mut delta = StateDelta::default();
+    step_with_revisions(
+        &target,
+        &target,
+        Geometry {
+            head: &target,
+            current: &current,
+        },
+        &Versions::new(&target, &Current::new(&current)),
+        &diff,
+        None,
+        &mut delta,
+    )
+    .unwrap();
+    assert_eq!(delta.records.edges, target.edges);
+    assert!(delta.removed.is_empty());
+
+    let scope = ProductDefinitionId::mint("test:design:definition#scope").unwrap();
+    let base_id = EvaluationId::mint("test:design:evaluation#base").unwrap();
+    let target_id = EvaluationId::mint("test:design:evaluation#target").unwrap();
+    let mut ir = CadIr::empty();
+    for (id, base, delta) in [
+        (
+            base_id.clone(),
+            StateBase::Empty,
+            StateDelta {
+                records: current,
+                ..StateDelta::default()
+            },
+        ),
+        (target_id.clone(), StateBase::Evaluation(base_id), delta),
+    ] {
+        ir.design.evaluations.push(Evaluation {
+            id,
+            scope: scope.clone(),
+            configuration: None,
+            of: Evaluated::State(Position::After(Member::Feature(super::feature_id("split")))),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent { base, delta }),
+            native_ref: None,
+        });
+    }
+    let resolved = ir
+        .resolved_evaluation_state(&target_id, &ResourceLimits::default())
+        .unwrap();
+    assert_eq!(resolved.records().edges, target.edges);
+}
+
+#[test]
+fn changed_edge_uses_archived_value_instead_of_equal_head_value() {
+    let before = topology(edge(31, 20.0));
+    let after = topology(edge(32, 5.0));
+    let diff = RevisionDiff::between(
+        Some(&revisions(70)),
+        Some(&revisions(71)),
+        Some(&revisions(70)),
+        &WorkBudget::new(3),
+    )
+    .unwrap();
+    let mut delta = StateDelta::default();
+    step_with_revisions(
+        &before,
+        &after,
+        Geometry {
+            head: &after,
+            current: &before,
+        },
+        &Versions::new(&after, &Current::new(&before)),
+        &diff,
+        None,
+        &mut delta,
+    )
+    .unwrap();
+    assert_eq!(delta.records.edges, after.edges);
+}
+
+#[test]
+fn equal_active_revisions_leave_the_delta_empty() {
+    let state = topology(edge(32, 5.0));
+    let versions = revisions(71);
+    let diff = RevisionDiff::between(
+        Some(&versions),
+        Some(&versions),
+        Some(&versions),
+        &WorkBudget::new(3),
+    )
+    .unwrap();
+    let mut delta = StateDelta::default();
+    step_with_revisions(
+        &state,
+        &state,
+        Geometry {
+            head: &state,
+            current: &state,
+        },
+        &Versions::new(&state, &Current::new(&state)),
+        &diff,
+        None,
+        &mut delta,
+    )
+    .unwrap();
+    assert_eq!(delta, StateDelta::default());
+}
+
+#[test]
+fn revision_comparison_refuses_work_beyond_its_table_allowance() {
+    let versions = revisions(71);
+    assert!(RevisionDiff::between(
+        Some(&versions),
+        Some(&versions),
+        Some(&versions),
+        &WorkBudget::new(2)
+    )
+    .is_err());
+}
+
+#[test]
+fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
+    use super::super::steps::{Change, Stepper};
+    use crate::history::stored_states::{Sink, StateRecords, Want};
+    use std::collections::HashSet;
+
+    let current = topology(edge(31, 20.0));
+    let archived = topology(edge(32, 5.0));
+    let names = HashSet::new();
+    let indexed = Current::new(&current);
+    let want = |state| Want {
+        state,
+        consumed: std::collections::BTreeSet::default(),
+    };
+    let mut stepper = Stepper::new(
+        vec![Some(want(9)), Some(want(8)), Some(want(7))],
+        false,
+        &indexed,
+        &names,
+        "f3d:brep",
+    );
+    stepper.revisions(9, revisions(70));
+    stepper.head(archived.clone(), 0);
+    for (state, revision) in [(8, 71), (7, 70)] {
+        stepper.revisions(state, revisions(revision));
+        stepper.state(
+            &want(state),
+            Ok(StateRecords {
+                records: archived.clone(),
+                projected_ends: 0,
+                unknowns: Vec::new(),
+                notes: Vec::new(),
+                helix_axes_assumed: 0,
+                sequence: 0,
+                dirty: None,
+            }),
+        );
+    }
+    let steps = stepper.finish();
+    assert_eq!(steps.changes.len(), 2);
+    for (change, expected) in steps.changes.iter().zip([&archived, &current]) {
+        let Change::Stepped(delta, _) = change else {
+            panic!("state step failed");
+        };
+        assert_eq!(delta.records.edges, expected.edges);
+        assert!(delta.removed.is_empty());
+    }
+}

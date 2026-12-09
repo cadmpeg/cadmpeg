@@ -20,8 +20,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PathRead, PlaneTarget, SplitTool,
-    Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitTool, Termination,
+    TrimSide,
 };
 
 use super::selections::SketchData;
@@ -118,6 +118,18 @@ fn missing(operation: &Operation) -> Option<&'static str> {
             Some("the attached plate has an attachment edge outside the v11 wall contract")
         }
         _ => None,
+    }
+}
+
+fn extrusion_termination_unread(extent: &Extent) -> bool {
+    match extent {
+        Extent::One(side) | Extent::Symmetric(side) => {
+            matches!(side.termination, Termination::Unread)
+        }
+        Extent::Two { first, second } => {
+            matches!(first.termination, Termination::Unread)
+                || matches!(second.termination, Termination::Unread)
+        }
     }
 }
 
@@ -263,12 +275,12 @@ fn project(
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
-        Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(new::Sweep {
+        Operation::Sweep { profile, path, op } => FeatureOperation::Sweep(Box::new(new::Sweep {
             section: new::SweepSection::Profile(selections::state_profile(
                 Some(profile),
                 sketches,
             )?),
-            path: path_selection(path)?,
+            path: selections::path_read(path)?,
             controls: new::SweepControls {
                 orientation: None,
                 twist: None,
@@ -282,7 +294,7 @@ fn project(
                 end: None,
             },
             transition: None,
-            output: swept::output(BodyBoolean::NewBody, Some(true)),
+            output: swept::output(*op, Some(true)),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
@@ -401,7 +413,10 @@ fn extrude(
     if drafted(extent) {
         reasons.push(format!("draft: {DRAFT}"));
     }
-    let span = match extrude_span(extent, &mut reasons) {
+    if extrusion_termination_unread(extent) {
+        reasons.push("extent: the extrusion termination is unread".to_owned());
+    }
+    let span = match extrude_span(extent) {
         Ok(span) => Some(span),
         Err(reason) => {
             reasons.push(format!("extent: {reason}"));
@@ -441,23 +456,15 @@ fn drafted(extent: &Extent) -> bool {
     }
 }
 
-fn extrude_span(extent: &Extent, reasons: &mut Vec<String>) -> Projected<Span<Length>> {
-    let mut side_limit =
-        |side: &crate::feature::operation::Side| match termination(&side.termination) {
-            Err(NEXT_EXIT) => {
-                reasons.push(format!("extent: {NEXT_EXIT}"));
-                Ok(Limit::Unread)
-            }
-            other => other,
-        };
+fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
     Ok(match extent {
         Extent::One(side) => Span::Between {
             start: Box::new(Limit::AtOrigin),
-            end: Box::new(side_limit(side)?),
+            end: Box::new(termination(&side.termination)?),
         },
         Extent::Two { first, second } => Span::Between {
-            start: Box::new(side_limit(second)?),
-            end: Box::new(side_limit(first)?),
+            start: Box::new(termination(&second.termination)?),
+            end: Box::new(termination(&first.termination)?),
         },
         Extent::Symmetric(side) => match termination(&side.termination)? {
             Limit::Amount(amount) => Span::Symmetric {
@@ -479,7 +486,8 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
             Length::new(length.get()).ok_or("the length is invalid")?,
         )),
         Termination::ThroughAll => Limit::ThroughAll,
-        Termination::ThroughNext => return Err(NEXT_EXIT),
+        Termination::ToFirst => Limit::Next,
+        Termination::Unread => Limit::Unread,
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
         Termination::ToFace { native } => Limit::ToGeometry {
             target: selections::native(native)?,
@@ -496,10 +504,6 @@ fn plane_of(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Plane>,
 > {
     swept::plane(target.plane, target.native.as_str(), Some(target.source))
-}
-
-fn path_selection(path: &PathRead) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
-    selections::path_read(path)
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

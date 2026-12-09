@@ -144,6 +144,7 @@ pub(super) fn as_built_operand_frame_link(
         .and_then(|length| usize::try_from(length).ok());
     if design::assembly::rigid_as_built_scope(scope)
         || design::assembly::compact_placement_as_built_scope(scope)
+        || design::assembly::wide_as_built_scope(scope)
     {
         let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
             return false;
@@ -202,7 +203,9 @@ pub(super) fn as_built_locator_layout(
         .get(&u64::from(link.locator_record_index))
         .copied();
     let length = usize::try_from(path.byte_offset().checked_sub(link.locator_byte_offset)?).ok()?;
-    if design::assembly::compact_placement_as_built_scope(scope) {
+    if design::assembly::wide_as_built_scope(scope) {
+        design::assembly::RigidGroupLocatorLayout::admit_assemble(registered, length)
+    } else if design::assembly::compact_placement_as_built_scope(scope) {
         design::assembly::RigidGroupLocatorLayout::admit_compact_as_built(registered, length)
     } else {
         design::assembly::RigidGroupLocatorLayout::admit(registered, length)
@@ -237,58 +240,60 @@ pub(super) fn valid_assembly_operand_path_link(
         .operand_frame_variant()
         .is_some_and(design::assembly::AssemblyOperandFrameVariant::is_wide_family)
         || design::assembly::wide_as_built_scope(scope);
-    let (locator_length, scope_backlink, wrapper_reference) =
-        if compact_as_built || design::assembly::rigid_as_built_scope(scope) {
-            let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
-                return false;
-            };
-            if compact_as_built && !path.admitted_by_type() {
-                return false;
-            }
-            let (length, backlink, wrapper, _, _) = layout.offsets();
-            (
-                u64_from_index(length),
-                u64_from_index(backlink + 1),
-                u64_from_index(wrapper + 1),
-            )
-        } else if wide {
-            use crate::layout::assembly_wide_operand_path_identity_locator as identity;
-            use crate::layout::assembly_wide_operand_path_matrix_locator as matrix;
-            let (length, backlink, wrapper) = match path
-                .byte_offset()
-                .checked_sub(link.locator_byte_offset)
-                .and_then(|length| usize::try_from(length).ok())
-            {
-                Some(identity::LEN) => (
-                    identity::LEN,
-                    identity::SCOPE_BACKLINK,
-                    identity::WRAPPER_REFERENCE,
-                ),
-                Some(matrix::LEN) => (
-                    matrix::LEN,
-                    matrix::SCOPE_BACKLINK,
-                    matrix::WRAPPER_REFERENCE,
-                ),
-                _ => return false,
-            };
-            (
-                u64_from_index(length),
-                u64_from_index(backlink + 1),
-                u64_from_index(wrapper + 1),
-            )
-        } else if variable_reference {
-            (
-                u64_from_index(variable_path_locator::LEN),
-                u64_from_index(variable_path_locator::SCOPE_BACKLINK + 1),
-                u64_from_index(variable_path_locator::WRAPPER_REFERENCE + 1),
-            )
-        } else {
-            (
-                u64_from_index(path_locator::LEN),
-                u64_from_index(path_locator::SCOPE_BACKLINK + 1),
-                u64_from_index(path_locator::WRAPPER_REFERENCE + 1),
-            )
+    let (locator_length, scope_backlink, wrapper_reference) = if compact_as_built
+        || design::assembly::rigid_as_built_scope(scope)
+        || design::assembly::wide_as_built_scope(scope)
+    {
+        let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
+            return false;
         };
+        if compact_as_built && !path.admitted_by_type() {
+            return false;
+        }
+        let (length, backlink, wrapper, _, _) = layout.offsets();
+        (
+            u64_from_index(length),
+            u64_from_index(backlink + 1),
+            u64_from_index(wrapper + 1),
+        )
+    } else if wide {
+        use crate::layout::assembly_wide_operand_path_identity_locator as identity;
+        use crate::layout::assembly_wide_operand_path_matrix_locator as matrix;
+        let (length, backlink, wrapper) = match path
+            .byte_offset()
+            .checked_sub(link.locator_byte_offset)
+            .and_then(|length| usize::try_from(length).ok())
+        {
+            Some(identity::LEN) => (
+                identity::LEN,
+                identity::SCOPE_BACKLINK,
+                identity::WRAPPER_REFERENCE,
+            ),
+            Some(matrix::LEN) => (
+                matrix::LEN,
+                matrix::SCOPE_BACKLINK,
+                matrix::WRAPPER_REFERENCE,
+            ),
+            _ => return false,
+        };
+        (
+            u64_from_index(length),
+            u64_from_index(backlink + 1),
+            u64_from_index(wrapper + 1),
+        )
+    } else if variable_reference {
+        (
+            u64_from_index(variable_path_locator::LEN),
+            u64_from_index(variable_path_locator::SCOPE_BACKLINK + 1),
+            u64_from_index(variable_path_locator::WRAPPER_REFERENCE + 1),
+        )
+    } else {
+        (
+            u64_from_index(path_locator::LEN),
+            u64_from_index(path_locator::SCOPE_BACKLINK + 1),
+            u64_from_index(path_locator::WRAPPER_REFERENCE + 1),
+        )
+    };
     let Some(path_byte_offset) = link.locator_byte_offset.checked_add(locator_length) else {
         return false;
     };
@@ -752,4 +757,50 @@ pub(super) fn valid_component_pattern_occurrences(
                         && occurrence.transform() == Some(row.instance.transform)
                 })
         })
+}
+
+/// A joint motion's activation bytes belong to a record of one to three
+/// word-`3` freedom entries and sit where its layout places them: the lock
+/// byte inside the first entry, and the suppression and light-bulb bytes in
+/// one suffix after the last entry.
+pub(super) fn joint_activation_offsets_hold(
+    motion: &records::feature::joint_motion::DesignJointMotion,
+) -> bool {
+    use crate::layout::{assembly_freedom_entry as entry, assembly_motion_suffix as suffix};
+    let Some(activation) = motion.activation else {
+        return true;
+    };
+    if !motion.entry_words.is_empty() || motion.freedoms.len() > 3 {
+        return false;
+    }
+    let (Some(first), Some(last)) = (motion.freedoms.first(), motion.freedoms.last()) else {
+        return false;
+    };
+    let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
+    let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
+    let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
+    activation.locked.offset.checked_add(lock_to_code) == Some(first.offset)
+        && activation
+            .suppressed
+            .offset
+            .checked_add(suppressed_to_light_bulb)
+            == Some(activation.light_bulb.offset)
+        && last
+            .offset
+            .checked_add(code_to_entry_end)
+            .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+}
+
+/// Validate the activation offsets of each joint motion.
+pub(super) fn validate_joint_activations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
+    for motion in &ctx.native.design_joint_motions {
+        if !joint_activation_offsets_hold(motion) {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "joint motion activation bytes lie outside its motion record layout",
+                Some(motion.id.clone()),
+            );
+        }
+    }
 }

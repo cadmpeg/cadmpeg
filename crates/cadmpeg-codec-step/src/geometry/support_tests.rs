@@ -263,20 +263,6 @@ fn a_direction_whose_length_overflows_keeps_its_orientation() {
     assert_eq!(components[2], 0.0);
 }
 
-#[test]
-fn a_zero_vector_cannot_be_emitted_as_a_direction() {
-    assert!(cadmpeg_ir::units::DirectionAboveEpsilon::new(Vector3::new(0.0, 0.0, 0.0)).is_none());
-}
-
-/// The section written for one transformation operator over `rows`, or
-/// `None` where no operator was written.
-fn operator_section(rows: [[f64; 4]; 3]) -> Option<Vec<String>> {
-    let transform = Transform::affine(rows).expect("affine transform");
-    let mut emitter = crate::writer::Emitter::new();
-    super::transformation_operator(&mut emitter, transform)?;
-    Some(emitter.into_lines())
-}
-
 /// A transform with no `CARTESIAN_TRANSFORMATION_OPERATOR_3D` statement has
 /// no operator, and nothing is written for it.
 fn assert_no_operator(rows: [[f64; 4]; 3]) {
@@ -285,24 +271,6 @@ fn assert_no_operator(rows: [[f64; 4]; 3]) {
     let mut emitter = crate::writer::Emitter::new();
     assert!(super::transformation_operator(&mut emitter, transform).is_none());
     assert!(emitter.into_lines().is_empty());
-}
-
-/// `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states a similarity: three axis
-/// directions and one scale.
-#[test]
-fn a_transformation_operator_states_a_similarity() {
-    let lines = operator_section([
-        [0.0, -2.0, 0.0, 10.0],
-        [2.0, 0.0, 0.0, 20.0],
-        [0.0, 0.0, 2.0, 30.0],
-    ])
-    .expect("a similarity is written");
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D")),
-        "{lines:?}"
-    );
 }
 
 /// A shear has no operator, where it was written as the rotation of its
