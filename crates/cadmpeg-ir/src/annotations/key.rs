@@ -106,11 +106,11 @@ impl AnnotationKey {
     }
 
     /// The key with each id it holds replaced by `map` of that id.
-    pub(super) fn map(&self, mut map: impl FnMut(&str) -> String) -> Self {
+    pub(super) fn map<'m>(&self, mut map: impl FnMut(&str) -> &'m str) -> Self {
         match self.target() {
             AnnotationTarget::Entity(id) => Self(Arc::from(map(id))),
             AnnotationTarget::Delta { qualifier, record } => {
-                Self::qualified(&map(qualifier), &map(record))
+                Self::qualified(map(qualifier), map(record))
             }
         }
     }

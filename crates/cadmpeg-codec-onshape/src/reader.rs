@@ -897,6 +897,20 @@ fn studio_in(
                 Ok(operation)
             })
         };
+        if dependencies.is_empty()
+            && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
+            && sweep::validate_record(feature).is_ok()
+        {
+            if let Ok(resolved) = features::validate_dependencies(
+                feature,
+                &Operation::Sweep,
+                ordinal,
+                &inputs,
+                &history,
+            ) {
+                dependencies = resolved;
+            }
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
