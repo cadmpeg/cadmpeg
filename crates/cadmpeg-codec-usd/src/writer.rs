@@ -428,6 +428,8 @@ struct Writer<'ir> {
     physics: physics::Plan,
     /// Meshes the faces of bodies with no tessellation.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
+    /// The bodies whose B-rep faces the tessellator meshed ahead.
+    ahead: brep_array::Ahead<'ir>,
     /// The identity index of the model.
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
@@ -623,6 +625,7 @@ impl<'ir> Writer<'ir> {
                 out
             },
             definition_meshes,
+            ahead: brep_array::Ahead::default(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
                 cadmpeg_tessellate::Options::default(),

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes a body's B-rep as a `BrepArray` prim (spec §17).
 
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
@@ -18,6 +21,27 @@ pub(super) struct BrepPrim {
 
 /// The `BrepArray` prim name of a body written with fallback prims.
 pub(super) const PRIM_NAME: &str = "Brep";
+
+/// Most faces that [`Writer::mesh_ahead`] meshes at once.
+const AHEAD_FACES: usize = 512;
+
+/// The bodies whose B-rep export faces the tessellator meshed ahead.
+#[derive(Default)]
+pub(super) struct Ahead<'ir> {
+    /// The face count of each body not yet exported.
+    bodies: BTreeMap<&'ir BodyId, usize>,
+    /// The faces of the bodies exported since the faces were meshed.
+    taken: usize,
+}
+
+/// The tessellation limits of the faces that the B-rep export of `body`
+/// meshes.
+fn export_options(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    body: &Body,
+) -> cadmpeg_tessellate::Options {
+    super::brep::pcurve_options(index, body)
+}
 
 /// `value` with a negative zero written as zero.
 fn unsigned_zero(value: f64) -> f64 {
@@ -74,14 +98,57 @@ impl Writer<'_> {
     /// edge of the body has no NURBS form, and the tessellation of each face
     /// meshed on the way.
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
+        self.mesh_ahead(body);
         self.tessellator
-            .set_options(super::brep::pcurve_options(&self.index, body));
+            .set_options(export_options(&self.index, body));
         let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
         else {
             return (None, FaceMeshes::new());
         };
         let meshes = std::mem::take(&mut exported.meshes);
         (self.packed(body, exported), meshes)
+    }
+
+    /// Meshes on worker threads, before `body` is exported, the faces its
+    /// B-rep export meshes and those of the bodies after it in arena
+    /// order, unless an earlier call meshed those of `body`. The bodies
+    /// after it hold up to twice the faces exported from the previous
+    /// call's bodies, and at most [`AHEAD_FACES`], so that bodies exported
+    /// out of arena order waste little work.
+    fn mesh_ahead(&mut self, body: &Body) {
+        if let Some(faces) = self.ahead.bodies.remove(&body.id) {
+            self.ahead.taken += faces;
+            return;
+        }
+        let Some(start) = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .position(|next| next.id == body.id)
+        else {
+            return;
+        };
+        let target = (2 * self.ahead.taken).min(AHEAD_FACES);
+        let mut bodies = BTreeMap::new();
+        let mut batches = Vec::new();
+        let mut total = 0;
+        for next in &self.ir.geometry.bodies[start..] {
+            if total > 0 && total >= target {
+                break;
+            }
+            let faces = records::export_meshed(self.ir, &self.index, next);
+            total += faces.len();
+            bodies.insert(&next.id, faces.len());
+            batches.push((faces, export_options(&self.index, next)));
+        }
+        let taken = bodies.remove(&body.id).unwrap_or_default();
+        self.ahead = Ahead { bodies, taken };
+        let batches: Vec<_> = batches
+            .iter()
+            .map(|(faces, options)| (faces.as_slice(), *options))
+            .collect();
+        self.tessellator.mesh_ahead(&batches);
     }
 
     /// The `BrepArray` arrays of the exported B-rep of `body`.
