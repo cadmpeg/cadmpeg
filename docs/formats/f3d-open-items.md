@@ -3391,9 +3391,9 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Question.** What geometry and ordering does a role-`0x0000004300000000` group select in a surface Extrude, and what does a role-`0x0000000500000000` group select in a distance Extrude?
 
-**Known.** A surface Extrude scope can reference one such group with multiple members. The decoder retains the group and reads it as the profile with `feature.extrude-surface-profile-assumed`. A distance scope can carry a role-`0x0000000500000000` group; its selection stays native with `feature.extrude-auxiliary-selection-native`. A through-all cut uses whole-body groups of this role as its participant selection.
+**Known.** A surface Extrude scope can reference one such group with multiple members. The decoder retains the group and reads it as the profile with `feature.extrude-surface-profile-assumed`. A distance scope can carry a role-`0x0000000500000000` group; its selection stays native with `feature.extrude-auxiliary-selection-native`. A through-all cut uses whole-body groups of this role as its participant selection. A role-`0x0000000500000000` group of a through-all Join, Intersect or New Body is not read and stays native with `feature.extrude-auxiliary-selection-native`.
 
-**Need.** Controlled surface Extrudes that vary the selected curves and their ordering, and distance Extrudes that vary the auxiliary selection.
+**Need.** Controlled surface Extrudes that vary the selected curves and their ordering, and distance Extrudes that vary the auxiliary selection. Through-all Join, Intersect and New Body saves that vary the auxiliary selection; compare the groups and their member records.
 
 **Conflict.** None.
 
