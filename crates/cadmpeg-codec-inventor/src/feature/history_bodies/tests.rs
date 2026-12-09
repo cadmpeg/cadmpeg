@@ -93,9 +93,10 @@ fn requests_over_the_cap_are_counted_as_bounded() {
     assert_eq!(wants.len(), MAX_HISTORY_BODIES);
     assert_eq!(built.outcome.requested, MAX_HISTORY_BODIES + 1);
     assert_eq!(built.outcome.bounded, 1);
+    let first_bounded = format!("inventor:history-body:nest#h{MAX_HISTORY_BODIES:04}");
     assert_eq!(
         given_up(&built),
-        [("inventor:history-body:nest#h0008", Unbuilt::Bounded)]
+        [(first_bounded.as_str(), Unbuilt::Bounded)]
     );
 }
 

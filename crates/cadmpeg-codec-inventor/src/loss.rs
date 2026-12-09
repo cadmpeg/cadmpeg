@@ -1009,6 +1009,7 @@ mod tests {
                 "feature.history-body-bounded",
                 "feature.history-body-unlinked",
                 "feature.history-body-unnamed",
+                "feature.result-body-assumed",
                 "feature.history-state-unplaced",
                 "feature.base-source-bounded",
                 "drawing.native-only",
