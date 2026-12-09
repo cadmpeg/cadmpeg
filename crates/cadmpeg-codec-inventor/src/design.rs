@@ -2698,7 +2698,9 @@ mod tests {
         assert_eq!(
             closed
                 .into_iter()
-                .map(|parameter| cadmpeg_ir::ids::Identity::from(parameter.id).into_string())
+                .map(|parameter| cadmpeg_ir::ids::Identity::from(parameter.id)
+                    .as_str()
+                    .to_owned())
                 .collect::<Vec<_>>(),
             ["synthetic:test:id#d"]
         );
