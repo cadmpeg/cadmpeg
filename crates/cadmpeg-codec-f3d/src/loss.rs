@@ -330,7 +330,7 @@ pub(crate) enum F3dLossCode {
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
     DecalPlacementNormalAssumed,
-    /// A Decal placement is read with its image unreflected from the side that the stored normal points away from, or with a set flag byte after `V` as a reversed image axis.
+    /// A Decal placement is read with the stored normal as the outward face normal of the image frame, or with a set flag byte after `V` as a reversed image axis.
     DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
