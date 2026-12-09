@@ -42,7 +42,7 @@ members = [
 exclude = ["crates/cadmpeg-fuzz"]
 
 [workspace.package]
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cadmpeg/cadmpeg"
@@ -50,36 +50,36 @@ homepage = "https://github.com/cadmpeg/cadmpeg"
 rust-version = "1.88"
 
 [workspace.dependencies]
-cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.1" }
-cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.1" }
-cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.1" }
-cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.1" }
-cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.1" }
-cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.1" }
-cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.1" }
-cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.1", default-features = false }
-cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.1" }
+cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.2" }
+cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.2" }
+cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.2" }
+cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.2" }
+cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.2" }
+cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.2" }
+cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.2" }
+cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.2", default-features = false }
+cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.2" }
 cadmpeg-test-support = { path = "crates/cadmpeg-test-support" }
-cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.1" }
-cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.1" }
-cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.1" }
-cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.1" }
-cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.1" }
-cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.1" }
-cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.1" }
-cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.1" }
-cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.1" }
-cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.1" }
-cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.1" }
-cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.1" }
-cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.1" }
-cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.1" }
-cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.1" }
-cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.1" }
-cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.1" }
-cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.1" }
-cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.1" }
-cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.1" }
+cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.2" }
+cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.2" }
+cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.2" }
+cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.2" }
+cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.2" }
+cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.2" }
+cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.2" }
+cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.2" }
+cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.2" }
+cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.2" }
+cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.2" }
+cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.2" }
+cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.2" }
+cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.2" }
+cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.2" }
+cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.2" }
+cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.2" }
+cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.2" }
+cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.2" }
+cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.2" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
