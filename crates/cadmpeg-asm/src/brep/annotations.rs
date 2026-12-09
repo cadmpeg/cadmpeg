@@ -10,7 +10,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use super::{FastMap, FastSet};
 
 /// Provenance tag for a source record or a synthetic procedural entity.
 #[derive(Debug)]
@@ -79,18 +81,18 @@ pub(super) fn emit_annotation_records(
         .curves
         .iter()
         .map(|curve| (curve.id.as_str(), &curve.geometry))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let surface_geometries = out
         .surfaces
         .iter()
         .map(|surface| (surface.id.as_str(), &surface.geometry))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let ranged_edges = out
         .edges
         .iter()
         .filter(|edge| edge.param_range().is_some())
         .map(|edge| edge.id.as_str())
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let emitted_ids = out
         .bodies
         .iter()
@@ -106,17 +108,17 @@ pub(super) fn emit_annotation_records(
         .chain(out.surfaces.iter().map(|entity| entity.id.as_str()))
         .chain(out.curves.iter().map(|entity| entity.id.as_str()))
         .chain(out.pcurves.iter().map(|entity| entity.id.as_str()))
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let attribute_ids = out
         .attributes
         .iter()
         .map(|attribute| attribute.id.as_str())
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let unknown_ids = out
         .unknowns
         .iter()
         .map(|unknown| unknown.id().as_str())
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let procedural_ids = out
         .procedural_surfaces
         .iter()
@@ -126,7 +128,7 @@ pub(super) fn emit_annotation_records(
                 .iter()
                 .map(|(_, entity)| entity.id.as_str()),
         )
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     for record in records {
         let entity_id = id(
             format,
@@ -334,7 +336,7 @@ pub(super) fn emit_unknown_annotation_records(
             .unknowns
             .iter()
             .map(|unknown| unknown.id().as_str())
-            .collect::<HashSet<_>>();
+            .collect::<FastSet<_>>();
         let mut position = 0;
         out.annotation_records.retain(|annotation| {
             position += 1;
@@ -373,7 +375,7 @@ fn unknown_sources(
     by_index: &HashMap<i64, &Record>,
     carriers: &Carriers,
     format: IdFormat,
-) -> Option<HashSet<i64>> {
+) -> Option<FastSet<i64>> {
     let prefixes = [
         IdPrefix::of(id(format, 0).as_str())?,
         IdPrefix::of(brep_id!(format, AttributeId, "attribute", 0_i64).as_str())?,
@@ -400,7 +402,7 @@ fn unknown_sources(
         .unknowns
         .iter()
         .map(|unknown| unknown.id().as_str())
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let synthetic = carriers
         .procedural_support_sources
         .iter()
@@ -417,7 +419,7 @@ fn unknown_sources(
         }
     }
     let namespace = format!("{format}:brep:");
-    let mut sources = HashSet::new();
+    let mut sources = FastSet::default();
     for &unknown in &unknowns {
         if prefixes
             .iter()
@@ -467,7 +469,7 @@ fn annotation_count(
     if by_index.len() != records.len() {
         return None;
     }
-    let mut heads = HashMap::new();
+    let mut heads = FastMap::default();
     for record in records {
         if !*heads
             .entry(record.head())
@@ -513,7 +515,7 @@ fn annotation_count(
         .as_str(),
     )?;
     let namespace = format!("{format}:brep:");
-    let mut annotated = HashSet::new();
+    let mut annotated = FastSet::default();
     for entity_id in out
         .bodies
         .iter()

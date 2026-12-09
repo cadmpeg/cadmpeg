@@ -290,6 +290,11 @@ type QuantityRole = (&'static str, &'static str, expression::Dimension);
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
     use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
+        Some("helix") => &[
+            ("revolutions", "Turns", Count),
+            ("helicalPitch", "Pitch", Length),
+            ("height", "Height", Length),
+        ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
             ("thickness", "MidplaneThickness", Length),
@@ -616,8 +621,8 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
-                if let Some(assumed) = assumed {
-                    note(notes, OnshapeLossCode::ChamferSideAssumed, name, assumed);
+                if let Some((code, assumed)) = assumed {
+                    note(notes, code, name, assumed);
                 }
                 operation
             }

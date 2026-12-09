@@ -552,6 +552,8 @@ impl<'a> Builder<'a> {
                     });
             }
         }
+        let surface_owners = ir.geometry.procedural_surface_owners();
+        let curve_owners = ir.geometry.procedural_curve_owners();
         let mut builder = Builder {
             approximations: approximation::Approximator::new(ir, context),
             ir,
@@ -633,22 +635,14 @@ impl<'a> Builder<'a> {
                 .procedural_surfaces
                 .iter()
                 .filter_map(|surface| {
-                    Some((
-                        ir.geometry.procedural_surface_owner(&surface.id)?.as_str(),
-                        surface,
-                    ))
+                    Some((surface_owners.get(surface.id.as_str())?.as_str(), surface))
                 })
                 .collect(),
             procedural_curves: ir
                 .geometry
                 .procedural_curves
                 .iter()
-                .filter_map(|curve| {
-                    Some((
-                        ir.geometry.procedural_curve_owner(&curve.id)?.as_str(),
-                        curve,
-                    ))
-                })
+                .filter_map(|curve| Some((curve_owners.get(curve.id.as_str())?.as_str(), curve)))
                 .collect(),
             edge_coedges,
             coedge_faces,
@@ -757,6 +751,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn build(&mut self) {
+        self.fit_sampled_surfaces_ahead();
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -4892,6 +4887,47 @@ impl<'a> Builder<'a> {
         self.surface_refs
             .get(surface_id)
             .is_some_and(|surface| surface.reversed_normal)
+    }
+
+    /// Fits the face carriers that [`Self::emit_surface`] samples ahead, in parallel: the
+    /// procedural surfaces that no STEP construction states and whose solved carrier STEP
+    /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
+    /// fitted ahead is fitted when it is asked for.
+    fn fit_sampled_surfaces_ahead(&mut self) {
+        let surfaces: Vec<&str> = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| face.surface.as_str())
+            .filter(|surface| {
+                let constructed = self
+                    .procedural_surfaces
+                    .get(surface)
+                    .is_none_or(|procedural| {
+                        matches!(
+                            procedural.definition(),
+                            ProceduralSurfaceDefinition::LinearSweep(_)
+                                | ProceduralSurfaceDefinition::Extrusion(_)
+                                | ProceduralSurfaceDefinition::AxisRevolution(_)
+                                | ProceduralSurfaceDefinition::ParallelOffset(_)
+                                | ProceduralSurfaceDefinition::Offset(_)
+                                | ProceduralSurfaceDefinition::Subset(_)
+                                | ProceduralSurfaceDefinition::Replica { .. }
+                                | ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                                | ProceduralSurfaceDefinition::Helix { .. }
+                        )
+                    });
+                let supported = self.surfaces.get(surface).is_none_or(|carrier| {
+                    carrier
+                        .geometry
+                        .solved()
+                        .is_some_and(geometry::surface_is_supported)
+                });
+                !constructed && !supported
+            })
+            .collect();
+        self.approximations.fit_ahead(&surfaces);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {

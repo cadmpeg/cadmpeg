@@ -556,6 +556,7 @@ fn walks(
                         helix_axes_assumed: records.helix_axes_assumed,
                         sequence: 0,
                         dirty: None,
+                        prior: None,
                     });
                 stepper.state(found, records);
             }
@@ -588,6 +589,7 @@ fn records(records: Topology) -> StateRecords {
         helix_axes_assumed: 0,
         sequence: 0,
         dirty: None,
+        prior: None,
     }
 }
 
@@ -1560,6 +1562,7 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 helix_axes_assumed: 0,
                 sequence: 0,
                 dirty: None,
+                prior: None,
             }),
         )],
     ))];
