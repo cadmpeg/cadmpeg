@@ -12196,6 +12196,18 @@ pub(crate) mod edge_flange_reference_side_wide {
     pub(crate) const RADIUS_ZERO: usize = 23;
 }
 
+/// Byte offsets for the `edge_flange_reference_side_v7` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// Offsets are relative to the reference-side discriminator.
+/// ```
+pub(crate) mod edge_flange_reference_side_v7 {
+    /// Stated value of `radius_control_code` (`u32`). Spec §3.1.
+    pub(crate) const RADIUS_CONTROL_CODE_VALUE: u32 = 0x0000_0002;
+}
+
 /// Byte offsets for the `edge_flange_reference_groups_short` record.
 ///
 /// Spec §3.1. Record length 12 B.
