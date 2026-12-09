@@ -575,9 +575,10 @@ fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
 
 #[test]
 fn forward_linked_dummy_partner_takes_the_vertex_fin_ring_at_the_partner_start() {
-    // FIN 30 ends at 50 and starts at the end of the previous FIN, 52, so
-    // the dummy ends at 52. Naming it at 50 would end both FINs together.
-    let admitted = decode_body(&forward_linked_dummy_body(&[(52, 33)]));
+    // The forward-linked ring runs 30, 32, 31. FIN 30 ends at 50 and starts
+    // at the end of the previous FIN, 51, so the dummy ends at 51. Naming it
+    // at 50 would end both FINs together.
+    let admitted = decode_body(&forward_linked_dummy_body(&[(51, 33)]));
     assert_eq!(uncorroborated(&admitted), 0);
     let withheld = decode_body(&forward_linked_dummy_body(&[(50, 33)]));
     assert_eq!(uncorroborated(&withheld), 1);
