@@ -1952,7 +1952,7 @@ After the feature-object block, a `moRefPlane_c` reference plane writes these by
 
 The plane's plane-data object follows these bytes, as a class token or a class declaration and the object's fields. A plane-data object written as a class token behind six zero bytes stores its frame immediately after the token, in the 121-byte matrix form, the 97-byte fixed form or the 81-byte form (open item DI-96).
 
-A `moRefAxis_c` reference axis writes the same bytes as a reference plane.
+A `moRefAxis_c` reference axis writes the same bytes as a reference plane. The explicit line frame of a `moLineAxisData_c` (two end points, two f64 parameters and a unit direction) stores the parameters as the end points' coordinates along the direction, so the end-point separation equals the difference of the parameters. A scan of the 88 bytes at every offset reads a second, shifted frame beside an axis along a coordinate direction (the zeros between its scalars line up one scalar later, for example a +Z line also reads as a +Y line); the frame whose parameters agree with its end points is the axis. A frame whose parameters disagree stays a candidate only when no candidate agrees.
 
 A `moOriginProfileFeature_c` object writes ten zero bytes of its own.
 
