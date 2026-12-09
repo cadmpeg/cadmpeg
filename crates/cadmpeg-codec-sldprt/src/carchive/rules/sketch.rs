@@ -86,6 +86,11 @@ fn isattr(r: &Reader<'_>, p: usize) -> bool {
     r.eq(p, &[0xff, 0xff]) && r.ffs(p + 5, 4) && r.eq(p + 13, &[0x00, 0x00, 0x80, 0xbf])
 }
 
+/// Zero bytes before the u16 1, u16 0, u32 index and u32 1 that precede a
+/// record after a gap in the record list: 10 after a point record, 6 after a
+/// line.
+const SPACED_LEAD_ZEROS: [usize; 2] = [10, 6];
+
 /// `w == 0xffff or w & 0x8000`.
 fn tagword(w: u16) -> bool {
     w == 0xffff || w & 0x8000 != 0
@@ -245,7 +250,26 @@ fn line(reader: &mut Reader<'_>) -> Res<V> {
     let second = reader.u16()?;
     value.set("b", V::from(second));
     let fe = [0xfe, 0xff, 0xff, 0xff];
-    if second == 1 && !reader.eq(reader.p + 4, &fe) && reader.eq(reader.p, &[0, 0]) {
+    if second == 1
+        && reader.eq(reader.p, &[0, 0])
+        && reader.eq(reader.p + 4, &[0, 0])
+        && reader.eq(reader.p + 6, &fe)
+        && reader.eq(reader.p + 10, &fe)
+    {
+        // A parabola: u16 0, the vertex point index, u16 0, two i32 -2, two
+        // f64 and u32 1.
+        reader.u16()?;
+        let vertex = reader.u16()?;
+        reader.u16()?;
+        reader.skip(8);
+        let shape_a = reader.f64()?;
+        let shape_b = reader.f64()?;
+        reader.expect_bytes(&[1, 0, 0, 0], "parabola u32 1")?;
+        value.set(
+            "para",
+            V::List(vec![V::from(vertex), V::from(shape_a), V::from(shape_b)]),
+        );
+    } else if second == 1 && !reader.eq(reader.p + 4, &fe) && reader.eq(reader.p, &[0, 0]) {
         reader.u16()?;
         let centre = reader.u16()?;
         let mut axes = Vec::new();
@@ -490,6 +514,11 @@ fn record(r: &mut Reader<'_>) -> Res<V> {
 /// Whether a curve record's value has an `ell` entry.
 fn has_ell(v: &V) -> bool {
     matches!(v, V::Map(map) if map.contains_key("ell"))
+}
+
+/// Whether a curve record's value is a parabola.
+fn has_para(v: &V) -> bool {
+    matches!(v, V::Map(map) if map.contains_key("para"))
 }
 
 /// `okat` (inside `sketch`).
@@ -867,13 +896,15 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
             reader.skip(12);
             continue;
         }
-        if reader.eq(reader.p, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
-            && reader.eq(reader.p + 12, &[0, 0])
-            && reader.eq(reader.p + 20, &[1, 0, 0, 0])
-            && isattr(reader, reader.p + 24)
-        {
-            reader.pu32(reader.p + 16)?;
-            reader.skip(24);
+        let spaced = SPACED_LEAD_ZEROS.into_iter().find(|&lead| {
+            reader.zeros(reader.p, lead)
+                && reader.eq(reader.p + lead, &[1, 0, 0, 0])
+                && reader.eq(reader.p + lead + 10, &[1, 0, 0, 0])
+                && isattr(reader, reader.p + lead + 14)
+        });
+        if let Some(lead) = spaced {
+            reader.pu32(reader.p + lead + 6)?;
+            reader.skip(lead + 14);
             continue;
         }
         if reader.eq(reader.p, &[0, 0]) && isattr(reader, reader.p + 2) {
@@ -889,7 +920,10 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     }
     let lastarc = matches!(lines.last().map(|v| v.get("b")), Some(V::Int(1 | 0xffff)));
     let lastell = lines.last().is_some_and(has_ell);
-    let order: &[usize] = if lastell {
+    let lastpara = lines.last().is_some_and(has_para);
+    let order: &[usize] = if lastpara {
+        &[14]
+    } else if lastell {
         &[20, 24, 22]
     } else if lastarc {
         &[22, 24, 36, 34]
