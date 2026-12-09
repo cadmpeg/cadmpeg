@@ -542,3 +542,106 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
         .count();
     assert_eq!(narrowed + 1, CHANGES.states);
 }
+
+/// The wanted states that a read gives, in order, where the sink releases
+/// the records of each state it takes for the state read next.
+#[derive(Default)]
+struct Releasing {
+    states: Vec<(Want, Result<StateRecords, String>)>,
+    last: Option<StateRecords>,
+    /// The number of states built from the records of the state before.
+    built: usize,
+}
+
+impl super::Sink for Releasing {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+        let copy = records
+            .as_ref()
+            .map_err(Clone::clone)
+            .map(|records| StateRecords {
+                records: records.records.clone(),
+                projected_ends: records.projected_ends,
+                unknowns: records.unknowns.clone(),
+                notes: records.notes.clone(),
+                helix_axes_assumed: records.helix_axes_assumed,
+                sequence: records.sequence,
+                dirty: None,
+                prior: None,
+            });
+        if let Ok(mut records) = records {
+            self.built += usize::from(records.prior.take().is_some());
+            self.last = Some(records);
+        }
+        self.states.push((want.clone(), copy));
+    }
+
+    fn release(&mut self, _: &Want) -> Option<StateRecords> {
+        self.last.take()
+    }
+
+    fn restore(&mut self, records: StateRecords) {
+        self.last = Some(records);
+    }
+}
+
+#[test]
+fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    for namespace in [None, Some("source")] {
+        let current = current
+            .iter()
+            .map(|body| match namespace {
+                Some(namespace) => {
+                    crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)
+                }
+                None => Ok(body.clone()),
+            })
+            .collect::<Result<BTreeSet<_>, _>>()
+            .expect("qualified body ids")
+            .into_iter()
+            .map(|body| {
+                cadmpeg_ir::ids::BodyId::mint(super::prefixed("member/", body.as_str()))
+                    .expect("prefixed body id")
+            })
+            .collect::<BTreeSet<_>>();
+        let read = |sink: &mut dyn super::Sink| {
+            crate::test_support::with_decode_context(|ctx| {
+                let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+                reader
+                    .read(
+                        ctx,
+                        &Blob {
+                            namespace,
+                            ..blob(&bytes)
+                        },
+                        &super::HeadBodies {
+                            prefix: "member/",
+                            current: &current,
+                            keys: &BTreeSet::new(),
+                            unnamed: false,
+                            unconsumed: &BTreeSet::new(),
+                        },
+                        &wanted,
+                        sink,
+                    )
+                    .expect("no ceiling")
+                    .map(drop)
+            })
+        };
+        let mut built = Releasing::default();
+        assert_eq!(read(&mut built), Ok(()));
+        let mut decoded = Collected::default();
+        assert_eq!(read(&mut decoded), Ok(()));
+        assert!(built.built > 0);
+        let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
+            states
+                .into_iter()
+                .map(|(want, records)| (want, records.map(StateRecords::stated)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stated(built.states), stated(decoded.0));
+    }
+}
