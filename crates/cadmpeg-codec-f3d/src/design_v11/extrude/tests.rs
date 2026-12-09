@@ -1321,15 +1321,42 @@ fn the_absent_bodies_of_a_boolean_are_charged() {
 
 #[test]
 fn a_through_all_cut_keeps_its_participant_subset() {
-    participant_cut(&[141], &[141]);
+    participant_cut(&[141], &[141], true);
 }
 
 #[test]
 fn a_through_all_cut_keeps_all_participants() {
-    participant_cut(&[141, 142, 143], &[141, 142, 143]);
+    participant_cut(&[141, 142, 143], &[141, 142, 143], true);
 }
 
-fn participant_cut(members: &[u32], expected: &[i64]) {
+#[test]
+fn a_through_all_cut_assumes_unregistered_participants_are_whole_bodies() {
+    participant_cut(&[141, 142], &[141, 142], false);
+}
+
+#[test]
+fn a_through_all_cut_keeps_a_group_of_another_type_native() {
+    let cut = Form {
+        operation: DesignExtrudeOperation::Cut,
+        extent: DesignExtrudeExtent::TwoSidedThroughAll,
+        ..DISTANCE
+    };
+    let mut document = document(cut).groups([group(1, 140, &[141], DesignOperandRole::ROLE_0X5)]);
+    let mut types = whole_body_types(&[141]);
+    types.set_version(2);
+    document.records.design_types = vec![types];
+    let stated = document.stated();
+    assert!(charged(
+        &stated,
+        F3dLossCode::FeatureExtrudeAuxiliarySelectionNative
+    ));
+    assert!(!charged(
+        &stated,
+        F3dLossCode::FeatureExtrudeParticipantBodyUnverified
+    ));
+}
+
+fn participant_cut(members: &[u32], expected: &[i64], registered: bool) {
     let cut = Form {
         operation: DesignExtrudeOperation::Cut,
         extent: DesignExtrudeExtent::TwoSidedThroughAll,
@@ -1339,8 +1366,17 @@ fn participant_cut(members: &[u32], expected: &[i64]) {
         group(1, 140, members, DesignOperandRole::ROLE_0X5),
         group(2, 150, members, DesignOperandRole::ROLE_0X5),
     ]);
-    document.records.design_types = vec![whole_body_types(members)];
+    if registered {
+        document.records.design_types = vec![whole_body_types(members)];
+    }
     let stated = document.stated();
+    assert_eq!(
+        charged(
+            &stated,
+            F3dLossCode::FeatureExtrudeParticipantBodyUnverified
+        ),
+        !registered
+    );
     let Some(Boolean::Apply {
         op: BooleanOp::Cut,
         targets: Some(Targets::Selected(targets)),

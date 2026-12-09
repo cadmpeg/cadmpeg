@@ -841,6 +841,9 @@ pub(crate) enum F3dLossCode {
     FeatureWorkAxisPartialLineNative,
     /// Reverse Normal body-group members lack the whole-body record type.
     FeatureReverseNormalBodyUnverified,
+    /// Through-all Cut participant group members lack a type-table
+    /// registration and are read as whole bodies.
+    FeatureExtrudeParticipantBodyUnverified,
     /// A linked Reverse Normal scope takes no timeline position: no timeline
     /// item carries its link GUID.
     FeatureReverseNormalLinkUnplaced,
@@ -1863,6 +1866,9 @@ impl F3dLossCode {
                 "feature.work-axis-endpoint-tolerance-assumed"
             }
             Self::FeatureReverseNormalBodyUnverified => "feature.reverse-normal-body-unverified",
+            Self::FeatureExtrudeParticipantBodyUnverified => {
+                "feature.extrude-participant-body-unverified"
+            }
             Self::FeatureReverseNormalLinkUnplaced => "feature.reverse-normal-link-unplaced",
             Self::FeatureReverseNormalLinkShared => "feature.reverse-normal-link-shared",
             Self::FeatureReverseNormalLinkOrderAssumed => {
@@ -2600,6 +2606,7 @@ impl F3dLossCode {
             | Self::FeatureWorkAxisInputNull
             | Self::FeatureWorkAxisPartialLineNative
             | Self::FeatureReverseNormalBodyUnverified
+            | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
             | Self::FeatureReverseNormalLinkOrderAssumed
@@ -3170,6 +3177,7 @@ impl F3dLossCode {
             | Self::FeatureWorkAxisInputNull
             | Self::FeatureWorkAxisPartialLineNative
             | Self::FeatureReverseNormalBodyUnverified
+            | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
             | Self::FeatureReverseNormalLinkOrderAssumed
@@ -3884,6 +3892,7 @@ mod tests {
                 "feature.work-axis-input-null",
                 "feature.work-axis-partial-line-native",
                 "feature.reverse-normal-body-unverified",
+                "feature.extrude-participant-body-unverified",
                 "feature.reverse-normal-link-unplaced",
                 "feature.reverse-normal-link-shared",
                 "feature.reverse-normal-link-order-assumed",

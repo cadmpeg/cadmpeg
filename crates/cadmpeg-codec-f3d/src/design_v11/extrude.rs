@@ -527,6 +527,27 @@ pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>
         .filter(|group| bodies(group))
         .flat_map(|group| group.members().iter().map(|member| member.value))
         .collect::<std::collections::BTreeSet<_>>();
+    let unverified = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| participant_group(operation, group, source))
+        .flat_map(|group| {
+            crate::design::feature_project::reverse_normal::unverified_bodies(
+                source.scope,
+                group,
+                source.read.index.design_types,
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureExtrudeParticipantBodyUnverified,
+            format_args!(
+                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+            ),
+        );
+    }
     Targets::Selected(source.records(records, "the target bodies"))
 }
 
@@ -550,7 +571,11 @@ fn participant_group(
         })
         && LimitGroups::shape(group)
         && !group.members().is_empty()
-        && crate::design::feature_project::reverse_normal::unverified_bodies(
+        && group.members().iter().all(|member| {
+            source.read.entity(source.scope, member.value).is_none()
+                && source.read.face(source.scope, member.value).is_none()
+        })
+        && crate::design::feature_project::reverse_normal::foreign_bodies(
             source.scope,
             group,
             source.read.index.design_types,
