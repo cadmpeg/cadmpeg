@@ -71,7 +71,7 @@ pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_
         })
         .flat_map(|query| query["deterministicIds"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
-        .filter(|id| !context.sketches.contains(id))
+        .filter(|id| !context.states_sketch(id))
         .map(str::to_owned)
         .collect()
 }
@@ -101,6 +101,12 @@ pub(super) struct Context<'c, 'a> {
 }
 
 impl Context<'_, '_> {
+    /// Whether a stored deterministic id names a sketch the design states.
+    pub(super) fn states_sketch(&self, native: &str) -> bool {
+        self.sketches
+            .contains(crate::reader::id("sketch", native).as_str())
+    }
+
     fn state(&self, source: &Source<'_>) -> Option<Rc<InputState>> {
         self.topology.input_state(source.ordinal, source.record)
     }

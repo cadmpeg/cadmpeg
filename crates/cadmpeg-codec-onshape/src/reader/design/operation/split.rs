@@ -93,7 +93,7 @@ pub(super) fn project(
                     "queries",
                 )?;
                 let non_solid = !ids.is_empty()
-                    && (ids.iter().all(|id| context.sketches.contains(id))
+                    && (ids.iter().all(|id| context.states_sketch(id))
                         || queries.iter().all(|q| {
                             matches!(q["bodyType"].as_str(), Some("SHEET" | "WIRE"))
                                 || matches!(

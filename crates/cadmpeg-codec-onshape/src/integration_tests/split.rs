@@ -506,6 +506,27 @@ fn split_non_solid_omitted_retention_keeps_all_pieces() {
 }
 
 #[test]
+fn split_sketch_tool_named_only_by_its_feature_id_keeps_all_pieces() {
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            let sketch = value["features"][0]["featureId"].clone();
+            assert_eq!(value["features"][0]["btType"], "BTMSketch-151");
+            value["features"][2]["featureType"] = json!("splitPart");
+            value["features"][2]["parameters"] = json!([
+                query("targets", "target"),
+                {"parameterId":"tool","queries":[{"btType":"BTMIndividualQuery-138","deterministicIds":[sketch]}]},
+                {"parameterId":"splitType","value":"PART"}
+            ]);
+        }
+    });
+    let result = review::decode(&bytes);
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["kind"], "split");
+    assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
+    review::validate(result);
+}
+
+#[test]
 fn split_tool_consumption_reports_retained_bodies() {
     for (field, kind, body) in [
         ("bodyType", "SHEET", true),
