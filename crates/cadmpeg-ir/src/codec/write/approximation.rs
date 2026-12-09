@@ -161,7 +161,11 @@ impl<'a> Approximator<'a> {
     /// A sampled B-spline carrier for a procedural surface. A surface whose
     /// fit failed is not sampled again.
     pub fn surface(&mut self, surface: &str) -> Option<SolvedSurfaceGeometry> {
-        if self.failed_surfaces.contains(surface) {
+        // Every evaluation charges a work step first, so once the work is spent a fit can only
+        // fail, unless the session refused and a fit would report that refusal.
+        let spent = self.evaluation.work.exhausted()
+            && self.evaluation.context.resource_refusal().is_none();
+        if spent || self.failed_surfaces.contains(surface) {
             return None;
         }
         let sampled = crate::eval::with_section_memo(|| self.sample_surface(surface));
