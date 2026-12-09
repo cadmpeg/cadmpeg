@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::steps::{step_with_revisions, Geometry, RevisionDiff, Versions};
+use super::super::steps::{step_with_revisions, Current, Dirty, Geometry, RevisionDiff, Versions};
+use crate::history::stored_states::patch::DirtyArenas;
+use crate::history::stored_states::Revisions;
 use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -10,7 +12,6 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
-use std::collections::HashMap;
 
 fn edge(end: i64, parameter: f64) -> Edge {
     Edge {
@@ -35,7 +36,7 @@ fn topology(edge: Edge) -> Topology {
     }
 }
 
-fn revisions(revision: i64) -> HashMap<i64, i64> {
+fn revisions(revision: i64) -> Revisions {
     [(7, revision), (10, 10), (30, 30)].into_iter().collect()
 }
 
@@ -60,7 +61,7 @@ fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
             head: &target,
             current: &current,
         },
-        &Versions::new(&target, &current),
+        &Versions::new(&target, &Current::new(&current)),
         &diff,
         None,
         &mut delta,
@@ -119,13 +120,45 @@ fn changed_edge_uses_archived_value_instead_of_equal_head_value() {
             head: &after,
             current: &before,
         },
-        &Versions::new(&after, &before),
+        &Versions::new(&after, &Current::new(&before)),
         &diff,
         None,
         &mut delta,
     )
     .unwrap();
     assert_eq!(delta.records.edges, after.edges);
+}
+
+#[test]
+fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
+    let state = topology(edge(32, 5.0));
+    let diff = RevisionDiff::between(
+        Some(&revisions(70)),
+        Some(&revisions(71)),
+        Some(&revisions(70)),
+        &WorkBudget::new(3),
+    )
+    .unwrap();
+    let candidates = DirtyArenas::default();
+    let mut delta = StateDelta::default();
+    step_with_revisions(
+        &state,
+        &state,
+        Geometry {
+            head: &state,
+            current: &state,
+        },
+        &Versions::new(&state, &Current::new(&state)),
+        &diff,
+        Some(Dirty {
+            arenas: &candidates,
+            after_here: true,
+        }),
+        &mut delta,
+    )
+    .unwrap();
+    assert_eq!(delta.records.edges, state.edges);
+    assert!(delta.removed.is_empty());
 }
 
 #[test]
@@ -147,7 +180,7 @@ fn equal_active_revisions_leave_the_delta_empty() {
             head: &state,
             current: &state,
         },
-        &Versions::new(&state, &state),
+        &Versions::new(&state, &Current::new(&state)),
         &diff,
         None,
         &mut delta,
@@ -177,6 +210,7 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
     let current = topology(edge(31, 20.0));
     let archived = topology(edge(32, 5.0));
     let names = HashSet::new();
+    let indexed = Current::new(&current);
     let want = |state| Want {
         state,
         consumed: std::collections::BTreeSet::default(),
@@ -184,7 +218,7 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
     let mut stepper = Stepper::new(
         vec![Some(want(9)), Some(want(8)), Some(want(7))],
         false,
-        &current,
+        &indexed,
         &names,
         "f3d:brep",
     );

@@ -716,6 +716,7 @@ fn decode_container<'a>(
     let mut state_unknowns = Vec::new();
     let mut empty_kernel_stream = false;
     let mut kernel_withheld = Vec::new();
+    let mut kernel_active = None;
     let kernel_brep = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) => match carrier.header.as_ref() {
             Ok(header) => {
@@ -728,6 +729,7 @@ fn decode_container<'a>(
                     Ok(decoded) => {
                         empty_kernel_stream = decoded.model_records == 0;
                         kernel_withheld = decoded.withheld;
+                        kernel_active = decoded.active;
                         apply_kernel_header(
                             &mut ir,
                             carrier.family,
@@ -797,7 +799,7 @@ fn decode_container<'a>(
     };
     let history_read = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) => {
-            crate::feature::history_states::read(ctx, carrier, &history_framing)?
+            crate::feature::history_states::read(ctx, carrier, &history_framing, kernel_active)?
         }
         _ => crate::feature::history_states::Read::Absent,
     };
@@ -1242,6 +1244,36 @@ fn decode_container<'a>(
         if unread_pmdc_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
                 "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
+            )));
+        }
+        let (past_table, unpaged) = container
+            .rse
+            .segments
+            .iter()
+            .filter_map(|segment| match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => Some(table),
+                    crate::rse::RecordFrameState::Unavailable(_) => None,
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => None,
+            })
+            .flat_map(|table| table.records.iter().chain(&table.unread))
+            .filter(|record| record.selector_assumed)
+            .fold((0_usize, 0_usize), |(past, unpaged), record| {
+                if crate::records::paged_index(record.selector).is_some() {
+                    (past + 1, unpaged)
+                } else {
+                    (past, unpaged + 1)
+                }
+            });
+        if unpaged != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {unpaged} RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."
+            )));
+        }
+        if past_table != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {past_table} RSe record(s) from the selector low byte: the paged index is past the type table."
             )));
         }
         if unparsed_derived_records != 0 {

@@ -55,7 +55,7 @@ impl ProductOccurrenceLimits {
 
 struct NativeCard<'a> {
     index: usize,
-    line: &'a ScannedLine,
+    line: &'a ScannedLine<'a>,
 }
 
 struct CardId(usize);
@@ -98,7 +98,7 @@ impl Serialize for NativeCard<'_> {
                     .ok_or_else(|| serde::ser::Error::custom("IGES card index exceeds usize"))?,
             ),
             offset: line.offset,
-            payload: NativeBytes::from(line.payload.as_slice()),
+            payload: NativeBytes::from(line.payload),
             line_ending: NativeBytes::from(line.line_ending()),
             section,
             sequence,
@@ -2156,6 +2156,14 @@ where
     Ok(values)
 }
 
+/// Whether the decode delivers the `native.iges` arenas. A geometry-depth
+/// decode delivers none: the outputs that request it read only the neutral
+/// model and the retained source image. The analyses that charge losses and
+/// add reference edges run at every depth.
+pub(crate) fn delivers_native_arenas(ctx: &DecodeContext<'_>) -> bool {
+    ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry
+}
+
 struct NativeInputIndexes<'a> {
     cards: Vec<NativeCard<'a>>,
     by_directory: BTreeMap<u32, &'a ParameterRecord>,
@@ -2215,9 +2223,11 @@ pub(crate) fn store_physical_cards(
         .enumerate()
         .map(|(index, line)| NativeCard { index, line })
         .collect::<Vec<_>>();
-    ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("iges"))
-        .set_arena_from(ctx, "cards", cards)?;
+    if delivers_native_arenas(ctx) {
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("iges"))
+            .set_arena_from(ctx, "cards", cards)?;
+    }
     Ok(NativeStoreResult {
         occurrence_expansion: ProductOccurrenceExpansion {
             output_truncated_at: None,
@@ -5709,6 +5719,24 @@ pub(crate) fn store(
         ));
     };
     ctx.charge_entities(native_entity_count, "iges_native_entities")?;
+    let result = NativeStoreResult {
+        occurrence_expansion: ProductOccurrenceExpansion {
+            output_truncated_at,
+            depth_truncated_at,
+            malformed_definition_sequences,
+            malformed_placement_sequences: {
+                let mut sequences = Vec::new();
+                sequences.extend(malformed_placement_sequences);
+                sequences
+            },
+        },
+        ambiguous_parameter_boundaries,
+        overdeclared_counts: overdeclared_counts.0,
+        unstatable_attribute_tables,
+    };
+    if !delivers_native_arenas(ctx) {
+        return Ok(result);
+    }
     let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("iges"));
     namespace.set_arena_from(ctx, "cards", cards)?;
     namespace.set_arena_from(ctx, "entities", entities)?;
@@ -5769,21 +5797,7 @@ pub(crate) fn store(
     if !macro_instances.is_empty() {
         namespace.set_arena_from(ctx, "macro_instances", macro_instances)?;
     }
-    Ok(NativeStoreResult {
-        occurrence_expansion: ProductOccurrenceExpansion {
-            output_truncated_at,
-            depth_truncated_at,
-            malformed_definition_sequences,
-            malformed_placement_sequences: {
-                let mut sequences = Vec::new();
-                sequences.extend(malformed_placement_sequences);
-                sequences
-            },
-        },
-        ambiguous_parameter_boundaries,
-        overdeclared_counts: overdeclared_counts.0,
-        unstatable_attribute_tables,
-    })
+    Ok(result)
 }
 
 #[cfg(test)]
