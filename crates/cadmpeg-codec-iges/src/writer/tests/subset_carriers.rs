@@ -51,15 +51,15 @@ fn add_subset(
     support_role: bool,
 ) -> CurveId {
     let source_id = curve_id(&format!("{key}.source"));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source_id.clone(),
-        geometry: CurveGeometry::Solved(source.clone()),
-        source_object: Some(support()),
-    });
-    let subset = SubsetCurveConstruction::try_new(source_id, range, sense, None)
+    let subset = SubsetCurveConstruction::try_new(source_id.clone(), range, sense, None)
         .expect("a subset of the source");
     let cache = subset.local_cache(&source).expect("a local cache");
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: source_id,
+        geometry: CurveGeometry::Solved(source),
+        source_object: Some(support()),
+    });
     let id = curve_id(key);
     ir.geometry.curves.push(Curve {
         parameter_range: None,
@@ -248,10 +248,10 @@ fn free_trimmed_lines_and_arcs_keep_their_trims() {
     );
 }
 
-/// A curve whose geometry is not the subset's local cache states nothing
-/// about its interval, so it keeps today's loss.
+/// A carrier of a subset construction whose cache is not the subset's local
+/// cache states nothing about its interval, so the pass leaves it unbounded.
 #[test]
-fn a_carrier_other_than_the_local_cache_keeps_its_loss() {
+fn a_carrier_other_than_the_local_cache_stays_unbounded() {
     let mut ir = CadIr::empty();
     let id = add_subset(
         &mut ir,
@@ -267,16 +267,23 @@ fn a_carrier_other_than_the_local_cache_keeps_its_loss() {
         .iter_mut()
         .find(|curve| curve.id == id)
         .expect("the carrier");
-    carrier.geometry = CurveGeometry::Solved(line(
+    let CurveGeometry::Procedural { cache, .. } = &mut carrier.geometry else {
+        panic!("the construction owns the carrier");
+    };
+    *cache = Some(line(
         Point3::new(0.0, 1.0, 0.0),
         Vector3::new(1.0, 0.0, 0.0),
     ));
     ir.finalize();
-    let (_, losses) = written(&ir);
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("requires a finite curve parameter range")),
-        "{losses:#?}"
-    );
+    assert!(ir
+        .geometry
+        .procedural_curve_owner(
+            &ProceduralCurveId::try_from("test:model:construction#moved".to_owned())
+                .expect("identity grammar")
+        )
+        .is_some_and(|owner| *owner == id));
+    assert!(matches!(
+        super::super::subset_carriers::bound_subset_carriers(&ir),
+        std::borrow::Cow::Borrowed(_)
+    ));
 }
