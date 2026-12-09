@@ -604,18 +604,18 @@ fn unknown_kind(head: &str) -> &str {
 }
 
 /// The text before the record index of one id kind.
-struct IdPrefix(String);
+pub(super) struct IdPrefix(String);
 
 impl IdPrefix {
     /// The prefix of `minted`, the id of record `0`.
-    fn of(minted: &str) -> Option<Self> {
+    pub(super) fn of(minted: &str) -> Option<Self> {
         minted
             .strip_suffix('0')
             .map(|prefix| Self(prefix.to_owned()))
     }
 
     /// The record index whose id of this kind is `id`.
-    fn index(&self, id: &str) -> Option<i64> {
+    pub(super) fn index(&self, id: &str) -> Option<i64> {
         canonical_index(id.strip_prefix(self.0.as_str())?)
     }
 }
