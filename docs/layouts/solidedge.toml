@@ -2556,10 +2556,12 @@ section = "14.5"
 anchor = "The dimension numeric base"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
 
-[[record.gap]]
+[[record.field]]
+name = "entry"
 offset = 0
-size = 38
-note = "Unresolved dimension fields."
+type = "bytes[38]"
+source = "spec"
+anchor = "The dimension numeric base"
 
 [[record]]
 name = "drawing_dimension_value"

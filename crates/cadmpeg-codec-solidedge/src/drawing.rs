@@ -663,37 +663,37 @@ use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::UnitVector2;
 
 fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
-    let f = |at| View::f64_le_at(raw, at);
+    let read = |at| View::f64_le_at(raw, at);
     let point = |x, y| FiniteVector::new([x, y]);
     let mut geometries = Vec::new();
     let size;
     match *raw.first()? {
         0x67 => {
             size = cl::LEN;
-            let x = f(cl::X)? * 1000.0;
-            let y = f(cl::Y)? * 1000.0;
-            let length = f(cl::LENGTH)? * 1000.0;
+            let x = read(cl::X)? * 1000.0;
+            let y = read(cl::Y)? * 1000.0;
+            let length = read(cl::LENGTH)? * 1000.0;
             geometries.push((
                 DrawingCurveGeometry::Line {
                     start: point(x, y)?,
-                    end: point(x + f(cl::DX)? * length, y + f(cl::DY)? * length)?,
+                    end: point(x + read(cl::DX)? * length, y + read(cl::DY)? * length)?,
                 },
                 None,
             ));
         }
         kind @ (0x73 | 0x74) => {
-            let x = f(cl::X)? * 1000.0;
-            let y = f(cl::Y)? * 1000.0;
-            let radius = PositiveLength::new(f(cc::RADIUS)? * 1000.0)?;
-            let rotation = f(cp::ROTATION)?;
-            let ratio = f(cp::RATIO)?;
+            let x = read(cl::X)? * 1000.0;
+            let y = read(cl::Y)? * 1000.0;
+            let radius = PositiveLength::new(read(cc::RADIUS)? * 1000.0)?;
+            let rotation = read(cp::ROTATION)?;
+            let ratio = read(cp::RATIO)?;
             if !(0.0 < ratio && ratio <= 1.0) {
                 return None;
             }
             let center = point(x, y)?;
             let make = |range: Option<[f64; 2]>| -> Option<DrawingCurveGeometry> {
                 if ratio == 1.0 {
-                    if let Some([a, b]) = range {
+                    if let Some([first, last]) = range {
                         let at = |t: f64| {
                             point(
                                 x + radius.get() * (t + rotation).cos(),
@@ -703,9 +703,9 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                         return Some(DrawingCurveGeometry::Arc {
                             center,
                             radius,
-                            start: at(a)?,
-                            middle: at((a + b) / 2.0)?,
-                            end: at(b)?,
+                            start: at(first)?,
+                            middle: at(f64::midpoint(first, last))?,
+                            end: at(last)?,
                         });
                     }
                     return Some(DrawingCurveGeometry::Circle { center, radius });
@@ -715,14 +715,14 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                     major: UnitVector2::new([rotation.cos(), rotation.sin()])?,
                     radii: [radius, PositiveLength::new(radius.get() * ratio)?],
                     range: match range {
-                        Some([a, b]) => Some([Angle::new(a)?, Angle::new(b)?]),
+                        Some([first, last]) => Some([Angle::new(first)?, Angle::new(last)?]),
                         None => None,
                     },
                 })
             };
             if kind == 0x74 {
                 size = ca::LEN;
-                geometries.push((make(Some([f(ca::START)?, f(ca::END)?]))?, None));
+                geometries.push((make(Some([read(ca::START)?, read(ca::END)?]))?, None));
             } else if *raw.get(cp::FORM)? == 6 {
                 let count = bounded_len(
                     u64::from(View::u32_le_at(raw, cs::COUNT)?),
@@ -740,7 +740,7 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                     let end = if i + 1 == count {
                         std::f64::consts::TAU
                     } else {
-                        f(angles + i * 8)?
+                        read(angles + i * 8)?
                     };
                     geometries.push((make(Some([start, end]))?, Some(*raw.get(cs::LEN + i)? == 0)));
                     start = end;
@@ -778,13 +778,13 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             let mut points = Vec::new();
             for i in 0..count {
                 points.push(Point2::new(
-                    f(sp::LEN + i * 16)? * 1000.0,
-                    f(sp::LEN + i * 16 + 8)? * 1000.0,
+                    read(sp::LEN + i * 16)? * 1000.0,
+                    read(sp::LEN + i * 16 + 8)? * 1000.0,
                 ));
             }
             let mut knots = Vec::new();
             for i in 0..knot_count {
-                knots.push(f(knots_at + i * 8)?);
+                knots.push(read(knots_at + i * 8)?);
             }
             let nurbs = PcurveNurbs::new(
                 order.checked_sub(1)?,
