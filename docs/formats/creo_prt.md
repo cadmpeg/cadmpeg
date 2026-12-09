@@ -5191,18 +5191,13 @@ The section-location frame also admits a compact identity rotation with a
 zero origin. Its axes are the model X, Y, and Z axes. This interpretation
 belongs to the section-location field; it does not select an interpretation
 of a placement record or another frame owner.
-The section-location frame also admits a compact signed rotation with an
-origin. Its first nine slots are the rotation matrix in row-major order, whose
-columns are the section x axis, the section y axis, and the section normal.
-Token `0f` stores one, `10` stores minus one, `18` stores zero, and `e4`, `e5`,
-and `e6` repeat the preceding slot value for one, two, and three further slots.
-Every column has unit length and the columns are mutually perpendicular. The
-section normal equals the cross product of the section x axis and the section
-y axis; a left-handed basis states no frame. The origin slots follow in the
-stateful scalar form. The twelve-slot local system of this frame is the x axis,
-the y axis, the normal, and the origin. The body `0f 18 e6 0f 18 10 18 e6` is
-the x axis `[1, 0, 0]`, the y axis `[0, 0, -1]`, the normal `[0, 1, 0]`, and
-the origin `[0, 0, 0]`.
+The section-location frame also admits a compact rotation body (§3.4) whose
+columns form any right-handed signed basis. Column zero is the section x axis,
+column one is the section y axis, and column two is the section normal; a
+left-handed basis states no frame. The twelve-slot local system of this frame
+is the x axis, the y axis, the normal, and the origin. The body
+`0f 18 e6 0f 18 10 18 e6` is the x axis `[1, 0, 0]`, the y axis `[0, 0, -1]`,
+the normal `[0, 1, 0]`, and the origin `[0, 0, 0]`.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The

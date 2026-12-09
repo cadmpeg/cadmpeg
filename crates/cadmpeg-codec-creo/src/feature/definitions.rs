@@ -6929,8 +6929,8 @@ fn parameter_frame_owner(
 /// The section-location frame a compact signed rotation states, as the two
 /// in-plane directions, the plane normal, and the origin.
 ///
-/// The compact form stores the first and second support directions and the
-/// origin; the normal is their cross product.
+/// The compact rotation body (spec §3.4) decodes to the first and second
+/// support directions and the origin; the normal is their cross product.
 fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
