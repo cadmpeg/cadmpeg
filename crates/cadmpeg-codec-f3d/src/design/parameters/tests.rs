@@ -213,7 +213,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
         thread(40, 10),
         thread(50, 20),
     ];
-    assert_eq!(holes(&one), [hole_feature, None, None]);
+    assert_eq!(holes(&one), [hole_feature.clone(), None, None]);
     let two = [
         hole.clone(),
         extrude.clone(),
@@ -222,16 +222,21 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
         thread(60, 10),
     ];
     assert_eq!(holes(&two), [None, None, None]);
-    let undecoded = [
-        hole,
-        extrude,
-        thread(40, 10),
-        thread(50, 20),
-        DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:thread#60",
-            DesignScopePayload::Thread(None),
-            60,
-        ),
-    ];
-    assert_eq!(holes(&undecoded), [None, None, None]);
+    let undecoded = |stream: &str| {
+        [
+            hole.clone(),
+            extrude.clone(),
+            thread(40, 10),
+            thread(50, 20),
+            DesignParameterScope::empty(
+                &format!("f3d:{stream}/BulkStream.dat:thread#60"),
+                DesignScopePayload::Thread(None),
+                60,
+            ),
+        ]
+    };
+    assert_eq!(holes(&undecoded("Design")), [None, None, None]);
+    assert_eq!(holes(&undecoded("Design2")), [hole_feature, None, None]);
+    let unlisted = [extrude, thread(40, 10), hole, thread(50, 20)];
+    assert_eq!(holes(&unlisted), [None, None, None]);
 }

@@ -905,7 +905,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
     thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
         std::num::NonZeroU32::new(SCOPE).unwrap(),
     ));
-    let length = |depth: Option<f64>, list: u32| {
+    let listed = |depth: Option<f64>, list: u32, role: &str| {
         let mut document = document(DesignHoleExtent {
             leading_word: Some(located(2)),
             ..extent()
@@ -943,7 +943,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             .unwrap(),
         );
         if let Some(depth) = depth {
-            document = document.parameter("ThreadDepth", LENGTH, number(depth));
+            document = document.parameter(role, LENGTH, number(depth));
             let native = format!("{STREAM}:design-parameter#40");
             document.parameters[3].native_ref =
                 cadmpeg_ir::native::native_record_id(native.clone());
@@ -967,6 +967,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             stated.noted(F3dLossCode::HoleParametersIndependentAssumed),
         )
     };
+    let length = |depth: Option<f64>, list: u32| listed(depth, list, "ThreadDepth");
     let literal = Some(ThreadLength::Blind(Dimension::Literal(
         cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
     )));
@@ -981,7 +982,10 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
     );
     assert_eq!(length(None, 40), (literal.clone(), false));
     assert_eq!(length(Some(6.0), 40).0, literal);
+    assert_eq!(length(Some(-4.0), 40).0, literal);
     assert_eq!(length(Some(4.0), SCOPE), (literal.clone(), true));
+    assert!(!listed(Some(4.0), 40, "ThreadOffset").1);
+    assert!(listed(Some(4.0), 40, "ThreadPitch").1);
 }
 
 #[test]

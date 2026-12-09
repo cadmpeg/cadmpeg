@@ -385,7 +385,7 @@ impl<'a> Source<'a> {
 
     /// The parameter of `quantity` that the feature owns and that the owner
     /// record `record` of the parameter scope `list` lists, where its value is
-    /// `value` in either sign, else the literal.
+    /// `value`, else the literal.
     pub(super) fn listed_in<T>(
         &self,
         literal: T,
@@ -397,7 +397,10 @@ impl<'a> Source<'a> {
         let parameter = self.parameter(&ValueKind::Quantity(quantity), |parameter| {
             self.is_listed_by(parameter, list, record)
         });
-        matched(parameter, literal, value)
+        match matched(parameter, (), value) {
+            Dimension::Parameter(id) => Dimension::Parameter(id),
+            _ => Dimension::Literal(literal),
+        }
     }
 }
 
