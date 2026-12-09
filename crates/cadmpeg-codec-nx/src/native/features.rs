@@ -66,8 +66,8 @@ use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
-use crate::om::nonempty::NonEmpty;
 use crate::om::reference_index::PayloadIndexToken;
+use cadmpeg_core::nonempty::NonEmpty;
 
 use crate::om::scalar::ShiftedBinary64;
 use crate::om::scalar::ShiftedScalar;

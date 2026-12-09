@@ -87,3 +87,48 @@ fn an_absent_or_invalid_rollback_index_states_the_end_with_a_loss() {
         validate(result);
     }
 }
+
+fn unread_subjects(result: &DecodeResult) -> Vec<&str> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|note| OnshapeLossCode::RollbackUnread.matches(note))
+        .map(|note| note.message.as_str())
+        .collect()
+}
+
+#[test]
+fn an_unread_rollback_index_names_the_feature_response() {
+    for index in [None, Some(json!(3))] {
+        let result = barred(index.as_ref());
+        let subjects = unread_subjects(&result);
+        let [message] = subjects.as_slice() else {
+            panic!("one rollback-unread loss for {index:?}");
+        };
+        assert!(
+            message.ends_with("; subject: partstudios/studio/features.json"),
+            "{index:?}: {message}"
+        );
+        assert!(
+            message.contains("stated the rollback bar after the last feature"),
+            "{index:?}: {message}"
+        );
+    }
+}
+
+#[test]
+fn an_absent_rollback_index_of_an_empty_timeline_charges_no_loss() {
+    let bytes = edit(&stored_thin(true, false, false), |path, response| {
+        if path.ends_with("features.json") {
+            response["features"] = json!([]);
+            response.as_object_mut().unwrap().remove("rollbackIndex");
+        }
+    });
+    let result = decode(&bytes);
+    assert!(
+        unread_subjects(&result).is_empty(),
+        "{:?}",
+        result.report().losses
+    );
+}

@@ -56,6 +56,9 @@ pub(crate) enum FreecadLossCode {
     DrawingGeometryFormatNotTransferred,
     /// Persisted drawing content remains native.
     DrawingDimensionGeometryNotTransferred,
+    /// Annotation X/Y is read in the listing page or clip frame, since no view
+    /// or parent link names the frame it is measured from.
+    DrawingAnnotationPositionFrameAssumed,
     /// A mesh use has no complete neutral placement path.
     MeshPlacementNotTransferred,
     /// Mesh occurrence expansion reached its input-scaled local work cap.
@@ -134,6 +137,8 @@ pub(crate) enum FreecadLossCode {
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
     SketchNurbsNative,
+    /// A sketch conic uses an assumed axial normal.
+    SketchConicNormalAssumed,
     /// Sketch constraint retains a native relation kind without neutral semantics.
     SketchNativeConstraint,
     /// A sketch constraint has both index and name expression bindings.
@@ -227,6 +232,9 @@ impl FreecadLossCode {
             Self::DrawingCosmeticVertexNotTransferred => "drawing.cosmetic-vertex-not-transferred",
             Self::DrawingCenterLineNotTransferred => "drawing.center-line-not-transferred",
             Self::DrawingGeometryFormatNotTransferred => "drawing.geometry-format-not-transferred",
+            Self::DrawingAnnotationPositionFrameAssumed => {
+                "drawing.annotation-position-frame-assumed"
+            }
             Self::DrawingDimensionGeometryNotTransferred => {
                 "drawing.dimension-geometry-not-transferred"
             }
@@ -261,6 +269,7 @@ impl FreecadLossCode {
             }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
+            Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
             Self::SketchNurbsNative => "sketch.nurbs-native",
             Self::SketchNativeConstraint => "sketch.native-constraint",
             Self::SketchConstraintBindingConflict => "sketch.constraint-binding-conflict",
@@ -334,6 +343,8 @@ impl FreecadLossCode {
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
+            | Self::DrawingAnnotationPositionFrameAssumed
+            | Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::ParameterExpressionEmpty
@@ -406,6 +417,7 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
+            Self::DrawingAnnotationPositionFrameAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -420,7 +432,8 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
-            Self::SketchExternalCacheUnresolved
+            Self::SketchConicNormalAssumed
+            | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
             | Self::SketchNurbsNative
@@ -527,6 +540,7 @@ mod tests {
                 "drawing.center-line-not-transferred",
                 "drawing.geometry-format-not-transferred",
                 "drawing.dimension-geometry-not-transferred",
+                "drawing.annotation-position-frame-assumed",
                 "geometry.mesh-placement-not-transferred",
                 "geometry.mesh-placement-bounded",
                 "metadata.persistence-payload-unresolved",
@@ -557,6 +571,7 @@ mod tests {
                 "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
+                "sketch.conic-normal-assumed",
                 "sketch.native-constraint",
                 "sketch.constraint-binding-conflict",
                 "sketch.external-reference-unresolved",

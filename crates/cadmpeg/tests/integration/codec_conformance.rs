@@ -727,8 +727,8 @@ mod product_roundtrip {
         "/../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
     ));
 
-    /// The definitions, the roots, the occurrences, and the bodies the roots
-    /// own, of a single-part document.
+    /// The definitions, the roots, the occurrences, and the bodies the
+    /// definitions own, of a part document.
     fn product_shape(ir: &CadIr) -> (usize, usize, usize, usize) {
         let roots = ir
             .model
@@ -740,20 +740,27 @@ mod product_roundtrip {
             ir.model.product_definitions.len(),
             roots.len(),
             ir.model.occurrences.len(),
-            roots.iter().map(|root| root.bodies.len()).sum(),
+            ir.model
+                .product_definitions
+                .iter()
+                .map(|definition| definition.bodies.len())
+                .sum(),
         )
     }
 
     #[test]
-    fn a_single_part_round_trips_with_its_root_as_the_document() {
+    fn a_part_round_trips_its_body_products_through_step() {
         let source = FcstdCodec
             .decode(&mut Cursor::new(CORE_OPERATIONS), &DecodeOptions::default())
             .expect("decode FCStd part")
             .into_parts()
             .0;
-        let (_, _, _, bodies) = product_shape(&source);
+        // Each PartDesign Body is an embedded definition placed once by the
+        // document root, which owns the bodies outside every Body.
+        let (definitions, roots, occurrences, bodies) = product_shape(&source);
         assert!(bodies > 0);
-        assert_eq!(product_shape(&source), (1, 1, 0, bodies));
+        assert_eq!(roots, 1);
+        assert_eq!(occurrences, definitions - 1);
 
         let mut step = Vec::new();
         StepCodec::default()
@@ -765,9 +772,10 @@ mod product_roundtrip {
             .expect("decode STEP")
             .into_parts()
             .0;
+        let (step_definitions, step_roots, step_occurrences, _) = product_shape(&decoded);
         assert_eq!(
-            product_shape(&decoded),
-            (1, 1, 0, decoded.geometry.bodies.len()),
+            (step_definitions, step_roots, step_occurrences),
+            (definitions, roots, occurrences),
             "through STEP"
         );
     }

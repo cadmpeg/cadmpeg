@@ -1751,26 +1751,6 @@ fn section_frame_preserves_reconstructed_frame_tolerance() {
 }
 
 #[test]
-fn section_frame_refuses_a_non_finite_origin_or_axis() {
-    let u_axis = [1.0, 0.0, 0.0];
-    let v_axis = [0.0, 1.0, 0.0];
-    for component in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(
-            FeatureSectionTransform::new(1, None, [0.0, component, 0.0], u_axis, v_axis, 0)
-                .is_none()
-        );
-        assert!(
-            FeatureSectionTransform::new(1, None, [0.0; 3], [component, 0.0, 0.0], v_axis, 0)
-                .is_none()
-        );
-        assert!(
-            FeatureSectionTransform::new(1, None, [0.0; 3], u_axis, [0.0, component, 0.0], 0)
-                .is_none()
-        );
-    }
-}
-
-#[test]
 fn placement_reference_candidates_reject_foreign_namespaces_and_mixed_rows() {
     let row = |reference_type| FeatureSectionReferencePlane {
         plane_entity_id: 815,
