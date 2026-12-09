@@ -869,7 +869,7 @@ fn direct_inspect_and_decode_reject_missing_creo_signature() {
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let options = DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             };
             assert!(matches!(

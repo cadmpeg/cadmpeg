@@ -134,7 +134,7 @@ fn load(
     let companions = companions::Directory::beside(path);
     let arena = DecodeArena::new();
     let ctx =
-        DecodeContext::new(&arena, &options.policy, options.depth).with_companions(&companions);
+        DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
     let ctx = match spool {
         Some(spool) => ctx.with_spool(spool),
         None => ctx,
