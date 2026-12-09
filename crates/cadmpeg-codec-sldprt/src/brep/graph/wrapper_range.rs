@@ -70,7 +70,13 @@ pub(super) fn wrapper_contained_range(
                 let first = low + phase;
                 [first, first + (to - from).rem_euclid(tau)]
             };
-            let held = |[first, last]: [f64; 2]| last - first <= high - low + ANGLE_EPSILON;
+            // A range of a whole turn or more holds both arcs.
+            if high - low >= tau - ANGLE_EPSILON {
+                return None;
+            }
+            // An arc starts at or above `low` by construction, so the range
+            // holds it when it ends at or below `high`.
+            let held = |[_, last]: [f64; 2]| last <= high + ANGLE_EPSILON;
             let (forward, backward) = (arc(start, end), arc(end, start));
             match (held(forward), held(backward)) {
                 (true, false) => Some((forward, false)),

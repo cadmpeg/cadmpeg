@@ -103,3 +103,17 @@ fn a_line_edge_inside_the_wrapper_range_runs_by_its_vertex_parameters() {
     assert!(contained(&carrier, [at(1.0), at(5.0)]).is_none());
     assert!(contained(&carrier, [at(1.0), Point3::new(3.0, 1.0, 0.0)]).is_none());
 }
+
+#[test]
+fn a_circle_arc_outside_the_wrapper_range_gives_no_range() {
+    let carrier = circle([0.0, FRAC_PI_2]);
+    // Both vertices lie outside the range and the arc between them is
+    // shorter than the range.
+    assert!(contained(&carrier, [on_circle(PI), on_circle(PI + PI / 4.0)]).is_none());
+    assert!(contained(&carrier, [on_circle(PI + PI / 4.0), on_circle(PI)]).is_none());
+    // One vertex lies inside the range and the other past its high end.
+    assert!(contained(&carrier, [on_circle(FRAC_PI_6), on_circle(2.0 * FRAC_PI_3)]).is_none());
+    assert!(contained(&carrier, [on_circle(2.0 * FRAC_PI_3), on_circle(FRAC_PI_6)]).is_none());
+    // One vertex lies just below the range start.
+    assert!(contained(&carrier, [on_circle(-FRAC_PI_6), on_circle(FRAC_PI_6)]).is_none());
+}
