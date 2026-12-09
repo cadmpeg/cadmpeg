@@ -192,7 +192,8 @@
             "number": 5,
             "payload_len": 0,
             "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "token": "seg"
+            "token": "seg",
+            "untyped_payload": ""
           },
           {
             "discriminator": 0,
@@ -200,7 +201,8 @@
             "number": 6,
             "payload_len": 0,
             "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "token": "seg"
+            "token": "seg",
+            "untyped_payload": ""
           },
           {
             "discriminator": 0,
@@ -529,6 +531,7 @@
       "pm_dc_sketch_constraints": 0,
       "pm_dc_sketch_entities": 0,
       "pm_dc_sketches": 0,
+      "pm_dc_spatial_sketches": 0,
       "pm_dc_transforms": 0,
       "pm_dc_units": 0,
       "pm_graphics_faces": 0,
@@ -602,6 +605,30 @@
         },
         "message": "the part has no bodies: its active kernel carrier holds no model records",
         "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "rse.auxiliary-section-untyped",
+            "kind": "record_not_typed",
+            "namespace": "inventor"
+          }
+        },
+        "message": "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "rse.record-selector-assumed",
+            "kind": "noncanonical_source_syntax",
+            "namespace": "inventor"
+          }
+        },
+        "message": "Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31.",
+        "severity": "warning"
       },
       {
         "code": {

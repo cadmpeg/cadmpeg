@@ -223,6 +223,78 @@ fn requiring_a_fit_tolerance_states_the_contract_an_empty_legacy_slot_holds_none
     );
 }
 
+#[test]
+fn raising_a_stated_fit_tolerance_keeps_the_stated_value() {
+    let mut curve = ProceduralCurve::new(
+        curve_id(),
+        ProceduralCurveDefinition::Exact {
+            cache: Some(LegacyCache::try_new(2.0).expect("admissible")),
+        },
+    );
+    let tolerance = |value: Option<FitTolerance>| value.map(FitTolerance::get);
+    assert_eq!(tolerance(curve.stated_cache_fit_tolerance()), Some(2.0));
+    for raised in [5.0, 3.0, 7.0] {
+        assert_eq!(
+            curve.require_cache_fit_tolerance(FitTolerance::try_new(raised).expect("admissible")),
+            Ok(())
+        );
+    }
+    assert_eq!(tolerance(curve.cache_fit_tolerance()), Some(7.0));
+    assert_eq!(tolerance(curve.stated_cache_fit_tolerance()), Some(2.0));
+
+    curve
+        .scale_cache_fit_tolerance(crate::scalar::PositiveReal::new(10.0).expect("positive"))
+        .expect("finite scale");
+    assert_eq!(tolerance(curve.cache_fit_tolerance()), Some(70.0));
+    assert_eq!(tolerance(curve.stated_cache_fit_tolerance()), Some(20.0));
+
+    let wire = serde_json::to_string(&curve).expect("serializes");
+    let back: ProceduralCurve = serde_json::from_str(&wire).expect("deserializes");
+    assert_eq!(back, curve);
+
+    curve
+        .set_cache_fit_tolerance(Some(4.0))
+        .expect("legacy slot takes a tolerance");
+    assert_eq!(tolerance(curve.stated_cache_fit_tolerance()), Some(4.0));
+}
+
+#[test]
+fn an_unraised_legacy_cache_serializes_without_a_stated_tolerance() {
+    let cache = LegacyCache::try_new(2.0).expect("admissible");
+    assert_eq!(
+        json::to_value(cache).expect("serializes"),
+        cadmpeg_core::json!({ "fit_tolerance": 2.0 })
+    );
+}
+
+#[test]
+fn a_legacy_cache_states_a_source_tolerance_only_below_its_effective_tolerance() {
+    let tolerance = |value: f64| FitTolerance::try_new(value).expect("admissible");
+    let cache = LegacyCache::with_stated(tolerance(3.0), tolerance(1.0)).expect("stated below");
+    assert_eq!(cache.fit_tolerance(), tolerance(3.0));
+    assert_eq!(cache.stated_fit_tolerance(), Some(tolerance(1.0)));
+    let wire = cadmpeg_core::json!({ "fit_tolerance": 3.0, "stated_fit_tolerance": 1.0 });
+    assert_eq!(json::to_value(cache).expect("serializes"), wire);
+    assert_eq!(
+        json::from_value::<LegacyCache>(wire).expect("reads back"),
+        cache
+    );
+    for stated in [3.0, 4.0] {
+        assert_eq!(
+            LegacyCache::with_stated(tolerance(3.0), tolerance(stated)),
+            Err(CacheContractError::StatedAboveEffective {
+                stated,
+                effective: 3.0
+            })
+        );
+        assert!(json::from_value::<LegacyCache>(cadmpeg_core::json!({
+            "fit_tolerance": 3.0,
+            "stated_fit_tolerance": stated,
+        }))
+        .is_err());
+    }
+}
+
 /// A caller that asked for a solved cache on a layout that states none, or on
 /// a parameterized form, is refused. It is never answered with a silent
 /// unchanged construction.

@@ -2,14 +2,20 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
+use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
+use cadmpeg_ir::ids::CurveId;
 
+use super::curve::CurveChart;
 use super::placement::Placement;
-use super::surface::{Chart, ExtrusionChart};
+use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
+use super::surface::procedural::ProceduralChart;
+use super::surface::Chart;
 use super::{Carrier, Shape};
 use crate::failure::{Measure, MeasureFailure};
 use crate::owners::Owners;
@@ -24,7 +30,23 @@ impl<'ir> Carrier<'ir> {
         surface: &'ir Surface,
         body: Placement,
     ) -> Measure<Self> {
-        Self::resolve_procedural(owners, surface, body, true)
+        let carrier = Self::resolve_procedural(owners, surface, body, true)?;
+        // A sampled patch takes its domain from the stored pcurves, which bound
+        // the holes of an implicit-outer construction, not its patch.
+        if matches!(carrier.shape, Shape::Unsupported { .. }) && !carrier.implicit_outer {
+            if let Some((geometry, fit)) = owners
+                .sampled
+                .and_then(|items| items.get(surface.id.as_str()))
+            {
+                let mut sampled = Self::resolve_geometry(surface, geometry, body)?;
+                sampled.chain.insert(0, "procedural:sampled".to_owned());
+                sampled.kind = SurfaceKind::Procedural;
+                sampled.leaf = None;
+                sampled.fit = *fit;
+                return Ok(sampled);
+            }
+        }
+        Ok(carrier)
     }
 
     /// `resolve_in`; a curve-bounded construction is followed to its support
@@ -87,48 +109,25 @@ impl<'ir> Carrier<'ir> {
                 return Ok(carrier);
             }
         }
-        if let Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) = definition {
-            if let Some(curve) = owners.curve(sweep.directrix().as_str()) {
-                if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)) =
-                    &curve.geometry
-                {
-                    if cadmpeg_ir::eval::nurbs_curve_parameter_domain(directrix).is_some() {
-                        let mut carrier = Self::resolve(surface, body)?;
-                        carrier.chain.push("linear_sweep".to_owned());
-                        carrier.shape =
-                            Shape::Charted(Box::new(Chart::Extrusion(ExtrusionChart {
-                                surface: &surface.id,
-                                directrix,
-                                placement: body,
-                            })));
-                        return Ok(carrier);
-                    }
-                }
+        if let Some(ProceduralSurfaceDefinition::Blend(blend)) = definition {
+            if blend.native().is_none() {
+                let mut carrier = Self::resolve(surface, body)?;
+                carrier.chain.push("blend".to_owned());
+                carrier.shape = match Self::canal_chart(owners, blend, body) {
+                    Ok(chart) => Shape::Charted(Box::new(Chart::Canal(std::sync::Arc::new(chart)))),
+                    Err(message) => Shape::Unsupported {
+                        reason: UnavailableReason::CarrierProceduralUnevaluated,
+                        message: message.to_owned(),
+                    },
+                };
+                return Ok(carrier);
             }
         }
-        if let Some(ProceduralSurfaceDefinition::Extrusion(extrusion)) = definition {
-            if extrusion.parameter_interval().is_none()
-                && procedural.is_some_and(|item| item.record_bounds().is_none())
-                && extrusion.revision_form().is_none()
-            {
-                if let Some(curve) = owners.curve(extrusion.directrix().as_str()) {
-                    if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)) =
-                        &curve.geometry
-                    {
-                        if cadmpeg_ir::eval::nurbs_curve_parameter_domain(directrix).is_some() {
-                            let mut carrier = Self::resolve(surface, body)?;
-                            carrier.chain.push("extrusion".to_owned());
-                            carrier.shape =
-                                Shape::Charted(Box::new(Chart::Extrusion(ExtrusionChart {
-                                    surface: &surface.id,
-                                    directrix,
-                                    placement: body,
-                                })));
-                            return Ok(carrier);
-                        }
-                    }
-                }
-            }
+        if let Some(chart) = Self::evaluated_chart(owners, surface, definition, procedural, body) {
+            let mut carrier = Self::resolve(surface, body)?;
+            carrier.chain.push(chart.0.to_owned());
+            carrier.shape = Shape::Charted(Box::new(Chart::Procedural(chart.1)));
+            return Ok(carrier);
         }
         let fit = match definition {
             Some(ProceduralSurfaceDefinition::Exact(_)) => Some(0.0),
@@ -196,7 +195,7 @@ impl<'ir> Carrier<'ir> {
                     nurbs.column_offset = Some(distance);
                 }
             }
-            Chart::Extrusion(extrusion) => extrusion.surface = &surface.id,
+            Chart::Procedural(procedural) => procedural.surface = &surface.id,
             _ => return Ok(None),
         }
         carrier.surface = surface;
@@ -206,4 +205,212 @@ impl<'ir> Carrier<'ir> {
         carrier.leaf = None;
         Ok(Some(carrier))
     }
+
+    /// The canal of a constant-radius circular blend with a spine and two
+    /// supports, or why it has none. A support that is a zero-radius blend
+    /// is its spine curve.
+    fn canal_chart(
+        owners: &Owners<'ir>,
+        blend: &'ir BlendSurfacePayload,
+        body: Placement,
+    ) -> Result<CanalChart<'ir>, &'static str> {
+        let radius =
+            constant_radius(blend).ok_or("the blend is not a constant-radius circular blend")?;
+        if radius == 0.0 {
+            return Err("a zero-radius blend is its edge curve and bounds no area");
+        }
+        let spine = blend
+            .spine()
+            .as_ref()
+            .and_then(|spine| owners.curve(spine.as_str()))
+            .ok_or("the blend spine does not resolve")?;
+        let mut supports = [None, None];
+        for (slot, support) in supports.iter_mut().zip(blend.supports()) {
+            let support = support.as_ref().ok_or("a blend support is absent")?;
+            let surface = owners
+                .surface(support.surface.as_str())
+                .ok_or("a blend support does not resolve")?;
+            if let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry {
+                if let Some(ProceduralSurfaceDefinition::Blend(inner)) = owners
+                    .procedural_surface(construction.as_str())
+                    .map(ProceduralSurface::definition)
+                {
+                    if constant_radius(inner) == Some(0.0) {
+                        let edge = inner
+                            .spine()
+                            .as_ref()
+                            .and_then(|spine| owners.curve(spine.as_str()))
+                            .ok_or("the spine of a zero-radius blend support does not resolve")?;
+                        *slot = Some(CanalSupport::Edge(edge));
+                        continue;
+                    }
+                    return Err("a blend support is a blend of nonzero radius");
+                }
+            }
+            if offsets_a_blend(owners, surface) {
+                return Err("a blend support is an offset of a blend");
+            }
+            let carrier = Self::resolve_procedural(owners, surface, body, true)
+                .map_err(|_| "a blend support has no carrier")?;
+            let Shape::Charted(chart) = &carrier.shape else {
+                return Err("a blend support has no chart");
+            };
+            let chart =
+                SupportChart::of(chart).ok_or("a blend support is a blend of nonzero radius")?;
+            *slot = Some(CanalSupport::Surface(Box::new(chart)));
+        }
+        let [Some(first), Some(second)] = supports else {
+            return Err("a blend support is absent");
+        };
+        Ok(CanalChart {
+            spine,
+            supports: [first, second],
+            radius: radius * body.scale,
+            normal_reversed: false,
+            placement: body,
+        })
+    }
+
+    /// The chart of a construction the IR evaluates directly, with its chain
+    /// leaf: an extrusion or a linear sweep of a directrix, and a revolution
+    /// of a directrix about an axis.
+    fn evaluated_chart(
+        owners: &Owners<'ir>,
+        surface: &'ir Surface,
+        definition: Option<&'ir ProceduralSurfaceDefinition>,
+        procedural: Option<&'ir ProceduralSurface>,
+        body: Placement,
+    ) -> Option<(&'static str, ProceduralChart<'ir>)> {
+        let chart = |periods, seeds, seed_counts, clamps, linear_v| ProceduralChart {
+            surface: &surface.id,
+            placement: body,
+            periods,
+            seeds,
+            seed_counts,
+            clamps,
+            linear_v,
+        };
+        match definition? {
+            ProceduralSurfaceDefinition::LinearSweep(sweep) => {
+                let (period, seeds, clamp) = directrix_parameters(owners, sweep.directrix(), body)?;
+                Some((
+                    "linear_sweep",
+                    chart(
+                        [period, None],
+                        [seeds, [0.0, 0.0]],
+                        [DIRECTRIX_SEED_COUNT, 0],
+                        [clamp, None],
+                        true,
+                    ),
+                ))
+            }
+            ProceduralSurfaceDefinition::Extrusion(extrusion)
+                if extrusion.parameter_interval().is_none()
+                    && procedural.is_some_and(|item| item.record_bounds().is_none())
+                    && extrusion.revision_form().is_none() =>
+            {
+                let curve = owners.curve(extrusion.directrix().as_str())?;
+                let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) = &curve.geometry else {
+                    return None;
+                };
+                let (period, seeds, clamp) =
+                    directrix_parameters(owners, extrusion.directrix(), body)?;
+                Some((
+                    "extrusion",
+                    chart(
+                        [period, None],
+                        [seeds, [0.0, 0.0]],
+                        [DIRECTRIX_SEED_COUNT, 0],
+                        [clamp, None],
+                        true,
+                    ),
+                ))
+            }
+            ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
+                let (period, seeds, clamp) =
+                    directrix_parameters(owners, revolution.directrix(), body)?;
+                Some((
+                    "axis_revolution",
+                    chart(
+                        [Some(std::f64::consts::TAU), period],
+                        [[0.0, std::f64::consts::TAU], seeds],
+                        [REVOLUTION_ANGLE_SEED_COUNT, DIRECTRIX_SEED_COUNT],
+                        [None, clamp],
+                        false,
+                    ),
+                ))
+            }
+            _ => None,
+        }
+    }
 }
+
+/// Inversion grid intervals along a directrix.
+const DIRECTRIX_SEED_COUNT: u32 = 16;
+
+/// Inversion grid intervals of a revolution angle.
+const REVOLUTION_ANGLE_SEED_COUNT: u32 = 16;
+
+/// A directrix's period, inversion grid interval and clamp interval.
+type DirectrixParameters = (Option<f64>, [f64; 2], Option<[f64; 2]>);
+
+/// A directrix's period, the parameter interval an inversion grid spans,
+/// and the interval a non-periodic parameter stays in. `None` when the
+/// directrix does not resolve or has no parameterization.
+fn directrix_parameters(
+    owners: &Owners<'_>,
+    directrix: &CurveId,
+    body: Placement,
+) -> Option<DirectrixParameters> {
+    let curve = owners.curve(directrix.as_str())?;
+    let chart = CurveChart::new(curve, body).ok()?;
+    if let Some(period) = chart.period() {
+        let low = chart.domain().map_or(0.0, |[low, _]| low);
+        return Some((Some(period), [low, low + period], None));
+    }
+    Some(match chart.domain() {
+        Some(domain) => (None, domain, Some(domain)),
+        None => (None, [0.0, 0.0], None),
+    })
+}
+
+/// The absolute radius of a circular blend with a constant radius law.
+fn constant_radius(blend: &BlendSurfacePayload) -> Option<f64> {
+    match (blend.radius(), blend.cross_section()) {
+        (BlendRadiusLaw::Constant { signed_radius }, BlendCrossSection::Circular) => {
+            Some(signed_radius.get().abs())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `surface` is an offset whose chain of offset supports reaches a
+/// blend or does not end.
+fn offsets_a_blend(owners: &Owners<'_>, surface: &Surface) -> bool {
+    let mut current = surface;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        if !seen.insert(current.id.as_str()) {
+            return true;
+        }
+        let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
+            return false;
+        };
+        match owners
+            .procedural_surface(construction.as_str())
+            .map(ProceduralSurface::definition)
+        {
+            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
+                match owners.surface(offset.support().as_str()) {
+                    Some(next) => current = next,
+                    None => return false,
+                }
+            }
+            Some(ProceduralSurfaceDefinition::Blend(_)) => return seen.len() > 1,
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

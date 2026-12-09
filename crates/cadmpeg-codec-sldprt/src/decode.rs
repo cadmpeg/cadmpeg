@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level `.sldprt` decoding.
 //!
-//! [`decode`] scans the outer [`crate::container`], groups related Parasolid
+//! [`decode_without_digests`] scans the outer [`crate::container`], groups related Parasolid
 //! `partition` and `deltas` streams, and preserves the native active site when
 //! one is identified. Other sites are merged with qualified identities; when
 //! no active site is identified, every site is merged with qualified
@@ -68,13 +68,29 @@ struct DecodedBrep {
     solves: ReplaySolves,
 }
 
-/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
+/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics,
+/// without the codec digests of the patch path ([`record_digests`]).
 ///
 /// The function reads and retains the complete source image. Container framing
 /// or I/O failures return [`CodecError`]; unsupported model records are reported
 /// through the decode body when a partial result can be represented.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    decode_inner(ctx, root, true)
+pub(crate) fn decode_without_digests(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    let mut scan = container::scan(ctx, root)?;
+    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan))?;
+    Ok(decoded)
+}
+
+/// Records the codec digests of the patch path (`docs/formats/sldprt.md`
+/// §12) for the document `decoded` holds.
+pub(crate) fn record_digests(
+    ctx: &DecodeContext<'_>,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    stamp_local_digests(ctx, &mut decoded.ir)?;
+    crate::codec_digests::move_to_sidecar(decoded)
 }
 
 /// Decodes a written SLDPRT byte slice under `limits` for read-back
@@ -96,7 +112,7 @@ pub(crate) fn decode_for_read_back(
         &options.policy,
         options.depth,
     )?;
-    let result = decode_inner(&ctx, root, false)
+    let result = decode_without_digests(&ctx, root)
         .map_err(Into::into)
         .and_then(|decoded| {
             cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
@@ -110,22 +126,12 @@ pub(crate) fn decode_for_read_back(
     result
 }
 
-fn decode_inner(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
-    stamp_digests: bool,
-) -> Result<Decoded, CodecError> {
-    let mut scan = container::scan(ctx, root)?;
-    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan), stamp_digests)?;
-    Ok(decoded)
-}
-
 /// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
     source: &crate::writer::RetainedImage<'_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scanned(ctx, ScannedPart::Retained(source), false)
+    decode_scanned(ctx, ScannedPart::Retained(source))
 }
 
 enum ScannedPart<'s, 'a> {
@@ -156,7 +162,6 @@ impl ScannedPart<'_, '_> {
 fn decode_scanned(
     ctx: &DecodeContext<'_>,
     scan: ScannedPart<'_, '_>,
-    stamp_digests: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
@@ -209,9 +214,6 @@ fn decode_scanned(
         }
         let root = root.id.clone();
         decoded.ir.display_unresolved_meshes(&root);
-    }
-    if stamp_digests {
-        stamp_local_digests(ctx, &mut decoded.ir)?;
     }
     crate::codec_digests::move_to_sidecar(&mut decoded)?;
     Ok((decoded, read))
@@ -2375,8 +2377,22 @@ fn build_ir(
         &mut history_given_up,
     )?;
     retention.give_up(history_given_up);
-    let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
+    let (
+        mut lanes,
+        exact_profiles,
+        mark_owners,
+        mark_spans,
+        configuration_maps,
+        walked_patterns,
+        mut base_bodies,
+        sheet_allowances,
+    ) = crate::resolved_features::assembly::lanes(
+        ctx,
+        scan,
+        &mut annotations,
+        &mut pmi_losses,
+        &mut histories,
+    )?;
     let stored_marks = if part && !geometry_only {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
     } else {
@@ -2387,11 +2403,47 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
+    let active_history_configuration = container::active_configuration_index(scan).or_else(|| {
+        if container::has_manifest_configuration_rows(scan) {
+            return None;
+        }
+        let mut configurations = histories.iter().flat_map(|history| &history.configurations);
+        let only = configurations.next()?;
+        if configurations.next().is_some() {
+            return None;
+        }
+        only.partition_index()
+            .and_then(|index| usize::try_from(index).ok())
+    });
+    crate::resolved_features::construction_order::assign(
+        &mut histories,
+        &lanes,
+        &mut pmi_losses,
+        active_history_configuration,
+    );
+    pmi_losses.extend(crate::resolved_features::wrap::enrich(
+        &mut histories,
+        &lanes,
+    ));
+    pmi_losses.extend(crate::resolved_features::net_blend::enrich(
+        &mut histories,
+        &lanes,
+        crate::container::declared_sw_version(scan),
+    ));
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::imported::recover(
+        ctx,
+        &histories,
+        &lanes,
+        &mut base_bodies,
+        crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+    )?;
+    crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
     crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -2413,6 +2465,7 @@ fn build_ir(
         DesignHistoryInput {
             histories: &histories,
             lanes: &lanes,
+            supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
         },
         scan,
@@ -2694,6 +2747,7 @@ fn build_ir(
         .is_some_and(|index| given_up_partitions.contains(&index));
     let (current_bodies, stored_bodies) =
         configuration_body_roles(&ir, &configuration_bodies, active_given_up);
+    let stored_partitions = stored_body_partitions(&configuration_bodies, &stored_bodies);
     if solid {
         assign_configuration_bodies(
             &mut read.configurations,
@@ -3087,6 +3141,7 @@ fn build_ir(
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,
+                sheet_allowances: &sheet_allowances,
                 bodies: current_bodies,
                 persistent: crate::design_v11::Persistent {
                     faces: &brep.native_face_identities,
@@ -3124,18 +3179,11 @@ fn build_ir(
     } else {
         crate::design_v11::Projection::default()
     };
-    crate::resolved_features::projections::note_blend_edge_generators(
-        &ir.design.features,
-        &native.feature_input_lanes,
-        &native.feature_histories,
-        &crate::resolved_features::side_generators::SideGenerators::derive(
-            &read,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        ),
-        &mut pmi_losses,
-    );
     drop(stored_marks);
+    if !geometry_only {
+        pmi_losses.extend(crate::cam::losses(ctx, scan)?);
+        pmi_losses.extend(crate::cam::transfer(ctx, scan, &mut ir)?);
+    }
 
     if solid {
         match scan {
@@ -3243,6 +3291,15 @@ fn build_ir(
             &projection.retired,
             &mut pmi_losses,
         );
+        retired_states::drop_unstated(
+            ctx,
+            &mut ir,
+            &mut read.configurations,
+            &mut annotations,
+            &mut unknowns,
+            &stored_partitions,
+            &mut pmi_losses,
+        )?;
         return Ok((ir, read, annotations, unknowns, retention, pmi_losses));
     }
     finish_design_projection(
@@ -3251,6 +3308,15 @@ fn build_ir(
         &mut annotations,
         &mut unknowns,
         projection,
+        &mut pmi_losses,
+    )?;
+    retired_states::drop_unstated(
+        ctx,
+        &mut ir,
+        &mut read.configurations,
+        &mut annotations,
+        &mut unknowns,
+        &stored_partitions,
         &mut pmi_losses,
     )?;
     pmi_losses.extend(plane_bindings.note(&read.sketches));
@@ -3376,6 +3442,20 @@ fn stored_partition_bodies(
         .filter(|body| !current.contains(body))
         .cloned()
         .collect()
+}
+
+/// The partition of each body of `stored`: the first partition that holds it.
+fn stored_body_partitions(
+    configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
+    stored: &HashSet<cadmpeg_ir::ids::BodyId>,
+) -> HashMap<cadmpeg_ir::ids::BodyId, usize> {
+    let mut partitions = HashMap::new();
+    for (index, bodies) in configuration_bodies {
+        for body in bodies.iter().filter(|body| stored.contains(*body)) {
+            partitions.entry(body.clone()).or_insert(*index);
+        }
+    }
+    partitions
 }
 
 /// The index of the active Parasolid partition, where the decode holds
@@ -3864,6 +3944,7 @@ fn build_container_ir(
 struct DesignHistoryInput<'a> {
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [crate::records::FeatureInputLane],
+    supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
 }
 
@@ -3890,6 +3971,7 @@ fn project_design_history(
     let DesignHistoryInput {
         histories,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
     } = input;
     let length_unit = crate::design_v11::length_unit(scan);
@@ -3900,6 +3982,7 @@ fn project_design_history(
         ctx,
         &mut semantic_projection,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read,
         length_unit,

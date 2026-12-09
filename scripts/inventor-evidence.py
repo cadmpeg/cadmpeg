@@ -731,7 +731,7 @@ def parse_database(stream: Stream) -> tuple[int, tuple[int, int, int]]:
     return schema, saved
 
 
-def parse_registry(stream: Stream) -> list[RegistrySegment]:
+def parse_registry(stream: Stream, schema: int = 31) -> list[RegistrySegment]:
     data = stream.data
     cursor = [0]
     count = u32(data, cursor[0])
@@ -769,15 +769,24 @@ def parse_registry(stream: Stream) -> list[RegistrySegment]:
             raise EvidenceError("RSe segment node count is zero")
         if nodes > 1_000_000:
             raise EvidenceError("RSe segment node count is too large")
-        cursor[0] = checked_end(cursor[0], nodes * 22, len(data), "RSe segment nodes")
+        # A node record holds 4 u16 values below schema 30 and 6 from schema 30.
+        node_size = 18 if schema < 30 else 22
+        cursor[0] = checked_end(cursor[0], nodes * node_size, len(data), "RSe segment nodes")
         result.append(RegistrySegment(display_name, type_name, segment_id, version_major))
     cursor[0] = checked_end(cursor[0], 4, len(data), "RSe registry state")
+    # Below schema 31 the registry closes with class-name tables; from
+    # schema 31 it closes with 16-byte identifier tables.
     for _list_name in ("primary", "secondary"):
         count = u32(data, cursor[0])
         cursor[0] += 4
         if count > 1_000_000:
             raise EvidenceError("RSe registry identifier list is too large")
-        cursor[0] = checked_end(cursor[0], count * 16, len(data), "RSe registry identifiers")
+        if schema < 31:
+            checked_end(cursor[0], count * 4, len(data), "RSe registry class names")
+            for _ in range(count):
+                utf16_field(data, cursor, "RSe registry class name", 4_096)
+        else:
+            cursor[0] = checked_end(cursor[0], count * 16, len(data), "RSe registry identifiers")
     finish_cursor(data, cursor, "RSe registry")
     return result
 
@@ -936,6 +945,21 @@ def parse_extended_trailer(data: bytes, cursor: list[int]) -> None:
             cursor[0] = checked_end(cursor[0], 4, len(data), "RSe record trailer reference")
 
 
+def selector_type_index(selector: int, type_count: int) -> int:
+    """The type index of an RSe record selector (inventor.md section 4).
+
+    Bits 8 to 15 are a page from 1 and bits 16 to 31 are zero; the index is
+    (page - 1) * 256 plus the low byte. A selector outside that form, or
+    whose paged index is past the type table, keeps its low byte.
+    """
+    page = selector >> 8
+    if 1 <= page <= 0xFF:
+        index = (page - 1) * 256 + (selector & 0xFF)
+        if index < type_count:
+            return index
+    return selector & 0xFF
+
+
 def frame_records(
     stream: Stream,
     expanded: bytes,
@@ -950,7 +974,7 @@ def frame_records(
         frame_start = cursor[0]
         selector = u32(expanded, cursor[0])
         cursor[0] += 4
-        type_index = selector & 0xFF
+        type_index = selector_type_index(selector, len(meta.type_ids))
         if type_index >= len(meta.type_ids):
             raise EvidenceError("RSe record selects an absent type descriptor")
         payload_offset = cursor[0]
@@ -1065,7 +1089,9 @@ class DocumentEvidence:
             None,
         )
         if registry_stream is not None:
-            self.registry = parse_registry(registry_stream)
+            declared = {database["schema"] for database in self.databases}
+            registry_schema = next(iter(declared)) if len(declared) == 1 and next(iter(declared)) in (26, 30) else 31
+            self.registry = parse_registry(registry_stream, registry_schema)
         metadata: dict[str, Stream] = {}
         bulk: dict[str, Stream] = {}
         for path, stream in self.cfb.streams.items():

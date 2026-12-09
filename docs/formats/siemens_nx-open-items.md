@@ -113,7 +113,7 @@ until their enclosing sequence is established.
 
 **Question.** What are the dynamic roles and constraints of the BODY fields `attributes_features`, `lattice`, `mesh`, `polyline`, `boundary_lattice`, `boundary_mesh`, `boundary_polyline`, `child`, `lowest_node_id`, and `mesh_offset_data`?
 
-**Known.** `siemens_nx.md` §4.2 "The BODY effective field order with both lattice fields is:" defines the complete effective-field order and the 27-, 29-, 34-, 35-, and 36-field lists. The following paragraphs define pointer cardinalities, complete instance length, geometry and topology chain heads, resolution scalars, body and nominal-geometry enums, and indexed-transmit roles. Section 3.2 defines field extent and the first-instance count and index. Field names, pointer classes, XMT identities, and status bytes define the storage of the remaining fields.
+**Known.** `siemens_nx.md` §4.2 "The BODY effective field order with both lattice fields is:" defines the complete effective-field order and the 27-, 29-, 34-, 35-, and 36-field lists. The following paragraphs define pointer cardinalities, complete instance length, geometry and topology chain heads, resolution scalars, body and nominal-geometry enums, and indexed-transmit roles. Section 3.2 defines field extent and the first-instance count and index. Field names, pointer classes, XMT identities, and status bytes define the storage of the remaining fields. In a plain stream of `corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt`, a 35-field BODY stores a non-null `child` that names another BODY. That BODY heads a `next`/`previous` chain of three BODY nodes, and the `owner` of each names the first BODY. The `[lowest_node_id, highest_node_id]` ranges of the three nodes cover `[1, highest_node_id]` of the first BODY without a gap or an overlap. Each of the three is the `owner` of one REGION whose `body` is the first BODY, and its `shell` is the shell of that REGION. The REGION chain of the first BODY visits these regions in the order of the list. The `node_id` of each FACE of such a REGION lies in the range of the BODY that owns the REGION. The decoder reads a 34-, 35-, or 36-field BODY only when a SHELL that it reads names the BODY, or when the BODY is a member of the `child` list of such a BODY. It reads that list only when all of these are true: the listing BODY, each member, and the REGION of each member are nodes that it reads; no member is the listing BODY or a BODY that a SHELL names; the list runs from `child` through `next` to null with no repeat; each member names the listing BODY as `owner` and the member before it, or null, as `previous`; and the `region` of each member names a REGION whose `owner` is the member, whose `body` is the listing BODY, and whose non-null `shell` is the member's `shell`. It reads each member as the part of the listing BODY in that REGION, and projects no child body; `nx/topology.body-child-parts-assumed` states this reading for each listing BODY that a SHELL it reads names. It projects no field that this item lists. For a BODY that it emits, it states a non-null `lattice`, `mesh`, `polyline`, `boundary_lattice`, `boundary_mesh`, `boundary_polyline`, `mesh_offset_data`, or `child`, and a nonzero `lowest_node_id`, with `nx/topology.body-fields-unprojected`.
 
 **Need.** We must know how the remaining links and the lower node-id field constrain the body and its referenced nodes to assign their semantic roles.
 
@@ -520,7 +520,7 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Question.** Which logical fields assign authored construction roles and policy controls to the four scalars, counted column sequence, and independent state lane?
 
-**Known.** `siemens_nx.md` §7.1 "A bounded `SWP104` payload begins with one construction branch" defines one-based parameter and profile class indices. §7.1 "Member and successor references are non-null canonical payload object indices." defines the consecutive physical column sequence. Its block boundaries do not delimit logical fields. The witness count is independent of the member count. The parameter classes distinguish revolved, swept, and cable constructions; the shared operation label does not select a sweep by itself.
+**Known.** `siemens_nx.md` §7.1 "A bounded `SWP104` payload begins with one construction branch" defines one-based parameter and profile class indices. §7.1 "Member and successor references are non-null canonical payload object indices." defines the consecutive physical column sequence. Its block boundaries do not delimit logical fields. The witness count is independent of the member count. The parameter classes distinguish revolved, swept, and cable constructions; the shared operation label does not select a sweep by itself. The decoder states a branch whose parameter class is `UGS::SWEEP_revolved_parms_mbf` or `UGS::SWEEP_swept_parms`, and whose profile class is `UGS::CM_profile`, as an unresolved revolve or sweep operation; a cable branch stays native.
 
 **Need.** Decode the logical rows across column boundaries and join their native endpoints to the profile, path, result mode, orientation, transition, transformation, tangent propagation, simplification, twist, and scale fields required for a neutral feature.
 
@@ -706,6 +706,16 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The operation label and body-write relation identify the family, but the admitted object-index and payload lanes do not assign unique source-face, mirror-plane, or copy-or-replace roles.
 
+### OM-68. `Mirror Feature` construction roles
+
+**Question.** Which serialized fields define the seed features and the mirror plane of a `Mirror Feature` operation?
+
+**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder states the operation as a mirror pattern whose seed feature selection and mirror plane are unread inputs; the operation carries the construction-incomplete loss.
+
+**Need.** We must identify the seed features and the mirror plane to construct a complete neutral feature-mirror operation.
+
+**Conflict.** The operation label identifies the family, but no admitted object-index or payload lane assigns seed-feature or mirror-plane roles.
+
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
 **Question.** Which serialized fields define the source body and subdivision roles of a body-writing `SUBDIVISION_BODY` operation?
@@ -725,6 +735,14 @@ assigns control geometry, continuity, or terminal semantics.
 **Need.** We must identify the input bodies, optimization objective, and result mode to construct a complete neutral topology-optimization operation and bind its result body.
 
 **Conflict.** The operation label, input blocks, and body-write relation identify the family, but the bounded block and payload lanes do not assign unique input, objective, or result-mode roles.
+
+### OM-69. `LINE` construction roles
+
+**Question.** Which serialized fields define the start and end references, their placement modes, and the limits of an associative `LINE` operation?
+
+**Known.** `siemens_nx.md` §7.1 defines the `LINE` label as an associative line. The decoder states the operation as a constructed curve whose construction inputs are unread; the operation carries the construction-incomplete loss.
+
+**Need.** We must identify the start and end references, their modes, and the limits to construct the neutral line and its resolved segment.
 
 ### OM-60. `RMFastLoad` physical words and active membership
 

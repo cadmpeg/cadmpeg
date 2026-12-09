@@ -10,10 +10,11 @@
 //! agrees. Compatibility over the bodies of both documents splits them into
 //! classes; a class whose members are all pairwise compatible pairs its
 //! bodies by multiplicity in ID order, and a class that is not is
-//! ambiguous.
+//! ambiguous. Bodies that no class pairs then pair by signature.
 
 mod candidates;
 mod classes;
+mod fallback;
 mod instances;
 mod placement;
 mod rows;
@@ -32,6 +33,7 @@ use crate::tolerance::COMPARE_RELATIVE_FLOOR;
 use crate::value::Unit;
 use candidates::{compatible_pairs, PairWork};
 use classes::{classes, Class};
+use fallback::{fallback_pairs, Unpaired};
 use rows::{body_rows, document_rows, Context};
 
 /// Options of an ID-free comparison.
@@ -263,11 +265,23 @@ pub struct Informational {
     visible_b: Option<bool>,
 }
 
+/// How two bodies were paired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pairing {
+    /// A clean compatibility class paired the bodies.
+    Compatible,
+    /// The bodies were left unmatched by compatibility and share a
+    /// signature.
+    Signature,
+}
+
 /// Two paired bodies and their compared quantities.
 #[derive(Debug, Clone, Serialize)]
 pub struct Pair {
     a: String,
     b: String,
+    pairing: Pairing,
     quantities: Vec<Row>,
     informational: Informational,
 }
@@ -283,6 +297,12 @@ impl Pair {
     #[must_use]
     pub fn b(&self) -> &str {
         &self.b
+    }
+
+    /// How the bodies were paired.
+    #[must_use]
+    pub const fn pairing(&self) -> Pairing {
+        self.pairing
     }
 
     /// The compared quantities.
@@ -472,8 +492,25 @@ pub fn compare(
     let found = classes(&sides, &measurable, &edges, &compatible);
     let id = |index: usize| bodies[index].1.body().to_owned();
 
+    let pair = |first: usize, second: usize, pairing: Pairing| {
+        let (body_a, body_b) = (bodies[first].1, bodies[second].1);
+        Pair {
+            a: id(first),
+            b: id(second),
+            pairing,
+            quantities: body_rows(body_a, body_b, &context).rows,
+            informational: Informational {
+                surface_kinds_a: body_a.surface_kinds().clone(),
+                surface_kinds_b: body_b.surface_kinds().clone(),
+                visible_a: *body_a.visible(),
+                visible_b: *body_b.visible(),
+            },
+        }
+    };
+
     let mut causes: Vec<CompareCause> = Vec::new();
     let mut pairs = Vec::new();
+    let mut left = Vec::new();
     let mut unmatched = [Vec::new(), Vec::new()];
     let mut unmeasured = [Vec::new(), Vec::new()];
     let mut ambiguous = Vec::new();
@@ -481,21 +518,10 @@ pub fn compare(
         match class {
             Class::Paired(paired) => {
                 for (first, second) in paired {
-                    let (body_a, body_b) = (bodies[first].1, bodies[second].1);
-                    pairs.push(Pair {
-                        a: id(first),
-                        b: id(second),
-                        quantities: body_rows(body_a, body_b, &context).rows,
-                        informational: Informational {
-                            surface_kinds_a: body_a.surface_kinds().clone(),
-                            surface_kinds_b: body_b.surface_kinds().clone(),
-                            visible_a: *body_a.visible(),
-                            visible_b: *body_b.visible(),
-                        },
-                    });
+                    pairs.push(pair(first, second, Pairing::Compatible));
                 }
             }
-            Class::Unmatched(index) => unmatched[usize::from(sides[index])].push(id(index)),
+            Class::Unmatched(index) => left.push(index),
             Class::Unmeasured(index) => {
                 causes.push(CompareCause::UnmeasuredBody);
                 unmeasured[usize::from(sides[index])].push(id(index));
@@ -519,7 +545,27 @@ pub fn compare(
             }
         }
     }
-    pairs.sort_by(|left, right| left.a.cmp(&right.a));
+    left.sort_unstable();
+    let unpaired: Vec<Unpaired> = left
+        .iter()
+        .map(|index| Unpaired::of(sides[*index], bodies[*index].1))
+        .collect();
+    let mut fallen = vec![false; left.len()];
+    for (first, second) in fallback_pairs(&unpaired) {
+        fallen[first] = true;
+        fallen[second] = true;
+        let found = pair(left[first], left[second], Pairing::Signature);
+        if found.quantities.iter().all(|row| row.agrees != Some(false)) {
+            causes.push(CompareCause::SignaturePair);
+        }
+        pairs.push(found);
+    }
+    for (position, index) in left.iter().enumerate() {
+        if !fallen[position] {
+            unmatched[usize::from(sides[*index])].push(id(*index));
+        }
+    }
+    pairs.sort_by(|first, second| first.a.cmp(&second.a));
     for list in unmatched.iter_mut().chain(unmeasured.iter_mut()) {
         list.sort();
     }
