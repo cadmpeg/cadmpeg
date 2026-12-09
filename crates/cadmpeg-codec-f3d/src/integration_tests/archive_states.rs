@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product, ResourceDimension,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 
@@ -72,11 +73,34 @@ fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
         assert!(full.ir().omitted().is_empty());
         assert!(skipped.ir().design.evaluations.is_empty());
         assert!(skipped.ir().omitted().contains(Product::StoredStates));
-        assert_eq!(skipped.ir().design.features, full.ir().design.features);
+        assert_eq!(
+            unbound(&skipped.ir().design.features),
+            unbound(&full.ir().design.features)
+        );
         assert_eq!(skipped.ir().design.scopes, full.ir().design.scopes);
         assert_eq!(skipped.ir().geometry, full.ir().geometry);
         assert_eq!(skipped.ir().model, full.ir().model);
     }
+}
+
+/// `features` with the entities each pick resolves to removed, since those
+/// are entities of the stored states.
+fn unbound(features: &[Feature]) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields.contains_key("target") {
+                    fields.remove("resolved");
+                }
+                fields.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(features).expect("serialize the features");
+    strip(&mut value);
+    value
 }
 
 /// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
