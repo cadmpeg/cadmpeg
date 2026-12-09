@@ -54,7 +54,7 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -95,7 +95,7 @@ impl EncoderBackend for SolidcraftCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "SolidCraft";
     /// Generation reads the design layer.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));

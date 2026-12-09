@@ -1128,7 +1128,7 @@ mod replay {
 
     fn full() -> DecodeOptions {
         DecodeOptions {
-            depth: DecodeDepth::Design,
+            demand: DecodeDepth::Design.into(),
             ..DecodeOptions::default()
         }
     }
@@ -1790,7 +1790,7 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
             .decode(
                 &mut Cursor::new(&bytes),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Design,
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
                     ..DecodeOptions::default()
                 },
             )

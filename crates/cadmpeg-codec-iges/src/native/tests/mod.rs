@@ -199,7 +199,7 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
             .decode(
                 &mut Cursor::new(bytes.to_vec()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

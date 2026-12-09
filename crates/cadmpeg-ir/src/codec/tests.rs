@@ -157,7 +157,7 @@ impl CodecBackend for GeometryOnlyCodec {
 #[test]
 fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
     let options = DecodeOptions {
-        depth: DecodeDepth::Design,
+        demand: DecodeDepth::Design.into(),
         ..DecodeOptions::default()
     };
     let result = GeometryOnlyCodec
@@ -417,7 +417,7 @@ fn sealed_decode_keeps_the_geometry_when_the_design_projection_fails() {
 
 fn strict_options(depth: DecodeDepth) -> DecodeOptions {
     let mut options = DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..DecodeOptions::default()
     };
     options.strictness.pinned = true;
@@ -473,7 +473,7 @@ fn decode_with(depth: DecodeDepth, strictness: Strictness) -> Result<DecodeResul
     RejectFloorCodec.decode(
         &mut Cursor::new(vec![1u8, 2, 3, 4]),
         &DecodeOptions {
-            depth,
+            demand: depth.into(),
             strictness,
             ..DecodeOptions::default()
         },
@@ -974,7 +974,7 @@ fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_
         .decode(
             &mut Cursor::new(Vec::new()),
             &DecodeOptions {
-                depth: DecodeDepth::Design,
+                demand: DecodeDepth::Design.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1944,6 +1944,7 @@ fn a_binding_on_a_charged_record_is_dropped() {
     )));
 }
 
+mod demand;
 mod one_zero;
 mod spool;
 mod unread_xml;

@@ -22,12 +22,12 @@ fn the_archive_image_carries_what_its_members_leave_undecoded() {
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
     );
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root)]);
-    let image_marks = |depth| {
+    let image_marks = |depth: DecodeDepth| {
         let decoded = cadmpeg_ir::Codec::decode(
             &crate::F3dCodec,
             &mut Cursor::new(archive.clone()),
             &DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             },
         )

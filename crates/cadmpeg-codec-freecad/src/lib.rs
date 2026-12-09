@@ -42,7 +42,7 @@ mod writer;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -1413,7 +1413,7 @@ impl EncoderBackend for FcstdCodec {
     const NAME: &'static str = "FCStd";
     /// Reads design records for retained-document patches and uses neutral
     /// topology when no `FCStd` graph is present.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

@@ -105,7 +105,7 @@ type Failure = Box<dyn std::error::Error>;
 
 fn full() -> DecodeOptions {
     DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Design,
+        demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
         ..DecodeOptions::default()
     }
 }

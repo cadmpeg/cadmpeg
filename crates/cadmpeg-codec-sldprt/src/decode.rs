@@ -94,7 +94,7 @@ pub(crate) fn decode_for_read_back(
         &mut cursor,
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     )?;
     let result = decode_inner(&ctx, root, false)
         .map_err(Into::into)

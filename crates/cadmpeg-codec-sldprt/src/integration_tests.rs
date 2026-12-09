@@ -762,7 +762,7 @@ fn metadata_fallback_transfers_display_meshes_without_geometry() {
         .decode(
             &mut Cursor::new(container_source),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

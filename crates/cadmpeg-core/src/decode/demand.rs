@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a consumer reads from a decode, and what a document says it lacks.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use super::DecodeDepth;
+use crate::text::NonBlankString;
+
+/// A product of a decode that a consumer may not read, so a decoder or the
+/// decode wrapper may skip it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Product {
+    /// The per-state models of a design's evaluations. A decode below
+    /// [`DecodeDepth::Design`] holds none.
+    StoredStates,
+    /// The SHA-256 of the document's canonical JSON, which the decode wrapper
+    /// records in the sidecar.
+    ContentDigest,
+}
+
+impl Product {
+    /// Every product, in declaration order.
+    pub const ALL: [Self; 2] = [Self::StoredStates, Self::ContentDigest];
+
+    /// The wire name of this product.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StoredStates => "stored_states",
+            Self::ContentDigest => "content_digest",
+        }
+    }
+
+    /// The product with wire name `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|product| product.as_str() == name)
+    }
+
+    /// The shallowest depth that holds this product.
+    const fn depth(self) -> DecodeDepth {
+        match self {
+            Self::StoredStates => DecodeDepth::Design,
+            Self::ContentDigest => DecodeDepth::Container,
+        }
+    }
+
+    const fn bit(self) -> u8 {
+        match self {
+            Self::StoredStates => 1,
+            Self::ContentDigest => 2,
+        }
+    }
+}
+
+impl fmt::Display for Product {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+/// What a consumer reads from a decoded document: a depth, and the products
+/// that depth holds which the consumer does not read.
+///
+/// The value stores what is skipped, so [`Self::at`] skips nothing and means
+/// what its depth means. A product the depth does not hold is never
+/// delivered: [`Self::wants`] answers `false` for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DecodeDemand {
+    depth: DecodeDepth,
+    skipped: u8,
+}
+
+impl DecodeDemand {
+    /// Everything `depth` holds.
+    #[must_use]
+    pub const fn at(depth: DecodeDepth) -> Self {
+        Self { depth, skipped: 0 }
+    }
+
+    /// Everything: [`DecodeDepth::Design`] with no product skipped.
+    #[must_use]
+    pub const fn everything() -> Self {
+        Self::at(DecodeDepth::Design)
+    }
+
+    /// This demand without `product`.
+    #[must_use]
+    pub const fn without(self, product: Product) -> Self {
+        Self {
+            depth: self.depth,
+            skipped: self.skipped | product.bit(),
+        }
+    }
+
+    /// The depth this demand reads.
+    #[must_use]
+    pub const fn depth(self) -> DecodeDepth {
+        self.depth
+    }
+
+    /// Whether this demand reads `product`.
+    #[must_use]
+    pub fn wants(self, product: Product) -> bool {
+        self.depth >= product.depth() && self.skipped & product.bit() == 0
+    }
+}
+
+impl Default for DecodeDemand {
+    fn default() -> Self {
+        Self::everything()
+    }
+}
+
+impl From<DecodeDepth> for DecodeDemand {
+    fn from(depth: DecodeDepth) -> Self {
+        Self::at(depth)
+    }
+}
+
+/// A product a document does not hold because its decode skipped it.
+///
+/// The wire spelling is the product's name. A name this build does not know
+/// reads as [`Self::Unknown`] and writes back as read, so a later product is
+/// an additive change: a reader that needs a product treats an unknown name
+/// as a partial document it cannot name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Omitted {
+    /// A product this build knows.
+    Product(Product),
+    /// A product this build does not know, by its name.
+    Unknown(NonBlankString),
+}
+
+impl Omitted {
+    /// The wire name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Product(product) => product.as_str(),
+            Self::Unknown(name) => name.as_str(),
+        }
+    }
+}
+
+impl From<Product> for Omitted {
+    fn from(product: Product) -> Self {
+        Self::Product(product)
+    }
+}
+
+impl PartialOrd for Omitted {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Omitted {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.name().cmp(other.name())
+    }
+}
+
+impl fmt::Display for Omitted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.name())
+    }
+}
+
+impl Serialize for Omitted {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for Omitted {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = NonBlankString::deserialize(deserializer)?;
+        Ok(Product::named(name.as_str()).map_or(Self::Unknown(name), Self::Product))
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for Omitted {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Omitted".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut schema = NonBlankString::json_schema(generator);
+        schema.insert(
+            "description".to_owned(),
+            "The name of a product the decode skipped: `stored_states`, or a name a later \
+             release adds, which a reader keeps."
+                .into(),
+        );
+        schema
+    }
+}
+
+/// The products a document does not hold because its decode skipped them,
+/// sorted by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(transparent)]
+pub struct Omissions(
+    #[serde(with = "crate::distinct_keys::set")]
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeSet<Omitted>"))]
+    BTreeSet<Omitted>,
+);
+
+impl Omissions {
+    /// No omission.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(BTreeSet::new())
+    }
+
+    /// Whether the document omits nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Adds `omitted`, returning whether it was absent.
+    pub fn insert(&mut self, omitted: impl Into<Omitted>) -> bool {
+        self.0.insert(omitted.into())
+    }
+
+    /// Whether the document omits `product`.
+    #[must_use]
+    pub fn contains(&self, product: Product) -> bool {
+        self.0.contains(&Omitted::Product(product))
+    }
+
+    /// The omissions, sorted by name.
+    pub fn iter(&self) -> impl Iterator<Item = &Omitted> {
+        self.0.iter()
+    }
+}
+
+impl FromIterator<Omitted> for Omissions {
+    fn from_iter<T: IntoIterator<Item = Omitted>>(iter: T) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl fmt::Display for Omissions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, omitted) in self.iter().enumerate() {
+            if index != 0 {
+                f.write_str(", ")?;
+            }
+            fmt::Display::fmt(omitted, f)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DecodeDemand, DecodeDepth, Omissions, Omitted, Product};
+
+    #[test]
+    fn a_depth_demand_wants_every_product_its_depth_holds() {
+        assert!(DecodeDemand::everything().wants(Product::StoredStates));
+        assert!(DecodeDemand::everything().wants(Product::ContentDigest));
+        assert_eq!(DecodeDemand::default(), DecodeDemand::everything());
+        let geometry = DecodeDemand::at(DecodeDepth::Geometry);
+        assert!(!geometry.wants(Product::StoredStates));
+        assert!(geometry.wants(Product::ContentDigest));
+        assert!(DecodeDemand::at(DecodeDepth::Container).wants(Product::ContentDigest));
+        assert_eq!(DecodeDemand::from(DecodeDepth::Geometry), geometry);
+    }
+
+    #[test]
+    fn without_skips_one_product_and_keeps_the_depth() {
+        let demand = DecodeDemand::everything().without(Product::StoredStates);
+        assert_eq!(demand.depth(), DecodeDepth::Design);
+        assert!(!demand.wants(Product::StoredStates));
+        assert!(demand.wants(Product::ContentDigest));
+        assert_eq!(demand.without(Product::StoredStates), demand);
+        assert_ne!(demand, DecodeDemand::everything());
+    }
+
+    #[test]
+    fn product_names_read_back() {
+        for product in Product::ALL {
+            assert_eq!(Product::named(product.as_str()), Some(product));
+        }
+        assert_eq!(Product::named("display_meshes"), None);
+    }
+
+    #[test]
+    fn omissions_keep_an_unknown_name_and_sort_by_name() {
+        let wire = r#"["display_meshes","stored_states"]"#;
+        let read: Omissions = serde_json::from_str(wire).expect("omissions read");
+        assert!(read.contains(Product::StoredStates));
+        assert!(read.iter().any(
+            |omitted| matches!(omitted, Omitted::Unknown(name) if name.as_str() == "display_meshes")
+        ));
+        assert_eq!(serde_json::to_string(&read).expect("omissions write"), wire);
+        for refused in [r#"["stored_states","display_meshes"]"#, r#"[" "]"#, r"[1]"] {
+            assert!(
+                serde_json::from_str::<Omissions>(refused).is_err(),
+                "{refused}"
+            );
+        }
+    }
+}
