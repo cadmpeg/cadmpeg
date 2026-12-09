@@ -70,6 +70,7 @@ AREAS = {
     "pvz": "Creo View",
     "edrawings": "eDrawings",
     "alibre": "Alibre",
+    "solidcraft": "SolidCraft",
     "nx": "NX",
     "rhino": "Rhino",
     "catia": "CATIA",
