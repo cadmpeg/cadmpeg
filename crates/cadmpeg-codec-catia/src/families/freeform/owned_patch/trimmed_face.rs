@@ -19,7 +19,8 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::families::a5a8::records::{
-    a5_extended_rolling_curve, a5_owned_rolling_curves, a5_ruled_guides_from_records,
+    a5_extended_rolling_curve, a5_owned_rolling_curves, a5_rolling_curve_on_construction_radius,
+    a5_ruled_guides_from_records,
 };
 use crate::families::b2::records::{
     b2_circles_from_records, b2_spheres_from_records, owned_cone_charts, owned_edge_nodes,
@@ -331,8 +332,8 @@ where
                 for _ in 0..2 {
                     let target = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
                     let record = &self.records[target];
-                    if !matches!(record.class(), 0x27 | 0x28 | 0x29 | 0x38)
-                        && (record.family(), record.class()) != (Family::B, 0x30)
+                    if !matches!(record.class(), 0x27 | 0x28 | 0x29 | 0x30 | 0x38)
+                        && (record.family(), record.class()) != (Family::B, 0x2e)
                     {
                         return None;
                     }
@@ -385,6 +386,11 @@ where
                 if bytes.first() == Some(&0x87) {
                     return self.extended_rolling_carrier(support, bytes);
                 }
+                if bytes.first() == Some(&0x88) {
+                    return self
+                        .mapped_rolling_carrier(support, bytes)
+                        .or_else(|| self.mapped_sphere_carrier(support, bytes));
+                }
                 if let Some((reference, radius)) = bridge_radius(bytes, true) {
                     let carrier = self.records.get((self.resolve)(support, reference)?)?;
                     if carrier.family() != Family::A || carrier.class() != 0x32 {
@@ -396,10 +402,17 @@ where
                     {
                         return Some(Carrier::RollingBall(definition, radius));
                     }
-                    let jet = a5_owned_rolling_curves(self.bytes, std::slice::from_ref(carrier))
-                        .next()?;
-                    let v_end = jet.chart_v_end;
-                    return Carrier::rolling_ball_at_radius(jet, radius, v_end);
+                    let build = |jet: crate::families::a5a8::records::A5FreeformCurve| {
+                        let v_end = jet.chart_v_end;
+                        Carrier::rolling_ball_at_radius(jet, radius, v_end)
+                    };
+                    return a5_owned_rolling_curves(self.bytes, std::slice::from_ref(carrier))
+                        .next()
+                        .and_then(build)
+                        .or_else(|| {
+                            a5_rolling_curve_on_construction_radius(self.bytes, carrier, radius)
+                                .and_then(build)
+                        });
                 }
                 let (reference, class, radius) = analytic_bridge(bytes)?;
                 let carrier = self.records.get((self.resolve)(support, reference)?)?;
@@ -428,47 +441,34 @@ where
         }
     }
 
-    fn extended_rolling_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
+    fn mapped_rolling_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
         let mut at = 1;
         let reference = allocation_reference(bytes, &mut at)?;
         let record = self.records.get((self.resolve)(support, reference)?)?;
-        for classes in [
-            &[0x2e, 0x38][..],
-            &[0x27, 0x30],
-            &[0x18, 0x20],
-            &[0x18, 0x20],
-            &[0x2e, 0x37, 0x38],
-            &[0x18, 0x20],
+        for (families, classes) in [
+            (&[Family::B][..], &[0x30, 0x37][..]),
+            (&[Family::A], &[0x34]),
+            (&[Family::A, Family::B], &[0x20]),
+            (&[Family::A, Family::B], &[0x20]),
+            (&[Family::A], &[0x15]),
+            (&[Family::B], &[0x48]),
+            (&[Family::A], &[0x48]),
         ] {
             let reference = allocation_reference(bytes, &mut at)?;
             let target = self.records.get((self.resolve)(support, reference)?)?;
-            if target.family() != Family::B || !classes.contains(&target.class()) {
+            if !families.contains(&target.family()) || !classes.contains(&target.class()) {
                 return None;
             }
         }
-        if !matches!(
-            bytes.get(at..)?,
-            [
-                0x11,
-                0x0d,
-                3 | 5,
-                3 | 5,
-                3 | 5,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                1,
-                5
-            ]
-        ) {
+        let [0x11, 0x09, 3 | 5, 3 | 5, zero @ .., 1, 5] = bytes.get(at..)? else {
+            return None;
+        };
+        if zero != [0; 8] {
             return None;
         }
-        Carrier::extended_rolling_ball(&a5_extended_rolling_curve(self.bytes, record)?)
+        let jet = a5_extended_rolling_curve(self.bytes, record)?;
+        (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
+        Carrier::extended_rolling_ball(&jet)
     }
 
     fn offset_extrusion(
@@ -568,6 +568,82 @@ where
             }
         }
         None
+    }
+
+    fn extended_rolling_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
+        let mut at = 1;
+        let reference = allocation_reference(bytes, &mut at)?;
+        let record = self.records.get((self.resolve)(support, reference)?)?;
+        for classes in [
+            &[0x2e, 0x38][..],
+            &[0x27, 0x30],
+            &[0x18, 0x20],
+            &[0x18, 0x20],
+            &[0x2e, 0x37, 0x38],
+            &[0x18, 0x20],
+        ] {
+            let reference = allocation_reference(bytes, &mut at)?;
+            let target = self.records.get((self.resolve)(support, reference)?)?;
+            if target.family() != Family::B || !classes.contains(&target.class()) {
+                return None;
+            }
+        }
+        if !matches!(
+            bytes.get(at..)?,
+            [
+                0x11,
+                0x0d,
+                3 | 5,
+                3 | 5,
+                3 | 5,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                5
+            ]
+        ) {
+            return None;
+        }
+        Carrier::extended_rolling_ball(&a5_extended_rolling_curve(self.bytes, record)?)
+    }
+
+    fn mapped_sphere_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
+        let mut at = 1;
+        let first = allocation_reference(bytes, &mut at)?;
+        let result = self.records.get((self.resolve)(support, first)?)?;
+        if (result.family(), result.class()) != (Family::B, 0x2a) {
+            return None;
+        }
+        for expected in [
+            (Family::B, 0x30),
+            (Family::B, 0x37),
+            (Family::B, 0x04),
+            (Family::B, 0x18),
+            (Family::A, 0x15),
+            (Family::B, 0x48),
+            (Family::A, 0x48),
+        ] {
+            let reference = allocation_reference(bytes, &mut at)?;
+            let record = self.records.get((self.resolve)(support, reference)?)?;
+            if (record.family(), record.class()) != expected {
+                return None;
+            }
+        }
+        let [0x0d, 0x09, 3 | 5, 3 | 5, zero @ .., 5, 9] = bytes.get(at..)? else {
+            return None;
+        };
+        if zero != [0; 8] {
+            return None;
+        }
+        Some(Carrier::Sphere(
+            b2_spheres_from_records(self.bytes, std::slice::from_ref(result)).next()?,
+        ))
     }
 
     fn rolling_support_radius(&self, mut support: usize, mut distance: f64) -> Option<f64> {

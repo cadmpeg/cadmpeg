@@ -15,6 +15,7 @@ mod part_tolerances;
 mod root_definition;
 mod saved_cadir;
 mod scalar_relation_values;
+mod sketch_parabola;
 mod sweep_path_section;
 mod swift_nominal;
 
@@ -958,5 +959,7 @@ fn ignored_spun_profile_interval_reaches_the_decode_report() {
 }
 
 mod principal_plane_frames;
+
+mod native_sketch_inventory;
 
 mod revolve;
