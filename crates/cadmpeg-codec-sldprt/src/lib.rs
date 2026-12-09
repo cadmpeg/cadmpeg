@@ -544,7 +544,15 @@ impl CodecBackend for SldprtCodec {
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        decode::decode_without_digests(ctx, root)
+    }
+
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        decode::record_digests(ctx, decoded)
     }
 }
 

@@ -1353,16 +1353,6 @@ impl CodecBackend for FcstdCodec {
             cadmpeg_ir::products::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
-        // Only the FCStd writer reads this digest. Below `Full` it patches
-        // without one and reports the edits unverified, so the serialization and
-        // hash are not paid there.
-        if ctx.depth() == DecodeDepth::Design {
-            let digest = writer::target::uncarried_digest(ctx, &ir)?;
-            source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
-                digest,
-            );
-        }
         let mut body = {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 ctx.depth(),
@@ -1383,6 +1373,24 @@ impl CodecBackend for FcstdCodec {
             body,
             source_fidelity,
         })
+    }
+
+    /// Only this codec's writer reads this digest. Below `Design` it patches
+    /// without one and reports the edits unverified, so the serialization
+    /// and hash are not paid there.
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        if ctx.depth() == DecodeDepth::Design {
+            let digest = writer::target::uncarried_digest(ctx, &decoded.ir)?;
+            decoded.source_fidelity.codec_digests.insert(
+                cadmpeg_core::nonblank_const!(writer::target::UNCARRIED_DIGEST),
+                digest,
+            );
+        }
+        Ok(())
     }
 }
 
