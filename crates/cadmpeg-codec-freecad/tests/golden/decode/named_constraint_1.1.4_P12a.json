@@ -4032,7 +4032,6 @@
           "physical_ledger": 197,
           "product_nodes": 0,
           "properties": 162,
-          "shape_payloads": 6,
           "string_tables": 1
         }
       },
@@ -4056,7 +4055,6 @@
           "physical_ledger": "80ff1e716e158c1560af4b3c9d52825d01fe4375ab2bbc1b0426c978a81a48c9",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "55128493173d7f18deb86d74f57db8ba94a0739a23524ed4ed146d8a345a97fc",
-          "shape_payloads": "37c9342deb4f8b6e0cd568e2139ce929a71fd5af329d7938b600eab1dd15ed5b",
           "string_tables": "d1dfc260871b531deebe8caafa9919504192347eb8ea8751b4d8f8c73bc06bbc"
         }
       },
@@ -4834,7 +4832,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "29 appearance binding(s) and 0 tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records",
+        "message": "29 appearance binding(s) and 0 tessellation(s) of shapes held outside the current geometry remain in the GUI document and the side entries of their shapes",
         "severity": "warning"
       }
     ],
