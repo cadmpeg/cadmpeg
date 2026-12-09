@@ -30,6 +30,8 @@ use super::{asm_arenas, AsmBrep, ChainOrder, Purpose, Stats};
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token};
 
+mod floats;
+
 /// The origin of a row that the last graph does not hold.
 pub const NEW: u32 = u32::MAX;
 
@@ -300,8 +302,14 @@ fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2]
 
 /// Gives each row of a decoded unit, of `rows` with `origins` and `runs`,
 /// the origin of the row of `stale` that the same pass emitted for the same
-/// record at the same place, where the two rows are equal.
-fn reclaim<T: PartialEq>(rows: &[T], origins: &mut [u32], runs: &[Run], stale: &Merged<T>) {
+/// record at the same place, where `same` holds for the two rows.
+fn reclaim<T>(
+    rows: &[T],
+    origins: &mut [u32],
+    runs: &[Run],
+    stale: &Merged<T>,
+    mut same: impl FnMut(&T, &T) -> bool,
+) {
     let mut stale_runs = stale.runs.iter().peekable();
     let mut stale_start = 0;
     let mut start = 0;
@@ -333,7 +341,7 @@ fn reclaim<T: PartialEq>(rows: &[T], origins: &mut [u32], runs: &[Run], stale: &
         for (((row, origin), old_row), old_origin) in
             rows.iter().zip(origins).zip(old_rows).zip(old_origins)
         {
-            if row == old_row {
+            if same(row, old_row) {
                 *origin = *old_origin;
             }
         }
@@ -704,9 +712,20 @@ impl StreamUnits {
         }
         // A row of a decoded unit that equals the row that the same pass
         // emitted for the same record in the last graph is that row.
+        // Two rows are equal where they compare equal with floats of equal
+        // bits; unbounded faces and withheld records hold no float.
+        // Annotation records stay new.
+        let mut scratch = Default::default();
         arena = 0;
-        macro_rules! reclaim_arenas {
-            ($($name:ident),*) => {$(
+        macro_rules! reclaim_arena {
+            (annotation_records) => {};
+            (unbounded_faces) => {
+                reclaim_arena!(unbounded_faces, |row, old| row == old)
+            };
+            (withheld) => {
+                reclaim_arena!(withheld, |row, old| row == old)
+            };
+            ($name:ident $(, $same:expr)?) => {
                 reclaim(
                     &graph.$name,
                     &mut origins.$name,
@@ -716,7 +735,17 @@ impl StreamUnits {
                         origins: std::mem::take(&mut stale_origins.$name),
                         runs: std::mem::take(&mut stale_runs[arena]),
                     },
+                    reclaim_arena!(@same $($same)?),
                 );
+            };
+            (@same $same:expr) => { $same };
+            (@same) => {
+                |row, old| row == old && floats::same_bits(row, old, &mut scratch)
+            };
+        }
+        macro_rules! reclaim_arenas {
+            ($($name:ident),*) => {$(
+                reclaim_arena!($name);
                 arena += 1;
             )*};
         }

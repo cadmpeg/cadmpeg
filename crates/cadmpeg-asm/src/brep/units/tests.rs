@@ -93,6 +93,12 @@ fn a_decoded_row_equal_to_the_last_row_of_its_pass_and_record_is_that_row() {
     )];
     let mut merged = merge(kept, decoded).expect("ordered rows");
     assert_eq!(merged.origins, [NEW; 7]);
-    reclaim(&merged.rows, &mut merged.origins, &merged.runs, &stale);
+    reclaim(
+        &merged.rows,
+        &mut merged.origins,
+        &merged.runs,
+        &stale,
+        |row, old| row == old,
+    );
     assert_eq!(merged.origins, [0, 1, 2, NEW, NEW, NEW, NEW]);
 }
