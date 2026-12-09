@@ -975,7 +975,7 @@ pub(crate) fn project(
                         {
                             let owner = curve_id(stream, curve_index);
                             if let Some(fit) = &chart.fit {
-                                fit_tolerances.insert(owner.clone(), fit.fit_tolerance.get());
+                                fit_tolerances.insert(owner.clone(), fit.fit_tolerance().get());
                             }
                             if let Some((departure, moved)) = crate::trace::conform(
                                 ctx,

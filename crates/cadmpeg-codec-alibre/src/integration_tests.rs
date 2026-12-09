@@ -489,6 +489,7 @@ fn a_loft_exports_a_closed_step_shell_with_every_face() {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     ctx.finish_session().unwrap();
     let (ir, _, fidelity) = decoded.unwrap().into_parts();
