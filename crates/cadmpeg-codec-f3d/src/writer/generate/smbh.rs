@@ -1960,11 +1960,13 @@ fn native_face_sidedness(
 
 /// The native sense of `face` on the carrier the writer writes. The writer
 /// writes every carrier with its outward normal except a negative-minor torus.
+/// A torus with a reversed parameter frame is written in the standard frame,
+/// which reverses its normal once more.
 fn native_face_sense(face: &cadmpeg_ir::topology::Face, surface: &SurfaceGeometry) -> Sense {
     let carrier_flipped = matches!(
         surface.solved(),
         Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Torus(torus))
-            if torus.minor_radius().get() < 0.0
+            if (torus.minor_radius().get() < 0.0) != torus.parameter_frame_reversed()
     );
     normalized_face_sense_to_native(face.sense, carrier_flipped)
 }
@@ -2194,6 +2196,52 @@ mod tests {
                 .expect("face surface")
                 .geometry;
             assert_eq!(native_face_sense(&face, carrier), expected);
+        }
+    }
+
+    /// A torus with a reversed parameter frame is written in the standard
+    /// frame, whose normal opposes the stated one, so its native sense turns
+    /// once more than on the standard-frame torus of the same radii.
+    #[test]
+    fn source_less_face_on_a_reversed_frame_torus_writes_the_native_sense() {
+        use super::native_face_sense;
+        use cadmpeg_ir::geometry::analytic::TorusSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::topology::Sense;
+
+        let face = cadmpeg_ir::examples::unit_cube()
+            .expect("unit cube fixture is admitted")
+            .geometry
+            .faces[0]
+            .clone();
+        let face = cadmpeg_ir::topology::Face {
+            sense: Sense::Reversed,
+            ..face
+        };
+        for (minor, expected) in [(2.0, Sense::Forward), (-2.0, Sense::Reversed)] {
+            let standard = TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                6.0,
+                minor,
+            )
+            .expect("torus");
+            let carrier = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+                TorusSurface::with_parameter_frame_reversed(
+                    standard.center(),
+                    *standard.frame(),
+                    standard.major_radius(),
+                    standard.minor_radius(),
+                    true,
+                ),
+            ));
+            assert_eq!(
+                native_face_sense(&face, &carrier),
+                expected,
+                "minor {minor}"
+            );
         }
     }
 

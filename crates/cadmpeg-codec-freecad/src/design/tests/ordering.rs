@@ -219,7 +219,10 @@ fn pairwise_feature_ordinals<'a>(
     use super::super::{expression_identifiers, feature_id, is_body, is_design_object};
     let design_objects = objects
         .iter()
-        .filter(|object| is_design_object(&object.type_name))
+        .filter(|object| {
+            is_design_object(&object.type_name)
+                || parent_by_member.contains_key(object.id().as_str())
+        })
         .collect::<Vec<_>>();
     let mut object_by_id = HashMap::new();
     let mut object_by_name = HashMap::new();

@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A SHA-256 of a long byte stream, compressed on a thread of its own while
+//! the writer of the stream continues.
+
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+
+use sha2::{Digest as _, Sha256};
+
+/// The bytes the stream gathers before it compresses them or passes them on.
+const BATCH_BYTES: usize = 1 << 20;
+
+/// The bytes the stream compresses on the writing thread before it starts a
+/// thread of its own.
+const INLINE_BYTES: usize = 8 << 20;
+
+/// The batches that wait for the compressing thread.
+const WAITING_BATCHES: usize = 4;
+
+/// The SHA-256 of the bytes given to [`Self::update`]. Past a few megabytes
+/// the stream compresses them on a thread of its own, in order.
+pub struct Sha256Stream {
+    inline: Option<Sha256>,
+    batch: Vec<u8>,
+    compressed: usize,
+    worker: Option<Worker>,
+}
+
+struct Worker {
+    batches: SyncSender<Vec<u8>>,
+    spare: Arc<Mutex<Vec<Vec<u8>>>>,
+    thread: JoinHandle<Sha256>,
+}
+
+impl Default for Sha256Stream {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sha256Stream {
+    /// A stream of no bytes.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inline: Some(Sha256::new()),
+            batch: Vec::new(),
+            compressed: 0,
+            worker: None,
+        }
+    }
+
+    /// Appends `bytes` to the stream.
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            if self.batch.capacity() == 0 {
+                self.batch.reserve_exact(BATCH_BYTES);
+            }
+            let take = bytes.len().min(BATCH_BYTES - self.batch.len());
+            self.batch.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.batch.len() == BATCH_BYTES {
+                self.pass_batch();
+            }
+        }
+    }
+
+    fn pass_batch(&mut self) {
+        if self.worker.is_none() && self.compressed < INLINE_BYTES {
+            if let Some(sha) = &mut self.inline {
+                sha.update(&self.batch);
+            }
+            self.compressed += self.batch.len();
+            self.batch.clear();
+            return;
+        }
+        let worker = self.worker.get_or_insert_with(|| {
+            let mut sha = self.inline.take().unwrap_or_default();
+            let spare = Arc::new(Mutex::new(Vec::new()));
+            let returned = Arc::clone(&spare);
+            let (batches, received) = sync_channel::<Vec<u8>>(WAITING_BATCHES);
+            let thread = std::thread::spawn(move || {
+                for mut batch in received {
+                    sha.update(&batch);
+                    batch.clear();
+                    returned
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(batch);
+                }
+                sha
+            });
+            Worker {
+                batches,
+                spare,
+                thread,
+            }
+        });
+        let next = worker
+            .spare
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        let full = std::mem::replace(&mut self.batch, next);
+        // A send fails only where the thread panicked, and `finalize`
+        // resumes the panic.
+        drop(worker.batches.send(full));
+    }
+
+    /// The SHA-256 state after every byte of the stream.
+    #[must_use]
+    pub fn finalize(mut self) -> Sha256 {
+        match self.worker.take() {
+            None => {
+                let mut sha = self.inline.take().unwrap_or_default();
+                sha.update(&self.batch);
+                sha
+            }
+            Some(worker) => {
+                // A send fails only where the thread panicked, and the join
+                // resumes the panic.
+                drop(worker.batches.send(std::mem::take(&mut self.batch)));
+                drop(worker.batches);
+                match worker.thread.join() {
+                    Ok(sha) => sha,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sha256Stream;
+    use sha2::{Digest as _, Sha256};
+
+    fn pattern(len: usize) -> Vec<u8> {
+        (0..len)
+            .map(|at| u8::try_from((at * 31 + at / 997) % 251).expect("below 251"))
+            .collect()
+    }
+
+    #[test]
+    fn a_stream_digests_its_bytes_whatever_their_length_and_pieces() {
+        for len in [0, 1, (1 << 20) - 1, 1 << 20, (9 << 20) + 17, 23 << 20] {
+            let bytes = pattern(len);
+            let mut stream = Sha256Stream::new();
+            for piece in bytes.chunks(4093) {
+                stream.update(piece);
+            }
+            assert_eq!(
+                stream.finalize().finalize(),
+                Sha256::digest(&bytes),
+                "{len} bytes"
+            );
+        }
+    }
+}

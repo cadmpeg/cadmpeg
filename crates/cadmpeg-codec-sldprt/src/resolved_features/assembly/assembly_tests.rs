@@ -77,6 +77,8 @@ fn scalar_archive_classes_map_each_value_offset() {
         layout_assumptions: Vec::new(),
         profile_inputs: Vec::new(),
         pattern_seeds: Vec::new(),
+        base_bodies: Vec::new(),
+        sheet_allowances: Vec::new(),
         trace: Vec::new(),
         parameters: vec![
             parameter("moLengthParameter_c", 42),
@@ -110,8 +112,9 @@ fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNot
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut annotations = Annotations::default();
     let mut losses = Vec::new();
-    let (lanes, _, _, _, _, _) = super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [])
-        .expect("lane assembly succeeds");
+    let (lanes, _, _, _, _, _, _, _) =
+        super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [])
+            .expect("lane assembly succeeds");
     (lanes, losses)
 }
 

@@ -307,6 +307,29 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    /// The steps a counting slice has charged, or `None` for an admission
+    /// whose [`Self::work`] charges nothing.
+    pub(super) fn counted_work(self) -> Option<usize> {
+        match self {
+            Self::WorkSlice(EvaluationWorkSlice {
+                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
+            }) => Some(work.consumed()),
+            _ => None,
+        }
+    }
+
+    /// How many steps successive [`Self::work`] charges can pay while
+    /// nothing else charges: the slice's remainder for a counting slice, and
+    /// no limit otherwise.
+    pub(super) fn work_allowance(self) -> usize {
+        match self {
+            Self::WorkSlice(EvaluationWorkSlice {
+                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
+            }) => work.remaining(),
+            _ => usize::MAX,
+        }
+    }
+
     /// The refusal this admission already holds: the session's refusal, or
     /// an exhausted session slice.
     pub(super) fn refusal(self) -> Option<EvaluationRefusal> {
@@ -801,12 +824,17 @@ mod tests {
             finding.severity == crate::report::Severity::Warning
                 && finding.message.contains("MAX_MODEL_EVALUATION_WORK")
         }));
-        // The capped top intersection is skipped, not reported as a carrier
+        // The intersection below the top one evaluates and is checked; the
+        // capped top intersection is skipped, not reported as a carrier
         // that does not evaluate.
-        assert!(!report.findings.iter().any(|finding| {
-            finding.entity.as_deref() == Some("test:model:procedural#curve-16")
-                && finding.message.contains("does not evaluate")
-        }));
+        let names = |entity: &str| {
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.entity.as_deref() == Some(entity))
+        };
+        assert!(names("test:model:procedural#curve-15"));
+        assert!(!names("test:model:procedural#curve-16"));
     }
 
     #[test]

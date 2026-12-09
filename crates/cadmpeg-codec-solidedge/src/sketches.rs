@@ -239,7 +239,7 @@ struct Profile {
     frame: FrameValue,
     /// The curves with the identifier of their member.
     curves: Vec<(u32, PlanarCurve)>,
-    /// Members that are constraints, dimensions or other items.
+    /// Members that are keypoints, constraints, dimensions or other items.
     unstated: usize,
     /// Members that name a curve whose values do not read.
     unread: usize,
@@ -284,8 +284,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         }
         match member(cluster, types, member_id) {
             Member::Curve(curve) => profile.curves.push((member_id, curve)),
-            Member::Keypoint => {}
-            Member::Other => profile.unstated += 1,
+            Member::Keypoint | Member::Other => profile.unstated += 1,
             Member::Unread => profile.unread += 1,
         }
     }
@@ -552,7 +551,7 @@ pub(crate) fn project(
     }
     if unstated > 0 {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
-            "{unstated} profile member(s) are constraints, dimensions or other items that are \
+            "{unstated} profile member(s) are keypoints, constraints, dimensions or other items that are \
              not read; the sketches state their curves only"
         )));
     }

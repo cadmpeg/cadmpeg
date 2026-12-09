@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect [`DecodeReport::losses`][report] before consuming geometry. Use `NxCodec::inspect` to list `SPLMSSTR` directory entries and classify embedded streams (partition, deltas, cached body, preview) without entity decoding. Set `DecodeOptions::depth` to `DecodeDepth::Container` for metadata IR only.
+Inspect [`DecodeReport::losses`][report] before consuming geometry. Use `NxCodec::inspect` to list `SPLMSSTR` directory entries and classify embedded streams (partition, deltas, cached body, preview) without entity decoding. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for metadata IR only.
 
 Profile a directory of `.prt` files into a deterministic JSON census:
 
