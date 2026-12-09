@@ -266,7 +266,11 @@ pub(crate) fn decode_assembly<'a>(
     // The occurrences that a parent assembly names by the members of this one.
     let mut named = BTreeMap::new();
     for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
-        for guid in inclusion.members.iter().filter_map(|member| member.guid.as_ref()) {
+        for guid in inclusion
+            .members
+            .iter()
+            .filter_map(|member| member.guid.as_ref())
+        {
             named.insert(guid.to_ascii_uppercase(), occurrence.clone());
         }
     }
@@ -314,14 +318,13 @@ pub(crate) fn decode_assembly<'a>(
     if !build.nested_unread.is_empty() {
         let inclusions = build.nested_unread.keys().copied().collect::<Vec<_>>();
         let total = build.nested_unread.values().sum::<usize>();
-        build
-            .losses
-            .push(AlibreLossCode::AssemblyNestedStateUnread.note(format!(
-                "{} inclusion(s) hide {total} component(s) of their subassembly that no occurrence of \
-                 a decoded subassembly answers: {}; the occurrence states no hidden state for them",
-                inclusions.len(),
-                numbers(&inclusions)
-            )));
+        let note = format!(
+            "{} inclusion(s) hide {total} component(s) of their subassembly that no occurrence \
+             of a decoded subassembly answers: {}; the occurrence states no hidden state for them",
+            inclusions.len(),
+            numbers(&inclusions)
+        );
+        build.losses.push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
     }
     scope(&mut build, active);
     let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -949,7 +952,8 @@ fn place(
 /// Whether a member is hidden, by its own flag or by the list of a
 /// configuration.
 fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Member) -> bool {
-    member.hidden || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
+    member.hidden
+        || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
 }
 
 /// The nested occurrence that a member names, among the occurrences of its

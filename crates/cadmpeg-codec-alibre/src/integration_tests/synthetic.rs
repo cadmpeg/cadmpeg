@@ -41,6 +41,10 @@ enum Profile {
 
 /// One inclusion of a synthetic assembly. Lengths are centimetres.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent fixture toggles model separate inclusion attributes"
+)]
 struct Inc {
     path: String,
     guid: String,
