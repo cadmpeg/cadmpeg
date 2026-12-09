@@ -167,6 +167,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("display_name", self.display_name.as_deref());
         emit_opt!("tail_flags", self.tail_flags.as_ref());
         emit_opt!("companion_suppressed", self.companion_suppressed.as_ref());
+        emit_opt!("flange_side", self.flange_side.as_ref());
         emit_opt!("history_state_id", self.history_state_id);
         emit!("history_state_id_offset", self.history_state_id_offset());
         emit_opt!("previous_history_state_id", self.previous_history_state_id);
@@ -209,8 +210,14 @@ impl Serialize for DesignParameterScope {
             DesignScopePayload::MotionLink(Some(value)) => {
                 emit!("linked_rotations", value);
             }
+            DesignScopePayload::GeometricRelationship(Some(value)) => {
+                emit!("geometric_relationship", value);
+            }
             DesignScopePayload::SilhouetteSplit(Some(value)) => {
                 emit!("silhouette_split_operation", value);
+            }
+            DesignScopePayload::Rib(Some(value)) | DesignScopePayload::Web(Some(value)) => {
+                emit!("rib_operation", value);
             }
             DesignScopePayload::Move(Some(value)) | DesignScopePayload::MoveFace(Some(value)) => {
                 emit!("move_operation", value);
@@ -224,6 +231,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("reverse_normal_operation", self.reverse_normal_operation());
         emit_opt!("path_pattern_settings", self.path_pattern_settings());
         emit_opt!("mesh_face_groups", self.mesh_face_groups());
+        emit_opt!("unstitch_operation", self.unstitch_operation());
         if let DesignScopePayload::Split(split) = &self.payload {
             emit_opt!("split_tool_extension", split.extend_tool.as_ref());
         }
@@ -351,6 +359,10 @@ impl Serialize for DesignParameterScope {
             emit_opt!(
                 "work_plane_construction",
                 frame.work_plane_construction.as_ref()
+            );
+            emit_opt!(
+                "work_plane_input_selections",
+                frame.input_selections.as_ref()
             );
         }
         emit_opt!("work_axis_construction", self.work_axis_construction());

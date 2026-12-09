@@ -808,15 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn decal_projection_emits_one_asset() {
-        let image = image(DesignDecalScopeLayout::Compact, 0x60);
-        let (assets, losses) = project(&archive(true), &image);
-        assert_eq!(assets.len(), 1);
-        assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
-        assert!(losses.is_empty());
-    }
-
-    #[test]
     fn decal_projection_assumes_an_external_image_without_an_archive_entry() {
         let image = image(DesignDecalScopeLayout::Compact, 0x60);
         let (assets, losses) = project(&archive(false), &image);

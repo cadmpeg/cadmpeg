@@ -39,6 +39,7 @@ default = [
   "alibre",
   "usd",
   "onshape",
+  "solidcraft",
 ]
 #
 # Each id forwards to the same feature of `cadmpeg-registry`, which owns the
@@ -62,6 +63,7 @@ edrawings = ["cadmpeg-registry/edrawings"]
 alibre = ["cadmpeg-registry/alibre"]
 onshape = ["cadmpeg-registry/onshape"]
 usd = ["cadmpeg-registry/usd"]
+solidcraft = ["cadmpeg-registry/solidcraft"]
 
 [dependencies]
 cadmpeg-core.workspace = true

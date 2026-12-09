@@ -73,7 +73,7 @@ mod tests {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
                 "step" | "iges" | "rhino" => DecodeDepth::Geometry,
-                "cadir" | "f3d" | "sldprt" | "fcstd" | "usd" => DecodeDepth::Design,
+                "cadir" | "f3d" | "sldprt" | "fcstd" | "usd" | "solidcraft" => DecodeDepth::Design,
                 other => panic!("{other}: no pinned decode request"),
             };
             assert_eq!(encoder.request(), expected, "{}", encoder.id());

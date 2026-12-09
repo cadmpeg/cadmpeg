@@ -39,6 +39,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::walls::exact_extrude_walls;
 use super::extrude::{exact_extrude_prologue, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
@@ -57,6 +58,7 @@ use super::replace_face::exact_replace_face_operation;
 use super::sheet_metal::bind_hem_operation_from_parameters;
 use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
+use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
 use super::surfaces::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
@@ -83,6 +85,7 @@ use crate::ids;
 use crate::ids::native_stream;
 use crate::layout::canvas_scope_tail_98 as canvas_tail;
 use crate::layout::canvas_scope_typed_tail as typed_canvas_tail;
+use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::thread_hole_companion_tail as thread_companion_tail;
@@ -295,6 +298,24 @@ pub(crate) fn decode_parameter_scopes_for(
             }
             scope.id =
                 design_record_id(&entry.name, ":design-parameter-scope#", scope.byte_offset());
+            if scope.kind() == scope::DesignFeatureKind::Extrude
+                && scope.extrude_prologue().is_none()
+            {
+                let start = usize::try_from(scope.byte_offset())
+                    .map_err(|_| CodecError::malformed("F3D Extrude scope offset"))?;
+                let count_at = usize::try_from(scope.reference_count_offset())
+                    .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
+                losses.push(super::extrude::extrude_prologue_loss(
+                    bytes,
+                    start,
+                    count_at,
+                    &scope
+                        .reference_members()
+                        .values()
+                        .copied()
+                        .collect::<Vec<_>>(),
+                ));
+            }
             if scope.companion_suppressed.is_some() {
                 losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
             }
@@ -316,6 +337,23 @@ pub(crate) fn decode_parameter_scopes_for(
                     &mut losses,
                 )?;
                 if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
+                    *slot = operation;
+                }
+            }
+            if matches!(
+                scope.kind(),
+                scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
+            ) {
+                let operation = super::rib::decode(bytes, &scope, &stream_types);
+                if let scope::DesignScopePayloadMut::Rib(slot)
+                | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
+                {
+                    *slot = operation;
+                }
+            }
+            if scope.kind() == scope::DesignFeatureKind::UnStitch {
+                let operation = super::unstitch::decode(bytes, &scope);
+                if let scope::DesignScopePayloadMut::UnStitch(slot) = scope.payload_mut() {
                     *slot = operation;
                 }
             }
@@ -420,6 +458,7 @@ pub(crate) fn decode_parameter_scopes_for(
                                 }
                             }),
                             work_plane_construction: None,
+                            input_selections: None,
                         });
                     }
                 }
@@ -835,6 +874,19 @@ pub(crate) fn decode_parameter_scopes_for(
                     &scope,
                     parameter_owners,
                 )?;
+                if let Some(stored) = &construction {
+                    let linked = records
+                        .frames(stored.axis_record_index)
+                        .any(|(start, end)| {
+                            end.checked_sub(start)
+                                == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        });
+                    if linked {
+                        losses.push(crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
+                            format!("scope {} retains auxiliary axis selection links in its native bytes", scope.id),
+                        ));
+                    }
+                }
                 if let scope::DesignScopePayloadMut::CPattern(slot)
                 | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
                 {
@@ -876,6 +928,20 @@ pub(crate) fn decode_parameter_scopes_for(
                     parameter_owners,
                     &stream_types,
                 )?;
+                if let Some(paths) = construction
+                    .as_ref()
+                    .and_then(|alignment| alignment.operand_path_refs())
+                {
+                    for path in paths {
+                        losses.extend(
+                            super::assembly_operand_paths::version_four_wide_prefix_loss(
+                                bytes,
+                                path,
+                                &stream_types,
+                            ),
+                        );
+                    }
+                }
                 if let scope::DesignScopePayloadMut::Assemble(slot)
                 | scope::DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut()
                 {
@@ -999,6 +1065,25 @@ pub(crate) fn decode_parameter_scopes_for(
                 }
             }
 
+            if scope.kind() == scope::DesignFeatureKind::GeometricRelationship {
+                let relationship = super::geometric_relationship::read(
+                    stream_view,
+                    &records,
+                    &scope,
+                    &stream_types,
+                );
+                if let Some(relationship) = &relationship {
+                    losses.extend(super::geometric_relationship::assumption_losses(
+                        relationship,
+                    ));
+                }
+                if let scope::DesignScopePayloadMut::GeometricRelationship(slot) =
+                    scope.payload_mut()
+                {
+                    *slot = relationship;
+                }
+            }
+
             if scope.kind() == scope::DesignFeatureKind::MotionLink {
                 let link = super::motion_link::read(stream_view, &records, &scope, &stream_types);
                 if let scope::DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() {
@@ -1036,6 +1121,7 @@ pub(crate) fn decode_parameter_scopes_for(
             &mut losses,
         );
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|a, b| a.id == b.id);
@@ -1809,7 +1895,11 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
+    match (kind.as_ref(), tail_length) {
+        ("Hole", 110) => Some(53),
+        ("Hole", 120) => Some(63),
+        (kind, _) => fixed_tail_previous_history_offset(kind, tail_length, second_tail_reference),
+    }
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -1962,11 +2052,11 @@ fn unparsed_rigid_group_frame(
 
 /// The tail offsets of the timeline state of a feature item tail.
 #[derive(Debug, Clone, Copy)]
-struct TailStateAt {
+pub(super) struct TailStateAt {
     /// Tail offset of the three state bytes.
-    state: usize,
+    pub(super) state: usize,
     /// Tail offset of the no-result flag; the rolled-back flag follows it.
-    flags: usize,
+    pub(super) flags: usize,
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
@@ -2420,9 +2510,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 tail_form == ScopeTailForm::TypedExtended,
                 label_units,
             ),
-            ScopeTailForm::Fixed => {
-                plain_scope_tail(bytes, kind_end, paired_at).map(|plain| plain.state)
-            }
+            ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
+                .map(|plain| plain.state)
+                .or_else(|| {
+                    end_anchored_scope_tail(
+                        bytes,
+                        kind_end,
+                        paired_at,
+                        matches!(class_tag.as_str(), "441" | "391" | "369" | "413" | "440")
+                            || kind == scope::DesignFeatureKind::Mirror,
+                    )
+                }),
         }
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
@@ -2539,6 +2637,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         } else {
             None
         };
+        let extrude_walls = extrude_prologue
+            .as_ref()
+            .filter(|_| !typed_references)
+            .and_then(|prologue| {
+                exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
+            });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -2661,19 +2765,28 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
+            // With a Thread member the second flag belongs to the Thread.
+            let threaded = scope.reciprocal_hole_member_count() == Some(2);
             scope.companion_suppressed = Some(crate::records::identity::Located {
-                value: first == 1 || second == 1,
-                offset: if first == 0 && second == 1 {
+                value: first == 1 || (!threaded && second == 1),
+                offset: if !threaded && first == 0 && second == 1 {
                     second_at
                 } else {
                     first_at
                 },
             });
         }
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::Face | scope::DesignFeatureKind::BaseFlange
+        ) {
+            scope.flange_side = flange_side(bytes, start, paired_at);
+        }
         if let Some(prologue) = extrude_prologue {
             {
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
+                    extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
                 if let scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
@@ -2795,7 +2908,15 @@ fn reciprocal_hole_members(
     };
     let duration = View::f64_le_at(tail, history_at + 8)?;
     let second_at = history_at + HISTORY_RUN;
-    let flag_at = second_at + REFERENCE;
+    let marker_at = second_at + REFERENCE;
+    let marker = usize::from(
+        suppression_padding == 1
+            && thread.is_some()
+            && tail.len() == marker_at + marked_tail_end::LEN
+            && tail.get(marker_at + marked_tail_end::MARKER)
+                == Some(&marked_tail_end::MARKER_VALUE),
+    );
+    let flag_at = marker_at + marker * marked_tail_end::SECOND_SUPPRESSION_FLAG;
     let third_at = flag_at + 1 + suppression_padding;
     let closing_at = third_at + REFERENCE;
     (duration.is_finite()
@@ -2824,12 +2945,72 @@ fn reciprocal_hole_suppression_loss(
     scope: &DesignParameterScope,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, scope)?;
-    (first != second).then(|| {
+    let threaded = scope.reciprocal_hole_member_count() == Some(2);
+    // A Thread stored with a live Hole is its own suppression state; a live
+    // Thread under a suppressed Hole is the conflict.
+    (if threaded { first == 1 && second == 0 } else { first != second }).then(|| {
+        let thread = if threaded {
+            " The Thread member keeps its own suppression state."
+        } else {
+            ""
+        };
         crate::loss::F3dLossCode::FeatureHoleSuppressionConflict.note(format!(
-            "Hole scope {} stores suppression flags {first} at byte {first_at} and {second} at byte {second_at}. Read the Hole as suppressed.",
+            "Hole scope {} stores suppression flags {first} at byte {first_at} and {second} at byte {second_at}. Read the Hole as suppressed.{thread}",
             scope.id,
         ))
     })
+}
+
+/// Gives each Thread member of a reciprocal Hole tail the Thread flag of that
+/// tail when the Thread scope stores no suppression of its own, and notes a
+/// Thread flag that disagrees with the Thread scope or names no Thread scope.
+fn bind_reciprocal_hole_thread_suppression(
+    bytes: &[u8],
+    scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let members = scopes
+        .iter()
+        .filter(|scope| scope.companion_suppressed.is_some())
+        .filter_map(|hole| {
+            let reference_at =
+                usize::try_from(hole.reciprocal_hole_thread_reference_offset()?).ok()?;
+            let thread = super::shared_frames::marked_record_reference(bytes, reference_at)?;
+            let [_, (flag_at, flag)] = reciprocal_hole_flags(bytes, hole)?;
+            Some((hole.id.clone(), thread, flag_at, flag == 1))
+        })
+        .collect::<Vec<_>>();
+    for (hole, thread, flag_at, suppressed) in members {
+        let mut bound = false;
+        for scope in scopes.iter_mut().filter(|scope| {
+            scope.kind() == scope::DesignFeatureKind::Thread && scope.record_index == thread
+        }) {
+            bound = true;
+            match scope.stored_suppression() {
+                None => {
+                    scope.companion_suppressed = Some(crate::records::identity::Located {
+                        value: suppressed,
+                        offset: flag_at,
+                    });
+                }
+                Some(own) if own != suppressed => losses.push(
+                    crate::loss::F3dLossCode::FeatureThreadSuppressionConflict.note(format!(
+                        "Thread scope {} stores suppression {} and Hole scope {hole} stores Thread suppression flag {} at byte {flag_at}. Read the Thread by its own state.",
+                        scope.id,
+                        u8::from(own),
+                        u8::from(suppressed),
+                    )),
+                ),
+                Some(_) => {}
+            }
+        }
+        if !bound {
+            losses.push(crate::loss::F3dLossCode::FeatureThreadSuppressionUnbound.note(format!(
+                "Hole scope {hole} stores Thread suppression flag {} at byte {flag_at} for record {thread}, which has no decoded Thread scope.",
+                u8::from(suppressed),
+            )));
+        }
+    }
 }
 
 fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
@@ -3039,6 +3220,57 @@ fn plain_scope_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> Option<P
             flags: no_result_at.checked_sub(kind_end)?,
         },
     })
+}
+
+pub(super) fn end_anchored_scope_tail(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    mirror_operands: bool,
+) -> Option<TailStateAt> {
+    use crate::layout::end_anchored_scope_tail_suffix as suffix;
+    const MARKED_REFERENCE_LEN: usize = 13;
+    let bytes = bytes.get(..paired_at)?;
+    let tail = bytes.get(kind_end..)?;
+    if let Some(references) = tail
+        .len()
+        .checked_sub(2 * MARKED_REFERENCE_LEN)
+        .and_then(|at| tail.get(at..))
+    {
+        if mirror_operands
+            && references.len() == 2 * MARKED_REFERENCE_LEN
+            && references
+                .chunks_exact(MARKED_REFERENCE_LEN)
+                .all(|reference| {
+                    super::shared_frames::marked_record_reference(reference, 0).is_some()
+                        && reference.get(11..) == Some(&[0, 0][..])
+                })
+        {
+            return None;
+        }
+    }
+    let no_result_at = paired_at.checked_sub(suffix::LEN)?;
+    let state_at = kind_end.checked_add(named_tail::STATE_BYTES)?;
+    let state = bytes.get(state_at..state_at.checked_add(3)?)?;
+    if no_result_at < state_at.checked_add(3)?
+        || View::u32_le_at(bytes, kind_end)? == 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::ZERO_WORD)?)? != 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::ASSOCIATED_COUNT)?)? != 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? != 0
+    {
+        return None;
+    }
+    let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
+    let mut cursor = no_result_at.checked_add(suffix::TIMESTAMP_REFERENCE)?;
+    named_scope_reference(bytes, &mut cursor)?.into_local()?;
+    (flag(no_result_at)
+        && flag(no_result_at + suffix::ROLLED_BACK)
+        && bytes.get(cursor..)? == [0; 2]
+        && (bytes.get(no_result_at) == Some(&1) || state == [0; 3]))
+        .then(|| TailStateAt {
+            state: named_tail::STATE_BYTES,
+            flags: no_result_at - kind_end,
+        })
 }
 
 /// Type a scope from its class type GUID when that GUID is listed. A

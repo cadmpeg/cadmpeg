@@ -211,27 +211,7 @@ impl<'a> States<'a> {
     /// Whether the resolved state of a stored evaluation holds the entity in
     /// its arena. `None` where the chain of bases does not resolve.
     pub(super) fn holds(&self, evaluation: &str, entity: &EntityRef) -> Option<bool> {
-        let id = entity.id();
-        let arena = Arena::of_entity(entity).0;
-        let mut at = self.layers.get(evaluation)?;
-        for _ in 0..=self.layers.len() {
-            if at.removed.contains(id) {
-                return Some(false);
-            }
-            if let Some(found) = at.entities.get(id) {
-                return Some(*found == arena);
-            }
-            match self.bottom_or_next(at)? {
-                Ok(next) => at = next,
-                Err(Bottom::Empty) => return Some(false),
-                Err(Bottom::Current(extent)) => {
-                    return Some(
-                        extent.records.contains(id) && self.geometry.get(id) == Some(&arena),
-                    );
-                }
-            }
-        }
-        None
+        self.holds_id(evaluation, Arena::of_entity(entity).0.label(), entity.id())
     }
 
     pub(in crate::validate) fn holds_id(

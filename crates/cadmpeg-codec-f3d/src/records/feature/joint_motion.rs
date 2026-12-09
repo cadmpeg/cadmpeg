@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 cadmpeg_core::named_optional_field!(deserialize_limits, DesignJointLimitLanes, "limits");
 cadmpeg_core::named_optional_field!(deserialize_entry_value, f64, "value");
 cadmpeg_core::named_optional_field!(deserialize_rest, DesignJointRest, "rest");
+cadmpeg_core::named_optional_field!(deserialize_activation, DesignJointActivation, "activation");
 
 /// The freedoms and limits of one assembly joint, read from its motion record
-/// and its joint record. A joint without freedom entries has no motion record
-/// here: it is rigid.
+/// and its joint record, or from the freedom lanes of a joint record that has
+/// no motion record. A joint without freedoms has no motion here: it is rigid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointMotion {
     /// Globally unique deterministic identifier for this native motion.
@@ -30,6 +31,17 @@ pub(crate) struct DesignJointMotion {
     /// every entry stores word `3`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) entry_words: Vec<DesignJointFreedomWord>,
+    /// For a joint record that stores its freedoms in lanes, whether each
+    /// lane sets a limit or rest flag, one per freedom in the same order.
+    /// Empty when a motion record holds the freedoms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lane_limits: Vec<bool>,
+    /// For a joint record that stores its freedoms in lanes, a self-reference
+    /// opens a lane that is truncated or fails a gate: a flag byte above `1`,
+    /// a non-finite value, a code above `8`, or no u32 `1` before it. The
+    /// lanes that read are kept in `freedoms`; the motion is not decoded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) lanes_malformed: bool,
     /// The joint record's limit lanes, when its self-reference is present.
     #[serde(
         default,
@@ -37,6 +49,26 @@ pub(crate) struct DesignJointMotion {
         deserialize_with = "deserialize_limits"
     )]
     pub(crate) limits: Option<DesignJointLimitLanes>,
+    /// The lock, suppression, and light-bulb bytes of a motion record whose
+    /// layout states them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_activation"
+    )]
+    pub(crate) activation: Option<DesignJointActivation>,
+}
+
+/// The lock byte of a joint's freedom entries and the suppression and
+/// light-bulb bytes of its motion record's suffix.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DesignJointActivation {
+    /// The joint is locked, at the lock byte of the first freedom entry.
+    pub(crate) locked: Located<bool>,
+    /// The joint is suppressed.
+    pub(crate) suppressed: Located<bool>,
+    /// The joint's light bulb is on.
+    pub(crate) light_bulb: Located<bool>,
 }
 
 /// The two limit flags and the maximum and minimum after a joint record's

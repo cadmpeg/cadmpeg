@@ -108,6 +108,44 @@ fn surface_stitch_tolerance_uses_its_fixed_scope_owned_frame() {
 }
 
 #[test]
+fn surface_stitch_tolerance_uses_its_typed_scope_owned_frame() {
+    const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"443", 300);
+    bytes.resize(crate::layout::typed_fixed_extrude_scalar_frame::LEN, 0);
+    bytes[19..24].copy_from_slice(&[1, 1, 0, 0, 0]);
+    let mut reference = |offset: usize, target: u64, guid: &[u8; 36]| {
+        bytes[offset] = 1;
+        bytes[offset + 1..offset + 9].copy_from_slice(&target.to_le_bytes());
+        bytes[offset + 9..offset + 13].copy_from_slice(&36u32.to_le_bytes());
+        bytes[offset + 13..offset + 49].copy_from_slice(guid);
+    };
+    reference(24, 12, STITCH_TYPE);
+    reference(88, 301, b"7A6A3D31-BE74-4E19-9115-20642944C2E4");
+    reference(147, 12, STITCH_TYPE);
+    reference(200, 302, b"6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
+    reference(252, 12, STITCH_TYPE);
+    bytes[80..88].copy_from_slice(&0.25f64.to_le_bytes());
+    indexed_header(&mut bytes, *b"258", 300);
+    bytes.extend_from_slice(&[0; 20]);
+    indexed_header(&mut bytes, *b"331", 303);
+    bytes.extend_from_slice(&[0; 20]);
+    indexed_header(&mut bytes, *b"258", 303);
+
+    let operation = exact_surface_stitch_operation(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        12,
+        &[100, 200, 300, 303],
+    )
+    .expect("typed stitch tolerance");
+    assert_eq!(operation.gap_tolerance.get(), 0.25);
+    assert_eq!(operation.gap_tolerance_offset, 80);
+    assert_eq!(operation.tolerance_record_index, 300);
+    assert_eq!(operation.settings_record_index, 303);
+}
+
+#[test]
 fn base_feature_scope_decodes_parallel_result_body_runs() {
     let mut bytes = vec![0u8; 375];
     bytes[19] = 1;

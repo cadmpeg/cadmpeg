@@ -12,7 +12,10 @@ use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::Fraction;
 
-use super::{noted, part_with_history, timeline_feature, typed_timeline, typed_timeline_of};
+use super::{
+    noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_of,
+    typed_timeline_with_read,
+};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputSurfaceSelection,
@@ -197,11 +200,15 @@ fn a_stored_edge_is_named_by_the_faces_its_hops_name() {
         picked.target,
         PickTarget::Entity(TopoName::Bounded {
             faces: [
-                face(GenerationRole::Side, None),
+                face(GenerationRole::Side, Some(1)),
                 face(GenerationRole::Start, Some(0)),
             ]
             .into(),
-            ends: [face(GenerationRole::Side, None)].into(),
+            ends: [
+                face(GenerationRole::Side, Some(2)),
+                face(GenerationRole::Side, Some(3)),
+            ]
+            .into(),
             index: None,
         })
     );
@@ -239,7 +246,7 @@ fn an_edge_with_a_hop_that_joins_no_earlier_feature_keeps_its_native_name() {
 }
 
 #[test]
-fn vectors_with_the_same_hops_state_one_pick() {
+fn vectors_with_distinct_local_indices_state_distinct_picks() {
     let [first, second] = [rim(5, 1, [2, 3]), rim(5, 2, [1, 3])];
     let (picks, _) = fillet_edges(
         |id| {
@@ -248,9 +255,8 @@ fn vectors_with_the_same_hops_state_one_pick() {
         },
         None,
     );
-    // The two names agree; the native names tell the edges apart.
     assert_eq!(picks.len(), 2);
-    assert_eq!(picks[0].target, picks[1].target);
+    assert_ne!(picks[0].target, picks[1].target);
 }
 
 #[test]
@@ -705,4 +711,77 @@ fn a_chamfer_of_other_dimensions_states_no_size() {
             assert!(unread(feature, typed).contains("the size of a chamfer"));
         });
     }
+}
+
+#[test]
+fn a_distance_angle_chamfer_keeps_the_stored_distance_its_display_text_rounds() {
+    use crate::design_read::parameters::ParameterValue;
+    use cadmpeg_ir::scalar::Length;
+
+    // The distance displays 0.03, two places of the document's unit, while its
+    // record stores 0.03125 in; the angle states its own unit.
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Chamfer Name="Edge1" id="9"><Dimension Name="D1">0.03</Dimension><Dimension Name="D2">45deg</Dimension></Chamfer></Keywords>"#,
+        &[(CHAMFER.1, "Edge1", 9)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = native.feature_histories[0].features[0].id.clone();
+    native.feature_input_lanes = one_edge(&record);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let datums = crate::resolved_features::datums::Datums::default();
+    let mut read = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(
+            &native.feature_histories,
+            &datums,
+            &native.feature_input_lanes,
+        )
+        .unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+    let stored = Length::new(0.79375).unwrap();
+    read.parameters
+        .iter_mut()
+        .find(|parameter| parameter.name == "D1")
+        .unwrap()
+        .value = Some(ParameterValue::Length(stored));
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (timeline, entries, typed) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let feature = timeline_feature(&timeline, "Edge1");
+    let id = |name: &str| entries.owned(&feature.id, name).unwrap().clone();
+    let size = ChamferSize::DistanceAngle {
+        distance: Some(Dimension::Parameter(id("D1"))),
+        angle: Some(Dimension::Parameter(id("D2"))),
+    };
+    assert_eq!(chamfer_size(feature), Some(&size));
+    assert_eq!(
+        entries.held(&id("D1")),
+        Some(&(ValueKind::Quantity(Quantity::LENGTH), Some(stored.get())))
+    );
+    assert_eq!(
+        entries.held(&id("D2")),
+        Some(&(
+            ValueKind::Quantity(Quantity::ANGLE),
+            Some(
+                crate::history::literals::parse_angle_rad("45deg")
+                    .unwrap()
+                    .get()
+            )
+        ))
+    );
+    assert_eq!(
+        typed.bound.get(&id("D1")),
+        Some(&ValueKind::Quantity(Quantity::LENGTH))
+    );
+    assert_eq!(
+        typed.bound.get(&id("D2")),
+        Some(&ValueKind::Quantity(Quantity::ANGLE))
+    );
+    assert!(unread(feature, &typed).contains("reference face and the flip"));
 }

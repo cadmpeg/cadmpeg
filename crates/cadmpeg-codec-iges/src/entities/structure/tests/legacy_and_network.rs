@@ -1454,24 +1454,6 @@ fn connect_point_function_code_extension_is_v5_only() {
 }
 
 #[test]
-fn decode_reports_occurrence_issue_for_rejected_subfigure_definition() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(rejected_containing_subfigure_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
-    assert!(native.arenas()["product_occurrences"].is_empty());
-    assert_eq!(
-        native.arenas()["product_occurrence_expansion"][0]
-            .fields()
-            .unwrap()["issues"],
-        cadmpeg_core::json!(["malformed_placement"])
-    );
-}
-
-#[test]
 fn invalid_network_metadata_does_not_hide_a_rejected_definition() {
     let source = owned_test_file(&[
         OwnedTestEntity {

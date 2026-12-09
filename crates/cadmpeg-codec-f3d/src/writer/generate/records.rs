@@ -724,6 +724,12 @@ fn encode_sketch_curve_identity(
             ];
             encode_f64_sequence(&mut record, &values);
         }
+        Some(SketchCurveGeometry::Conic { .. }) => {
+            return Err(CodecError::NotImplemented(format!(
+                "sketch conic {} has no writable geometry",
+                curve.id
+            )));
+        }
         Some(SketchCurveGeometry::Nurbs {
             carrier_reference,
             subtype_class_tag,
@@ -878,7 +884,7 @@ fn encode_sketch_text(out: &mut Vec<u8>, text: &SketchText) -> Result<(), CodecE
 }
 
 /// Least sketch-relation record the Design `BulkStream` writer emits. A
-/// relation record ends at its trailing zero byte, and the reader requires
+/// relation record ends at its final u8, and the reader requires
 /// every byte from there to the next indexed-record header to be zero, so the
 /// filler carries no field. It is a fixed width of the writer's own and bounds
 /// no value the IR states.
@@ -940,7 +946,15 @@ fn encode_sketch_relation(
     for member in relation.return_members().iter() {
         write_reference(&mut record, member.reference.record_index());
     }
-    record.push(0);
+    // A relation decoded from a source record keeps that record's final byte.
+    record.push(
+        crate::design::decode::sketch::plain_relation_final_byte(
+            relation.raw_bytes(),
+            relation.definition.state(),
+            relation.return_members().len(),
+        )
+        .unwrap_or(0),
+    );
     if record.len() < SKETCH_RELATION_RECORD_FILLED_LEN {
         zero_fill_to(&mut record, SKETCH_RELATION_RECORD_FILLED_LEN);
     }
@@ -1333,6 +1347,50 @@ mod tests {
         let mut out = Vec::new();
         encode_sketch_relation(&mut out, &relation(member_count)).unwrap();
         out
+    }
+
+    #[test]
+    fn a_decoded_relation_keeps_its_final_byte_when_written() {
+        // A shared-class relation: header, one paired member, no property
+        // block, `ParentNode`, the u64 mask, one return member, final byte.
+        let mut source = Vec::new();
+        source.extend_from_slice(&3u32.to_le_bytes());
+        source.extend_from_slice(b"300");
+        source.extend_from_slice(&10u32.to_le_bytes());
+        source.extend_from_slice(&[0; 8]);
+        source.push(1);
+        source.extend_from_slice(&1u32.to_le_bytes());
+        crate::test_support::push_reference_u64(&mut source, 1);
+        source.extend_from_slice(&0u32.to_le_bytes());
+        source.push(0);
+        crate::test_support::push_reference_u64(&mut source, 2);
+        source.extend_from_slice(&1u64.to_le_bytes());
+        source.extend_from_slice(&1u32.to_le_bytes());
+        crate::test_support::push_reference_u64(&mut source, 1);
+        let final_at = source.len();
+        source.push(1);
+        let header = crate::records::decal::DesignRecordHeader {
+            id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
+            record_index: 10,
+            class_tag: DesignClassTag::try_from("300".to_owned()).unwrap(),
+            byte_offset: 0,
+        };
+        let mut relations = Vec::new();
+        crate::design::decode::sketch::decode_sketch_relation_record(
+            &mut relations,
+            "Design/BulkStream.dat",
+            &header,
+            &source,
+            "60403D47-0C49-49B0-BDE8-1679608164A2",
+            3,
+        )
+        .unwrap();
+        let [relation] = relations.as_slice() else {
+            panic!("one relation");
+        };
+        let mut out = Vec::new();
+        encode_sketch_relation(&mut out, relation).unwrap();
+        assert_eq!(out[..=final_at], source[..]);
     }
 
     #[test]

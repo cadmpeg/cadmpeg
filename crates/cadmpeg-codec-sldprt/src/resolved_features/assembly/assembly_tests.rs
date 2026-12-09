@@ -72,8 +72,13 @@ fn scalar_archive_classes_map_each_value_offset() {
         status: Status::End,
         sketch_profiles: Vec::new(),
         marks: Vec::new(),
+        native_body_lists: Vec::new(),
+        cabinet_tails: Vec::new(),
+        layout_assumptions: Vec::new(),
         profile_inputs: Vec::new(),
         pattern_seeds: Vec::new(),
+        base_bodies: Vec::new(),
+        sheet_allowances: Vec::new(),
         trace: Vec::new(),
         parameters: vec![
             parameter("moLengthParameter_c", 42),
@@ -81,6 +86,8 @@ fn scalar_archive_classes_map_each_value_offset() {
             parameter("moNodeName_c", 44),
         ],
         tops: 1,
+        stop_site: None,
+        stop_at: 0,
     };
     let classes = scalar_archive_classes(&walk);
     assert_eq!(classes.get(&42), Some(&ArchiveParameterClass::Length));
@@ -105,8 +112,9 @@ fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNot
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut annotations = Annotations::default();
     let mut losses = Vec::new();
-    let (lanes, _, _, _, _, _) =
-        super::lanes(&ctx, &scan, &mut annotations, &mut losses).expect("lane assembly succeeds");
+    let (lanes, _, _, _, _, _, _, _) =
+        super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [])
+            .expect("lane assembly succeeds");
     (lanes, losses)
 }
 

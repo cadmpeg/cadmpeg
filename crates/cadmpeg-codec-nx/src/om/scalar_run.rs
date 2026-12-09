@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed scalar frames with contiguous, derived payload positions.
 
-use super::nonempty::NonEmpty;
 use super::scalar::{ShiftedBinary32, ShiftedBinary64, ShiftedScalar};
+use cadmpeg_core::nonempty::NonEmpty;
 
 pub(crate) trait AtomWidth {
     fn width(&self) -> u64;

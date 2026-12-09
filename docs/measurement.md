@@ -106,7 +106,7 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `boundary.pcurve-curve-mismatch` | input | Pcurve surface image fails to follow its 3D curve monotonically within allowance. |
 | `boundary.inversion-failed` | input | Boundary point fails to invert onto the surface within allowance. |
 | `boundary.inversion-unsupported` | unsupported | 3D-only coedge on a carrier without an inverse. |
-| `boundary.not-closed` | input | Consecutive pieces fail to join within max(allowance, sum of edge tolerances). |
+| `boundary.not-closed` | input | Consecutive pieces fail to join within max(allowance, sum of piece tolerances), each piece tolerance the larger of its edge tolerance and its pcurve's fit tolerance. |
 | `boundary.period-mismatch` | input | Loop closing shift is not an integer number of periods. |
 | `boundary.loop-degenerate` | input | Zero-shift ring loop encloses zero area relative to its size. |
 | `boundary.nesting-invalid` | input | Loops fail to form a valid domain region. |
@@ -134,6 +134,7 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `placement.occurrence-body-repeated` | placement | Two occurrences in `--occurrence` subtree place the same body. |
 | `placement.occurrence-empty` | undefined | `--occurrence` prototype and subtree list no bodies. |
 | `boundary.period-unresolved` | input | Loop parameter magnitudes are so large that shifting by one period leaves them unchanged. |
+| `region.polygonal-loops` | unsupported | A face on a polygonal carrier has loops; no region rule trims a triangle mesh. |
 
 ## Caveats
 
@@ -160,6 +161,7 @@ Codes explaining why an ID-free geometric comparison is inconclusive or omits a 
 | `compare.nothing-compared` | No numeric or signature row was compared. |
 | `compare.no-lower-bound` | Neither box in a `containment` row has a lower bound. |
 | `compare.signature-unplaced` | Signature pair has no vertices on either side (position-independent). |
+| `compare.signature-pair` | A pair matched by signature has no disagreeing row. |
 
 ## Rings and boundaries
 
@@ -168,7 +170,7 @@ A ring lists coedges in traversal order. If listed order is discontinuous by ori
 Each coedge resolves its parameter-plane image from the first applicable source:
 
 1. A pole segment (degenerate coedge whose vertex sits at a carrier singularity).
-2. Its pcurve uses (selecting the first candidate interval matching endpoints: use range, pcurve range, trim range, edge interval/negation, pcurve domain, or Newton recovery; closed coedges align departure tangent with the 3D curve when available; reversed chains emit `boundary.pcurve-order`).
+2. Its pcurve uses (selecting the first candidate interval whose ends match within `max(allowance, pcurve_fit_tol)`: use range, pcurve range, trim range, edge interval/negation, pcurve domain, or Newton recovery; closed coedges align departure tangent with the 3D curve when available; reversed chains emit `boundary.pcurve-order`).
 3. Its 3D curve interval inverted onto the carrier.
 
 When both pcurve and 3D curve exist, Gauss-Kronrod node images must follow the 3D curve monotonically within `max(allowance, pcurve_fit_tol)`, else `boundary.pcurve-curve-mismatch`. `coedges[].uv_source` records the chosen source. Curve-less edges take length and box from their first coedge's pcurve mapped through its surface.
@@ -207,14 +209,20 @@ Confirmed faces drop `reading`/`candidates`. Conflicting faces report `consisten
 
 ### Procedural carriers
 
-Curve-bounded constructions inherit their support chart. Simple NURBS-directrix extrusions evaluate directly (`directrix(u) + v * vec`). Exact constructions measure on their solved cache; other constructions measure on a solved cache carrying a fit tolerance (added to `model_uncertainty`). All other procedural carriers return `carrier.procedural-unevaluated`.
+Curve-bounded constructions inherit their support chart. The IR model-surface evaluator evaluates, without a solved cache, NURBS-directrix extrusions with no separate carrier or directrix interval and no revision form, linear sweeps and axis revolutions of a directrix, and offsets whose support chain ends at one of these or at a NURBS carrier. The chart is the evaluated point and first partials under the body placement (`N = S_u x S_v`). Extrusions and sweeps take `u` along the directrix; revolutions take `u` as the angle (period `2 pi`) and `v` along the directrix. Bounded faces use the planar rule, or the periodic rule when only `u` is periodic; a carrier periodic in `v` returns `region.domain-unsupported`. A 3D boundary point inverts by Gauss-Newton steps from the preceding sample, else from the nearest four of a 17-point directrix grid (by 17 angles for a revolution). Exact constructions measure on their solved cache; other constructions measure on a solved cache carrying a fit tolerance (added to `model_uncertainty`). Other procedural surfaces are sampled (Procedural carrier sampling, below); a carrier that has no chart after that returns `carrier.procedural-unevaluated`.
+
+A constant-radius circular blend with no native construction is a canal of radius `r = |radius|` between its two support charts (a zero-radius blend support is its spine curve). At spine parameter `t`, Newton steps on the foot points solve the ball centre `C` at distance `r` from both supports in the section plane through the spine point. With `E0`, `E1` the unit directions from `C` to the contacts, `T` the unit `E0 x E1` along the spine, and `alpha` the signed angle from `E0` to `E1` about `T`, the chart is `B(t, s) = C(t) + r (cos(s alpha) E0 + sin(s alpha) T x E0)`, so `s = 0` lies on support 0 and `s = 1` on support 1. `B_s` is exact; `B_t` combines second-order differences of `C`, `E0`, `T` and `alpha` over a step of `1e-4` of the spine domain, one-sided across a spine knot or domain end. The normal is `(B - C) / r`; the section at the middle of a face's boundary spine interval (else of the spine domain) decides whether it is `S_t x S_s` or its opposite. Region rules are those of an evaluated construction with `u = t`. The canal adds no fit tolerance. A non-converging centre, a centre on a support, or parallel contact directions return `evaluation.no-value`; a variable radius law, a non-circular section, a missing spine or support, a support that is a nonzero-radius blend or an offset of a blend, and a face on a zero-radius blend return `carrier.procedural-unevaluated`.
+
+### Polygonal carriers
+
+A polygonal carrier is a triangle mesh. The composed placement maps each vertex (it need not be a similarity), and equal stored coordinates are one vertex. The mesh is closed when every directed side `(p, q)` with `p != q` occurs once and its reverse once. A triangle `a b c` has the normal `(b - a) x (c - a)`, under the face sense. A face without loops has the region `whole_surface`: `area` is the summed triangle area (`closed_form`, model uncertainty `s` times half the summed perimeters plus the placement term); `bbox` is the `tight` box of the corners (`closed_form`, uncertainty `s`); each flux sums closed-form triangle integrals, with error `16 eps` times the summed `|N|` times the component's power of the largest corner distance from `P_ref`. The face has no extent, parameter range or trimming edge; `loop_normal` is `not_determinable` and `whole_surface` establishes its orientation. A face with loops returns `region.polygonal-loops`. Placement charges one work unit per vertex; area and box, closure, and fluxes each charge one per triangle.
 
 ## Extents and boxes
 
 - **Cylinder / cone:** `axial_range`, `axial_extent`, `angular_sweep` (gaps below `max(tolerances.angular, allowance / r_max)` closed), and cone `radius_range` (`0` when apex is included; elliptic cones return `sweep.unsupported-carrier` / `carrier.elliptic-cone`).
 - **Sphere:** `latitude_range` and `angular_sweep` (negative radii map latitude `-v` and longitude `u + pi`).
 - **Ring torus:** `angular_sweep` with gap closure `max(tolerances.angular, allowance / (R + |r|))` and uncertainty `tau_b / (R - |r|)`.
-- **Boxes:** planes, cylinders, and extrusions use `boundary_extremum`; cones, spheres (6 axis points), and ring tori (4 stationary points per axis) use `critical_points`. Positive-weight NURBS faces extract clipped Bezier patches and refine via `surface_subdivision` (up to 65,536 patches, 1,048,576 work units, 1/16 remaining face allowance) to `tight` within `max(boundary_tol, 1e-8 * hull_diag)`, falling back to `conservative` (`control_hull`) with `bbox.boundary`. Body/document unions are `tight` only when every member is `tight`. Bodies with vertices also emit `vertex_box` (`closed_form`). NURBS faces also report `u_range` and `v_range`.
+- **Boxes:** planes, cylinders, extrusions, linear sweeps, and offsets of these use `boundary_extremum`; a canal face widens its boundary box by `2r` (`conservative`, `boundary_extremum`, with `bbox.boundary`); other procedural faces return `bbox.interior-unbounded`; cones, spheres (6 axis points), and ring tori (4 stationary points per axis) use `critical_points`. Positive-weight NURBS faces extract clipped Bezier patches and refine via `surface_subdivision` (up to 65,536 patches, 1,048,576 work units, 1/16 remaining face allowance) to `tight` within `max(boundary_tol, 1e-8 * hull_diag)`, falling back to `conservative` (`control_hull`) with `bbox.boundary`. Body/document unions are `tight` only when every member is `tight`. Bodies with vertices also emit `vertex_box` (`closed_form`). NURBS faces also report `u_range` and `v_range`.
 
 ## Orientation and surface rows
 
@@ -230,9 +238,9 @@ In occurrence space (`--occurrence [PARENT...] TARGET`), bodies place via `T(top
 
 ## Shells, volume, centroid, and mass properties
 
-A shell is closed when every non-degenerate edge has two opposite coedge uses (seam coedges count as two) and no face reaches a natural domain edge (`whole_surface`, `domain_exterior`, or indicator-1 `declared_orientation`). Open shells list up to 16 open edges, total open edge count, and `natural_edge_faces`. Whole NURBS faces are closed when each axis is periodic, joins clamped opposite edges, or collapses to poles.
+A shell is closed when every non-degenerate edge has two opposite coedge uses (seam coedges count as two) and no face reaches a natural domain edge (`whole_surface`, `domain_exterior`, or indicator-1 `declared_orientation`). Open shells list up to 16 open edges, total open edge count, and `natural_edge_faces`. Whole NURBS faces are closed when each axis is periodic, joins clamped opposite edges, or collapses to poles. A face on a closed mesh reaches no natural domain edge.
 
-Face fluxes (`N = S_u x S_v`, `d = P - P_ref`, `P_ref` at body edge/vertex box center) compute volume (`V = sum sigma * Phi_V`), centroid (`C = P_ref + M / V`), closure vector (`Z = sum sigma * Phi_N`, reported under `face_sense` and `loop_winding`), second moments of volume (`second_moments` about `C` in `mm5`), and area moments (`Phi_A`).
+Face fluxes (`N = S_u x S_v`, `d = P - P_ref`, `P_ref` at body edge/vertex box center, else at the centre of the faces' whole carriers, including polygonal carrier vertices) compute volume (`V = sum sigma * Phi_V`), centroid (`C = P_ref + M / V`), closure vector (`Z = sum sigma * Phi_N`, reported under `face_sense` and `loop_winding`), second moments of volume (`second_moments` about `C` in `mm5`), and area moments (`Phi_A`).
 
 Volume and centroid (from `face_sense`) are measured when all five conditions hold in order:
 
@@ -242,7 +250,7 @@ Volume and centroid (from `face_sense`) are measured when all five conditions ho
 4. `|Z|` is within closure tolerance (`volume.closure-flux`).
 5. Outer shell volume is positive and void shell volumes are negative (`volume.orientation-conflict`).
 
-Failing bodies carry applicable `face_sense`, `loop_winding`, and `complement` candidates. Volume and moment `model_uncertainty` accumulate per-face surface tolerance terms (`A s`, `A s d`, `A s d^2`) and per-edge-use trim tolerance terms (`(1/3) L t rho`, `(1/4) L t rho^2`, `(1/5) L t rho^3`) plus placement uncertainty. Open bodies with faces report `area_centroid`. `document.closed_volume` sums body volumes.
+Failing bodies carry applicable `face_sense`, `loop_winding`, and `complement` candidates. The surface tolerance `s` includes the carrier's fit tolerance and a polygonal carrier's chordal deflection; the trim tolerance `t` includes the fit tolerance of the edge curve's solved cache. Volume and moment `model_uncertainty` accumulate per-face surface tolerance terms (`A s`, `A s d`, `A s d^2`) and per-edge-use trim tolerance terms (`(1/3) L t rho`, `(1/4) L t rho^2`, `(1/5) L t rho^3`) plus placement uncertainty. Open bodies with faces report `area_centroid`. `document.closed_volume` sums body volumes.
 
 Mass properties on closed bodies:
 
@@ -258,6 +266,7 @@ ID-free comparison (`diff --geometry`) measures all bodies in model space and ma
 - **Numeric tolerance:** `t = e_a + e_b + u_a + u_b + floor * max(|a|, |b|, L^d)` (default `floor = 1e-9`, `L` = larger document diagonal, `d` = quantity dimension).
 - **Body rows:** compares `area`, `volume`, `centroid`, `area_centroid`, `length`, `bbox` (`equal` for two `tight` boxes, else `containment` using lower bounds), `closed`, and non-null `orientation.consistent`. Bodies with no numeric quantities compare signatures (kind, entity counts, `vertex_box`, reason codes).
 - **Classes and verdict:** pairwise-compatible bodies pair in ID order (`compare.ambiguous-class` for non-transitive classes; `compare.unmeasured-body` if no comparable quantity). Verdict is `disagree` on any mismatch or unmatched body, `inconclusive` if any cause applies, else `agree`.
+- **Signature pairs:** bodies the classes leave unmatched pair by signature (`pairing` `signature`; class pairs are `compatible`). A body's signature is its kind, face, edge and vertex counts, and face count per surface kind; a body with no face stays unmatched. A group of equal signatures with one body per document pairs them; in a larger group, two bodies pair when each is the other's strictly least distance, repeated until no pair forms. The distance sums `|a - b| / max(|a|, |b|)` over `area` and `volume` and the largest corner offset over the larger box diagonal (`bbox`, else `vertex_box`), measured on both sides; no shared quantity means no distance, and a tie pairs neither. A signature pair with no disagreeing row is inconclusive (`compare.signature-pair`).
 - **Work cap:** candidate pair evaluations are filtered by signature/box overlap and capped at `max(2^20, k * total_bodies)` (`comparison.work`; refusal at stage `measure`).
 
 ## Numerical caveats and before/after checks
@@ -298,6 +307,21 @@ The findings pass resolves face boundaries/regions/witnesses, integrates areas a
 - `validation` (or absent `basis`) disagreement -> `declared_measure` error (fails check).
 - `cache` disagreement -> `declared_measure` warning.
 - Unresolved target, empty class, assembly target, or unavailable measurement (including wetted area on voided bodies) -> `declared_measure` warning.
+
+## Procedural carrier sampling
+
+A procedural surface without an admitted measurement chart uses the IR's
+parameter-preserving surface sampler. The STEP writer uses the same sampler.
+A successful fit supplies a NURBS chart. Its sampled residual limit enters
+the face's model uncertainty. An unsuccessful fit retains the carrier's
+unavailable reason. A session resource refusal ends the measurement. A
+curve-bounded construction whose own boundary is the outer boundary is not
+sampled: its stored pcurves bound only its holes, so they do not give the
+patch domain, and the carrier keeps `carrier.procedural-unevaluated`.
+
+Sampling has the IR sampler's shared evaluation, sample and pole limits.
+The reported measurement work covers chart integration and boundary work;
+it excludes sampler work. Existing charts retain their evaluation path.
 
 ## Pass allowance and reader duties
 

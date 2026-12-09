@@ -8,6 +8,7 @@
 //! a BREP-less placement assembly.
 
 pub(crate) mod api_export;
+pub(crate) mod lineage;
 pub(crate) mod operation_pose;
 
 use cadmpeg_core::container::ContainerRole;
@@ -207,6 +208,7 @@ impl ReferenceFieldsJson {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id,
             ordinal: ordinal_at(ordinal)?,
             occurrence_ordinal: 0,
@@ -404,7 +406,18 @@ fn reference_data(
         Err(_) => {
             let source = XrefSource::ManifestReferences;
             api_export::decode(ctx, scan)
-                .map(|table| table.map(|table| (table, source.clone())))
+                .map(|table| {
+                    table.map(|mut table| {
+                        // Only an absent table is replaced by identity; a listed but
+                        // unreadable table keeps the manifest paths.
+                        if !scan.lists_entry(REDIRECTIONS_ENTRY) {
+                            if let Some(index) = &scan.lineage_members {
+                                lineage::resolve(&mut table, index);
+                            }
+                        }
+                        (table, source.clone())
+                    })
+                })
                 .map_err(XrefFailure::of(source))
         }
     }
@@ -924,10 +937,36 @@ pub(crate) fn component_insert_reference<'a>(
                 || reference
                     .transform
                     .map(crate::records::xref::XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into()))
+                    == Some((*construction.transform()).into())
+                || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
     matches.next().is_none().then_some(reference)
+}
+
+/// A Component Insert that was dragged and then moved by a joint can keep the
+/// insertion matrix in its carrier while the legacy attributed external
+/// carrier of the same record and role stores the moved pose. The decoder keeps
+/// that stored placement because it differs from the scope transform, so the
+/// reference binds the insert when it holds exactly its own frame's placement.
+fn legacy_carrier_kept_moved_pose(
+    reference: &XrefReference,
+    construction: &DesignComponentInsertConstruction,
+) -> bool {
+    let Some(source) = &reference.placement_source else {
+        return false;
+    };
+    let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
+        return false;
+    };
+    let kept = details.transform.unwrap_or(IDENTITY_ROWS);
+    details.carrier_record_index == u64::from(construction.carrier_record_index)
+        && details.role.eq_str(construction.neutron_role.as_str())
+        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
+        && reference.transform.map_or(
+            IDENTITY_ROWS,
+            crate::records::xref::XrefPlacementTransform::rows,
+        ) == kept
 }
 
 /// Return the unique projected instance of one native external placement.
@@ -1107,11 +1146,17 @@ fn bind_occurrences(
         }
         let keep_reference_id = table.derived_references.is_empty()
             && occurrences.len() == 1
-            && legacy_attributed_placement_details(&occurrences[0].0.frame_bytes).is_some()
-            && View::u16_le_at(
-                &occurrences[0].0.frame_bytes,
-                legacy_prefix::LEN + legacy_attributes::LEN + legacy_members::CONTROL,
-            ) == Some(legacy_identity_control::CONTROL_VALUE);
+            && legacy_attributed_placement_details(&occurrences[0].0.frame_bytes).is_some_and(
+                |details| {
+                    View::u16_le_at(
+                        &occurrences[0].0.frame_bytes,
+                        legacy_prefix::LEN
+                            + legacy_attributes::LEN
+                            + legacy_members::CONTROL
+                            + details.lead,
+                    ) == Some(legacy_identity_control::CONTROL_VALUE)
+                },
+            );
         for (
             occurrence_ordinal,
             (placement, stream, current_pose, (contained_poses, owned_poses)),
@@ -1292,7 +1337,10 @@ where
     constructions
         .into_iter()
         .filter(|(construction_stream, construction)| {
-            *construction_stream == stream && construction.neutron_role == role
+            // a carrier that moved after the insertion keeps its own current matrix
+            *construction_stream == stream
+                && construction.neutron_role == role
+                && !construction.carrier_moved()
         })
         .map(|(_, construction)| {
             (
@@ -1769,6 +1817,8 @@ struct LegacyExternalPlacementDetails<'a> {
     role_offset: usize,
     transform: Option<[[f64; 4]; 4]>,
     transform_offset: Option<usize>,
+    /// Bytes that path elements before the target add to the fixed prefix.
+    lead: usize,
 }
 
 fn legacy_external_placement(
@@ -1901,13 +1951,81 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
         role_offset,
         transform,
         transform_offset,
+        lead: 0,
     })
 }
 
 fn legacy_attributed_placement_details(body: &[u8]) -> Option<LegacyExternalPlacementDetails<'_>> {
     legacy_attributed_placement_generation(body, false)
         .or_else(|| legacy_attributed_placement_generation(body, true))
+        .or_else(|| legacy_leading_path_placement_details(body))
 }
+
+/// The attributed legacy placement whose path holds elements before its
+/// target. Each leading element is a null reference or a repeat of the target,
+/// and each stores a u32 discriminator. The frame after them is the
+/// single-element frame, so the elements are retained in the source frame and
+/// every later offset shifts by their length.
+fn legacy_leading_path_placement_details(
+    body: &[u8],
+) -> Option<LegacyExternalPlacementDetails<'_>> {
+    let count = usize::try_from(View::u32_le_at(body, legacy_prefix::PATH_COUNT)?).ok()?;
+    if !(2..=LEADING_PATH_ELEMENTS_MAX + 1).contains(&count) {
+        return None;
+    }
+    let mut at = legacy_prefix::TARGET_REFERENCE;
+    let mut elements = Vec::with_capacity(count);
+    for _ in 0..count {
+        let start = at;
+        let target = match *body.get(at)? {
+            0 => {
+                at += 1;
+                None
+            }
+            _ => Some(take_legacy_occurrence_reference(body, &mut at)?),
+        };
+        View::u32_le_at(body, at)?;
+        at += 4;
+        elements.push((start, target));
+    }
+    let (last_start, last) = elements.pop()?;
+    let last = last?;
+    if elements.iter().any(|(_, element)| {
+        element.as_ref().is_some_and(|element| {
+            element.entity != last.entity
+                || element.source_occurrence_identity != last.source_occurrence_identity
+                || !element.type_guid.eq_ignore_ascii_case(last.type_guid)
+        })
+    }) {
+        return None;
+    }
+    let lead = last_start - legacy_prefix::TARGET_REFERENCE;
+    let mut single = body.get(..legacy_prefix::PATH_COUNT)?.to_vec();
+    single.extend_from_slice(&legacy_prefix::PATH_COUNT_VALUE.to_le_bytes());
+    single.extend_from_slice(body.get(last_start..)?);
+    let details = legacy_attributed_placement_generation(&single, false)
+        .or_else(|| legacy_attributed_placement_generation(&single, true))?;
+    let role_offset = details.role_offset.checked_add(lead)?;
+    let units = usize::try_from(legacy_identity_tail::ROLE_LENGTH_VALUE).ok()?;
+    Some(LegacyExternalPlacementDetails {
+        carrier_record_index: details.carrier_record_index,
+        occurrence_guid: details.occurrence_guid,
+        occurrence_guid_offset: details.occurrence_guid_offset.checked_add(lead)?,
+        owner: details.owner,
+        role: lp_utf16_bounded_view(body, role_offset.checked_sub(4)?, units..=units)?.0,
+        role_offset,
+        transform: details.transform,
+        transform_offset: match details.transform_offset {
+            Some(offset) => Some(offset.checked_add(lead)?),
+            None => None,
+        },
+        lead,
+    })
+}
+
+/// The most path elements before the target that an attributed legacy
+/// placement stores.
+const LEADING_PATH_ELEMENTS_MAX: usize = 8;
 
 fn legacy_attributed_placement_generation(
     body: &[u8],
@@ -1918,11 +2036,6 @@ fn legacy_attributed_placement_generation(
     let attributes_len = legacy_placement_attributes_len(attributes)?;
     let members_start = legacy_prefix::LEN + attributes_len;
     let leading_len = if leading_placement {
-        if attributes_len
-            != crate::layout::legacy_attributed_external_placement_empty_attributes::LEN
-        {
-            return None;
-        }
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
             1 => 1,
@@ -1947,9 +2060,7 @@ fn legacy_attributed_placement_generation(
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
     if (control != legacy_members::CONTROL_VALUE
         && !(control == legacy_identity_control::CONTROL_VALUE
-            && (leading_placement
-                || (attributes_len == legacy_attributes::LEN
-                    && members.get(member_offset(legacy_members::IDENTITY_FLAG)) == Some(&1)))))
+            && (leading_placement || attributes_len == legacy_attributes::LEN)))
         || View::u32_le_at(members, legacy_members::ORDINAL)? == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
@@ -2049,6 +2160,7 @@ fn legacy_attributed_placement_generation(
         role_offset: identity_tail_start + legacy_identity_tail::ROLE_LENGTH + 4,
         transform,
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
+        lead: 0,
     })
 }
 
@@ -2859,8 +2971,8 @@ fn legacy_root_component_path_order(
 /// The entity and source occurrence identity of the legacy target that opens a
 /// legacy attributed occurrence-placement record.
 pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
-    legacy_external_placement_details(body)?;
-    let mut at = legacy_prefix::TARGET_REFERENCE;
+    let lead = legacy_external_placement_details(body)?.lead;
+    let mut at = legacy_prefix::TARGET_REFERENCE + lead;
     let target = take_legacy_occurrence_reference(body, &mut at)?;
     Some((target.entity, target.source_occurrence_identity))
 }
@@ -2932,6 +3044,85 @@ pub(crate) fn contained_component_path_pose(
         owner_record_indices: elements.owner_record_indices,
         transform,
         frame_bytes: body.to_vec(),
+    })
+}
+
+/// The occurrence that an occurrence path names inside an external occurrence
+/// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContainedPath {
+    /// The contained occurrence's placement record in the referenced design;
+    /// `None` when it sits in a design that the referenced design places.
+    pub(crate) contained_record_index: Option<u64>,
+    /// This document's occurrence-placement record of the external occurrence.
+    pub(crate) placement_record_index: u64,
+    /// The local occurrence carriers that hold the external occurrence,
+    /// innermost first.
+    pub(crate) owner_record_indices: Vec<u64>,
+}
+
+/// Read a record whose occurrence path, after its indexed header and an
+/// LP-ASCII name, has one of the forms by which component-path carriers name
+/// an occurrence inside an external occurrence. The cross-document elements
+/// are qualified references, or legacy targets of one source occurrence
+/// identity.
+pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    if let Some((members, _)) = occurrence_path_members(body) {
+        let (elements, nested) = match ordered_contained_elements(&members) {
+            Some(elements) => (elements, false),
+            None => (nested_contained_elements(&members)?, true),
+        };
+        return Some(ContainedPath {
+            contained_record_index: (!nested).then_some(elements.contained_record_index),
+            placement_record_index: elements.placement_record_index,
+            owner_record_indices: elements.owner_record_indices,
+        });
+    }
+    legacy_contained_component_path(body)
+}
+
+/// The ordered contained path with legacy cross-document elements: the
+/// referenced design's root component, the contained occurrence's placement
+/// in that design, both of one source occurrence identity, then this
+/// document's occurrence placement and its local owners, innermost first.
+fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
+    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
+    if body.get(at) != Some(&1) {
+        return None;
+    }
+    let count = usize::try_from(View::u32_le_at(body, at + 1)?).ok()?;
+    if !(3..=4096).contains(&count) {
+        return None;
+    }
+    at += 5;
+    let mut legacy = |type_guid: &str| {
+        let target = take_legacy_occurrence_reference(body, &mut at)?;
+        View::u32_le_at(body, at)?;
+        at += 4;
+        (target.entity != 0
+            && target.source_occurrence_identity != 0
+            && target.type_guid.eq_ignore_ascii_case(type_guid))
+        .then_some((target.entity, target.source_occurrence_identity))
+    };
+    let (_, component_identity) = legacy(ROOT_COMPONENT_TYPE_GUID)?;
+    let (contained, identity) = legacy(OCCURRENCE_PLACEMENT_TYPE_GUID)?;
+    if identity != component_identity {
+        return None;
+    }
+    let mut locals = Vec::with_capacity(count - 2);
+    for _ in 2..count {
+        locals.push(typed_local_placement(&take_owned_reference(
+            body, &mut at,
+        )?)?);
+        View::u32_le_at(body, at)?;
+        at += 4;
+    }
+    let (&placement_record_index, owners) = locals.split_first()?;
+    Some(ContainedPath {
+        contained_record_index: Some(contained),
+        placement_record_index,
+        owner_record_indices: owners.to_vec(),
     })
 }
 
@@ -3323,6 +3514,14 @@ pub(crate) fn unadmitted_local_component_paths(
             .filter(|body| local_component_path_unadmitted(body, serializer_magic))
             .count(),
     )
+}
+
+/// Count the component-path records of one Design stream, whatever their form.
+pub(crate) fn stored_component_paths(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<usize, CodecError> {
+    Ok(typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?.len())
 }
 
 /// Count the component-path records of one Design stream that neither the

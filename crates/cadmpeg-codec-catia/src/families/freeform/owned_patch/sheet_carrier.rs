@@ -5,12 +5,12 @@ use std::borrow::Cow;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
@@ -49,6 +49,7 @@ pub(super) enum Carrier<'a> {
     Cone(B2Cone, bool),
     Torus(B2Torus, bool),
     Sphere(B2Sphere),
+    RevolvedSphere(RevolvedSphere),
     Plane(SpatialPlane),
     Tensor(&'a NurbsSurface),
     CachedTensor(&'a NurbsSurface),
@@ -111,6 +112,7 @@ impl Carrier<'_> {
                         native_v_upper: Some(upper),
                         ..
                     } => *upper,
+                    Self::OwnedRollingBall { chart_end, .. } => *chart_end,
                     _ => radius,
                 };
                 Some([
@@ -152,6 +154,7 @@ impl Carrier<'_> {
                     .endpoints()
                     .map(|v| v * sphere.radius.get()),
             ]),
+            Self::RevolvedSphere(sphere) => Some(sphere.bounds),
             Self::OffsetTensor(_, bounds, _) => Some(*bounds),
             Self::Ruled(ruled) => Some(ruled.bounds),
             Self::Tensor(surface) | Self::CachedTensor(surface) => tensor_bounds(surface),
@@ -186,6 +189,7 @@ impl Carrier<'_> {
                 torus.minor_scale.get().recip(),
             ],
             Self::Sphere(sphere) => [sphere.radius.get().recip(); 2],
+            Self::RevolvedSphere(sphere) => [sphere.radius.recip(), sphere.angular_scale.recip()],
             Self::Plane(_)
             | Self::Tensor(_)
             | Self::CachedTensor(..)
@@ -221,10 +225,24 @@ impl Carrier<'_> {
     }
 
     pub(super) fn reversed(&self) -> bool {
-        matches!(self, Self::Cone(_, true) | Self::Torus(_, true))
+        matches!(
+            self,
+            Self::Cone(_, true)
+                | Self::Torus(_, true)
+                | Self::RevolvedSphere(RevolvedSphere { reversed: true, .. })
+        )
     }
 
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        if let Self::RevolvedSphere(sphere) = self {
+            let az = v / sphere.angular_scale;
+            let lat = if sphere.reversed {
+                u / sphere.radius - std::f64::consts::FRAC_PI_2
+            } else {
+                std::f64::consts::FRAC_PI_2 - u / sphere.radius
+            };
+            return [az, lat];
+        }
         let [su, sv] = self.scale();
         let u = if self.reversed() { -u } else { u };
         let origin_v = match self {
@@ -358,6 +376,7 @@ impl Carrier<'_> {
                 SurfaceGeometry::Solved(geometry) => Some(geometry),
                 SurfaceGeometry::Procedural { .. } => None,
             },
+            Self::RevolvedSphere(sphere) => Some(SolvedSurfaceGeometry::Sphere(sphere.surface)),
             Self::Plane(plane) => Some(SolvedSurfaceGeometry::Plane(plane.surface)),
             Self::Tensor(surface) => Some(SolvedSurfaceGeometry::Nurbs((*surface).clone())),
             Self::CachedTensor(surface) => Some(SolvedSurfaceGeometry::Nurbs((*surface).clone())),
@@ -628,6 +647,167 @@ pub(super) struct SpatialCylinder {
     surface: CylinderSurface,
     bounds: [[f64; 2]; 2],
     angle_scale: f64,
+}
+
+pub(super) struct RevolutionChart {
+    origin: Point3,
+    axis: UnitVector3,
+    ang_bounds: [f64; 2],
+    prof_bounds: [f64; 2],
+    angular_scale: f64,
+}
+
+pub(super) struct RevolvedSphere {
+    surface: SphereSurface,
+    bounds: [[f64; 2]; 2],
+    radius: f64,
+    angular_scale: f64,
+    reversed: bool,
+}
+
+impl RevolvedSphere {
+    pub(super) fn read_revolution(bytes: &[u8]) -> Option<(AllocationReference, RevolutionChart)> {
+        const MIN_SPAN_RAD: f64 = 1.0e-9;
+        let mut at = 0usize;
+        let profile_ref = allocation_reference(bytes, &mut at)?;
+        let mut view = View::over_retained(bytes.get(at..)?);
+        let origin = Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?);
+        if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
+            return None;
+        }
+        let dir_x = crate::checked::ExactUnitVector3::new([
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ])?;
+        let dir_y = crate::checked::ExactUnitVector3::new([
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ])?;
+        let axis = crate::checked::ExactUnitVector3::new([
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ])?;
+        crate::checked::UnitFrame3::right_handed(dir_x, dir_y, axis)?;
+        let ang_bounds =
+            IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?.endpoints();
+        let prof_bounds =
+            IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?.endpoints();
+        let (angular_scale, mean_angle) = if view.remaining() == 43 {
+            if view.take(2)? != [0x05, 0x05] {
+                return None;
+            }
+            let scale = view.f64_le()?;
+            let s1 = view.f64_le()?;
+            let s2 = view.f64_le()?;
+            let off = view.f64_le()?;
+            if s1.to_bits() != 1.0_f64.to_bits()
+                || s2.to_bits() != 1.0_f64.to_bits()
+                || off.to_bits() != 0.0_f64.to_bits()
+                || view.u8()? != 0x01
+            {
+                return None;
+            }
+            (scale, view.f64_le()?)
+        } else if view.remaining() == 52 {
+            if view.u32_le()? != 1 || view.u32_le()? != 1 {
+                return None;
+            }
+            let scale = view.f64_le()?;
+            let s1 = view.f64_le()?;
+            let s2 = view.f64_le()?;
+            let off = view.f64_le()?;
+            let flag = view.u32_le()?;
+            if s1.to_bits() != 1.0_f64.to_bits()
+                || s2.to_bits() != 1.0_f64.to_bits()
+                || off.to_bits() != 0.0_f64.to_bits()
+                || flag > 1
+            {
+                return None;
+            }
+            (scale, view.f64_le()?)
+        } else {
+            return None;
+        };
+        if !angular_scale.is_finite() || angular_scale <= 0.0 || !mean_angle.is_finite() {
+            return None;
+        }
+        let span = (ang_bounds[1] - ang_bounds[0]) / angular_scale;
+        if !span.is_finite()
+            || span <= MIN_SPAN_RAD
+            || span > std::f64::consts::TAU + super::CHART_TOLERANCE
+        {
+            return None;
+        }
+        Some((
+            profile_ref,
+            RevolutionChart {
+                origin,
+                axis: UnitVector3::from(axis),
+                ang_bounds,
+                prof_bounds,
+                angular_scale,
+            },
+        ))
+    }
+
+    pub(super) fn from_arc_profile(chart: &RevolutionChart, profile_bytes: &[u8]) -> Option<Self> {
+        const AXIS_ALIGN_TOL: f64 = 1.0e-6;
+        const CENTER_TOL_MM: f64 = 1.0e-6;
+        let mut view = View::over_retained(profile_bytes);
+        let center = Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?);
+        let pdx = crate::checked::ExactUnitVector3::new([
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ])?;
+        let pdy = crate::checked::ExactUnitVector3::new([
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ])?;
+        let radius = PositiveLength::new(view.f64_le()?)?;
+        let _range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+        let scale = view.f64_le()?;
+        let shift = view.f64_le()?;
+        if !view.is_empty() || scale.to_bits() != 1.0_f64.to_bits() || !shift.is_finite() {
+            return None;
+        }
+        if center.distance(chart.origin) > CENTER_TOL_MM {
+            return None;
+        }
+        let axis_vec = *chart.axis.as_raw();
+        let pdx_vec = *UnitVector3::from(pdx).as_raw();
+        let pdy_vec = *UnitVector3::from(pdy).as_raw();
+        let dot_x = pdx_vec.dot(axis_vec);
+        let dot_y = pdy_vec.dot(axis_vec);
+        if dot_x.abs() < 1.0 - AXIS_ALIGN_TOL || dot_y.abs() > AXIS_ALIGN_TOL {
+            return None;
+        }
+        let r = radius.get();
+        if chart.prof_bounds[0] < -super::CHART_TOLERANCE
+            || chart.prof_bounds[1] > std::f64::consts::PI * r + super::CHART_TOLERANCE
+        {
+            return None;
+        }
+        let ref_perp = pdy_vec - axis_vec.scale(dot_y);
+        let ref_dir = UnitVector3::normalized_by_largest_component(ref_perp)?;
+        let frame = OrthonormalFrame3::from_units(chart.axis, ref_dir)?;
+        let surface = SphereSurface::new(
+            FinitePoint3::new(center)?,
+            frame,
+            NonZeroLength::from(radius),
+        );
+        Some(Self {
+            surface,
+            bounds: [chart.prof_bounds, chart.ang_bounds],
+            radius: r,
+            angular_scale: chart.angular_scale,
+            reversed: dot_x < 0.0,
+        })
+    }
 }
 
 impl SpatialCylinder {
@@ -1125,6 +1305,86 @@ mod tests {
             let carrier = Carrier::OwnedTensor(Box::new(surface));
             let mid = carrier.evaluate([0.5, 0.5]).expect("midpoint");
             assert!(mid.distance(Point3::new(1.5, 1.0, 0.0)) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn revolved_sphere_matches_exact_arc_revolution_for_both_axis_signs() {
+        let radius = 5.0_f64;
+        let angular_scale = 2.5_f64;
+        let origin = [1.0_f64, -2.0, 3.0];
+        for sign in [1.0_f64, -1.0_f64] {
+            let mut rev = vec![0x05];
+            for value in [
+                origin[0],
+                origin[1],
+                origin[2],
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                std::f64::consts::PI * angular_scale,
+                0.0,
+                std::f64::consts::PI * radius,
+            ] {
+                rev.extend(value.to_le_bytes());
+            }
+            rev.extend([0x05, 0x05]);
+            for value in [angular_scale, 1.0, 1.0, 0.0] {
+                rev.extend(value.to_le_bytes());
+            }
+            rev.push(0x01);
+            rev.extend((0.5 * std::f64::consts::PI * angular_scale).to_le_bytes());
+
+            let mut arc = Vec::new();
+            for value in [
+                origin[0],
+                origin[1],
+                origin[2],
+                0.0,
+                0.0,
+                sign,
+                1.0,
+                0.0,
+                0.0,
+                radius,
+                0.0,
+                std::f64::consts::PI * radius,
+                1.0,
+                0.0,
+            ] {
+                arc.extend(value.to_le_bytes());
+            }
+
+            let (_, chart) = RevolvedSphere::read_revolution(&rev).expect("revolution chart");
+            let sphere = RevolvedSphere::from_arc_profile(&chart, &arc).expect("revolved sphere");
+            let carrier = Carrier::RevolvedSphere(sphere);
+            assert_eq!(carrier.reversed(), sign < 0.0);
+            assert!(!carrier.roster_sense_inferred());
+            assert!(carrier.surface_fit().is_none());
+
+            for &(u, v) in &[
+                (radius * 0.4, angular_scale * 0.7),
+                (radius * 1.2, angular_scale * 2.1),
+            ] {
+                let pt = carrier
+                    .evaluate(carrier.point([u, v]))
+                    .expect("evaluated sphere point");
+                let alpha = u / radius;
+                let phi = v / angular_scale;
+                let expected = Point3::new(
+                    origin[0] + radius * alpha.sin() * phi.cos(),
+                    origin[1] + radius * alpha.sin() * phi.sin(),
+                    origin[2] + sign * radius * alpha.cos(),
+                );
+                assert!(pt.distance(expected) < 1e-12);
+            }
         }
     }
 }
