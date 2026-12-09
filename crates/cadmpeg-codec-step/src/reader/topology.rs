@@ -2861,7 +2861,7 @@ fn drop_committed_surfaces(
     session: &mut CommitSession<'_, &mut CadIr>,
 ) -> Result<(), CodecError> {
     let mut refusal = None;
-    draft.geometry_mut().surfaces.retain(|surface| {
+    draft.retain::<Surface>(|surface| {
         if refusal.is_some() {
             return true;
         }
