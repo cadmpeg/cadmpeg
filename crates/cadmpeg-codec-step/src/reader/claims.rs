@@ -29,9 +29,14 @@ fn dense_name(word: usize, bit: u32) -> Option<u64> {
 }
 
 impl Claims {
-    /// The number of dense words the table may grow to.
-    fn dense_bound(&self) -> usize {
-        self.len.saturating_mul(2).saturating_add(64)
+    /// Whether dense `word` lies within the words the table may grow to.
+    fn within_dense_bound(&self, word: usize) -> bool {
+        word < self.dense.len()
+            || self
+                .len
+                .checked_mul(2)
+                .and_then(|words| words.checked_add(64))
+                .is_some_and(|bound| word < bound)
     }
 
     fn sparse_holds(&self, id: u64) -> bool {
@@ -40,8 +45,7 @@ impl Claims {
 
     /// Claims `id`; returns whether it was not yet claimed.
     pub(super) fn insert(&mut self, id: u64) -> bool {
-        let dense = dense_bit(id)
-            .filter(|(word, _)| *word < self.dense.len() || *word < self.dense_bound());
+        let dense = dense_bit(id).filter(|(word, _)| self.within_dense_bound(*word));
         let Some((word, bit)) = dense else {
             let inserted = self.sparse.insert(id);
             self.len += usize::from(inserted);
