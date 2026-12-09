@@ -375,10 +375,10 @@ pub(super) fn check_resolved_states(
     let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_evaluations(evaluations);
-    let records = evaluations.len();
-    let ((found, stored), ruled) = rules.run(records, workers, |checks| {
-        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); records];
-        let mut stored: Vec<Vec<Finding>> = vec![Vec::new(); records];
+    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
+    let (found, stored) = rules.run(workers, &mut ruled, |checks| {
+        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
+        let mut stored: Vec<Vec<Finding>> = vec![Vec::new(); evaluations.len()];
         forest.walk(
             ctx,
             |bottom| resolver.bottom(&closure, bottom),
@@ -639,7 +639,8 @@ pub(in crate::validate) fn check_process_states<'a>(
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
     let offset = ir.design.evaluations.len();
-    let (found, ruled) = rules.run(states.len(), workers, |checks| {
+    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+    let found = rules.run(workers, &mut ruled, |checks| {
         let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
         forest.walk(
             ctx,

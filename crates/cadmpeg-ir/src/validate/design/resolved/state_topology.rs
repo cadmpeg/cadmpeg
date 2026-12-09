@@ -104,7 +104,7 @@ pub(super) struct Checks<'s, 'c, 'd, 'a> {
     /// Whether a region was sent after every worker stopped.
     lost: bool,
     /// The findings of each record, by its index.
-    found: Vec<Vec<Finding>>,
+    found: &'s mut [Vec<Finding>],
 }
 
 impl<'a> Checks<'_, '_, '_, 'a> {
@@ -155,22 +155,22 @@ impl<'c, 'd> StateRules<'c, 'd> {
         Self { ctx, document }
     }
 
-    /// Runs `walk` over `records` records, which sends each record it checks
-    /// to [`Checks::check`], and returns what `walk` returns with the
-    /// findings of the rules on each record, by its index. Up to `workers`
-    /// threads run the rules; with fewer than two, or where the pass on
-    /// workers stops at a work limit or fails, `walk` runs again with the
-    /// rules on the calling thread.
+    /// Runs `walk`, which sends each record it checks to [`Checks::check`],
+    /// and returns what `walk` returns. The findings of the rules on each
+    /// record go to `found`, by the record's index. Up to `workers` threads
+    /// run the rules; with fewer than two, or where the pass on workers stops
+    /// at a work limit or fails, `walk` runs again with the rules on the
+    /// calling thread.
     pub(super) fn run<'a, T>(
         &self,
-        records: usize,
         workers: usize,
+        found: &mut [Vec<Finding>],
         mut walk: impl FnMut(&mut Checks<'_, 'c, 'd, 'a>) -> Result<T, CodecError>,
-    ) -> Result<(T, Vec<Vec<Finding>>), CodecError> {
-        let workers = workers.min(records);
+    ) -> Result<T, CodecError> {
+        let workers = workers.min(found.len());
         if workers >= 2 {
-            if let Some(run) = self.on_workers(records, workers, &mut walk) {
-                return Ok(run);
+            if let Some(walked) = self.on_workers(workers, found, &mut walk) {
+                return Ok(walked);
             }
         }
         let mut checks = Checks {
@@ -178,20 +178,19 @@ impl<'c, 'd> StateRules<'c, 'd> {
             queue: None,
             sent: 0,
             lost: false,
-            found: vec![Vec::new(); records],
+            found,
         };
-        let walked = walk(&mut checks)?;
-        Ok((walked, checks.found))
+        walk(&mut checks)
     }
 
     /// [`Self::run`] with the rules on `workers - 1` threads beside the walk;
     /// none where the pass must run on the calling thread.
     fn on_workers<'a, T>(
         &self,
-        records: usize,
         workers: usize,
+        found: &mut [Vec<Finding>],
         walk: &mut impl FnMut(&mut Checks<'_, 'c, 'd, 'a>) -> Result<T, CodecError>,
-    ) -> Option<(T, Vec<Vec<Finding>>)> {
+    ) -> Option<T> {
         let checkpoint = self.ctx.checkpoint();
         let document = self.document;
         let (queue, jobs) = mpsc::sync_channel::<Job<'a>>(workers);
@@ -239,7 +238,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
                 queue: Some(queue),
                 sent: 0,
                 lost: false,
-                found: Vec::new(),
+                found: &mut [],
             };
             let walked = walk(&mut checks);
             let complete = !checks.lost;
@@ -265,13 +264,12 @@ impl<'c, 'd> StateRules<'c, 'd> {
         if !done.iter().all(|done| self.ctx.accept_trace(&done.trace)) {
             return None;
         }
-        let mut found = vec![Vec::new(); records];
         for done in done {
             if let Some(compared) = done.compared {
                 compared.report(done.holder, &mut found[done.at]);
             }
         }
-        Some((walked, found))
+        Some(walked)
     }
 }
 
