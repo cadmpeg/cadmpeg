@@ -120,6 +120,10 @@ pub(crate) struct StateRecords {
     pub(crate) sequence: u64,
     /// The records that may differ from those decoded before them.
     pub(crate) dirty: Option<patch::Dirty>,
+    /// The records of the state decoded right before, that the records do
+    /// not take, where the records are built from the records of that
+    /// state; its candidates are these records, in order.
+    pub(crate) prior: Option<Topology>,
 }
 
 #[cfg(test)]
@@ -199,6 +203,15 @@ pub(crate) trait Sink {
     fn head(&mut self, records: Topology, sequence: u64);
     /// Takes the wanted state `want`, or why it is not read.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
+    /// The records of the last state that the sink took, where the sink
+    /// needs no more of them than what the records of `want`, the state
+    /// read next, do not take.
+    fn release(&mut self, _want: &Want) -> Option<StateRecords> {
+        None
+    }
+    /// Takes back the records that [`Sink::release`] gave, where the
+    /// records of the state read next do not take them.
+    fn restore(&mut self, _records: StateRecords) {}
 }
 
 /// The bodies of the head of a history that a read keeps.
@@ -388,15 +401,36 @@ impl StateReader {
                         continue;
                     }
                     let projection = at_head && want.consumed.is_empty();
-                    match task(ctx, "its record table", |ctx| {
+                    let mut prior = sink.release(want);
+                    let decoded = task(ctx, "its record table", |ctx| {
                         #[cfg(test)]
                         decoder.check_state(ctx, |ctx| {
                             Ok(decoder
-                                .state(ctx, versions, held, found, &want.consumed, !projection)?
+                                .state(
+                                    ctx,
+                                    versions,
+                                    held,
+                                    found,
+                                    &want.consumed,
+                                    !projection,
+                                    &mut None,
+                                )?
                                 .map(StateRecords::stated))
                         });
-                        decoder.state(ctx, versions, held, found, &want.consumed, !projection)
-                    }) {
+                        decoder.state(
+                            ctx,
+                            versions,
+                            held,
+                            found,
+                            &want.consumed,
+                            !projection,
+                            &mut prior,
+                        )
+                    });
+                    if let Some(prior) = prior {
+                        sink.restore(prior);
+                    }
+                    match decoded {
                         Ok(records) => {
                             match (&records, projection) {
                                 (Err(reason), false) => {
@@ -530,7 +564,7 @@ impl StateDecoder<'_> {
             .filter_map(|body| graph.get(body).cloned())
             .collect::<Vec<_>>();
         Ok(self
-            .records(ctx, asm, origins.as_ref(), &kept)?
+            .records(ctx, asm, origins.as_ref(), &kept, &mut None)?
             .map(|records| {
                 (
                     Head {
@@ -549,6 +583,8 @@ impl StateDecoder<'_> {
     /// unnamed bodies of `head` where `held` keeps them, and those of each
     /// body the head does not hold that is no sketch region. Where `charge`
     /// is false, the table is that of the head and does not charge again.
+    /// The records may take those of `prior`, as [`Self::records`] does.
+    #[allow(clippy::too_many_arguments)]
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -557,6 +593,7 @@ impl StateDecoder<'_> {
         head: &Head,
         consumed: &BTreeSet<u64>,
         charge: bool,
+        prior: &mut Option<StateRecords>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         let (asm, origins) = match self.brep(ctx, versions, charge)? {
             Ok(decoded) => decoded,
@@ -582,7 +619,7 @@ impl StateDecoder<'_> {
                 kept.push(body.id.clone());
             }
         }
-        self.records(ctx, asm, origins.as_ref(), &kept)
+        self.records(ctx, asm, origins.as_ref(), &kept, prior)
     }
 
     /// The id that the body `body` of a decoded graph takes in the model
@@ -710,13 +747,16 @@ impl StateDecoder<'_> {
     /// ids of the model blob, as the model geometry admits them, and the
     /// native records they leave undecoded. The records are patched from
     /// those of the last decoded state where the patch fits the decode;
-    /// otherwise they are decoded fresh.
+    /// otherwise they are decoded fresh. Where `prior` holds the records of
+    /// the last decoded state, the records may take them; `prior` keeps
+    /// what they do not take.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
         asm: AsmBrep,
         origins: Option<&Origins>,
         kept: &[BodyId],
+        prior: &mut Option<StateRecords>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         let sequence = self.sequence.get();
         #[cfg(test)]
@@ -730,11 +770,11 @@ impl StateDecoder<'_> {
         #[cfg(not(test))]
         self.sequence.set(sequence + 1);
         let mut patch = self.patch.take().unwrap_or_default();
-        let records = match self.patched(ctx, &mut patch, &asm, origins, kept, sequence) {
+        let records = match self.patched(ctx, &mut patch, &asm, origins, kept, sequence, prior) {
             Some(patched) => {
                 let records = patch.commit(asm, patched);
                 *self.patch.borrow_mut() = Some(patch);
-                self.qualify(ctx, records).map(Ok)
+                Ok(Ok(records))
             }
             None => self.fresh(ctx, asm, kept, sequence),
         };
@@ -751,7 +791,8 @@ impl StateDecoder<'_> {
 
     /// The records of `asm` that `patch` gives on a checkpoint of `ctx`,
     /// with their charges committed to `ctx`; none where the patch fails,
-    /// refuses or does not fit `ctx`.
+    /// refuses or does not fit `ctx`, with `prior` as it was.
+    #[allow(clippy::too_many_arguments)]
     fn patched(
         &self,
         ctx: &DecodeContext<'_>,
@@ -760,14 +801,20 @@ impl StateDecoder<'_> {
         origins: Option<&Origins>,
         kept: &[BodyId],
         sequence: u64,
+        prior: &mut Option<StateRecords>,
     ) -> Option<patch::Patched> {
         let arena = DecodeArena::new();
         let attempt = ctx.checkpoint().resume(&arena);
-        let patched = patch.records(&attempt, self, asm, origins, kept, sequence);
-        let patched = patched
-            .ok()
-            .filter(|_| attempt.resource_refusal().is_none())?;
-        ctx.accept_trace(&attempt.take_trace()).then_some(patched)
+        let patched = patch
+            .records(&attempt, self, asm, origins, kept, sequence, prior)
+            .ok()?;
+        if attempt.resource_refusal().is_none() && ctx.accept_trace(&attempt.take_trace()) {
+            return Some(patched);
+        }
+        if let Some(records) = patched.restore() {
+            *prior = Some(records);
+        }
+        None
     }
 
     /// The records of [`Self::records`], decoded fresh.
@@ -808,6 +855,7 @@ impl StateDecoder<'_> {
                     helix_axes_assumed,
                     sequence,
                     dirty: None,
+                    prior: None,
                 };
                 Ok(Ok(self.qualify(ctx, records)?))
             }
@@ -824,29 +872,56 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         mut records: StateRecords,
     ) -> Result<StateRecords, CodecError> {
-        if self.prefix.is_empty() {
-            return Ok(records);
-        }
-        let mut map = IdentityMap::new(|id: &str| {
-            Ok(id.strip_prefix("f3d:").map_or_else(
-                || id.to_owned(),
-                |local| format!("f3d:{}{local}", self.prefix),
-            ))
-        });
-        records.records = records.records.rewrite_identities(ctx, &mut map)?;
-        records.unknowns = records.unknowns.rewrite_identities(ctx, &mut map)?;
-        map.finish()?;
-        for note in &mut records.notes {
-            let id = match note {
-                Note::LineEndpointOffCarrier { edge, .. } => edge,
-                Note::SupportChart { curve, .. } | Note::SpringPcurve { curve } => curve,
-            };
-            if let Some(local) = id.strip_prefix("f3d:") {
-                *id = format!("f3d:{}{local}", self.prefix);
-            }
-        }
+        prefix_records(
+            ctx,
+            self.prefix,
+            &mut records.records,
+            &mut records.unknowns,
+            &mut records.notes,
+        )?;
         Ok(records)
     }
+}
+
+/// `id` with the identity prefix `prefix`, as the records of a state that a
+/// scope reads take it.
+fn prefixed(prefix: &str, id: &str) -> String {
+    id.strip_prefix("f3d:")
+        .map_or_else(|| id.to_owned(), |local| format!("f3d:{prefix}{local}"))
+}
+
+/// Gives `note` the identity prefix `prefix`.
+fn prefix_note(prefix: &str, note: &mut Note) {
+    if prefix.is_empty() {
+        return;
+    }
+    let id = match note {
+        Note::LineEndpointOffCarrier { edge, .. } => edge,
+        Note::SupportChart { curve, .. } | Note::SpringPcurve { curve } => curve,
+    };
+    *id = prefixed(prefix, id);
+}
+
+/// Gives the ids of `records`, `unknowns` and `notes` the identity prefix
+/// `prefix`.
+fn prefix_records(
+    ctx: &DecodeContext<'_>,
+    prefix: &str,
+    records: &mut Topology,
+    unknowns: &mut Vec<UnknownRecord>,
+    notes: &mut [Note],
+) -> Result<(), CodecError> {
+    if prefix.is_empty() {
+        return Ok(());
+    }
+    let mut map = IdentityMap::new(|id: &str| Ok(prefixed(prefix, id)));
+    *records = std::mem::take(records).rewrite_identities(ctx, &mut map)?;
+    *unknowns = std::mem::take(unknowns).rewrite_identities(ctx, &mut map)?;
+    map.finish()?;
+    for note in notes {
+        prefix_note(prefix, note);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
