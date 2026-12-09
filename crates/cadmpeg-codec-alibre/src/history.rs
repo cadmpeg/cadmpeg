@@ -208,7 +208,12 @@ pub(crate) enum Operation {
         angle: usize,
     },
     Fillet {
+        /// The radius of a constant fillet, or the radius at the start of the
+        /// edge chain of a variable one.
         radius: usize,
+        /// The radius at the end of the edge chain of a variable fillet. A
+        /// constant fillet has none.
+        end_radius: Option<usize>,
         /// The topology signature text of each edge, in list order.
         edge_signatures: Vec<String>,
     },
@@ -1001,22 +1006,54 @@ impl<'a> Reader<'a> {
                 }
             }
             "FILLETOPERATION" => {
-                let radius = self.parameter(record(2, "a fillet has no radius")?)?;
-                let mut signatures = Vec::new();
-                for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
-                    let proxy = self.get(
-                        edge,
-                        "OPERATIONTARGETPROXY",
-                        "a fillet edge is not an OPERATIONTARGETPROXY",
-                    )?;
-                    let target = self.get_any(reference(proxy, 1, "a proxy has no target")?)?;
-                    if target.name == "TOPOLOGYSIGNATURE" {
-                        signatures.extend(target.arg(0).and_then(Value::as_str).map(str::to_owned));
+                // A constant fillet stores one radius in field 2. A variable
+                // fillet leaves field 2 empty and stores a list of one start
+                // radius in field 3 and a list of one end radius in field 4.
+                let list = |index: usize| {
+                    operation
+                        .arg(index)
+                        .and_then(Value::refs)
+                        .unwrap_or_default()
+                };
+                let (start, end) = (list(3), list(4));
+                let radii = match (
+                    operation.arg(2).and_then(Value::as_ref),
+                    &start[..],
+                    &end[..],
+                ) {
+                    (Some(radius), [], []) => Some((self.parameter(radius)?, None)),
+                    (None, [start], [end]) => {
+                        Some((self.parameter(*start)?, Some(self.parameter(*end)?)))
                     }
-                }
-                Operation::Fillet {
-                    radius,
-                    edge_signatures: signatures,
+                    _ => None,
+                };
+                match radii {
+                    None => self.unmapped(
+                        "FILLETOPERATION with a radius form other than one radius or one start radius and one end radius",
+                        &name,
+                    ),
+                    Some((radius, end_radius)) => {
+                        let mut signatures = Vec::new();
+                        for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                            let proxy = self.get(
+                                edge,
+                                "OPERATIONTARGETPROXY",
+                                "a fillet edge is not an OPERATIONTARGETPROXY",
+                            )?;
+                            let target =
+                                self.get_any(reference(proxy, 1, "a proxy has no target")?)?;
+                            if target.name == "TOPOLOGYSIGNATURE" {
+                                signatures.extend(
+                                    target.arg(0).and_then(Value::as_str).map(str::to_owned),
+                                );
+                            }
+                        }
+                        Operation::Fillet {
+                            radius,
+                            end_radius,
+                            edge_signatures: signatures,
+                        }
+                    }
                 }
             }
             "HOLEOPERATION" => {

@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, HoleShape};
+use cadmpeg_ir::design::ops::dressup::{Along, FilletSet, FilletSize, HoleShape, StationAt};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::SectionForm;
@@ -24,7 +24,9 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::Severity;
 
-use super::{decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, SMP_BOX};
+use super::{
+    decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P04D, P04E, SMP_BOX,
+};
 use crate::loss::AlibreLossCode;
 
 const TOLERANCE_MM: f64 = 1.0e-9;
@@ -308,6 +310,69 @@ pub(super) fn face_of_name<'a>(ir: &'a CadIr, name: &TopoName) -> Option<&'a Fac
             (EntityRef::Face(face), Some(entry)) if entry == name => Some(face),
             _ => None,
         })
+}
+
+/// The station fractions and radii of the variable fillet `VarFillet3`.
+fn variable_fillet_stations(ir: &CadIr) -> Vec<(f64, f64)> {
+    let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+        panic!("fillet");
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("one edge set");
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("variable radius");
+    };
+    assert!(stations.law.is_none());
+    assert!(stations.chain_start.is_none());
+    stations
+        .points
+        .iter()
+        .map(|station| {
+            let StationAt::Parameter {
+                along: Along::Chain {},
+                fraction: Some(Dimension::Literal(fraction)),
+            } = &station.at
+            else {
+                panic!("a fraction of the chain");
+            };
+            let Some(Dimension::Parameter(radius)) = &station.value else {
+                panic!("a station radius bound to a parameter");
+            };
+            (fraction.get(), parameter(ir, radius))
+        })
+        .collect()
+}
+
+#[test]
+fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
+    for (name, bytes, start, end) in [("P04d", P04D, 1.0, 3.0), ("P04e", P04E, 3.0, 1.0)] {
+        let result = decode(bytes);
+        let ir = result.ir();
+        assert_eq!(
+            names(ir),
+            expected_names(&["Sketch1", "Extrude2", "VarFillet3"]),
+            "{name}"
+        );
+        let stations = variable_fillet_stations(ir);
+        let [(first_at, first), (last_at, last)] = stations.as_slice() else {
+            panic!("{name}: two stations");
+        };
+        close(*first_at, 0.0);
+        close(*last_at, 1.0);
+        close(*first, start);
+        close(*last, end);
+        let kinds: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect();
+        assert!(
+            !kinds.contains(&AlibreLossCode::HistoryOperationUnmapped.kind()),
+            "{name}"
+        );
+    }
 }
 
 fn dimension_length(dimension: &Dimension<cadmpeg_ir::scalar::PositiveLength>) -> Dimension<f64> {
@@ -776,6 +841,7 @@ mod synthetic {
                     "F1",
                     Operation::Fillet {
                         radius: 1,
+                        end_radius: None,
                         edge_signatures: vec!["#1".to_owned(), "#2".to_owned()],
                     },
                 ),
