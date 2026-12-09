@@ -461,6 +461,7 @@ A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of
 the object it dimensions at offset `p`, then a `u32` type code. The `u32` at
 `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in
 the 459-byte and 466-byte layouts and 144 in the 455-byte layout.
+The early dimension form has `p` = 116. Its object length is 395 or 402 bytes.
 
 ### 7.2 Holes
 
