@@ -102,7 +102,11 @@ pub(crate) fn check_fragment(
     if json {
         println!("{text}");
     } else {
-        crate::commands::reporting::print_check_report(&mut std::io::stdout(), &report)?;
+        crate::commands::reporting::print_check_report(
+            &mut std::io::stdout(),
+            &report,
+            crate::commands::reporting::listing::FullReport::of(output),
+        )?;
     }
     match refusal {
         Some(refusal) => Err(refusal.into()),

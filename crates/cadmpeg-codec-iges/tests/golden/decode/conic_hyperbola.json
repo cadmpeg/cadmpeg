@@ -105,38 +105,6 @@
             "sequence": 2
           },
           {
-            "id": "iges:physical:card#4",
-            "line_ending": "0a",
-            "offset": 243,
-            "payload": "2020202020313034202020202020203120202020202020302020202020202030202020202020203020202020202020302020202020202030202020202020203030303030303030304420202020202031",
-            "section": "directory",
-            "sequence": 1
-          },
-          {
-            "id": "iges:physical:card#5",
-            "line_ending": "0a",
-            "offset": 324,
-            "payload": "2020202020313034202020202020203020202020202020302020202020202032202020202020203220202020202020202020202020202020202020434f4e494320202020202020304420202020202032",
-            "section": "directory",
-            "sequence": 2
-          },
-          {
-            "id": "iges:physical:card#6",
-            "line_ending": "0a",
-            "offset": 405,
-            "payload": "3130342c302e32352c302c2d302e313131313131313131313131313131312c302c302c2d312c302c322c302c332e3038363136313236393633303438372c332e20202020202020315020202020202031",
-            "section": "parameter",
-            "sequence": 1
-          },
-          {
-            "id": "iges:physical:card#7",
-            "line_ending": "0a",
-            "offset": 486,
-            "payload": "3532353630333538303933313430343b20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020315020202020202032",
-            "section": "parameter",
-            "sequence": 2
-          },
-          {
             "id": "iges:physical:card#8",
             "line_ending": "0a",
             "offset": 567,
@@ -190,7 +158,6 @@
             "parameter_line_end": null,
             "parameter_line_start": null,
             "parameter_start": 1,
-            "parameters": [],
             "property_links": [],
             "references": [],
             "reserved": [

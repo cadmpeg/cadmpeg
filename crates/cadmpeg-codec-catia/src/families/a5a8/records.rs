@@ -16,8 +16,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::units::FiniteVector;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
 const EPS_ROLLING_BALL_RADIUS: f64 = 1.0e-9;
@@ -25,6 +24,7 @@ const EPS_ROLLING_BALL_ANGLE: f64 = 1.0e-9;
 const EPS_OWNED_ROLLING_BALL_RADIUS: f64 = 1.0e-5;
 const EPS_OWNED_ROLLING_BALL_ANGLE: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
+const CONSTRUCTION_RAIL_PROJECTION_MM: f64 = 0.000_002;
 
 /// The parts a refused carrier record is given up as (`catia.md`, Partial
 /// decode).
@@ -211,7 +211,6 @@ struct SurfaceTail {
     descriptors: Option<[(u32, Option<u32>); 2]>,
     continuation: Vec<f64>,
     flags: [u8; 3],
-    fixed_suffix: bool,
 }
 
 fn parse_surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<usize> {
@@ -248,7 +247,9 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<Surfa
         return None;
     }
     let parameters = read_f64_array::<8>(tail, cursor)?.map(FiniteReal::get);
-    if parameters[0] >= parameters[1]
+    let ordered_u =
+        parameters[0] < parameters[1] || (owned && tail_len == 142 && controls[0] < controls[1]);
+    if !ordered_u
         || (if owned && tail_len == 142 {
             parameters[2] == parameters[3]
         } else {
@@ -284,7 +285,6 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<Surfa
         descriptors,
         continuation,
         flags,
-        fixed_suffix,
     })
 }
 
@@ -542,6 +542,7 @@ pub(in crate::families) struct A5FreeformCurve {
     pub(in crate::families) sites: Vec<A5FreeformJet>,
     pub(in crate::families) chart_v_end: f64,
     pub(in crate::families) extended_v_end: Option<f64>,
+    construction_rail_shift_mm: f64,
 }
 
 impl A5FreeformCurve {
@@ -576,7 +577,7 @@ impl A5FreeformCurve {
         mut self,
         radius: f64,
     ) -> Option<(ProceduralSurfaceDefinition, f64)> {
-        let mut max_shift_mm = 0.0_f64;
+        let mut max_shift_mm = self.construction_rail_shift_mm;
         for sample in &mut self.sites {
             let site = &mut sample.site;
             let center = site.center.get();
@@ -1200,28 +1201,38 @@ pub(in crate::families) fn a5_freeform_curves_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<A5FreeformCurve> {
-    a5_rolling_curves(data, records, false).collect()
+    a5_rolling_curves(data, records, false, None).collect()
 }
 
 pub(in crate::families) fn a5_owned_rolling_curves<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = A5FreeformCurve> + 'a {
-    a5_rolling_curves(data, records, true).filter(|jet| jet.extended_v_end.is_none())
+    a5_rolling_curves(data, records, true, None).filter(|jet| jet.extended_v_end.is_none())
 }
 
 pub(in crate::families) fn a5_extended_rolling_curve(
     data: &[u8],
     record: &ConsolidatedRecord,
 ) -> Option<A5FreeformCurve> {
-    a5_rolling_curves(data, std::slice::from_ref(record), true)
+    a5_rolling_curves(data, std::slice::from_ref(record), true, None)
         .find(|jet| jet.extended_v_end.is_some())
+}
+
+pub(in crate::families) fn a5_rolling_curve_on_construction_radius(
+    data: &[u8],
+    record: &ConsolidatedRecord,
+    radius: f64,
+) -> Option<A5FreeformCurve> {
+    a5_rolling_curves(data, std::slice::from_ref(record), true, Some(radius))
+        .find(|jet| jet.extended_v_end.is_none())
 }
 
 fn a5_rolling_curves<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
     owned: bool,
+    construction_radius: Option<f64>,
 ) -> impl Iterator<Item = A5FreeformCurve> + 'a {
     records
         .iter()
@@ -1233,11 +1244,16 @@ fn a5_rolling_curves<'a>(
                 end: record.range()?.end,
                 header_token: record.header_token(),
             };
-            parse_a5_curve(data, frame, owned)
+            parse_a5_curve(data, frame, owned, construction_radius)
         })
 }
 
-fn parse_a5_curve(data: &[u8], frame: ConsolidatedFrame, owned: bool) -> Option<A5FreeformCurve> {
+fn parse_a5_curve(
+    data: &[u8],
+    frame: ConsolidatedFrame,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
     let ConsolidatedFrame {
         pos,
         payload,
@@ -1292,6 +1308,7 @@ fn parse_a5_curve(data: &[u8], frame: ConsolidatedFrame, owned: bool) -> Option<
         Some((count, knot_start, at, block_bytes, chart_v_end))
     })()?;
     let mut sites = Vec::new();
+    let mut construction_rail_shift_mm = 0.0_f64;
 
     for index in 0..count {
         let offset = index * 80;
@@ -1303,7 +1320,13 @@ fn parse_a5_curve(data: &[u8], frame: ConsolidatedFrame, owned: bool) -> Option<
         ) else {
             return None;
         };
-        let site = rolling_ball_site(positions, owned)?;
+        let site = if let Some(radius) = construction_radius {
+            let (site, shift) = project_rolling_ball_rails(positions, radius)?;
+            construction_rail_shift_mm = construction_rail_shift_mm.max(shift);
+            site
+        } else {
+            rolling_ball_site(positions, owned)?
+        };
         sites.push(A5FreeformJet {
             knot,
             site,
@@ -1317,6 +1340,7 @@ fn parse_a5_curve(data: &[u8], frame: ConsolidatedFrame, owned: bool) -> Option<
         sites,
         chart_v_end,
         extended_v_end,
+        construction_rail_shift_mm,
     })
 }
 
@@ -1435,6 +1459,46 @@ fn a5_rolling_ball_tail(
         at += 2;
     }
     (at == data.len()).then_some((v_end, extended_v_end))
+}
+
+fn project_rolling_ball_rails(
+    values: [FiniteReal; 10],
+    radius: f64,
+) -> Option<(RollingBallSite, f64)> {
+    let first = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
+    let second = FinitePoint3::from_coordinates(values[3], values[4], values[5]);
+    let center = FinitePoint3::from_coordinates(values[6], values[7], values[8]);
+    let theta = values[9];
+    if !radius.is_finite() || radius <= 0.0 || !(0.0..=std::f64::consts::PI).contains(&theta.get())
+    {
+        return None;
+    }
+    let first_direction =
+        UnitVector3::normalized_by_largest_component(first.get().vector_from(center.get()))?;
+    let axis = *first_direction.as_raw();
+    let limit1 = FinitePoint3::new(center.get().translated(axis, radius))?;
+    let limit2 = if theta.get() == 0.0 {
+        limit1
+    } else {
+        let radial = second.get().vector_from(center.get());
+        let transverse =
+            UnitVector3::normalized_by_largest_component(radial - axis.scale(radial.dot(axis)))?;
+        let (sin, cos) = theta.get().sin_cos();
+        let direction = axis.scale(cos) + transverse.as_raw().scale(sin);
+        FinitePoint3::new(center.get().translated(direction, radius))?
+    };
+    let shift = first
+        .distance(limit1.get())
+        .max(second.distance(limit2.get()));
+    (shift <= CONSTRUCTION_RAIL_PROJECTION_MM).then_some((
+        RollingBallSite {
+            limit1,
+            limit2,
+            center,
+            theta,
+        },
+        shift,
+    ))
 }
 
 pub(in crate::families) fn rolling_ball_site(
@@ -1992,25 +2056,12 @@ fn a5_surface_with_offset(
         && (parameters[1] - u_last_span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * u_scale
         && parameters[2] == 0.0
         && (parameters[3] - v_last_span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * v_scale;
-    let axis_matches_knot_span = |distinct: &[f64], low: f64, high: f64| -> bool {
-        low == 0.0
-            && distinct.windows(2).any(|w| {
-                let span = w[1] - w[0];
-                let scale = 1.0_f64.max(w[0].abs()).max(w[1].abs());
-                (high - span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * scale
-            })
-    };
-    let matches_knot_span = axis_matches_knot_span(&u_distinct, parameters[0], parameters[1])
-        && axis_matches_knot_span(&v_distinct, parameters[2], parameters[3]);
     let identity_affine = (parameters[4] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
         && parameters[5] == 0.0
         && (parameters[6] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
         && parameters[7] == 0.0;
     let identity_chart =
         (parameters[..4] == full_limits || matches_terminal_span) && identity_affine;
-    if !(tail.fixed_suffix || identity_chart || matches_knot_span && identity_affine) {
-        return Ok(None);
-    }
     let control_points = grid_rows(control_points, v_count)?;
     let weights = weights
         .map(|values| grid_rows(values, v_count))
@@ -2420,7 +2471,7 @@ fn a5_array_marker(
         Some([0x0c, ..]) => Some(at + 1),
         Some([0x0e, ..]) if owned && degree == 1 && distinct_count == 2 => Some(at + 1),
         Some([0x08, 0x05 | 0x09 | 0x0d | 0x11 | 0x15]) => Some(at + 2),
-        Some([0x08, 0x19]) if owned => Some(at + 2),
+        Some([0x08, code]) if owned && code % 4 == 1 => Some(at + 2),
         _ => None,
     }
 }

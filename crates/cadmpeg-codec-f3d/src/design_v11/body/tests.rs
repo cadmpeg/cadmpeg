@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
+mod split_sketch_tool;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -417,7 +418,7 @@ impl Document {
         );
         let transfers = &joined;
         let mut losses = Vec::new();
-        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
+        let projected = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -432,6 +433,7 @@ impl Document {
             )
         })
         .unwrap();
+        let marks = projected.marks;
         let [feature] = features;
         Stated {
             operation: feature.definition.operation,

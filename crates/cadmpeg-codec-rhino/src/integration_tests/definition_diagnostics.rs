@@ -59,7 +59,7 @@ fn definition_fixture_families_have_valid_nested_checksums() {
                         .decode(
                             &mut Cursor::new(&document),
                             &DecodeOptions {
-                                depth,
+                                demand: depth.into(),
                                 ..DecodeOptions::default()
                             },
                         )
@@ -162,7 +162,7 @@ fn definition_diagnostics_keep_codes_locations_and_prior_failures_in_both_decode
                         .decode(
                             &mut Cursor::new(&document),
                             &DecodeOptions {
-                                depth,
+                                demand: depth.into(),
                                 ..DecodeOptions::default()
                             },
                         )
@@ -246,7 +246,7 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
                 .decode(
                     &mut Cursor::new(&document),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -295,7 +295,7 @@ fn container_only_keeps_recorded_definition_field_losses() {
                 .decode(
                     &mut Cursor::new(&document),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -340,7 +340,7 @@ fn definition_field_losses_keep_each_record_location_before_later_failure() {
                     .decode(
                         &mut Cursor::new(&document),
                         &DecodeOptions {
-                            depth,
+                            demand: depth.into(),
                             ..DecodeOptions::default()
                         },
                     )
@@ -394,7 +394,7 @@ fn container_only_keeps_coded_container_checksum_failures() {
                 .decode(
                     &mut Cursor::new(&document),
                     &DecodeOptions {
-                        depth,
+                        demand: depth.into(),
                         ..DecodeOptions::default()
                     },
                 )

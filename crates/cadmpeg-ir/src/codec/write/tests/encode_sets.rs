@@ -16,7 +16,7 @@ use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
 use super::{uniform_dispositions, NeutralEncoder};
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
 mod design;
@@ -88,7 +88,7 @@ struct PerFileEncoder;
 impl EncoderBackend for PerFileEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -366,7 +366,7 @@ struct HeldRecordsEncoder {
 impl EncoderBackend for HeldRecordsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -518,7 +518,7 @@ struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -809,7 +809,7 @@ struct PerFileCatalogEncoder;
 impl EncoderBackend for PerFileCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
@@ -1233,4 +1233,60 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     assert_eq!(charged("the factory a table-driven member came from"), 1);
     assert_eq!(charged("omits members of these records"), 0);
     assert_eq!(charged("without the records of other outputs they name"), 0);
+}
+
+/// A per-file writer whose payload states whether its input is edited.
+struct EditedEncoder;
+
+impl EncoderBackend for EditedEncoder {
+    const FORMAT: FormatId = FormatId::new("cadir");
+    const NAME: &'static str = "CADIR";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
+    const REUSES_SOURCE: bool = false;
+    const DEFINITION_PER_FILE: bool = true;
+    type Target = DialectFree;
+    const TARGET: DialectFree = DialectFree;
+
+    fn plan_resolved(
+        &self,
+        ctx: &DecodeContext<'_>,
+        input: EncodeInput<'_>,
+        (): (),
+    ) -> Result<ExportBody, CodecError> {
+        Ok(ExportBody::synthesized(
+            input.edited(ctx)?.to_string().into_bytes(),
+            input.ir,
+            ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Written)),
+            crate::codec::write::NativeDispositions::written(),
+        ))
+    }
+}
+
+fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
+    let mut written = Vec::new();
+    EditedEncoder
+        .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
+        .unwrap()
+        .write_each(|_, bytes| {
+            written.push(String::from_utf8_lossy(bytes).into_owned());
+            Ok(())
+        })
+        .unwrap();
+    written
+}
+
+/// A document stated unedited is unedited in the one output that writes it
+/// whole, and edited in each output of an encode set, which writes a part.
+#[test]
+fn only_an_output_of_the_whole_document_keeps_it_unedited() {
+    let (whole, _) = rooted("root");
+    assert_eq!(edited_payloads(&whole, Outputs::Root), ["false"]);
+    let names = OutputNames::from([
+        (definition_id("root"), output_name("assembly.out")),
+        (definition_id("part"), output_name("part.out")),
+    ]);
+    assert_eq!(
+        edited_payloads(&two_file_document(), Outputs::Named(&names)),
+        ["true", "true"]
+    );
 }

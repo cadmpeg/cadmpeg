@@ -119,7 +119,7 @@ mod xref;
 mod zip_write;
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -148,19 +148,20 @@ enum PreservedWritePath {
 
 impl F3dCodec {
     /// Replay retained source bytes when the document is the one the decode
-    /// returned (§3.1, Rule B); otherwise patch, adding to `losses` what the
-    /// patch writes otherwise. Returns which branch ran, and the design edits
-    /// that the patch leaves as the archive stores them.
+    /// returned (§3.1, Rule B), which `edited` states; otherwise patch,
+    /// adding to `losses` what the patch writes otherwise. Returns which
+    /// branch ran, and the design edits that the patch leaves as the archive
+    /// stores them.
     fn write_preserved_bytes(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         ir: &CadIr,
-        fidelity: &cadmpeg_ir::SourceFidelity,
+        edited: bool,
         data: &[u8],
         writer: &mut dyn Write,
         notes: &mut Vec<String>,
         losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<(PreservedWritePath, Vec<writer::patch::design::Dropped>), CodecError> {
-        if fidelity.edited(ctx, ir)? {
+        if edited {
             let dropped = writer::patch::write_semantic(ctx, ir, data, writer, notes, losses)?;
             return Ok((PreservedWritePath::Patched, dropped));
         }
@@ -244,7 +245,7 @@ impl EncoderBackend for F3dCodec {
     const NAME: &'static str = "F3D";
     /// Patches the retained source, so it plans from the history and design
     /// records it rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;

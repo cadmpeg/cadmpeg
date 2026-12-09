@@ -1328,16 +1328,19 @@ pub(super) fn project(
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
 
-    let composite_index = CompositeIndex::from_ir(ir);
+    // Only ruled, revolved and tabulated surfaces read their curves through
+    // the index.
+    let composite_index = if directory
+        .iter()
+        .any(|entry| matches!(entry.entity_type, 118 | 120 | 122))
+    {
+        CompositeIndex::from_ir(ir)
+    } else {
+        CompositeIndex::default()
+    };
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
