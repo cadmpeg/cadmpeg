@@ -175,11 +175,12 @@ enum Work<'p> {
 }
 
 /// One validation pass, the rule families of the findings it reports
-/// outside the design and process layers, and the earlier passes' findings
-/// it reads.
+/// outside the design and process layers, the earlier passes' findings
+/// it reads, and whether workers start it before the passes ahead of it.
 struct Pass<'p> {
     families: &'static [&'static str],
     reads: Option<fn(&Finding) -> bool>,
+    first: bool,
     work: Work<'p>,
 }
 
@@ -191,6 +192,7 @@ impl<'p> Pass<'p> {
         Self {
             families,
             reads: None,
+            first: false,
             work: Work::Shared(Box::new(run)),
         }
     }
@@ -214,6 +216,7 @@ impl<'p> Pass<'p> {
         Self {
             families,
             reads: None,
+            first: false,
             work: Work::Local(Box::new(run)),
         }
     }
@@ -223,6 +226,16 @@ impl<'p> Pass<'p> {
     fn reading(self, reads: fn(&Finding) -> bool) -> Self {
         Self {
             reads: Some(reads),
+            ..self
+        }
+    }
+
+    /// This pass, which workers start before the passes ahead of it: it
+    /// takes longest, so the run ends soonest when it starts first. Its
+    /// findings keep their place in pass order.
+    fn first(self) -> Self {
+        Self {
+            first: true,
             ..self
         }
     }
@@ -366,7 +379,7 @@ fn run_passes_on(
     }
     let rest = &passes[next..];
     let checkpoint = ctx.checkpoint();
-    let shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
+    let mut shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
         .iter()
         .enumerate()
         .filter_map(|(at, pass)| match &pass.work {
@@ -374,6 +387,7 @@ fn run_passes_on(
             Work::Local(_) => None,
         })
         .collect();
+    shared.sort_by_key(|&(at, _, _)| !rest[at].first);
     // The first pass whose own findings decide `scope`: later passes not yet
     // started need not run.
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
@@ -563,9 +577,16 @@ fn validate_model_with_index<'ir>(
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
-            referential_integrity::check_typed_references_with(ctx, ir, ids, states(), findings)
+            referential_integrity::check_typed_references_with(
+                ctx,
+                ir,
+                ids,
+                || &**states(),
+                findings,
+            )
         })
-        .reading(|finding| finding.check == Check::ReferentialIntegrity),
+        .reading(|finding| finding.check == Check::ReferentialIntegrity)
+        .first(),
         Pass::local(&["products"], |ctx, findings| {
             let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
             process::check_design_and_process_with(

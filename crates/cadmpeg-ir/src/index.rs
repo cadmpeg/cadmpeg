@@ -101,17 +101,16 @@ const PARALLEL_UNIVERSE: usize = 1 << 16;
 /// The most shards, and so threads, of one identity universe.
 const UNIVERSE_SHARDS: usize = 4;
 
-/// The shard of `identity` among `count`. Identities end in an ordinal, whose
-/// last two digits spread them evenly; any other ending only unbalances the
-/// shards.
+/// The shard of `identity` among `count`: its last eight bytes, mixed by a
+/// multiplication so that the shards hold about as many identities each.
 fn shard_of(identity: &str, count: usize) -> usize {
     let bytes = identity.as_bytes();
-    let last = bytes.last().map_or(0, |&byte| usize::from(byte));
-    let before = bytes
-        .len()
-        .checked_sub(2)
-        .map_or(0, |at| usize::from(bytes[at]));
-    (last + 10 * before) % count
+    let tail = &bytes[bytes.len().saturating_sub(8)..];
+    let mut word = [0_u8; 8];
+    word[8 - tail.len()..].copy_from_slice(tail);
+    let mixed = u64::from_le_bytes(word).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+    let shard = u64::try_from(count).map_or(0, |count| (mixed * count) >> 32);
+    usize::try_from(shard).unwrap_or(0)
 }
 
 #[derive(Clone, Copy, Default)]
