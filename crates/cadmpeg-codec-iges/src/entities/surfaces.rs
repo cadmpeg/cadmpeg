@@ -1337,7 +1337,16 @@ pub(super) fn project(
         entries.insert(entry.sequence, entry);
     }
 
-    let composite_index = CompositeIndex::from_ir(ir);
+    // Only ruled, revolved and tabulated surfaces read their curves through
+    // the index.
+    let composite_index = if directory
+        .iter()
+        .any(|entry| matches!(entry.entity_type, 118 | 120 | 122))
+    {
+        CompositeIndex::from_ir(ir)
+    } else {
+        CompositeIndex::default()
+    };
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 

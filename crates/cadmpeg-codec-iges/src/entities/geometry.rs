@@ -1454,6 +1454,18 @@ impl SourceSequences {
         self.points.get(id).copied()
     }
 
+    /// The points recorded from any of `sequences`.
+    fn points_at(&self, sequences: &BTreeSet<u32>) -> BTreeSet<PointId> {
+        if sequences.is_empty() {
+            return BTreeSet::new();
+        }
+        self.points
+            .iter()
+            .filter(|(_, sequence)| sequences.contains(sequence))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// The Directory sequence this body is the neutral form of.
     pub(crate) fn body_neutral_form(&self, id: &BodyId) -> Option<u32> {
         self.body_neutral_forms.get(id).copied()
@@ -2837,16 +2849,20 @@ pub(crate) fn project_geometry(
         free_geometry::retain_independent(ir, &shell, &entries, &mut sequences);
     }
 
-    let mut vertex_points = BTreeSet::new();
-    for vertex in &ir.geometry.vertices {
-        vertex_points.insert(&vertex.point);
+    // A point recorded from an analytic surface's location stays only where
+    // a vertex stands on it; every other point stays.
+    let locations = sequences.points_at(&analytic_surface_locations);
+    if !locations.is_empty() {
+        let mut vertex_points = BTreeSet::new();
+        for vertex in &ir.geometry.vertices {
+            if locations.contains(&vertex.point) {
+                vertex_points.insert(&vertex.point);
+            }
+        }
+        ir.geometry
+            .points
+            .retain(|point| !locations.contains(&point.id) || vertex_points.contains(&point.id));
     }
-    ir.geometry.points.retain(|point| {
-        !sequences
-            .point(&point.id)
-            .is_some_and(|sequence| analytic_surface_locations.contains(&sequence))
-            || vertex_points.contains(&point.id)
-    });
 
     super::presentation::project(
         ir,
