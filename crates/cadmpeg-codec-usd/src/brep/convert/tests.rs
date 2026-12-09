@@ -471,3 +471,85 @@ fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
     let start = evaluate(&pcurve, 0.0).expect("start");
     assert!((start[0] + 0.5).abs() < 1e-9, "{start:?}");
 }
+
+#[test]
+fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
+    let tau = std::f64::consts::TAU;
+    let on_sphere = |u: f64, v: f64| {
+        [
+            2.0 * v.cos() * u.cos(),
+            2.0 * v.cos() * u.sin(),
+            2.0 * v.sin(),
+        ]
+    };
+    let vertices = vec![
+        on_sphere(-0.5, 0.3),
+        on_sphere(0.5, 0.3),
+        on_sphere(0.0, -0.3),
+    ];
+    let line = |from: usize, to: usize| NurbsCurveRecord {
+        order: 2,
+        points: vec![vertices[from], vertices[to]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let edge = |from: usize, to: usize, curve: usize| EdgeRecord {
+        vertices: [from, to],
+        curve: Some((Catalog::Nurbs, curve)),
+        range: [0.0, 1.0],
+        same_sense: true,
+        tolerance: None,
+    };
+    let oriented = |edge: usize| OrientedEdgeRecord {
+        edge,
+        orientation: true,
+        pcurve: Some((Catalog::Nurbs, edge)),
+    };
+    // The third record pcurve lies one turn round from the other two.
+    let brep = Brep {
+        nurbs_curves: vec![line(0, 1), line(1, 2), line(2, 0)],
+        edges: vec![edge(0, 1, 0), edge(1, 2, 1), edge(2, 0, 2)],
+        vertices,
+        oriented_edges: vec![oriented(0), oriented(1), oriented(2)],
+        nurbs_pcurves: vec![
+            line_pcurve([-0.5, 0.3], [0.5, 0.3]),
+            line_pcurve([0.5, 0.3], [0.0, -0.3]),
+            line_pcurve([tau, -0.3], [tau - 0.5, 0.3]),
+        ],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0, 1, 2],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Analytic, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        analytic_surfaces: vec![sphere_of_two()],
+        tolerance: 1e-7,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("convert");
+    assert!(converted.trimmed);
+    let out = converted.brep;
+    let knots = &out.nurbs_surfaces[0].u_knots;
+    let width = knots.last().expect("knot") - knots.first().expect("knot");
+    assert!(width < 1.1, "the surface spans {width} in U");
+    for (before, after) in [(0, 1), (1, 2), (2, 0)] {
+        let end = *out.nurbs_pcurves[before].points.last().expect("point");
+        let start = out.nurbs_pcurves[after].points[0];
+        assert!(
+            (end[0] - start[0]).abs() < 1e-6 && (end[1] - start[1]).abs() < 1e-6,
+            "pcurve {before} ends at {end:?}, pcurve {after} starts at {start:?}"
+        );
+    }
+}
