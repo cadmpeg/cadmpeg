@@ -10,9 +10,8 @@ use cadmpeg_core::CodecError;
 use super::super::records::DesignRecords;
 use super::state::{Applied, Closure, State};
 use super::walk::{Forest, Stored};
-use super::{locate, topology_ids, Resolver};
+use super::{locate, Resolver};
 use crate::document::Topology;
-use crate::index::ModelIndex;
 use crate::process::state::ProcessState;
 
 /// The resolved state of an evaluation or a process state, with what its
@@ -102,11 +101,11 @@ fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, ResourceLimit> 
 /// Only a resource limit stops the visits with an error. A chain whose
 /// bottom does not resolve is not visited; where a delta cannot be applied
 /// for another reason, the visits of its walk end. The checks of resolved
-/// states report both.
+/// states report both. A visited state holds its records and their
+/// referrers, without what only the checks read.
 pub(in crate::validate) fn visit_states<'a>(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'a>,
-    ids: &ModelIndex<'_>,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,
     visit: &mut dyn FnMut(StateView<'_, 'a>) -> Result<(), ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
@@ -131,12 +130,7 @@ pub(in crate::validate) fn visit_states<'a>(
         geometry: locate(&ir.geometry),
         children: ir.geometry.child_lists(),
     };
-    let topology = topology_ids(&resolver.geometry, records().filter_map(Stored::delta));
-    let closure = Closure {
-        ctx,
-        topology: &topology,
-        ids,
-    };
+    let closure = Closure { ctx, checks: None };
     let mut firsts: HashSet<usize> = HashSet::new();
     for (offset, ids) in [
         (
