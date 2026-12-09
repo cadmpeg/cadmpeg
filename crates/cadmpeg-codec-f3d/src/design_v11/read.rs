@@ -79,6 +79,7 @@ type EdgeSlot = (Option<i64>, i64);
 /// The records of the design by the references that name them. A key that two
 /// records have names neither of them.
 pub(super) struct Index<'a> {
+    pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
     combine_deletions: HashMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
@@ -314,6 +315,7 @@ impl<'a> Index<'a> {
             groups.sort_by_key(|group| group.group_ordinal);
         }
         Self {
+            body_tails: Vec::new(),
             assets,
             combine_deletions,
             threads,
@@ -900,21 +902,67 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Vec<Picked> {
+        let stream = native_stream(&scope.id);
+        let body_tails = if takes_body_tails(scope) {
+            self.index.body_tails.as_slice()
+        } else {
+            &[]
+        };
         group
             .members()
             .iter()
-            .map(|member| {
-                let mut pick = self.pick(scope, member.value);
-                if group.extrude_face_role()
-                    == Some(
-                        crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
-                    )
-                {
-                    pick.resolved = self
-                        .start_face(scope, member.value)
-                        .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]);
-                }
-                pick
+            .flat_map(|member| {
+                let tails = body_tails
+                    .iter()
+                    .filter(|tail| {
+                        crate::ids::native_stream(&tail.tail_id) == stream
+                            && tail.tail_record_index == u64::from(member.value)
+                    })
+                    .collect::<Vec<_>>();
+                let [tail] = tails.as_slice() else {
+                    let mut pick = self.pick(scope, member.value);
+                    if group.extrude_face_role()
+                        == Some(
+                            crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
+                        )
+                    {
+                        pick.resolved = self
+                            .start_face(scope, member.value)
+                            .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]);
+                    }
+                    return vec![pick];
+                };
+                tail.nodes
+                    .iter()
+                    .map(|node| {
+                        let creator = stream
+                            .and_then(|stream| {
+                                self.index
+                                    .scopes
+                                    .get(&(stream, node.creating_scope_record_index))
+                            })
+                            .and_then(|creator| *creator);
+                        let within = creator
+                            .map(crate::ids::neutral_feature_id)
+                            .filter(|feature| self.features.contains(feature))
+                            .map(NativeOwner::Feature);
+                        let mut pick = named(PickTarget::Native { within }, node.record_index);
+                        if scope.history_state_id().is_none() {
+                            pick.resolved = stream
+                                .and_then(|stream| {
+                                    self.index
+                                        .bindings
+                                        .get(&(stream, u64::from(node.body_entity_suffix)))
+                                })
+                                .and_then(|body| *body)
+                                .filter(|body| self.index.bodies.contains_key(body))
+                                .map(|body| {
+                                    vec![cadmpeg_ir::design::refs::EntityRef::Body(body.clone())]
+                                });
+                        }
+                        pick
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
@@ -1316,17 +1364,9 @@ impl<'a> Read<'a> {
         let Some(secondary) = selection.secondary() else {
             return match self.work_plane(scope, selection) {
                 Some(plane) => self.datum(plane).map(|pick| pick.target),
-                None => Some(PickTarget::Principal {
-                    entity: match self.origin(scope, selection)? {
-                        OriginEntity::Axis(0) => PrincipalEntity::XAxis,
-                        OriginEntity::Axis(1) => PrincipalEntity::YAxis,
-                        OriginEntity::Axis(_) => PrincipalEntity::ZAxis,
-                        OriginEntity::Plane(0) => PrincipalEntity::XyPlane,
-                        OriginEntity::Plane(1) => PrincipalEntity::XzPlane,
-                        OriginEntity::Plane(_) => PrincipalEntity::YzPlane,
-                    },
-                    container: None,
-                }),
+                None => Some(principal(
+                    self.origin_entity(scope, selection.primary_identity)?,
+                )),
             };
         };
         let owner = u32::try_from(selection.primary_identity).ok()?;
@@ -1361,17 +1401,31 @@ impl<'a> Read<'a> {
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
     }
 
-    /// The origin entity that `selection` names, where the stream stores one
-    /// component.
-    fn origin(
+    /// The pick of the operand at `record` of `scope`, which names the origin
+    /// `entity`.
+    pub(super) fn origin_pick(
         &self,
         scope: &'a DesignParameterScope,
-        selection: &DesignEntitySelectionOperand,
+        record: u32,
+        entity: OriginEntity,
+    ) -> Picked {
+        Picked {
+            witness: self.witness(scope, record),
+            ..named(principal(entity), record)
+        }
+    }
+
+    /// The origin entity whose entity identity is `identity` in the stream of
+    /// `scope`.
+    pub(super) fn origin_entity(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
     ) -> Option<OriginEntity> {
         self.index
             .origins
             .get(native_stream(&scope.id)?)?
-            .get(&selection.primary_identity)
+            .get(&identity)
             .copied()
     }
 
@@ -1409,7 +1463,8 @@ impl<'a> Read<'a> {
         if let Some(plane) = self.work_plane(scope, selection) {
             return super::datum::work_plane(plane);
         }
-        let OriginEntity::Plane(ordinal) = self.origin(scope, selection)? else {
+        let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
+        else {
             return None;
         };
         let [x, y, z] = [
@@ -1700,6 +1755,21 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
+/// The principal entity of the origin `entity`.
+fn principal(entity: OriginEntity) -> PickTarget {
+    PickTarget::Principal {
+        entity: match entity {
+            OriginEntity::Axis(0) => PrincipalEntity::XAxis,
+            OriginEntity::Axis(1) => PrincipalEntity::YAxis,
+            OriginEntity::Axis(_) => PrincipalEntity::ZAxis,
+            OriginEntity::Plane(0) => PrincipalEntity::XyPlane,
+            OriginEntity::Plane(1) => PrincipalEntity::XzPlane,
+            OriginEntity::Plane(_) => PrincipalEntity::YzPlane,
+        },
+        container: None,
+    }
+}
+
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
     Picked {
         native: Some(NativeName {
@@ -1715,6 +1785,22 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
 pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
     let pick = named(PickTarget::Native { within: None }, name);
     selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread())
+}
+
+/// Whether the records of `scope` name whole bodies by whole-body reference
+/// tails: the body group of a `RemoveBody`, and the seed group of a Mirror or a
+/// body pattern.
+fn takes_body_tails(scope: &DesignParameterScope) -> bool {
+    matches!(
+        scope.kind(),
+        DesignFeatureKind::RemoveBody
+            | DesignFeatureKind::Mirror
+            | DesignFeatureKind::CPattern
+            | DesignFeatureKind::CircularPattern
+            | DesignFeatureKind::RPattern
+            | DesignFeatureKind::RectangularPattern
+            | DesignFeatureKind::PathPattern
+    )
 }
 
 fn unique_model_face(

@@ -70,6 +70,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A document of each intermediate schema and metadata version requires direct framing evidence before the band rules apply to it.
 
+### RS-07. Record selectors without a paged type index
+
+**Question.** Which type descriptor does a record selector select when its page is 0, when bits 16 through 31 are nonzero, or when its paged index is at or past the section 4 type count?
+
+**Known.** A record selector stores a page in bits 8 through 15 and a low byte in bits 0 through 7. The paged index `(page - 1) * 256` plus the low byte selects a descriptor of the section 4 type table. The decoder reads the low byte as the type index of a selector with page 0, with nonzero bits 16 through 31, or with a paged index at or past the type count, with `rse.record-selector-assumed`.
+
+**Need.** A segment whose stored selectors have page 0, nonzero high bits, or a paged index past its type table, with record payloads whose grammar identifies their type.
+
 ## 2. Kernel ownership
 
 ### KE-01. Multiple part carriers
