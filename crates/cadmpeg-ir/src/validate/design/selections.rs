@@ -676,13 +676,27 @@ fn check_anchored<'a>(
     }
 }
 
+/// The definition whose scope holds the states a pick of `site` resolves in:
+/// the site's owner where that definition has a scope of its own, else the one
+/// scope that spans it, which a component definition with no scope of its own
+/// has (§5.1).
+fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
+    let owner = site.owner?.as_str();
+    index.records.scopes.keys().copied().find(|definition| {
+        index
+            .records
+            .spanned_definitions(definition)
+            .contains(owner)
+    })
+}
+
 /// Whether the anchor of a pick with no context names a state of its scope
 /// that the document does not store (§5.8): a position with no current
 /// state there and no evaluation with content of it, or `Current` in a scope
 /// with no current state and no unproduced body. `false` where the anchor
 /// is `Native` or names no position the document states.
 fn names_unstored_state(index: &DesignIndex<'_>, site: Site<'_>) -> bool {
-    let Some(scope) = site.owner.map(ProductDefinitionId::as_str) else {
+    let Some(scope) = state_scope(index, site) else {
         return false;
     };
     let position = match site.anchor {
@@ -735,14 +749,15 @@ impl<'a> Stored<'a> {
 /// The stored states a pick without a context resolves in (§5.8): the
 /// current geometry of its scope for `Current`; for a position, the current
 /// state there, else each stored evaluation of it, the end of an ordered
-/// container being the position at its rollback. None where the anchor
+/// container being the position at its rollback and the state after a
+/// stateless feature being the state before it (§5.4). None where the anchor
 /// names no stored state, or is `Native`.
 pub(super) fn anchored_states<'a>(
     index: &DesignIndex<'a>,
     states: &States<'a>,
     site: Site<'_>,
 ) -> Vec<Stored<'a>> {
-    let Some(scope) = site.owner.map(ProductDefinitionId::as_str) else {
+    let Some(scope) = state_scope(index, site) else {
         return Vec::new();
     };
     let position = match site.anchor {
@@ -771,13 +786,82 @@ pub(super) fn anchored_states<'a>(
     if let Some(extent) = states.extent(scope, position) {
         return vec![Stored::Extents(vec![extent])];
     }
-    index
-        .records
-        .state_evaluations(scope, position)
-        .iter()
-        .copied()
-        .map(Stored::Evaluation)
-        .collect()
+    let records = &index.records;
+    let active = records
+        .scopes
+        .get(scope)
+        .and_then(|scope| scope.active_configuration.as_ref())
+        .map(ConfigurationId::as_str);
+    let configurations: Vec<Option<&str>> = match records.scope_configurations.get(scope) {
+        Some(configurations) if !configurations.is_empty() => configurations
+            .iter()
+            .map(|configuration| Some(configuration.id.as_str()))
+            .collect(),
+        _ => vec![None],
+    };
+    let mut stored = Vec::new();
+    let mut seen_extent = false;
+    let mut seen_evaluations = BTreeSet::new();
+    for configuration in configurations {
+        let Some(effective) = effective_position(index, position, configuration) else {
+            continue;
+        };
+        if configuration == active {
+            if let Some(extent) = states.extent(scope, effective).or_else(|| {
+                states.extents_for_scope(scope).into_iter().find(|extent| {
+                    effective_position(index, PositionKey::of(&extent.state.at), configuration)
+                        == Some(effective)
+                })
+            }) {
+                if !seen_extent {
+                    seen_extent = true;
+                    stored.push(Stored::Extents(vec![extent]));
+                }
+                continue;
+            }
+        }
+        for &evaluation in records.state_evaluations(scope, effective) {
+            let matches = configuration.is_none()
+                || records.evaluations.get(evaluation).is_some_and(|record| {
+                    record.configuration.as_ref().map(ConfigurationId::as_str) == configuration
+                });
+            if matches && seen_evaluations.insert(evaluation) {
+                stored.push(Stored::Evaluation(evaluation));
+            }
+        }
+    }
+    stored
+}
+
+/// The position whose state `position` holds in `configuration` (§5.3, §5.4):
+/// stepping past stateless features in ordered containers to the state before
+/// them, and through ordered-container rollbacks.
+fn effective_position<'a, 'p>(
+    index: &DesignIndex<'a>,
+    mut position: PositionKey<'p>,
+    configuration: Option<&str>,
+) -> Option<PositionKey<'p>>
+where
+    'a: 'p,
+{
+    let records = &index.records;
+    for _ in 0..=records.features.len() {
+        position = index.rollback_position(position)?;
+        let PositionKey::After(MemberKey::Feature(feature)) = position else {
+            return Some(position);
+        };
+        let Some(record) = records.features.get(feature) else {
+            return Some(position);
+        };
+        if super::evaluations::is_stateless(records, record, configuration) != Some(true) {
+            return Some(position);
+        }
+        let Some(entering) = index.entering(feature) else {
+            return Some(position);
+        };
+        position = entering;
+    }
+    Some(position)
 }
 
 /// An `Entity` pick matches an entity of its stored anchored state by the

@@ -1173,6 +1173,8 @@ pub(crate) struct SegmentMetaRecord {
     pub(crate) terminal_id: String,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_untyped_payload, NativeBytes, "untyped_payload");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MetaSectionRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1183,6 +1185,12 @@ pub(crate) struct MetaSectionRecord {
     pub(crate) discriminator: u32,
     pub(crate) payload_len: u64,
     pub(crate) payload_sha256: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_untyped_payload",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) untyped_payload: Option<NativeBytes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1368,7 +1376,7 @@ pub(crate) struct RseRecordRecord {
     pub(crate) token: String,
     pub(crate) ordinal: u32,
     selector: u32,
-    type_index: u8,
+    type_index: u32,
     pub(crate) type_id: String,
     pub(crate) payload_offset: u64,
     pub(crate) payload_len: u64,
@@ -1388,7 +1396,7 @@ impl RseRecordRecord {
             token: token.to_owned(),
             ordinal: frame.ordinal,
             selector: frame.selector,
-            type_index: frame.type_index()?,
+            type_index: frame.type_index(),
             type_id: { crate::pmdc::type_id_string(frame.type_id) },
             payload_offset: frame.payload_offset,
             payload_len: u64::from(frame.payload_len()?),
@@ -1398,8 +1406,11 @@ impl RseRecordRecord {
             trailer_sha256: cadmpeg_ir::hash::sha256_hex(frame.trailer.window()),
         })
     }
-    pub(crate) fn type_index(&self) -> u8 {
+    pub(crate) fn type_index(&self) -> u32 {
         self.type_index
+    }
+    pub(crate) fn selector(&self) -> u32 {
+        self.selector
     }
     pub(crate) fn payload_len(&self) -> u64 {
         self.payload_len
@@ -1416,7 +1427,7 @@ struct RseRecordRecordWire {
     token: String,
     ordinal: u32,
     selector: u32,
-    type_index: u8,
+    type_index: u32,
     type_id: String,
     payload_offset: u64,
     payload_len: u64,
@@ -1429,9 +1440,8 @@ struct RseRecordRecordWire {
 impl TryFrom<RseRecordRecordWire> for RseRecordRecord {
     type Error = String;
     fn try_from(wire: RseRecordRecordWire) -> Result<Self, Self::Error> {
-        if wire.type_index
-            != u8::try_from(wire.selector & 0xff)
-                .map_err(|_| "selector low byte exceeds u8".to_string())?
+        if crate::records::paged_index(wire.selector) != Some(wire.type_index)
+            && wire.type_index != wire.selector & 0xff
         {
             return Err("type_index disagrees with selector".into());
         }
@@ -1821,6 +1831,26 @@ mod tests {
     use cadmpeg_test_support::native_serialization::assert_native_limit;
 
     #[test]
+    fn auxiliary_section_retains_exact_payload_bytes() {
+        let record = super::MetaSectionRecord {
+            id: "inventor:rse:meta-section#synthetic-5".into(),
+            token: "synthetic".into(),
+            number: crate::records::MetaSectionNumber::Five,
+            discriminator: u32::MAX,
+            payload_len: 3,
+            payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
+            long_references: Vec::new(),
+            untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
+        };
+        let wire = json::to_value(&record).expect("serialize section");
+        assert_eq!(wire["untyped_payload"], "35a217");
+        assert_eq!(
+            json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
+            record
+        );
+    }
+
+    #[test]
     fn metadata_sections_without_long_entries_keep_their_wire_bytes() {
         let wire = r#"{"id":"inventor:rse:meta-section#synthetic-7","token":"synthetic","number":7,"discriminator":0,"payload_len":0,"payload_sha256":"0"}"#;
         let record: super::MetaSectionRecord = json::from_slice(wire.as_bytes()).expect("section");
@@ -1973,6 +2003,27 @@ mod tests {
         let record: super::RseRecordRecord =
             json::from_value(expected.clone()).expect("valid fixture");
         assert_native_limit(&record, expected);
+    }
+
+    #[test]
+    fn rse_record_type_index_follows_the_selector_page() {
+        let record = |selector: u32, type_index: u32| {
+            json::from_value::<super::RseRecordRecord>(cadmpeg_core::json!({
+                "id": "inventor:rse:record#1", "token": "segment", "ordinal": 0,
+                "selector": selector, "type_index": type_index, "type_id": "type",
+                "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
+                "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
+            }))
+        };
+        assert_eq!(record(0x20c, 268).expect("page 2 index").type_index(), 268);
+        assert_eq!(
+            record(0x20c, 12).expect("assumed low byte").type_index(),
+            12
+        );
+        let error = record(0x20c, 5).expect_err("neither reading gives index 5");
+        assert!(error
+            .to_string()
+            .contains("type_index disagrees with selector"));
     }
 
     #[test]

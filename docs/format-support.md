@@ -70,6 +70,7 @@ Per-value exactness tags (`byte_exact`, `derived`, `inferred`, `unknown`) state 
 | SolidWorks eDrawings `.eprt` and `.easm`          | L2    |
 | Alibre Design `.AD_PRT` and `.AD_ASM`             | L4    |
 | OpenUSD layers                                    | L2    |
+| SolidCraft `.sc` and `.solidcraft`                | L5    |
 | STEP Part 21                                      | L8    |
 | Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
 | IronCAD `.ics`                                    | L3    |
@@ -553,6 +554,61 @@ Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scal
 - **Round trip (Partial):** Preserves geometry within f32 rounding (and B-rep within model tolerance), occurrences, materials, and physics joints; `scripts/check-usd-simulation.py` verifies round-trip dynamics agreement in PhysX and Newton.
 
 See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats/usd-open-items.md).
+
+## SolidCraft `.sc` and `.solidcraft`
+
+**Container:** plain JSON design document, or ZIP container with `container.json`, `document.json`, content-addressed blobs, and caches
+
+<!-- generated: dialects solidcraft -->
+
+**Ladder: L5.**
+
+| Dialect                              | Read                   | Write     |
+| ------------------------------------ | ---------------------- | --------- |
+| `solidcraft:container-1-v57`         | L5                     | verified  |
+| `solidcraft:container-1-v1-56`       | L5                     | preserved |
+| `solidcraft:json-v57`                | L5                     | verified  |
+| `solidcraft:container-1-v58-pending` | L4                     | preserved |
+| `solidcraft:json-v58-pending`        | L4                     | preserved |
+| `solidcraft:json-v1-56`              | L5                     | preserved |
+| `solidcraft:drawing-container-1`     | detected               | preserved |
+| `solidcraft:unknown`                 | unclassified-recovered | preserved |
+
+<!-- /generated: dialects solidcraft -->
+
+The codec selects the encoding from the first bytes, reads the container marker and the document format tag, and classifies the file by encoding and format number. It opens every container member under the decode caps, checks each blob against the SHA-256 in its name, and lists the blobs, the caches, the plugin and provenance members, and the linked design files. Decode reads the document name, unit, and record counts into the source metadata and retains every container member, or the whole plain JSON document, as a named native record. The final state of a container's model cache decodes into connected neutral B-rep, with mesh bodies as tessellations, and the document's body and face looks colour it. The feature timeline decodes in order: sketches with their planes and curves, and extrudes, revolves, and primitives with their operation semantics, their lengths and angles evaluated over the parameters. A plain JSON document carries no cache, so its geometry exists only as the evaluation of its feature history.
+
+The writer replays an unedited design byte for byte, patches parameter expressions into the retained document, and generates `solidcraft/57` from parameters and primitive features. `scripts/verify-solidcraft-cli.py` has `solidcraft-cli` open what it writes (`docs/formats/solidcraft-coverage.md`). The ladder stays at L5 because L6 to L8 still have the gaps below, and the gate is cumulative.
+
+These gaps remain:
+
+- Plastic features (boss, lip, rest, snap fit) have no neutral operation in the IR and stay native, with their fields (`docs/formats/solidcraft.md` section 3.12). Sheet-metal, frame, and surface features, and the other families past the typed ones are native operations with their scalar fields (`solidcraft/history.features-undecoded`). So are a variable-radius fillet, a path pattern whose copies turn, a mirror that joins its copies, a sweep held by a direction or by rails, a loft whose rails stretch it, a coil on a sketch profile, and a plane that depends on the model. A pattern about a model face, edge, or construction axis takes the axis stored with it; a sweep carries its orientation, twist, and end scale; a loft carries its rails (`docs/formats/solidcraft-open-items.md` SC-04). Edge and face operands are native selections of picks and persistent names, not resolved topology.
+- The history of an earlier document format decodes through the upgrade steps that change what the codec reads (SC-08). The steps that mark stored names (the legacy mark of a face name and the piece order of a split) are not applied, so a name that an earlier design stored is retained as it was written.
+- Sketch pattern, arc-length, slot, circle-distance, linear-diameter, offset, pierce, and point-along relations are native relations (`solidcraft/history.sketch-constraint-native`). A relation on a spline control point or an ellipse axis end has no neutral locus and stays in the retained document. Sketch profiles are not computed.
+- A conic is the rational quadratic it is, and a control spline with its own knots and weights is a NURBS entity. Periodic splines and fit splines with tangent handles have no sketch entity (`solidcraft/history.sketch-curve-untyped`, SC-05). A sketch on a datum or a midplane is unplaced (`solidcraft/history.sketch-plane-unresolved`).
+- The model states before the final state are retained without decoding (`solidcraft/cache.model-undecoded`). A design without the cache carries no evaluated geometry (`solidcraft/cache.model-absent`).
+- A joint whose snap is on geometry (the centre of a face or of a circular edge), and a joint of the pin-slot, planar, point-on-plane, point-on-line, and line-on-plane kinds, stay in the retained document (SC-07); parallel, perpendicular, and angle joints have neutral families (`solidcraft/assembly.joint-unresolved`). Joint links, motion studies, and drive values are retained without decoding (`solidcraft/assembly.links-undecoded`). A body transfer between components is a native operation. Edge names are not neutral names.
+- Pcurves in the parameters of a face's NURBS form are omitted where the face keeps its analytic carrier (`solidcraft/geometry.pcurve-omitted`). A blend face keeps its net and drops its definition (`solidcraft/geometry.blend-reduced`). A placed revolution face without a NURBS form has no carrier (`solidcraft/geometry.surface-untyped`).
+- A note is a PMI note at its anchor, a canvas image is an embedded asset (its placement stays in the section), and a point cloud is a neutral cloud placed in the design (its segments, triangles, file properties, filters, and display settings stay in the section). A look of a whole component, the named views, the render setups, the metadata, the plugin data, the browser groups, and the other application data have no neutral record. Each is a retained record of its own section with identity (`solidcraft/document.section-undecoded`).
+- Blob payloads are retained without decoding (`solidcraft/blob.payload-undecoded`).
+- Drawing containers are retained without decoding (`solidcraft/document.drawing-undecoded`).
+- No evaluation of real files is recorded in `docs/evaluations.toml`.
+
+### Ladder applicability
+
+- **L2, L3, and the geometry criteria of L5 are inapplicable to plain JSON designs.** A plain JSON document holds no model cache and no geometry record. Its geometry is the evaluation of its feature history, which a decoder without a modelling kernel cannot compute, so it has no carrier to type and no body or face for a look to colour. A container carries the evaluated geometry in its model cache.
+
+### Read profile
+
+- **Container and versions: Partial.** The codec admits plain JSON documents and version 1 containers, including the `solvecraft-container/1` marker, the `solvecraft/N` tag, and format 58 documents whose `format_pending` list names only the eleven known pending changes (`solidcraft:container-1-v58-pending`, `solidcraft:json-v58-pending`). A container with another marker, a design format past 57 without known pending changes, or an unknown pending change is read on the residual path and reports `solidcraft/source.dialect-unverified`. Blob references that are malformed, missing, unreferenced, or whose payload has another SHA-256 report `solidcraft/container.*` losses.
+- **Design: Partial.** Each feature is a neutral feature in timeline order, with its name, suppression, sketch dependency, and the final-state bodies it made. Sketches carry their plane frame, their lines, circles, arcs, ellipses, control splines, and points, and their geometric constraints and dimensions; each dimension drives a design parameter. The parameters carry their expression, their value, the parameters they reference, and the feature that owns a model parameter. Extrudes carry their profile, direction, start, extent, and boolean; revolves their axis, turning sense, and angles; and boxes, cylinders, cones, spheres, and tori their dimensions and placement. Components, occurrences, and joints are decoded. Fillets, chamfers, shells, face offsets, moves, removes, combines, scales, rectangular, circular, path, and mirror patterns, sweeps, lofts, coils, and construction planes carry their operation semantics.
+- **Geometry: Partial.** The final cached state decodes into bodies, regions, shells, faces, loops, coedges, edges, and vertices. Planes, cylinders, cones, spheres, tori, lines, circles, ellipses, splines, and rational splines are typed carriers; polylines become degree-one NURBS curves. Each body takes its model body's name and its look's colour, and each face its face look's colour. A cache that another document computed reports `solidcraft/cache.model-stale`, and one that does not follow the cache format reports `solidcraft/cache.model-malformed`.
+- **Presentation and application data: Partial.** Body and face looks are appearances bound to the bodies and faces they colour, with their physically based parameters. A body's material binds as the `physical_material` channel, and a user material is an appearance and a physical material with its density. A hidden body is not visible, and a hidden occurrence is not visible. The application data that has no neutral record (including named views) is retained, one record for each section, with its identity.
+
+### Write and round trip
+
+- **Native write: Verified (`solidcraft:container-1-v57`, `solidcraft:json-v57`); Preserved on other dialects.** An unedited design replays its retained source image byte for byte. Parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, charged as `solidcraft/cache.model-stale`). Source-less models and explicit targets generate `solidcraft/57` (container or plain JSON) from parameters and primitive features; other edits and features are refused by name. See [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md).
+- **Round trip: Verified.** Edited and generated designs decode back cleanly and are checked against `solidcraft-cli` (`scripts/verify-solidcraft-cli.py`, [`formats/solidcraft-profile.json`](formats/solidcraft-profile.json)).
 
 ## STEP Part 21
 

@@ -384,6 +384,117 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
+/// The record parameter of `position` on analytic record `curve`, from its
+/// coordinates in the record frame: the axial distance on a line, the angle
+/// on a circle or ellipse, `y / 2f` on a parabola, and `asinh(y / b)` on a
+/// hyperbola.
+fn analytic_parameter(curve: &AnalyticCurve, position: [f64; 3]) -> f64 {
+    let frame = &curve.frame;
+    let offset = [0, 1, 2].map(|k| position[k] - frame.position[k]);
+    let x = dot(offset, frame.ref_direction);
+    let y = dot(offset, cross(frame.axis, frame.ref_direction));
+    let z = dot(offset, frame.axis);
+    let param = |at: usize| curve.params.get(at).copied().unwrap_or(1.0);
+    match curve.kind {
+        CurveKind::Line => z,
+        CurveKind::Circle => y.portable_atan2(x),
+        CurveKind::Ellipse => (y / param(1)).portable_atan2(x / param(0)),
+        CurveKind::Parabola => y / (2.0 * param(0)),
+        CurveKind::Hyperbola => (y / param(1)).portable_asinh(),
+    }
+}
+
+/// How a wire curve is bounded when it states no parameter range: by its
+/// end vertex positions, as one whole closed curve, or not at all.
+#[derive(Clone, Copy)]
+pub(super) enum WireEnds {
+    /// The positions of its start and end vertex, and whether the two are
+    /// one vertex.
+    Vertices([f64; 3], [f64; 3], bool),
+    /// The whole curve: a closed edge with no vertex, or a free curve.
+    Whole,
+    /// No bound: a vertex that does not resolve.
+    Unbounded,
+}
+
+/// The NURBS form of a curve carrier that [`solved_curve`] reads, on its IR
+/// parameter range `range`, with its range on that form.
+///
+/// A NURBS record keeps its form, on `range` or its whole domain. An
+/// analytic record has the exact form of [`analytic_curve`]. With no
+/// `range`, its range comes from `ends`: the parameters of the two vertex
+/// positions, each of which the written curve must reach within `tolerance`,
+/// increasing by one turn on a circle or ellipse, and one full turn from the
+/// vertex when the ends are one vertex; or one full turn from angle 0 for a
+/// whole circle or ellipse. A circle or ellipse spans at most one turn, and
+/// every control point and weight is finite.
+pub(super) fn wire_nurbs(
+    geometry: &SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+    ends: WireEnds,
+    tolerance: f64,
+) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
+    let (record, map) = solved_curve(geometry)?;
+    let ordered =
+        |[start, end]: [f64; 2]| start.partial_cmp(&end) == Some(std::cmp::Ordering::Less);
+    let (curve, range) = match record {
+        CurveRecord::Nurbs(curve) => {
+            let domain = [
+                *curve.knots.get(curve.order.checked_sub(1)?)?,
+                *curve.knots.get(curve.points.len())?,
+            ];
+            let range = range.map_or(domain, |range| range.map(|value| map.apply(value)));
+            (curve, range)
+        }
+        CurveRecord::Analytic(curve) => {
+            let turn = std::f64::consts::TAU;
+            let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
+            let (range, reached) = match (range, ends) {
+                (Some(range), _) => (range.map(|value| map.apply(value)), None),
+                (None, WireEnds::Vertices(from, to, same)) => {
+                    let start = analytic_parameter(&curve, from);
+                    let mut end = analytic_parameter(&curve, to);
+                    match (periodic, same) {
+                        (true, true) => end = start + turn,
+                        (true, false) => {
+                            while end <= start {
+                                end += turn;
+                            }
+                        }
+                        (false, true) => return None,
+                        (false, false) => {}
+                    }
+                    ([start, end], Some([from, to]))
+                }
+                (None, WireEnds::Whole) if periodic => ([0.0, turn], None),
+                (None, _) => return None,
+            };
+            if !ordered(range) || (periodic && range[1] - range[0] > turn) {
+                return None;
+            }
+            let (curve, form) =
+                crate::brep::convert::analytic_curve(&curve, range[0], range[1]).ok()?;
+            let range = range.map(|value| form.apply(value));
+            if let Some(ends) = reached {
+                for (at, position) in range.into_iter().zip(ends) {
+                    let point = crate::brep::convert::evaluate(&curve, at)?;
+                    let gap = [0, 1, 2].map(|k| point[k] - position[k]);
+                    if dot(gap, gap).sqrt() > tolerance {
+                        return None;
+                    }
+                }
+            }
+            (curve, range)
+        }
+    };
+    let finite = curve.points.iter().flatten().all(|value| value.is_finite())
+        && curve
+            .weights
+            .iter()
+            .all(|weight| weight.is_finite() && *weight > 0.0);
+    (finite && ordered(range)).then_some((curve, range))
+}
+
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve(solved),
@@ -521,13 +632,28 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
                 torus.frame().reference().as_raw(),
                 vec![major, minor.abs()],
             );
-            let chart = if minor < 0.0 {
-                // S(u, v) at −r is S(u, v + π) at r.
+            // S(u, v) at −r is S(u, v + π) at r.
+            let latitude = if minor < 0.0 { pi } else { 0.0 };
+            let chart = if torus.parameter_frame_reversed() {
+                // S(u, v) in the reversed frame is S(u + π, π − v) in the
+                // standard frame, with the normal reversed.
+                Chart {
+                    u: Affine1 {
+                        scale: 1.0,
+                        offset: pi,
+                    },
+                    v: Affine1 {
+                        scale: -1.0,
+                        offset: pi + latitude,
+                    },
+                    normal_flipped: true,
+                }
+            } else if minor < 0.0 {
                 Chart {
                     u: Affine1::IDENTITY,
                     v: Affine1 {
                         scale: 1.0,
-                        offset: pi,
+                        offset: latitude,
                     },
                     normal_flipped: false,
                 }
@@ -871,30 +997,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let (start, period) = match reference {
             (Catalog::Analytic, index) => {
                 let curve = &self.brep.analytic_curves[index];
-                let frame = &curve.frame;
-                let y = cross(frame.axis, frame.ref_direction);
-                let local = |position: [f64; 3]| {
-                    let offset = [0, 1, 2].map(|k| position[k] - frame.position[k]);
-                    (
-                        dot(offset, frame.ref_direction),
-                        dot(offset, y),
-                        dot(offset, frame.axis),
-                    )
-                };
-                let parameter = |position: [f64; 3]| {
-                    let (x, y, z) = local(position);
-                    let param = |at: usize| curve.params.get(at).copied().unwrap_or(1.0);
-                    match curve.kind {
-                        CurveKind::Line => z,
-                        CurveKind::Circle => y.portable_atan2(x),
-                        CurveKind::Ellipse => (y / param(1)).portable_atan2(x / param(0)),
-                        CurveKind::Parabola => y / (2.0 * param(0)),
-                        CurveKind::Hyperbola => (y / param(1)).portable_asinh(),
-                    }
-                };
                 let period = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse)
                     .then_some(std::f64::consts::TAU);
-                let ends = positions.map(parameter);
+                let ends = positions.map(|position| analytic_parameter(curve, position));
                 (ends, period)
             }
             (Catalog::Nurbs, index) => {
@@ -1524,3 +1629,6 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;
