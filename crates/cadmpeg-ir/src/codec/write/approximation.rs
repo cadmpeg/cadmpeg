@@ -1249,17 +1249,11 @@ fn parameter(range: [f64; 2], fraction: f64) -> f64 {
     range[0] * (1.0 - fraction) + range[1] * fraction
 }
 
-/// A run of uniform patches over one interval of a sampled axis.
-#[derive(Clone, Copy)]
-struct Span {
-    range: [f64; 2],
-    patches: usize,
-}
-
-/// One patch of a sampled axis: its span, and its place in the span.
+/// One patch of a sampled axis: the interval from `index / count` to `(index + 1) / count` of
+/// its span. A patch that refines splits into two patches of twice the count, so a parameter
+/// is the same fraction of its span, and has the same bits, however the axis reached it.
 #[derive(Clone, Copy)]
 struct Patch {
-    span: usize,
     range: [f64; 2],
     index: usize,
     count: usize,
@@ -1270,12 +1264,29 @@ impl Patch {
     fn parameter(self, fraction: f64) -> f64 {
         parameter(self.range, (real(self.index) + fraction) / real(self.count))
     }
+
+    /// The parameter `step` thirds into the patch.
+    fn third(self, step: usize) -> f64 {
+        parameter(
+            self.range,
+            real(3 * self.index + step) / real(3 * self.count),
+        )
+    }
+
+    /// The two halves of the patch.
+    fn halves(self) -> [Self; 2] {
+        [0, 1].map(|half| Self {
+            range: self.range,
+            index: 2 * self.index + half,
+            count: 2 * self.count,
+        })
+    }
 }
 
-/// One sampled parameter axis: the spans between carrier breaks, each split
-/// into uniform patches and refined on its own.
+/// One sampled parameter axis: patches over the spans between carrier breaks, in parameter
+/// order. Each patch refines on its own, so a fit spends samples only where its probes miss.
 struct Axis {
-    spans: Vec<Span>,
+    patches: Vec<Patch>,
 }
 
 impl Axis {
@@ -1291,81 +1302,77 @@ impl Axis {
         } else {
             &[]
         };
-        let patches = (seed / (breaks.len() + 1)).max(1);
+        let count = (seed / (breaks.len() + 1)).max(1);
         let ends: Vec<f64> = std::iter::once(range[0])
             .chain(breaks.iter().copied())
             .chain(std::iter::once(range[1]))
             .collect();
         Some(Self {
-            spans: ends
+            patches: ends
                 .windows(2)
-                .map(|pair| Span {
-                    range: [pair[0], pair[1]],
-                    patches,
+                .flat_map(|pair| {
+                    (0..count).map(move |index| Patch {
+                        range: [pair[0], pair[1]],
+                        index,
+                        count,
+                    })
                 })
                 .collect(),
         })
     }
 
     fn patch_count(&self) -> usize {
-        self.spans.iter().map(|span| span.patches).sum()
+        self.patches.len()
     }
 
-    fn patches(&self) -> Vec<Patch> {
-        self.spans
-            .iter()
-            .enumerate()
-            .flat_map(|(span, &Span { range, patches })| {
-                (0..patches).map(move |index| Patch {
-                    span,
-                    range,
-                    index,
-                    count: patches,
-                })
-            })
-            .collect()
+    /// Whether a patch is finer than the patch limit allows a whole span to be.
+    fn too_fine(&self) -> bool {
+        self.patches.iter().any(|patch| patch.count > MAX_PATCHES)
     }
 
     /// The parameters at thirds of each patch and at the end of the axis.
     fn samples(&self) -> Vec<f64> {
         let mut samples: Vec<f64> = self
-            .spans
+            .patches
             .iter()
-            .flat_map(|&Span { range, patches }| {
-                (0..3 * patches).map(move |step| parameter(range, real(step) / real(3 * patches)))
-            })
+            .flat_map(|&patch| (0..3).map(move |step| patch.third(step)))
             .collect();
-        samples.extend(self.spans.last().map(|span| parameter(span.range, 1.0)));
+        samples.extend(self.patches.last().map(|patch| patch.third(3)));
         samples
     }
 
     /// Clamped knots of the piecewise cubic Bézier chain over the axis.
     fn knots(&self) -> Vec<f64> {
         let mut knots: Vec<f64> = self
-            .spans
+            .patches
             .first()
-            .map(|span| span.range[0])
+            .map(|patch| patch.range[0])
             .into_iter()
             .collect();
-        for &Span { range, patches } in &self.spans {
-            for i in 0..patches {
-                knots.extend([parameter(range, real(i) / real(patches)); 3]);
-            }
+        for patch in &self.patches {
+            knots.extend([patch.third(0); 3]);
         }
-        if let Some(span) = self.spans.last() {
-            knots.extend([parameter(span.range, 1.0); 3]);
-            knots.push(span.range[1]);
+        if let Some(patch) = self.patches.last() {
+            knots.extend([patch.third(3); 3]);
+            knots.push(patch.range[1]);
         }
         knots
     }
 
-    /// Double the patches of each span in `grow`.
+    /// Split each patch in `grow`, by its position on the axis.
     fn refine(&mut self, grow: &HashSet<usize>) {
-        for (index, span) in self.spans.iter_mut().enumerate() {
-            if grow.contains(&index) {
-                span.patches *= 2;
-            }
-        }
+        self.patches = self
+            .patches
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &patch)| {
+                if grow.contains(&index) {
+                    patch.halves().to_vec()
+                } else {
+                    vec![patch]
+                }
+            })
+            .collect();
     }
 }
 
@@ -1425,7 +1432,7 @@ fn patch(rows: &[Vec<Point3>], i: usize, j: usize, u: f64, v: f64, curve: bool) 
     Some(bezier(columns, u))
 }
 
-/// Sample a cubic Bézier-chain carrier over `axes`, and refine each span
+/// Sample a cubic Bézier-chain carrier over `axes`, and split each patch
 /// whose probes miss `tolerance`.
 fn sample(
     mut axes: [Axis; 2],
@@ -1454,7 +1461,7 @@ fn sample(
     };
     loop {
         let patches = axes.each_ref().map(Axis::patch_count);
-        if patches.iter().any(|&count| count > MAX_PATCHES) {
+        if patches.iter().any(|&count| count > MAX_PATCHES) || axes.iter().any(Axis::too_fine) {
             return None;
         }
         let width = 3 * patches[0] + 1;
@@ -1490,15 +1497,14 @@ fn sample(
             }
         }
         let v_probes: &[f64] = if curve { &PROBES[..1] } else { &PROBES };
-        let v_patches = axes[1].patches();
         let v_patches = if curve {
-            v_patches.get(..1)?
+            axes[1].patches.get(..1)?
         } else {
-            v_patches.as_slice()
+            axes[1].patches.as_slice()
         };
         let mut grow: [HashSet<usize>; 2] = Default::default();
         let mut interior: [HashSet<usize>; 2] = Default::default();
-        for (u_index, u_patch) in axes[0].patches().into_iter().enumerate() {
+        for (u_index, u_patch) in axes[0].patches.iter().copied().enumerate() {
             for (v_index, &v_patch) in v_patches.iter().enumerate() {
                 for along_u in PROBES {
                     for &along_v in v_probes {
@@ -1515,14 +1521,14 @@ fn sample(
                         let on_v_knot = curve || along_v == 0.0 || along_v == 1.0;
                         let on_u_knot = along_u == 0.0 || along_u == 1.0;
                         if on_v_knot {
-                            grow[0].insert(u_patch.span);
+                            grow[0].insert(u_index);
                         }
                         if on_u_knot {
-                            grow[1].insert(v_patch.span);
+                            grow[1].insert(v_index);
                         }
                         if !on_v_knot && !on_u_knot {
-                            interior[0].insert(u_patch.span);
-                            interior[1].insert(v_patch.span);
+                            interior[0].insert(u_index);
+                            interior[1].insert(v_index);
                         }
                     }
                 }
@@ -1545,8 +1551,8 @@ fn sample(
         // so the memo stays the size of one pass.
         let [next_u, next_v] = axes.each_ref().map(|axis| {
             let probes = axis
-                .patches()
-                .into_iter()
+                .patches
+                .iter()
                 .flat_map(|patch| PROBES.map(|along| patch.parameter(along)));
             axis.samples()
                 .into_iter()
