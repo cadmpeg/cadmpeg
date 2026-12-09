@@ -1201,11 +1201,22 @@ impl<const LANES: usize> LaneProductSums<LANES> {
                 return None;
             }
         }
+        self.add_finite(shared, lanes);
+        Some(())
+    }
+
+    /// [`Self::add`] for a term whose factors are all finite.
+    #[inline]
+    pub(crate) fn add_finite<const SHARED: usize>(
+        &mut self,
+        shared: [f64; SHARED],
+        lanes: [f64; LANES],
+    ) {
         let mut product = 1.0_f64;
         let mut exact = false;
         for factor in shared {
             if factor == 0.0 {
-                return Some(());
+                return;
             }
             product *= factor;
             exact |= !product.is_normal();
@@ -1220,7 +1231,6 @@ impl<const LANES: usize> LaneProductSums<LANES> {
             self.largest[lane] = self.largest[lane].max(lane_product.abs());
             self.exact[lane] |= !self.sum[lane].is_finite();
         }
-        Some(())
     }
 
     /// Each lane's sum where the f64 pass states it, or its replay.

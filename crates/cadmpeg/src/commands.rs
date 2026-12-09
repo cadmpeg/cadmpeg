@@ -392,7 +392,8 @@ pub(crate) fn dump(
             loader::DigestReaders::Any,
         )?;
         let encoder = build_encoder(Format::Cadir);
-        let mut input = cadmpeg_ir::codec::write::EncodeInput::new(&loaded.ir, loaded.fidelity())
+        let mut input = loaded
+            .encode_input()
             .with_limits(args.options().policy.limits);
         if let Some(spool) = &spool {
             input = input.with_spool(spool, loaded.rendering.as_ref());

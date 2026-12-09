@@ -5,8 +5,6 @@
 use super::admission::{self, EvaluationRefusal};
 use super::decode;
 use super::pole_hull_bounds;
-#[cfg(test)]
-use super::tests;
 use super::{
     finite_or_refusal, nurbs_surface_evaluation_cost, nurbs_surface_local,
     nurbs_surface_partials_evaluation_cost, EvaluationFailure, NurbsSurfaceLocal, SurfacePartials,
@@ -241,8 +239,7 @@ impl<'a> KeptLocal<'a> {
         surface: &NurbsSurface,
         at: FinitePoint2,
     ) -> bool {
-        #[cfg(test)]
-        if tests::RECOMPUTE_KEPT_LOCALS.get() {
+        if super::charges_each_step() {
             return false;
         }
         if !std::ptr::eq(self.local.surface, surface)
