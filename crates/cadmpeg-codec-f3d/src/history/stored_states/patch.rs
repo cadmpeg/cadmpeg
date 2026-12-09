@@ -881,12 +881,11 @@ impl Patch {
     /// The records of `asm` that the bodies `selected` reach, as
     /// [`super::StateDecoder::fresh`] of `decoder` gives them, numbered
     /// `sequence`. `origins` names the row of the last graph that each row
-    /// of `asm` is; with none, no row is one. Where `prior` holds the
-    /// records of the last decoded graph, the records may take them; the
-    /// records that they do not take are those of the records' `prior`.
-    /// An error leaves `prior` as it is. The patch is left for
-    /// [`Patch::commit`] or to be dropped.
-    #[allow(clippy::too_many_arguments)]
+    /// of `asm` is; with none, no row is one. Where the sink gave back the
+    /// records of the last decoded graph to `decoder`, the records may take
+    /// them; the records that they do not take are those of the records'
+    /// `prior`. An error leaves the records given back as they are. The
+    /// patch is left for [`Patch::commit`] or to be dropped.
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -895,7 +894,6 @@ impl Patch {
         origins: Option<&Origins>,
         selected: &[BodyId],
         sequence: u64,
-        prior: &mut Option<StateRecords>,
     ) -> Result<Patched, CodecError> {
         let mut qualify = Qualify::new(decoder.blob.namespace)
             .map_err(|()| CodecError::malformed("an F3D blob namespace does not qualify ids"))?;
@@ -951,6 +949,7 @@ impl Patch {
             }),
             _ => None,
         };
+        let mut prior = decoder.prior.borrow_mut();
         let follows = prior
             .as_ref()
             .is_some_and(|prior| Some(prior.sequence) == self.sequence);
@@ -980,7 +979,7 @@ impl Patch {
                         dirty: &mut dirty.arenas,
                         attributes,
                     },
-                    prior,
+                    &mut prior,
                     &self.admitted,
                 )?;
                 #[cfg(test)]

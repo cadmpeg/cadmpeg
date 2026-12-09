@@ -65,12 +65,12 @@ impl Layout {
     /// order, where the last state holds `last` records. None where a kept
     /// row outside `here` reuses no record of the last state, or one that
     /// another kept row reuses.
-    fn new(kept: &Kept, here: &[usize], last: usize) -> Option<Self> {
+    fn new<T>(kept: &Kept, here: &[usize], last: &[T]) -> Option<Self> {
         let mut at = vec![NONE; kept.rows.len()];
         for (decoded, &position) in here.iter().enumerate() {
             *at.get_mut(position)? = decoded;
         }
-        let mut taken = vec![false; last];
+        let mut taken = vec![false; last.len()];
         for (&at, &reused) in at.iter().zip(&kept.reused) {
             if at == NONE && std::mem::replace(taken.get_mut(reused)?, true) {
                 return None;
@@ -82,7 +82,11 @@ impl Layout {
             .filter(|(_, taken)| !taken)
             .map(|(position, _)| position)
             .collect();
-        Some(Self { at, there, last })
+        Some(Self {
+            at,
+            there,
+            last: last.len(),
+        })
     }
 
     /// The positions of the kept rows that the layout decodes.
@@ -233,9 +237,9 @@ macro_rules! arenas {
                 last: &StateRecords,
             ) -> Option<Self> {
                 Some(Self {
-                    $($entity: Layout::new(&kept.$entity, &dirty.$entity.here, last.records.$entity.len())?,)*
-                    $($procedural: Layout::new(&kept.$procedural, &dirty.$procedural.here, last.records.$procedural.len())?,)*
-                    unknowns: Layout::new(&kept.unknowns, unknowns, last.unknowns.len())?,
+                    $($entity: Layout::new(&kept.$entity, &dirty.$entity.here, &last.records.$entity)?,)*
+                    $($procedural: Layout::new(&kept.$procedural, &dirty.$procedural.here, &last.records.$procedural)?,)*
+                    unknowns: Layout::new(&kept.unknowns, unknowns, &last.unknowns)?,
                 })
             }
 

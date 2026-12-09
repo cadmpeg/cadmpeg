@@ -303,6 +303,7 @@ impl StateReader {
             budget: &self.work,
             table: std::cell::RefCell::default(),
             patch: std::cell::RefCell::default(),
+            prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
             #[cfg(test)]
             last: std::cell::RefCell::default(),
@@ -401,33 +402,17 @@ impl StateReader {
                         continue;
                     }
                     let projection = at_head && want.consumed.is_empty();
-                    let mut prior = sink.release(want);
+                    *decoder.prior.borrow_mut() = sink.release(want);
                     let decoded = task(ctx, "its record table", |ctx| {
                         #[cfg(test)]
                         decoder.check_state(ctx, |ctx| {
                             Ok(decoder
-                                .state(
-                                    ctx,
-                                    versions,
-                                    held,
-                                    found,
-                                    &want.consumed,
-                                    !projection,
-                                    &mut None,
-                                )?
+                                .state(ctx, versions, held, found, &want.consumed, !projection)?
                                 .map(StateRecords::stated))
                         });
-                        decoder.state(
-                            ctx,
-                            versions,
-                            held,
-                            found,
-                            &want.consumed,
-                            !projection,
-                            &mut prior,
-                        )
+                        decoder.state(ctx, versions, held, found, &want.consumed, !projection)
                     });
-                    if let Some(prior) = prior {
+                    if let Some(prior) = decoder.prior.take() {
                         sink.restore(prior);
                     }
                     match decoded {
@@ -493,6 +478,9 @@ struct StateDecoder<'a> {
     table: std::cell::RefCell<table::RecordTable>,
     /// What the records of the last decoded state leave for the next.
     patch: std::cell::RefCell<Option<patch::Patch>>,
+    /// The records of the last decoded state, which the sink gave back for
+    /// the records of the state decoded next to take.
+    prior: std::cell::RefCell<Option<StateRecords>>,
     /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
     /// The records of the last decoded state.
@@ -564,7 +552,7 @@ impl StateDecoder<'_> {
             .filter_map(|body| graph.get(body).cloned())
             .collect::<Vec<_>>();
         Ok(self
-            .records(ctx, asm, origins.as_ref(), &kept, &mut None)?
+            .records(ctx, asm, origins.as_ref(), &kept)?
             .map(|records| {
                 (
                     Head {
@@ -583,8 +571,6 @@ impl StateDecoder<'_> {
     /// unnamed bodies of `head` where `held` keeps them, and those of each
     /// body the head does not hold that is no sketch region. Where `charge`
     /// is false, the table is that of the head and does not charge again.
-    /// The records may take those of `prior`, as [`Self::records`] does.
-    #[allow(clippy::too_many_arguments)]
     fn state(
         &self,
         ctx: &DecodeContext<'_>,
@@ -593,7 +579,6 @@ impl StateDecoder<'_> {
         head: &Head,
         consumed: &BTreeSet<u64>,
         charge: bool,
-        prior: &mut Option<StateRecords>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         let (asm, origins) = match self.brep(ctx, versions, charge)? {
             Ok(decoded) => decoded,
@@ -619,7 +604,7 @@ impl StateDecoder<'_> {
                 kept.push(body.id.clone());
             }
         }
-        self.records(ctx, asm, origins.as_ref(), &kept, prior)
+        self.records(ctx, asm, origins.as_ref(), &kept)
     }
 
     /// The id that the body `body` of a decoded graph takes in the model
@@ -747,16 +732,14 @@ impl StateDecoder<'_> {
     /// ids of the model blob, as the model geometry admits them, and the
     /// native records they leave undecoded. The records are patched from
     /// those of the last decoded state where the patch fits the decode;
-    /// otherwise they are decoded fresh. Where `prior` holds the records of
-    /// the last decoded state, the records may take them; `prior` keeps
-    /// what they do not take.
+    /// otherwise they are decoded fresh. The patched records may take the
+    /// records that the sink gave back.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
         asm: AsmBrep,
         origins: Option<&Origins>,
         kept: &[BodyId],
-        prior: &mut Option<StateRecords>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         let sequence = self.sequence.get();
         #[cfg(test)]
@@ -770,7 +753,7 @@ impl StateDecoder<'_> {
         #[cfg(not(test))]
         self.sequence.set(sequence + 1);
         let mut patch = self.patch.take().unwrap_or_default();
-        let records = match self.patched(ctx, &mut patch, &asm, origins, kept, sequence, prior) {
+        let records = match self.patched(ctx, &mut patch, &asm, origins, kept, sequence) {
             Some(patched) => {
                 let records = patch.commit(asm, patched);
                 *self.patch.borrow_mut() = Some(patch);
@@ -791,8 +774,8 @@ impl StateDecoder<'_> {
 
     /// The records of `asm` that `patch` gives on a checkpoint of `ctx`,
     /// with their charges committed to `ctx`; none where the patch fails,
-    /// refuses or does not fit `ctx`, with `prior` as it was.
-    #[allow(clippy::too_many_arguments)]
+    /// refuses or does not fit `ctx`, with the records that the sink gave
+    /// back as they were.
     fn patched(
         &self,
         ctx: &DecodeContext<'_>,
@@ -801,18 +784,17 @@ impl StateDecoder<'_> {
         origins: Option<&Origins>,
         kept: &[BodyId],
         sequence: u64,
-        prior: &mut Option<StateRecords>,
     ) -> Option<patch::Patched> {
         let arena = DecodeArena::new();
         let attempt = ctx.checkpoint().resume(&arena);
         let patched = patch
-            .records(&attempt, self, asm, origins, kept, sequence, prior)
+            .records(&attempt, self, asm, origins, kept, sequence)
             .ok()?;
         if attempt.resource_refusal().is_none() && ctx.accept_trace(&attempt.take_trace()) {
             return Some(patched);
         }
         if let Some(records) = patched.restore() {
-            *prior = Some(records);
+            *self.prior.borrow_mut() = Some(records);
         }
         None
     }
@@ -943,10 +925,12 @@ impl StateDecoder<'_> {
             let refused = local.resource_refusal().is_some();
             (refused, (!refused).then(|| (out, local.usage())))
         };
+        let prior = self.prior.take();
         let model = run(Decode::Model);
         let patch = self.patch.borrow().clone();
         let state = run(Decode::State);
         *self.patch.borrow_mut() = patch;
+        *self.prior.borrow_mut() = prior;
         assert_eq!(
             model, state,
             "a stored state decodes unlike the model decode"
