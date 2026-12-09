@@ -3690,7 +3690,7 @@ struct OwnedParameterBytes {
 }
 
 fn owned_bytes(cards: &[u32], lines: &ParameterCards<'_, '_>) -> OwnedParameterBytes {
-    let mut bytes = Vec::with_capacity(cards.len().saturating_mul(64));
+    let mut bytes = Vec::with_capacity(cards.len().checked_mul(64).unwrap_or(0));
     let mut card_boundaries = Vec::with_capacity(cards.len());
     for sequence in cards {
         let Some(line) = lines.get(*sequence) else {
@@ -4108,6 +4108,16 @@ pub(crate) fn assemble(
         quarantined,
         recoveries,
     })
+}
+
+/// `records` keyed by their Directory Entry sequence; a later record of a
+/// repeated sequence replaces an earlier one. The map is built in bulk from
+/// the sorted keys.
+pub(crate) fn by_directory(records: &[ParameterRecord]) -> BTreeMap<u32, &ParameterRecord> {
+    records
+        .iter()
+        .map(|record| (record.directory_sequence, record))
+        .collect()
 }
 
 pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {
