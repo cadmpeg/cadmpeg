@@ -89,6 +89,7 @@ mod overflowing_curve_arms;
 mod pcurves;
 mod procedural_curves;
 mod ruled_sum;
+mod separable_sums;
 mod surface_derivative_context;
 mod surface_parameter_bounds;
 mod variable_blend;
@@ -98,6 +99,10 @@ thread_local! {
     /// reuses no kept local surface evaluation, and each sum, span and basis
     /// charges each step as it goes.
     pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// While set, every surface is evaluated through the homogeneous sums
+    /// and never one parameter direction at a time.
+    pub(super) static HOMOGENEOUS_SUMS: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 

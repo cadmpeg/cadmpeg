@@ -65,6 +65,7 @@ mod near_point;
 mod pole_hull_bounds;
 mod polyline;
 mod rational;
+mod separable;
 mod sketch_offset;
 mod spine_rolling_ball;
 pub use spine_rolling_ball::{
@@ -2515,22 +2516,24 @@ pub fn nurbs_pcurve_contains_point(
 }
 
 /// A tensor-product NURBS surface at a parameter: its spans, its bases and
-/// its homogeneous base sum, with its finite point.
+/// its homogeneous base sum, with its finite point. The base sum is absent
+/// when the point was formed one direction at a time.
 struct NurbsSurfaceLocal<'a> {
     surface: &'a NurbsSurface,
     degrees: [usize; 2],
     spans: [usize; 2],
     parameters: [f64; 2],
     bases: [decode::SupportValues<f64>; 2],
-    base: Homogeneous,
+    base: Option<Homogeneous>,
     point: [FiniteReal; 3],
 }
 
 /// The first partials of a NURBS surface at a parameter: the derivative
-/// bases, the homogeneous derivative sums and the finite lanes.
+/// bases, the homogeneous derivative sums and the finite lanes. The sums are
+/// absent when the partials were formed one direction at a time.
 struct NurbsSurfaceFirstPartials {
     bases: [decode::SupportValues<f64>; 2],
-    sums: [Homogeneous; 2],
+    sums: Option<[Homogeneous; 2]>,
     lanes: [[FiniteReal; 3]; 2],
 }
 
@@ -2658,6 +2661,19 @@ impl NurbsSurfaceLocal<'_> {
                 .ok_or_else(|| scratch.failure(non_finite))
             };
             let bases = [derivative(0)?, derivative(1)?];
+            let (base, point) = match self.base {
+                Some(base) => (base, self.point),
+                None => {
+                    if let Some(lanes) = self.separable_first(scratch, &bases) {
+                        return Ok(NurbsSurfaceFirstPartials {
+                            bases,
+                            sums: None,
+                            lanes,
+                        });
+                    }
+                    self.homogeneous_base().ok_or(non_finite)?
+                }
+            };
             let u = self
                 .sum(scratch, &bases[0], &self.bases[1])
                 .ok_or(non_finite)?;
@@ -2665,16 +2681,13 @@ impl NurbsSurfaceLocal<'_> {
                 .sum(scratch, &self.bases[0], &bases[1])
                 .ok_or(non_finite)?;
             let lane = |sum: Homogeneous| {
-                finite_lanes(
-                    sum.project(self.base, &[(sum, self.point)])
-                        .ok_or(non_finite)?,
-                )
-                .map_err(|_| non_finite)
+                finite_lanes(sum.project(base, &[(sum, point)]).ok_or(non_finite)?)
+                    .map_err(|_| non_finite)
             };
             let lanes = [lane(u)?, lane(v)?];
             Ok(NurbsSurfaceFirstPartials {
                 bases,
-                sums: [u, v],
+                sums: Some([u, v]),
                 lanes,
             })
         })())
@@ -2702,8 +2715,16 @@ impl NurbsSurfaceLocal<'_> {
                 .ok_or_else(|| scratch.failure(non_finite))
             };
             let [u_second, v_second] = [second(0)?, second(1)?];
-            let [u, v] = first.sums;
-            let [du, dv] = first.lanes;
+            let (base, point) = match self.base {
+                Some(base) => (base, self.point),
+                None => self.homogeneous_base().ok_or(non_finite)?,
+            };
+            let ([u, v], [du, dv]) = match first.sums {
+                Some(sums) => (sums, first.lanes),
+                None => self
+                    .homogeneous_first(&first.bases, base, point)
+                    .ok_or(non_finite)?,
+            };
             let uu = self
                 .sum(scratch, &u_second, &self.bases[1])
                 .ok_or(non_finite)?;
@@ -2714,16 +2735,116 @@ impl NurbsSurfaceLocal<'_> {
                 .sum(scratch, &self.bases[0], &v_second)
                 .ok_or(non_finite)?;
             let lane = |sum: Homogeneous, corrections: &[(Homogeneous, [FiniteReal; 3])]| {
-                finite_lanes(sum.project(self.base, corrections).ok_or(non_finite)?)
+                finite_lanes(sum.project(base, corrections).ok_or(non_finite)?)
                     .map_err(|_| non_finite)
             };
             Ok([
-                lane(uu, &[(uu, self.point), (u, du), (u, du)])?,
-                lane(uv, &[(uv, self.point), (u, dv), (v, du)])?,
-                lane(vv, &[(vv, self.point), (v, dv), (v, dv)])?,
+                lane(uu, &[(uu, point), (u, du), (u, du)])?,
+                lane(uv, &[(uv, point), (u, dv), (v, du)])?,
+                lane(vv, &[(vv, point), (v, dv), (v, dv)])?,
             ])
         })())
     }
+
+    /// The window of poles local to the spans.
+    fn first_pole(&self) -> [usize; 2] {
+        [
+            self.spans[0] - self.degrees[0],
+            self.spans[1] - self.degrees[1],
+        ]
+    }
+
+    /// The homogeneous base sum and its point, as [`nurbs_surface_local`]
+    /// forms them through the homogeneous sums, for a point formed one
+    /// direction at a time. That evaluation charged their work, so they are
+    /// formed without charges.
+    fn homogeneous_base(&self) -> Option<(Homogeneous, [FiniteReal; 3])> {
+        let base = Homogeneous::grid_sum_uncharged(
+            self.surface.pole_grid(),
+            self.first_pole(),
+            [&self.bases[0], &self.bases[1]],
+        )?;
+        let point = finite_lanes(base.project(base, &[])?).ok()?;
+        Some((base, point))
+    }
+
+    /// The homogeneous first derivative sums and the first partials, as
+    /// [`Self::first`] forms them through the homogeneous sums over `base`
+    /// and `point`, for partials formed one direction at a time. That
+    /// evaluation charged their work, so they are formed without charges.
+    fn homogeneous_first(
+        &self,
+        derivatives: &[decode::SupportValues<f64>; 2],
+        base: Homogeneous,
+        point: [FiniteReal; 3],
+    ) -> Option<([Homogeneous; 2], [[FiniteReal; 3]; 2])> {
+        let grid = self.surface.pole_grid();
+        let first = self.first_pole();
+        let u = Homogeneous::grid_sum_uncharged(grid, first, [&derivatives[0], &self.bases[1]])?;
+        let v = Homogeneous::grid_sum_uncharged(grid, first, [&self.bases[0], &derivatives[1]])?;
+        let lane = |sum: Homogeneous| finite_lanes(sum.project(base, &[(sum, point)])?).ok();
+        Some(([u, v], [lane(u)?, lane(v)?]))
+    }
+
+    /// The first partials formed one direction at a time, when each lane is
+    /// taken and the work of the homogeneous derivative sums is paid at once.
+    fn separable_first(
+        &self,
+        scratch: &decode::Scratch<'_, '_>,
+        derivatives: &[decode::SupportValues<f64>; 2],
+    ) -> Option<[[FiniteReal; 3]; 2]> {
+        if !separable::factors(&derivatives[0]) || !separable::factors(&derivatives[1]) {
+            return None;
+        }
+        let window = separable::Window::new(
+            self.surface.pole_grid(),
+            self.first_pole(),
+            [self.bases[0].len(), self.bases[1].len()],
+        )?;
+        let (lanes, replays) = separable::first(
+            &window,
+            [&self.bases[0], &self.bases[1]],
+            [&derivatives[0], &derivatives[1]],
+        )?;
+        // Each sum charges five traversals of its terms and one for each
+        // replay.
+        let traversals = 10 + replays.iter().filter(|replay| **replay).count();
+        pay_separable(scratch, window.terms(), traversals).then_some(lanes)
+    }
+}
+
+/// Charge `traversals` traversals of `terms` steps at once, as the
+/// homogeneous sums do under a work slice, when the slice can pay them.
+fn pay_separable(scratch: &decode::Scratch<'_, '_>, terms: usize, traversals: usize) -> bool {
+    if !separable_allowed() {
+        return false;
+    }
+    if scratch.admission.work_slice().is_none() {
+        return scratch.refused().is_none();
+    }
+    let Some(work) = terms.checked_mul(traversals) else {
+        return false;
+    };
+    scratch.can_pay(work) && scratch.work(work).is_some()
+}
+
+/// The point formed one direction at a time over the poles from `first`,
+/// when each lane is taken and the work of the homogeneous base sum is paid
+/// at once.
+fn separable_point(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    first: [usize; 2],
+    u_values: &[f64],
+    v_values: &[f64],
+) -> Option<[FiniteReal; 3]> {
+    if !separable_allowed() || !separable::factors(u_values) || !separable::factors(v_values) {
+        return None;
+    }
+    let window =
+        separable::Window::new(surface.pole_grid(), first, [u_values.len(), v_values.len()])?;
+    let point = separable::point(&window, u_values, v_values)?;
+    pay_separable(scratch, window.terms(), 5).then_some(point)
 }
 
 /// A tensor-product NURBS surface at `(u, v)`, or why it has no finite
@@ -2805,10 +2926,17 @@ fn nurbs_surface_local_unsettled<'a>(
     }
     let degrees = [u_degree, v_degree];
     let spans = [u_span, v_span];
-    let base =
-        nurbs_local_sum(scratch, surface, degrees, spans, &u_basis, &v_basis).ok_or(no_value)?;
-    let point = finite_lanes(base.project(base, &[]).ok_or(no_value)?)
-        .map_err(|[x, y, z]| EvaluationFailure::NonFinite(Point3::new(x, y, z)))?;
+    let first = [u_span - u_degree, v_span - v_degree];
+    let (base, point) = match separable_point(scratch, surface, first, &u_basis, &v_basis) {
+        Some(point) => (None, point),
+        None => {
+            let base = nurbs_local_sum(scratch, surface, degrees, spans, &u_basis, &v_basis)
+                .ok_or(no_value)?;
+            let point = finite_lanes(base.project(base, &[]).ok_or(no_value)?)
+                .map_err(|[x, y, z]| EvaluationFailure::NonFinite(Point3::new(x, y, z)))?;
+            (Some(base), point)
+        }
+    };
     Ok(NurbsSurfaceLocal {
         surface,
         degrees,
@@ -9636,6 +9764,18 @@ fn charges_each_step() -> bool {
 #[cfg(not(test))]
 const fn charges_each_step() -> bool {
     false
+}
+
+/// Whether a surface may be evaluated one parameter direction at a time. A
+/// test turns it off to compare with the homogeneous sums.
+#[cfg(test)]
+fn separable_allowed() -> bool {
+    !tests::HOMOGENEOUS_SUMS.get()
+}
+
+#[cfg(not(test))]
+const fn separable_allowed() -> bool {
+    true
 }
 
 #[cfg(test)]

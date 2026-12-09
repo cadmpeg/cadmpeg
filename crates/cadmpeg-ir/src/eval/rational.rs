@@ -194,8 +194,23 @@ impl Homogeneous {
             }
             pass.add(basis, weight, point);
         }
-        let work = if charged { Some(traversal_work) } else { None };
-        pass.settle(scratch, work, &terms.flatten())
+        let payment = if charged {
+            Some((scratch, traversal_work))
+        } else {
+            None
+        };
+        pass.settle(payment, &terms.flatten())
+    }
+
+    /// The sum that [`Self::grid_sum`] forms, without charges or refusal
+    /// checks, for terms whose work was charged already.
+    pub(super) fn grid_sum_uncharged(
+        grid: &NurbsPoleGrid<FinitePoint3>,
+        first: [usize; 2],
+        values: [&[f64]; 2],
+    ) -> Option<Self> {
+        let (pass, terms) = grid_pass(grid, first, values)?;
+        pass.settle(None, &terms)
     }
 
     /// [`Self::sum`] over the poles of `grid` local to a span: rows from
@@ -222,46 +237,14 @@ impl Homogeneous {
         {
             return None;
         }
-        let rows = first[0]..first[0].checked_add(u_values.len())?;
-        let columns = first[1]..first[1].checked_add(v_values.len())?;
-        let mut pass = LanePass::default();
-        match grid {
-            NurbsPoleGrid::Polynomial { rows: grid } => {
-                for (row, &u_value) in grid.get(rows)?.iter().zip(u_values) {
-                    for (&point, &v_value) in row.get(columns.clone())?.iter().zip(v_values) {
-                        pass.add([u_value, v_value], 1.0, point);
-                    }
-                }
-            }
-            NurbsPoleGrid::Rational { rows: grid } => {
-                for (row, &u_value) in grid.get(rows)?.iter().zip(u_values) {
-                    for (pole, &v_value) in row.get(columns.clone())?.iter().zip(v_values) {
-                        pass.add([u_value, v_value], pole.weight.get(), pole.point);
-                    }
-                }
-            }
-        }
+        let (pass, terms) = grid_pass(grid, first, values)?;
         // Each term draws one step of each traversal, and the end draws none.
-        let work = if charged {
-            Some(u_values.len().checked_mul(v_values.len())?)
+        let payment = if charged {
+            Some((scratch, u_values.len().checked_mul(v_values.len())?))
         } else {
             None
         };
-        let terms = u_values.iter().enumerate().flat_map(move |(i, &u_value)| {
-            v_values.iter().enumerate().map(move |(j, &v_value)| {
-                let (row, column) = (first[0] + i, first[1] + j);
-                match grid {
-                    NurbsPoleGrid::Polynomial { rows } => {
-                        ([u_value, v_value], 1.0, rows[row][column])
-                    }
-                    NurbsPoleGrid::Rational { rows } => {
-                        let pole = rows[row][column];
-                        ([u_value, v_value], pole.weight.get(), pole.point)
-                    }
-                }
-            })
-        });
-        pass.settle(scratch, work, &terms)
+        pass.settle(payment, &terms)
     }
 
     /// Keep source weights when they remain normal. Otherwise choose one
@@ -385,6 +368,51 @@ impl Homogeneous {
     }
 }
 
+/// A term of a grid sum: its two basis values, its weight and its pole.
+type GridTerm = ([f64; 2], f64, FinitePoint3);
+
+/// The lane pass of the poles of `grid` local to a span, in `u`-major
+/// order, and the terms again for its replays. `None` states a pole outside
+/// the grid.
+fn grid_pass<'a>(
+    grid: &'a NurbsPoleGrid<FinitePoint3>,
+    first: [usize; 2],
+    [u_values, v_values]: [&'a [f64]; 2],
+) -> Option<(LanePass, impl Iterator<Item = GridTerm> + Clone + 'a)> {
+    let rows = first[0]..first[0].checked_add(u_values.len())?;
+    let columns = first[1]..first[1].checked_add(v_values.len())?;
+    let mut pass = LanePass::default();
+    match grid {
+        NurbsPoleGrid::Polynomial { rows: grid } => {
+            for (row, &u_value) in grid.get(rows)?.iter().zip(u_values) {
+                for (&point, &v_value) in row.get(columns.clone())?.iter().zip(v_values) {
+                    pass.add([u_value, v_value], 1.0, point);
+                }
+            }
+        }
+        NurbsPoleGrid::Rational { rows: grid } => {
+            for (row, &u_value) in grid.get(rows)?.iter().zip(u_values) {
+                for (pole, &v_value) in row.get(columns.clone())?.iter().zip(v_values) {
+                    pass.add([u_value, v_value], pole.weight.get(), pole.point);
+                }
+            }
+        }
+    }
+    let terms = u_values.iter().enumerate().flat_map(move |(i, &u_value)| {
+        v_values.iter().enumerate().map(move |(j, &v_value)| {
+            let (row, column) = (first[0] + i, first[1] + j);
+            match grid {
+                NurbsPoleGrid::Polynomial { rows } => ([u_value, v_value], 1.0, rows[row][column]),
+                NurbsPoleGrid::Rational { rows } => {
+                    let pole = rows[row][column];
+                    ([u_value, v_value], pole.weight.get(), pole.point)
+                }
+            }
+        })
+    });
+    Some((pass, terms))
+}
+
 /// The traversal that [`Homogeneous::sum`] makes before its replays: the
 /// f64 pass of every lane and the constant coordinates.
 #[derive(Default)]
@@ -415,19 +443,18 @@ impl LanePass {
         self.started = true;
     }
 
-    /// The sum, when the slice can pay at once the steps [`Homogeneous::sum`]
-    /// charges: one traversal of `traversal_work` steps for each lane, one
-    /// for each replay and one for the constant coordinates. `None` for
-    /// `traversal_work` states an admission that charges nothing. `terms`
-    /// are the terms again, for the replays.
+    /// The sum, when `payment`'s slice can pay at once the steps
+    /// [`Homogeneous::sum`] charges: one traversal of its steps for each
+    /// lane, one for each replay and one for the constant coordinates. No
+    /// payment charges nothing. `terms` are the terms again, for the
+    /// replays.
     fn settle(
         self,
-        scratch: &decode::Scratch<'_, '_>,
-        traversal_work: Option<usize>,
+        payment: Option<(&decode::Scratch<'_, '_>, usize)>,
         terms: &(impl Iterator<Item = ([f64; 2], f64, FinitePoint3)> + Clone),
     ) -> Option<Homogeneous> {
         let lanes = self.lanes.finish();
-        if let Some(traversal_work) = traversal_work {
+        if let Some((scratch, traversal_work)) = payment {
             let replays = lanes
                 .iter()
                 .filter(|lane| matches!(lane, LaneSum::Replay))
