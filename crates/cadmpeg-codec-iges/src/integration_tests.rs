@@ -54,6 +54,7 @@ use crate::test_support::test_surface_fixtures::{
 mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;
+mod placed_surfaces;
 mod shell_groups;
 mod truncated_fixed_ascii;
 mod unbounded_lines;

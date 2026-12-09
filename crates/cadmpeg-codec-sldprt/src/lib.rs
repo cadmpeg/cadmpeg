@@ -125,7 +125,7 @@ mod writer;
 mod writer_patch;
 mod writer_transform;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ContainerSummary;
@@ -174,8 +174,8 @@ struct SourceRecord<'a> {
 
 impl SldprtCodec {
     /// Replay the retained source image when the document is the one the
-    /// decode returned (`fidelity`'s content digest, §3.1, Rule B), and write
-    /// it semantically otherwise.
+    /// decode returned (not `edited`, §3.1, Rule B), and write it
+    /// semantically otherwise.
     ///
     /// The returned [`WritePath`] is the branch this function took, not a
     /// judgement made about its output afterwards. The semantic writer can
@@ -186,6 +186,7 @@ impl SldprtCodec {
     fn write_preserved_with_annotations(
         ir: &CadIr,
         fidelity: &SourceFidelity,
+        edited: bool,
         records: &[SourceRecord<'_>],
         input: Option<&writer::SourceInput<'_>>,
         ctx: &DecodeContext<'_>,
@@ -195,7 +196,7 @@ impl SldprtCodec {
             .iter()
             .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
             .and_then(|record| record.data);
-        let skipped = if fidelity.edited(ctx, ir)? {
+        let skipped = if edited {
             ReplaySkipped::DigestMismatch
         } else if let Some(data) = image {
             writer.write_all(data)?;
@@ -547,7 +548,15 @@ impl CodecBackend for SldprtCodec {
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
         let _inverses = brep::inverse_cache::Scope::new();
-        decode::decode(ctx, root)
+        decode::decode_without_digests(ctx, root)
+    }
+
+    fn record_codec_digests(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decoded: &mut Decoded,
+    ) -> Result<(), CodecError> {
+        decode::record_digests(ctx, decoded)
     }
 }
 
@@ -556,7 +565,7 @@ impl EncoderBackend for SldprtCodec {
     const NAME: &'static str = "SLDPRT";
     /// Patches the retained source, so it plans from the design records it
     /// rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     const DEFINITION_PER_FILE: bool = true;

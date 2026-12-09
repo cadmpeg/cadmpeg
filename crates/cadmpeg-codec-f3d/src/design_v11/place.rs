@@ -17,14 +17,15 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::body::Source;
+use super::body::{construction, Source};
 use super::joint::Places;
 use super::records::Records;
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use cadmpeg_ir::design::construction::{kinds, PostStep};
+use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
-/// Join listed creation groups to the occurrences they create, then admit a
-/// cut only after that creation in the same ordered container.
+/// Project creation groups and bind occurrence-transfer carriers.
 pub(super) fn creations(
     features: &mut [Feature],
     containers: &[Container],
@@ -138,6 +139,58 @@ pub(super) fn creations(
         .map(|feature| (&feature.id, feature))
         .collect::<HashMap<_, _>>();
     let mut moves = HashMap::new();
+    for feature in features.iter() {
+        let Some(scope) = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| scopes.get(id.as_str()))
+        else {
+            continue;
+        };
+        let Some(intent) = scope.occurrence_transfer_intent.as_ref() else {
+            continue;
+        };
+        if scope.kind_name() != "CutPaste" || !intent.valid_for_scope(scope) {
+            continue;
+        }
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let Some(index) = intent.occurrence_record_index else {
+            continue;
+        };
+        let local = carriers
+            .get(&(stream, index))
+            .and_then(|carrier| *carrier)
+            .filter(|carrier| {
+                intent
+                    .component_record_index
+                    .is_none_or(|component| component == carrier.component_record_index)
+            })
+            .map(|carrier| carrier.id.as_str());
+        let external = records
+            .xref_references
+            .iter()
+            .filter(|reference| {
+                reference.placement_source.as_ref().is_some_and(|source| {
+                    source.stream == stream && source.carrier_record_index == u64::from(index)
+                })
+            })
+            .map(|reference| reference.id.as_str());
+        let mut joined = local
+            .into_iter()
+            .chain(external)
+            .filter_map(|native| occurrences.get(native).and_then(|occurrence| *occurrence))
+            .filter(|occurrence| {
+                places
+                    .owners
+                    .get(&occurrence.id)
+                    .is_some_and(|owner| spanned.contains(*owner))
+            });
+        if let (Some(occurrence), None) = (joined.next(), joined.next()) {
+            moves.insert(feature.id.clone(), occurrence.id.clone());
+        }
+    }
     for container in containers {
         let Container::Ordered { members, .. } = container else {
             continue;
@@ -234,7 +287,17 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
             }
         }
-        if let Some(transform) = intent.target_transform {
+        for (name, transform) in [
+            (
+                cadmpeg_ir::codec_name!("f3d:source_world_transform_cm"),
+                intent.source_transform,
+            ),
+            (
+                cadmpeg_ir::codec_name!("f3d:target_transform_cm"),
+                intent.target_transform,
+            ),
+        ] {
+            let Some(transform) = transform else { continue };
             let rows = transform
                 .rows()
                 .into_iter()
@@ -248,17 +311,34 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                         .map(NativeOption::List)
                 })
                 .collect::<Option<Vec<_>>>()?;
+            options.insert(name, NativeOption::List(rows));
+        }
+        if let Some(collection) = intent.target_owner_collection_record_index {
             options.insert(
-                cadmpeg_ir::codec_name!("f3d:target_transform_cm"),
-                NativeOption::List(rows),
+                cadmpeg_ir::codec_name!("f3d:target_owner_collection"),
+                NativeOption::Integer(Dimension::Literal(i64::from(collection))),
             );
         }
         if let Some(occurrence) = source.cut_occurrence {
+            if intent.source_transform.is_none() {
+                source.unread.push("the earlier placement (DR-1193)");
+            }
+            let placement = intent.target_transform.and_then(|matrix| {
+                let transform = crate::design::components::neutral_affine(matrix)?;
+                let mut placement = construction::<kinds::Frame>(Vec::new(), None);
+                placement.after.push(PostStep::Fixed(transform));
+                Some(placement)
+            });
+            if placement.is_none() {
+                source.unread.push("the target placement");
+            } else {
+                options.remove(&cadmpeg_ir::codec_name!("f3d:target_transform_cm"));
+            }
             return Some(FeatureOperation::Place(Box::new(Place {
                 occurrence: occurrence.clone(),
-                placement: None,
+                base: placement.as_ref().map(|_| PlacementBase::Parent),
+                placement,
                 scale: None,
-                base: None,
                 constraints: Vec::new(),
                 packaged: None,
                 native_options: options,
@@ -287,9 +367,11 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
             }
         }
-        source
-            .unread
-            .push("the transferred occurrence and earlier placement");
+        source.unread.push(if intent.source_transform.is_some() {
+            "the transferred occurrence"
+        } else {
+            "the transferred occurrence and earlier placement"
+        });
         return Some(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:CutPaste"),
             native_options: options,

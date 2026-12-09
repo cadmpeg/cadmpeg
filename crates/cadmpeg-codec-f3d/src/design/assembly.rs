@@ -159,6 +159,26 @@ impl AssemblyScopeGeneration {
                     layout.first_reference + layout.stride,
                 ]),
             }
+        } else if let Some(count) = ownerless_as_built_owner_count(scope) {
+            use crate::layout::assembly_ownerless_as_built_scope as layout;
+            Self {
+                operand_frame: None,
+                alignment: AssemblyAlignmentLanes::Fixed(Some((count, 0, 0))),
+                locator_offsets: Some([
+                    layout::FIRST_LOCATOR_REFERENCE + 11 * count,
+                    layout::SECOND_LOCATOR_REFERENCE + 11 * count,
+                ]),
+            }
+        } else if let Some((count, shift)) = wide_placement_as_built_layout(scope) {
+            use crate::layout::assembly_as_built_scope_378 as layout;
+            Self {
+                operand_frame: None,
+                alignment: AssemblyAlignmentLanes::Fixed(Some((4 + count, 0, 4))),
+                locator_offsets: Some([
+                    layout::FIRST_LOCATOR_REFERENCE + 11 * count + shift,
+                    layout::SECOND_LOCATOR_REFERENCE + 11 * count + shift,
+                ]),
+            }
         } else if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
             use crate::layout::assembly_as_built_scope_378 as layout;
             Self {
@@ -669,7 +689,7 @@ impl RigidGroupLocatorLayout {
                 null_identity::DISCRIMINATOR,
                 null_identity::ZERO_TAIL,
             ),
-            (5, wide_null::LEN) if assemble => (
+            (4 | 5, wide_null::LEN) if assemble => (
                 false,
                 None,
                 wide_null::IDENTITY_FLAG,
@@ -747,9 +767,10 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
 /// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
     !rigid_as_built_scope(scope)
+        && !ownerless_as_built_scope(scope)
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::AsBuilt
         && (compact_placement_as_built_scope(scope)
-            || wide_as_built_additional_owner_count(scope.frame_length()).is_some())
+            || wide_placement_as_built_layout(scope).is_some())
 }
 
 pub(crate) fn compact_placement_as_built_scope(scope: &DesignParameterScope) -> bool {
@@ -814,7 +835,7 @@ pub(crate) fn as_built_additional_owner_count(scope: &DesignParameterScope) -> O
     if compact_placement_as_built_scope(scope) {
         return Some(0);
     }
-    wide_as_built_additional_owner_count(scope.frame_length())
+    wide_placement_as_built_layout(scope).map(|(count, _)| count)
 }
 
 pub(crate) fn placement_ordered_references_hold(
@@ -831,7 +852,9 @@ pub(crate) fn placement_ordered_references_hold(
     };
     let table = scope.reference_members();
     let compact_shift = compact_placement_as_built_prefix_shift(scope);
-    let shift = compact_shift.unwrap_or_default();
+    let shift = compact_shift
+        .or_else(|| wide_placement_as_built_layout(scope).map(|(_, shift)| shift))
+        .unwrap_or_default();
     usize::try_from(run.count.value) == Ok(count)
         && run.count.offset
             == scope.byte_offset() + u64_from_index(layout::ADDITIONAL_OWNER_COUNT + shift)
@@ -877,17 +900,59 @@ pub(crate) fn placement_ordered_references_hold(
             == 1
 }
 
-fn wide_as_built_additional_owner_count(frame_length: u64) -> Option<usize> {
-    match frame_length {
-        378 => Some(0),
-        422 => Some(2),
-        444 => Some(3),
-        _ => None,
+pub(crate) fn wide_placement_as_built_layout(
+    scope: &DesignParameterScope,
+) -> Option<(usize, usize)> {
+    use crate::layout::assembly_as_built_scope_378 as layout;
+    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+        return None;
     }
+    let (count, shift) = match scope.canonical_name_frame_length()? {
+        378 => (0, 0),
+        382 => (0, 4),
+        422 => (2, 0),
+        426 => (2, 4),
+        444 => (3, 0),
+        448 => (3, 4),
+        _ => return None,
+    };
+    (scope.reference_members().len() == 9 + count
+        && scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            == Some(u64_from_index(layout::REFERENCE_COUNT + 11 * count + shift)))
+    .then_some((count, shift))
+}
+
+pub(crate) fn ownerless_as_built_owner_count(scope: &DesignParameterScope) -> Option<usize> {
+    use crate::layout::assembly_ownerless_as_built_scope as layout;
+    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt {
+        return None;
+    }
+    let extra = scope
+        .canonical_name_frame_length()?
+        .checked_sub(cadmpeg_core::decode::u64_from_index(layout::LEN))?;
+    if extra % 22 != 0 {
+        return None;
+    }
+    let count = usize::try_from(extra / 22).ok()?;
+    (scope.reference_members().len() == 5 + count
+        && scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            == Some(cadmpeg_core::decode::u64_from_index(
+                layout::REFERENCE_COUNT + 11 * count,
+            )))
+    .then_some(count)
+}
+
+pub(crate) fn ownerless_as_built_scope(scope: &DesignParameterScope) -> bool {
+    ownerless_as_built_owner_count(scope).is_some()
 }
 
 pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
     rigid_as_built_scope(scope)
+        || ownerless_as_built_scope(scope)
         || (placement_ordered_as_built_scope(scope) && !compact_placement_as_built_scope(scope))
 }
 
@@ -1076,6 +1141,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     let mut undecoded_motions = std::collections::BTreeSet::new();
     let mut undecoded_motion_count = 0_usize;
     let mut unread_motion_count = 0_usize;
+    let mut slide_axis_assumed = Vec::new();
     let mut paired_joints = 0_usize;
     let mut root_contexts = 0_usize;
     let mut unprojected_members = 0_usize;
@@ -1169,6 +1235,18 @@ pub(crate) fn project_assembly_joints_with_paths(
                 {
                     unread_motion_count += 1;
                 }
+                if undecoded.is_none()
+                    && matches!(joint.form, JointForm::Slider { .. })
+                    && motion.is_some_and(|motion| {
+                        matches!(motion.freedoms.as_slice(), [freedom] if freedom.value == 6)
+                    })
+                    && !joints.contains_key(joint.id.as_str())
+                {
+                    slide_axis_assumed.push(F3dLossCode::AssemblyJointSlideAxisAssumed.note(format!(
+                        "joint {}: freedom code 6 is read as a translation along the joint's local x axis, chosen over y (DR-82)",
+                        joint.id
+                    )));
+                }
                 if let Some(reason) = undecoded {
                     undecoded_motion_count += 1;
                     undecoded_motions.insert(reason);
@@ -1259,6 +1337,7 @@ pub(crate) fn project_assembly_joints_with_paths(
             "{unread_motion_count} Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded."
         )));
     }
+    losses.append(&mut slide_axis_assumed);
     if native_angular_limits != 0 {
         losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
             "{native_angular_limits} projected Design assembly joint(s) retain stored angular limits natively because the zero-lane freedom value is unsettled."
@@ -2023,7 +2102,9 @@ fn project_joint_origin_operand(
     crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
         .coordinate_system()?;
     Some(Operand::root(
-        crate::ids::neutral_feature_id(target_scope).into_string(),
+        crate::ids::neutral_feature_id(target_scope)
+            .as_str()
+            .to_owned(),
         Vec::new(),
     ))
 }
@@ -2089,7 +2170,12 @@ mod tests {
         assert_eq!(layout.transform, Some(58));
         assert!(layout.null_construction);
         assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
-        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215).is_none());
+        assert_eq!(
+            super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
+                .unwrap()
+                .offsets(),
+            layout.offsets()
+        );
     }
 
     #[test]
@@ -3239,10 +3325,12 @@ mod tests {
             let projected = project(&[zero_lane]);
             if matches!(code, 6 | 8) {
                 assert_eq!(kind(&projected), "slider");
-                assert_eq!(
-                    crate::test_support::loss_codes(&projected.losses),
-                    [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
-                );
+                let mut expected = Vec::new();
+                if code == 6 {
+                    expected.push(crate::loss::F3dLossCode::AssemblyJointSlideAxisAssumed.kind());
+                }
+                expected.push(crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind());
+                assert_eq!(crate::test_support::loss_codes(&projected.losses), expected);
             } else {
                 assert_eq!(kind(&projected), "revolute");
                 assert_eq!(
@@ -3271,6 +3359,21 @@ mod tests {
         assert_eq!(kind(&slid), "slider");
         let frame = slid.joints[0].connectors[0].frame.rows();
         assert_eq!([frame[0][2], frame[1][0], frame[2][1]], [1.0, 1.0, 1.0]);
+
+        let slide_axis = crate::loss::F3dLossCode::AssemblyJointSlideAxisAssumed.kind();
+        assert_eq!(
+            slid.losses
+                .iter()
+                .filter(|loss| loss.code == slide_axis)
+                .count(),
+            1
+        );
+        for code in [1, 2, 8] {
+            assert!(project(&[motion(&[code], [0, 0])])
+                .losses
+                .iter()
+                .all(|loss| loss.code != slide_axis));
+        }
 
         assert_eq!(kind(&project(&[motion(&[8], [0, 0])])), "slider");
         let limited = project(&[motion(&[8], [1, 1])]);

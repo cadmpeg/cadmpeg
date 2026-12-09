@@ -121,25 +121,26 @@ enum LimitProfile {
 impl DecodeArgs {
     /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
-        self.options_at(cadmpeg_core::decode::DecodeDepth::Design)
+        self.options_for(cadmpeg_core::decode::DecodeDemand::everything())
     }
 
-    /// Options for a decode at `depth`, or a container-only one on request.
-    fn options_at(&self, depth: cadmpeg_core::decode::DecodeDepth) -> cadmpeg_ir::DecodeOptions {
-        let depth = if self.container_only {
-            cadmpeg_core::decode::DecodeDepth::Container
+    /// Options for a decode that reads `demand`, or a container-only one on
+    /// request.
+    fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
+        let demand = if self.container_only {
+            cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
         } else {
-            depth
+            demand
         };
-        self.policy.options_at(depth)
+        self.policy.options_for(demand)
     }
 }
 
 impl DecodePolicyArgs {
-    /// Options for a decode at `depth`.
-    fn options_at(&self, depth: cadmpeg_core::decode::DecodeDepth) -> cadmpeg_ir::DecodeOptions {
+    /// Options for a decode that reads `demand`.
+    fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
         cadmpeg_ir::DecodeOptions {
-            depth,
+            demand,
             policy: cadmpeg_core::decode::DecodePolicy {
                 limits: self.limits.limits(self.max_input_bytes),
             },
@@ -637,7 +638,9 @@ fn main() -> ExitCode {
                 },
                 report: report.0.as_ref(),
                 forced: input_args.input_format,
-                options: decode.options_at(cadmpeg_core::decode::DecodeDepth::Geometry),
+                options: decode.options_for(cadmpeg_core::decode::DecodeDemand::at(
+                    cadmpeg_core::decode::DecodeDepth::Geometry,
+                )),
                 profile: decode.limits.work_profile(),
                 reject_empty,
             },

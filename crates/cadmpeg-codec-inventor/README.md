@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect [`DecodeReport::losses`][decode-report] before consuming geometry. Set `DecodeOptions::depth` to `DecodeDepth::Container` to extract hierarchy, metadata, and native records without inflating bulk geometry streams.
+Inspect [`DecodeReport::losses`][decode-report] before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` to extract hierarchy, metadata, and native records without inflating bulk geometry streams.
 
 `InventorCodec::inspect` returns the compound directory tree and bounded container metadata without geometry decoding. [`Codec::validate_native`][validate-native] validates the `inventor` native namespace.
 

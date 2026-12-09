@@ -161,6 +161,7 @@ pub(crate) fn decode_with(bytes: &[u8], files: &dyn Companions) -> DecodeResult 
             &ctx,
             root,
             &cadmpeg_ir::report::strictness::Strictness::default(),
+            cadmpeg_ir::codec::ContentDigest::Record,
         )
         .unwrap();
     ctx.finish_session().unwrap();
