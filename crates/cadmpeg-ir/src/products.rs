@@ -427,6 +427,13 @@ pub struct Occurrence {
         deserialize_with = "deserialize_visible"
     )]
     pub visible: Option<bool>,
+    /// Whether the source leaves the instance out of the bill of materials.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_excluded_from_bom"
+    )]
+    pub excluded_from_bom: Option<bool>,
     /// The content of the prototype the occurrence shows. `None` means the
     /// source does not state it: the prototype's default representation,
     /// else its full content.
@@ -469,6 +476,7 @@ impl Occurrence {
             transform,
             suppressed: None,
             visible: None,
+            excluded_from_bom: None,
             representation: None,
             overrides: Vec::new(),
             name: None,
@@ -623,6 +631,7 @@ cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
 cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
+cadmpeg_core::named_optional_field!(deserialize_excluded_from_bom<T>, T, "excluded_from_bom");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_visible<T>, T, "visible");
 cadmpeg_core::named_optional_field!(deserialize_generated_from, GeneratedFrom, "generated_from");

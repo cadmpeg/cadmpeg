@@ -19,6 +19,7 @@ mod refusal;
 mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
+mod snapshot;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -28,7 +29,7 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::{is_schema_1, Bundle};
+use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
@@ -118,6 +119,8 @@ fn mapping_loss_code(
         && *cause != refusal::Cause::PathBudget
     {
         OnshapeLossCode::SweepNotSupported
+    } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
+        OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
         planes::loss_code(feature, cause)
     } else if valid_suppression
@@ -417,17 +420,13 @@ pub(super) fn read(
     report.notes.append(&mut bundle.losses);
     report.parts.append(&mut bundle.given_up);
     let manifest = bundle.json("manifest.json")?;
-    if !is_schema_1(&manifest["schema"]) {
-        return Err(Error::Decode(
-            "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
-        ));
-    }
+    crate::dialect::validate(manifest)?;
     report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
         Some(Value::Bool(false)) => report.push_coded(
             "manifest.json",
             OnshapeLossCode::RecordMalformed,
-            "bundle consistency is false; each response uses its pinned microversion for admission",
+            "bundle consistency is false; each response is admitted against the pin of its owning manifest",
         ),
         Some(Value::Bool(true)) | None => {}
         Some(_) => {
@@ -437,7 +436,7 @@ pub(super) fn read(
         }
     }
     if ctx.container_only() {
-        let mut model = Model::from_decoded(empty(ctx, root), None);
+        let mut model = Model::from_decoded(empty(ctx, root));
         report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
         return Ok(model);
     }
@@ -650,16 +649,13 @@ fn studio_in(
         let source = bundle.view(&step_path)?;
         let decoded = ctx.run_part(|| {
             let _depth = ctx.enter_nested("Onshape STEP member")?;
-            std::str::from_utf8(source.window())
-                .map_err(|_| {
-                    cadmpeg_core::CodecError::malformed("Onshape STEP export is not UTF-8")
-                })
-                .and_then(|text| {
-                    step_decoder(ctx, source).map(|decoded| (decoded, text.to_owned()))
-                })
+            step_decoder(ctx, source)
         })?;
         match decoded {
-            Ok((decoded, text)) => Some(Model::from_decoded(decoded, Some(text))),
+            Ok(decoded) => Some(Model::from_step(
+                decoded,
+                std::str::from_utf8(source.window()).ok().map(str::to_owned),
+            )),
             Err(error) if features.is_empty() => return Err(error.into()),
             Err(error) => {
                 report.give_up(
@@ -674,9 +670,10 @@ fn studio_in(
         }
     } else {
         if features.is_empty() {
-            return Err(Error::Decode(
-                "Onshape bundle has no history or final geometry".into(),
-            ));
+            return Err(Error::Refused {
+                message: "Onshape bundle has no history or final geometry".into(),
+                schema: report.schema.clone(),
+            });
         }
         if features.iter().any(|feature| {
             suppression(feature) != Ok(true)
@@ -694,8 +691,15 @@ fn studio_in(
         }
         None
     };
-    let mut model = step.unwrap_or_else(|| Model::from_decoded(empty(ctx, root), None));
-    if model.source_step.is_some() {
+    let mut model = step.unwrap_or_else(|| Model::from_decoded(empty(ctx, root)));
+    if model.final_step && model.source_step.is_none() {
+        report.push_coded(
+            &step_path,
+            OnshapeLossCode::StepTextUnavailable,
+            "STEP export is not UTF-8 text; decoded the final geometry from its bytes; the source STEP text is unavailable",
+        );
+    }
+    if !model.ir.geometry.bodies.is_empty() {
         part_studio_bodies(&mut model);
     }
     if ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry {
@@ -890,7 +894,7 @@ fn studio_in(
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
-        let read = match (&mapped, thin_design.take()) {
+        let mut read = match (&mapped, thin_design.take()) {
             (Err(_), _) => design::Read::Refused,
             (Ok(_), Some(thin)) => design::Read::Thin(thin),
             (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
@@ -911,7 +915,7 @@ fn studio_in(
                     .is_ok_and(|recovery| recovery.exhausted());
                 let code =
                     mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
-                loss(report, name, &reason, model.source_step.is_some(), code);
+                loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     let note = report.notes.pop();
                     if !matches!(
@@ -927,6 +931,11 @@ fn studio_in(
                         legacy = note.map(|note| design::Legacy { note, cause });
                     }
                 }
+            }
+        }
+        if features::is_custom(feature) && suppressed == Ok(false) {
+            if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
+                read = design::Read::Frozen(snapshot);
             }
         }
         if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
@@ -1047,14 +1056,14 @@ fn studio_in(
 /// Project the design layer of the Part Studio `ir` as one part. A thin
 /// extrude whose design feature the projection refuses keeps its family, and
 /// its note names the refusal.
-fn project_design(
+fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut Report,
     bar: &RollbackBar,
-    sources: &design::Sources<'_>,
+    sources: &design::Sources<'a>,
     history: &history::History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
     cadmpeg_ir::design::projection::project_layer(
@@ -1096,7 +1105,10 @@ pub(super) struct Model {
     pub(super) ir: cadmpeg_ir::CadIr,
     pub(super) body: cadmpeg_ir::codec::DecodeBody,
     pub(super) source_fidelity: cadmpeg_ir::SourceFidelity,
+    /// The text of the decoded STEP export, where it is UTF-8.
     pub(super) source_step: Option<String>,
+    /// Whether the final geometry comes from a decoded STEP export.
+    pub(super) final_step: bool,
 }
 
 #[derive(Default)]
@@ -1176,12 +1188,22 @@ fn empty(ctx: &DecodeContext<'_>, root: View<'_>) -> Decoded {
 }
 
 impl Model {
-    pub(super) fn from_decoded(decoded: Decoded, source_step: Option<String>) -> Self {
+    /// A model with no STEP geometry.
+    pub(super) fn from_decoded(decoded: Decoded) -> Self {
         Self {
             ir: decoded.ir,
             body: decoded.body,
             source_fidelity: decoded.source_fidelity,
+            source_step: None,
+            final_step: false,
+        }
+    }
+    /// A model of a decoded STEP export with its source text.
+    pub(super) fn from_step(decoded: Decoded, source_step: Option<String>) -> Self {
+        Self {
             source_step,
+            final_step: true,
+            ..Self::from_decoded(decoded)
         }
     }
     pub(super) fn into_decoded(self) -> Decoded {

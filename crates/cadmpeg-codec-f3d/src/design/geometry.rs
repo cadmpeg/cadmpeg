@@ -38,6 +38,7 @@ macro_rules! geometric {
 }
 
 mod counted_incidence;
+pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
 
 /// Radians between the departure tangents of two arrangement edges at one
@@ -63,11 +64,19 @@ const MAX_CROSSING_RUN_MATCH_WORK: usize = 50_000_000;
 // resource-cap: MAX_SUBDIVISIONS = 4
 const MAX_SUBDIVISIONS: f64 = 100_000.0;
 
+type MemberFaceCacheKey = (
+    crate::design::sketches::Sketch,
+    Vec<crate::design::sketches::SketchEntity>,
+    u64,
+);
+type MemberFaceCache = (MemberFaceCacheKey, std::rc::Rc<Vec<SketchArrangementFace>>);
+
 /// Local work caps of the sketch-profile geometry that binds extrude profile
 /// selections, and the selections that skipped a search at each cap.
 pub(crate) struct ProfileGeometryWork {
     join_envelope_limit: Cell<Option<usize>>,
     arrangement: WorkBudget,
+    member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
     crossing_run_matches: WorkBudget,
     crossing_run_skipped: Cell<bool>,
     crossing_run_skipped_selections: Cell<usize>,
@@ -91,6 +100,10 @@ pub(crate) struct ProfileGeometryWork {
     island_absence_assumed_selections: Cell<usize>,
     piece_partition_assumed: Cell<bool>,
     piece_partition_assumed_selections: Cell<usize>,
+    later_curve_boundary_assumed: Cell<bool>,
+    later_curve_boundary_assumed_selections: Cell<usize>,
+    coincident_circle_piece_assumed: Cell<bool>,
+    coincident_circle_piece_assumed_selections: Cell<usize>,
     polyline_side_assumed: Cell<bool>,
     polyline_side_assumed_selections: Cell<usize>,
     cap_outline_assumed: Cell<bool>,
@@ -168,6 +181,7 @@ impl ProfileGeometryWork {
         Self {
             join_envelope_limit: Cell::new(None),
             arrangement: WorkBudget::new(limit),
+            member_faces: std::cell::RefCell::new(None),
             crossing_run_matches: WorkBudget::new(MAX_CROSSING_RUN_MATCH_WORK),
             crossing_run_skipped: Cell::new(false),
             crossing_run_skipped_selections: Cell::new(0),
@@ -191,6 +205,10 @@ impl ProfileGeometryWork {
             island_absence_assumed_selections: Cell::new(0),
             piece_partition_assumed: Cell::new(false),
             piece_partition_assumed_selections: Cell::new(0),
+            later_curve_boundary_assumed: Cell::new(false),
+            later_curve_boundary_assumed_selections: Cell::new(0),
+            coincident_circle_piece_assumed: Cell::new(false),
+            coincident_circle_piece_assumed_selections: Cell::new(0),
             polyline_side_assumed: Cell::new(false),
             polyline_side_assumed_selections: Cell::new(0),
             cap_outline_assumed: Cell::new(false),
@@ -426,7 +444,7 @@ impl ProfileGeometryWork {
         self.region_hole_inferred_selections.set(counts.1);
     }
 
-    pub(crate) fn assumed_flags(&self) -> [bool; 11] {
+    pub(crate) fn assumed_flags(&self) -> [bool; 12] {
         [
             self.crossing_loop_assumed.get(),
             self.loop_flags_assumed.get(),
@@ -439,10 +457,11 @@ impl ProfileGeometryWork {
             self.cap_carrier_assumed.get(),
             self.crossing_runs_assumed.get(),
             self.piece_partition_assumed.get(),
+            self.coincident_circle_piece_assumed.get(),
         ]
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: [bool; 11]) {
+    pub(crate) fn set_assumed_flags(&self, flags: [bool; 12]) {
         self.crossing_loop_assumed.set(flags[0]);
         self.loop_flags_assumed.set(flags[1]);
         self.coincident_direction_assumed.set(flags[2]);
@@ -454,6 +473,7 @@ impl ProfileGeometryWork {
         self.cap_carrier_assumed.set(flags[8]);
         self.crossing_runs_assumed.set(flags[9]);
         self.piece_partition_assumed.set(flags[10]);
+        self.coincident_circle_piece_assumed.set(flags[11]);
     }
 
     /// The number of assumptions that the closed selections made.
@@ -467,6 +487,7 @@ impl ProfileGeometryWork {
             &self.cut_regions_beyond_profile_selections,
             &self.island_absence_assumed_selections,
             &self.piece_partition_assumed_selections,
+            &self.coincident_circle_piece_assumed_selections,
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
@@ -546,6 +567,14 @@ impl ProfileGeometryWork {
                 &self.piece_partition_assumed_selections,
             ),
             (
+                &self.later_curve_boundary_assumed,
+                &self.later_curve_boundary_assumed_selections,
+            ),
+            (
+                &self.coincident_circle_piece_assumed,
+                &self.coincident_circle_piece_assumed_selections,
+            ),
+            (
                 &self.polyline_side_assumed,
                 &self.polyline_side_assumed_selections,
             ),
@@ -613,6 +642,18 @@ impl ProfileGeometryWork {
     /// face ring through the member-list piece partition.
     pub(crate) fn note_piece_partition_assumed(&self) {
         self.piece_partition_assumed.set(true);
+    }
+
+    /// Record that the open selection took the one face that every named
+    /// curve bounds, with boundary curves that the member list does not name.
+    pub(crate) fn note_later_curve_boundary_assumed(&self) {
+        self.later_curve_boundary_assumed.set(true);
+    }
+
+    /// Record that the open selection read a piece of a circle with a
+    /// coincident twin over a partition with an assumed node at angle pi.
+    pub(crate) fn note_coincident_circle_piece_assumed(&self) {
+        self.coincident_circle_piece_assumed.set(true);
     }
 
     /// Record that the polyline side of a projected point decided the face
@@ -706,6 +747,18 @@ impl ProfileGeometryWork {
         if piece_partition != 0 {
             losses.push(F3dLossCode::FeatureProfilePiecePartitionAssumed.note(format!(
                 "{piece_partition} extrude profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500)."
+            )));
+        }
+        let later_curve = self.later_curve_boundary_assumed_selections.get();
+        if later_curve != 0 {
+            losses.push(F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed.note(format!(
+                "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076)."
+            )));
+        }
+        let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
+        if coincident_circle != 0 {
+            losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
+                "{coincident_circle} extrude profile selection(s) read a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
             )));
         }
         let island_absence = self.island_absence_assumed_selections.get();
@@ -1527,6 +1580,165 @@ pub(super) fn arrangement_regions_matching_counted_rings(
     )
 }
 
+/// Resolve named boundaries only when unnamed curves split their faces and
+/// the full arrangement has no walk on the same boundary curves.
+pub(super) fn arrangement_regions_matching_counted_named_rings(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &CountedMemberRings,
+    unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<MemberRingRegions>, CodecError> {
+    if rings.is_empty() || rings.iter().any(Vec::is_empty) {
+        return Ok(None);
+    }
+    if rings
+        .iter()
+        .flatten()
+        .any(|(_, words)| words.iter().any(|word| *word == 0 || *word > 2))
+    {
+        return Ok(None);
+    }
+    let named = rings
+        .iter()
+        .flatten()
+        .map(|(use_, _)| use_.entity.clone())
+        .collect::<HashSet<_>>();
+    let omitted = entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == sketch.id
+                && !entity.construction
+                && unnamed.contains(entity.id())
+                && !named.contains(entity.id())
+                && entity.geometry.curve().is_some()
+                && !matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Point(_))
+                )
+        })
+        .map(|entity| entity.id().clone())
+        .collect::<HashSet<_>>();
+    if omitted.is_empty() {
+        return Ok(None);
+    }
+    let kept = entities
+        .iter()
+        .filter(|entity| !omitted.contains(entity.id()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let named_faces = geometric!(curve_arrangement_faces_with_mode(
+        sketch,
+        &kept,
+        tolerance,
+        work,
+        ctx,
+        ArrangementMode::CrossingRuns
+    )?);
+    let key = (sketch.clone(), entities.to_vec(), tolerance.to_bits());
+    let cached = work
+        .member_faces
+        .borrow()
+        .as_ref()
+        .filter(|(stored, _)| stored == &key)
+        .map(|(_, faces)| faces.clone());
+    let full_faces = match cached {
+        Some(faces) => faces,
+        None => std::rc::Rc::new(geometric!(curve_arrangement_faces_with_mode(
+            sketch,
+            entities,
+            tolerance,
+            work,
+            ctx,
+            ArrangementMode::CrossingRuns
+        )?)),
+    };
+    for ring in rings {
+        let ids = ring
+            .iter()
+            .map(|(use_, _)| &use_.entity)
+            .collect::<HashSet<_>>();
+        if full_faces.iter().any(|face| {
+            std::iter::once(&face.ring)
+                .chain(face.holes.iter().flatten())
+                .any(|walk| walk.curves().collect::<HashSet<_>>() == ids)
+        }) {
+            return Ok(None);
+        }
+        let members = ring
+            .iter()
+            .map(|(use_, words)| (use_.entity.clone(), *words))
+            .collect::<Vec<_>>();
+        let mut valid = false;
+        for walk in named_faces
+            .iter()
+            .flat_map(|face| std::iter::once(&face.ring).chain(face.holes.iter().flatten()))
+        {
+            if walk.curves().collect::<HashSet<_>>() == ids
+                && member_loop_union::first_region_pieces_lie_on_boundary(
+                    &kept,
+                    &members,
+                    &walk.boundary,
+                    tolerance,
+                    work,
+                    ctx,
+                )?
+            {
+                let Some(face) = named_faces
+                    .iter()
+                    .find(|face| face.ring.curves().collect::<HashSet<_>>() == ids)
+                else {
+                    return Ok(None);
+                };
+                let mut inside = 0;
+                for atomic in full_faces.iter() {
+                    let Some(contained) =
+                        member_loop_union::interior_side(atomic, face, tolerance, work)
+                    else {
+                        return Ok(None);
+                    };
+                    if contained {
+                        inside += 1;
+                    }
+                }
+                if inside <= 1 {
+                    return Ok(None);
+                }
+                valid = true;
+            }
+        }
+        if !valid {
+            return Ok(None);
+        }
+    }
+    let uses = rings
+        .iter()
+        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
+        .collect::<Vec<_>>();
+    let selected = match_member_rings(
+        &named_faces,
+        MemberRings {
+            uses: &uses,
+            counted: Some(rings),
+        },
+        &HashSet::new(),
+        &kept,
+        tolerance,
+        work,
+        false,
+    )?;
+    Ok(selected.map(|mut selected| {
+        selected.unnamed_split_ignored = true;
+        selected.assumptions.island_absence |= full_faces.iter().any(|face| {
+            face.excluded_island == ExcludedIsland::Possible
+                || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+        });
+        selected
+    }))
+}
+
 fn member_ring_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -1561,6 +1773,11 @@ fn member_ring_regions(
         ctx,
         ArrangementMode::CrossingRuns
     )?);
+    let faces = std::rc::Rc::new(faces);
+    *work.member_faces.borrow_mut() = Some((
+        (sketch.clone(), entities.to_vec(), tolerance.to_bits()),
+        faces.clone(),
+    ));
     let rings = MemberRings {
         uses: rings,
         counted,
@@ -1799,10 +2016,13 @@ fn match_member_rings(
         } else {
             MemberRingMultiplicity::Fragments
         },
+        unnamed_split_ignored: false,
         identity_unique,
         regions,
-        coincident,
-        island_absence,
+        assumptions: MemberRingAssumptions {
+            coincident,
+            island_absence,
+        },
         joined_rings,
     }))
 }
@@ -1826,19 +2046,29 @@ enum MemberRingMultiplicity {
 /// The regions that counted member rings select.
 pub(super) struct MemberRingRegions {
     multiplicity: MemberRingMultiplicity,
+    pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
-    /// Keep coincident-edge matches for the selection loss policy.
-    pub(super) coincident: bool,
-    /// Whether a curve outside the arrangement can lie inside a selected
-    /// face, so that its region assumes that the curve makes no island in it.
-    pub(super) island_absence: bool,
+    pub(super) assumptions: MemberRingAssumptions,
     /// The number of rings that matched a joined face ring through the
     /// member-list piece partition.
     pub(super) joined_rings: usize,
 }
 
+/// The selection assumptions that the loss policy charges.
+pub(super) struct MemberRingAssumptions {
+    /// Keep coincident-edge matches for the selection loss policy.
+    pub(super) coincident: bool,
+    /// Whether a curve outside the arrangement can lie inside a selected
+    /// face, so that its region assumes that the curve makes no island in it.
+    pub(super) island_absence: bool,
+}
+
 impl MemberRingRegions {
+    pub(super) fn permits_named_assumption(&self, allow_assumptions: bool) -> bool {
+        allow_assumptions || !self.unnamed_split_ignored
+    }
+
     pub(super) fn crossing_runs_assumed(&self) -> bool {
         matches!(self.multiplicity, MemberRingMultiplicity::CrossingRuns)
     }
@@ -2171,6 +2401,125 @@ pub(super) fn atomic_sketch_regions(
             })
             .collect(),
     ))
+}
+
+/// The boundary curves that no member list names: curves the Sketch gained
+/// after the named ones, and curves that a member list never names.
+pub(super) struct UnnamedBoundaryCurves {
+    pub(super) later: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    pub(super) ignored: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+}
+
+/// The regions that counted member rings select when no face walk matches a
+/// ring because curves that the member lists do not name also bound the
+/// face. Each ring selects the one atomic face whose boundary holds every
+/// curve of the ring, where every other boundary curve is in `later` or
+/// `ignored` and at least one is in `later`. A neighbouring face across a
+/// later boundary curve that holds a curve of the ring is part of the region
+/// that the later curve split: it joins the ring's selection as a further
+/// region when only curves of the ring, later curves and ignored curves bound
+/// it, and any other such neighbour leaves the selection native.
+/// `None` when a ring is empty, a ring has no such face or several, a face
+/// has an island or can hold an unlisted curve, two rings select one face,
+/// or the work budget runs out. The arrangement is built here and not
+/// before.
+pub(super) fn arrangement_regions_holding_named_curves(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &[HashSet<cadmpeg_ir::design::ids::SketchEntityId>],
+    unnamed: &UnnamedBoundaryCurves,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
+
+    let UnnamedBoundaryCurves { later, ignored } = unnamed;
+    if rings.is_empty() || later.is_empty() || rings.iter().any(HashSet::is_empty) {
+        return Ok(None);
+    }
+    let Some(faces) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
+        return Ok(None);
+    };
+    let boundaries = faces
+        .iter()
+        .map(|face| {
+            face.boundary
+                .iter()
+                .map(|use_| &use_.entity)
+                .collect::<HashSet<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut selected = Vec::new();
+    for named in rings {
+        let mut holding = boundaries.iter().enumerate().filter(|(_, boundary)| {
+            named.iter().all(|entity| boundary.contains(entity))
+                && boundary.iter().any(|entity| later.contains(*entity))
+                && boundary.iter().all(|entity| {
+                    named.contains(*entity) || later.contains(*entity) || ignored.contains(*entity)
+                })
+        });
+        let Some((index, _)) = holding.next() else {
+            return Ok(None);
+        };
+        let face = &faces[index];
+        if holding.next().is_some()
+            || face.encloses_island
+            || face.island_absence_assumed
+            || selected.contains(&index)
+        {
+            return Ok(None);
+        }
+        // A neighbouring face across a later curve that holds a named curve
+        // of this ring is a part of the region that the later curve divided:
+        // it joins the selection when only named, later and ignored curves
+        // bound it. Any other neighbour that holds a named curve leaves the
+        // selection native.
+        let mut group = vec![index];
+        let mut at = 0;
+        while at < group.len() {
+            let member = group[at];
+            at += 1;
+            for entity in boundaries[member]
+                .iter()
+                .filter(|entity| later.contains(**entity))
+            {
+                for (other, boundary) in boundaries.iter().enumerate() {
+                    if group.contains(&other)
+                        || !boundary.contains(*entity)
+                        || !rings.iter().flatten().any(|named| boundary.contains(named))
+                    {
+                        continue;
+                    }
+                    let joins = boundary.iter().any(|curve| named.contains(*curve))
+                        && boundary.iter().all(|curve| {
+                            named.contains(*curve)
+                                || later.contains(*curve)
+                                || ignored.contains(*curve)
+                        })
+                        && !faces[other].encloses_island
+                        && !faces[other].island_absence_assumed;
+                    if !joins {
+                        return Ok(None);
+                    }
+                    group.push(other);
+                }
+            }
+        }
+        if group.iter().any(|face| selected.contains(face)) {
+            return Ok(None);
+        }
+        selected.extend(group);
+    }
+    let mut regions = Vec::with_capacity(selected.len());
+    for index in selected {
+        let Ok(region) = SketchProfileRegion::trimmed(faces[index].boundary.clone(), Vec::new())
+        else {
+            return Ok(None);
+        };
+        regions.push(region);
+    }
+    Ok(Some(regions))
 }
 
 /// Most atomic regions whose boundaries lie in one stored loop that the

@@ -30,6 +30,7 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
             })
             .collect();
         StateRecords {
+            projected_ends: 0,
             records: Topology {
                 surfaces,
                 ..Topology::default()

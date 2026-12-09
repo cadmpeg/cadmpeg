@@ -34,8 +34,8 @@ struct RangeParse {
     start: usize,
     /// The records in source order, each name once.
     records: Vec<(u64, RawRecord)>,
-    /// The lowest and highest instance name of `records`.
-    names: Option<(u64, u64)>,
+    /// The instance names of `records` in ascending order.
+    names: Vec<u64>,
     diagnostics: Vec<ParseDiagnostic>,
     /// The token after the last record: the next range's first instance
     /// name, `ENDSEC`, or the end of input.
@@ -89,7 +89,7 @@ impl Parser<'_, '_, '_> {
                 .collect::<Vec<_>>()
         });
         let mut at = start;
-        let mut above = stated.last().copied();
+        let mut accepted_names = Vec::<Vec<u64>>::new();
         let mut accepted = Vec::new();
         let mut resume = None;
         for parse in parses {
@@ -103,10 +103,10 @@ impl Parser<'_, '_, '_> {
                 parse.current.as_ref().map(|token| &token.kind),
                 Some(TokenKind::Name(name)) if name == "ENDSEC"
             );
-            let new_names = match (above, parse.names) {
-                (Some(above), Some((lowest, _))) => lowest > above,
-                _ => true,
-            };
+            let new_names = disjoint_from_set(&parse.names, stated)
+                && accepted_names
+                    .iter()
+                    .all(|names| disjoint(&parse.names, names));
             if parse.start != at
                 || !follows
                 || !new_names
@@ -114,9 +114,7 @@ impl Parser<'_, '_, '_> {
             {
                 break;
             }
-            if let Some((_, highest)) = parse.names {
-                above = Some(highest);
-            }
+            accepted_names.push(parse.names);
             accepted.push(parse.records);
             self.diagnostics.extend(parse.diagnostics);
             at = parse
@@ -171,7 +169,6 @@ fn parse_range(
     if names.windows(2).any(|pair| pair[0] == pair[1]) {
         return None;
     }
-    let names = names.first().copied().zip(names.last().copied());
     let trace = ctx.take_trace();
     Some(RangeParse {
         start: from,
@@ -183,6 +180,39 @@ fn parse_range(
         current: parser.current,
         trace,
     })
+}
+
+/// Whether no name of the ascending `names` is in `set`.
+fn disjoint_from_set(names: &[u64], set: &BTreeSet<u64>) -> bool {
+    let (Some(&lowest), Some(&highest)) = (names.first(), names.last()) else {
+        return true;
+    };
+    set.range(lowest..=highest)
+        .all(|name| names.binary_search(name).is_err())
+}
+
+/// Whether the ascending `left` and `right` share no name.
+fn disjoint(left: &[u64], right: &[u64]) -> bool {
+    if let (Some(left_first), Some(left_last), Some(right_first), Some(right_last)) =
+        (left.first(), left.last(), right.first(), right.last())
+    {
+        if left_last < right_first || right_last < left_first {
+            return true;
+        }
+    }
+    let (mut left, mut right) = (left.iter().peekable(), right.iter().peekable());
+    while let (Some(&&a), Some(&&b)) = (left.peek(), right.peek()) {
+        match a.cmp(&b) {
+            std::cmp::Ordering::Less => {
+                left.next();
+            }
+            std::cmp::Ordering::Greater => {
+                right.next();
+            }
+            std::cmp::Ordering::Equal => return false,
+        }
+    }
+    true
 }
 
 /// The first byte of each range of the section from `start`: `start`, then

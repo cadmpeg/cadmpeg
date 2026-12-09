@@ -23,7 +23,7 @@ Primary indexed-header prefixes use header-relative offsets.
 
 Shared record notes:
 Records `design_decal_scope_prefix`, `design_decal_scope_extended_prefix`, `design_decal_scope_typed_prefix`, `design_decal_scope_typed_extended_prefix`: Offsets are relative to the Decal scope's primary indexed header. The remaining scope payload follows this fixed prefix.
-Records `chamfer_set_equal`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
+Records `chamfer_set_equal`, `chamfer_set_equal_face_group`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
 Records `fillet_set_constant`, `fillet_set_chordal`, `fillet_set_compact_constant`, `fillet_set_asymmetric`, `fillet_set_variable`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
 Records `design_draft_scope_class318_shifted`, `design_draft_scope_class372`, `design_draft_scope_class448`: Offsets are relative to the primary Draft indexed header. The paired indexed header begins at offset 340.
 Records `paramesh_flagged_mesh_body_join_prefix`, `paramesh_mesh_body_join_prefix`: Offsets are relative to the mesh-body primary indexed header. Presentation fields occupy the unstated spans, and the primary record can continue after this fixed prefix.
@@ -2291,6 +2291,128 @@ offset = 72
 type = "bytes[11]"
 source = "spec"
 anchor = "`+72: scope reference`"
+
+[[record]]
+name = "chamfer_set_equal_face_group"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "`+51: face-group reference`"
+size = 93
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "A chamfer set is one indexed record"
+
+[[record.field]]
+name = "zero_run_10_at_11"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "tangent_chain"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "`+21: u8 tangent chain`"
+
+[[record.field]]
+name = "zero_run_2_at_22"
+offset = 22
+type = "bytes[2]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "distance_owner_reference"
+offset = 24
+type = "bytes[11]"
+source = "spec"
+anchor = "`+24: distance owner reference`"
+
+[[record.field]]
+name = "zero_run_1_at_35"
+offset = 35
+type = "bytes[1]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "spec_kind"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "`+36: u32 spec kind 1`"
+value = 1
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 40
+type = "bytes[11]"
+source = "spec"
+anchor = "`+40: edge-group reference`"
+
+[[record.field]]
+name = "face_group_reference"
+offset = 51
+type = "bytes[11]"
+source = "spec"
+anchor = "`+51: face-group reference`"
+
+[[record.field]]
+name = "zero_run_1_at_62"
+offset = 62
+type = "bytes[1]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "set_number"
+offset = 63
+type = "u32"
+source = "spec"
+anchor = "`+63: u32 set number`"
+
+[[record.field]]
+name = "fixed_byte"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "`+67: u8 1`"
+value = 1
+
+[[record.field]]
+name = "zero_run_2_at_68"
+offset = 68
+type = "bytes[2]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 70
+type = "bytes[11]"
+source = "spec"
+anchor = "`+70: auxiliary reference`"
+
+[[record.field]]
+name = "zero_run_1_at_81"
+offset = 81
+type = "bytes[1]"
+source = "spec"
+anchor = "Every byte that the form does not name is zero"
+
+[[record.field]]
+name = "scope_reference"
+offset = 82
+type = "bytes[11]"
+source = "spec"
+anchor = "`+82: scope reference`"
 
 [[record]]
 name = "chamfer_set_two_distances"
@@ -17373,6 +17495,37 @@ source = "spec"
 anchor = "the first-side value `2` follows that byte"
 
 
+[[record]]
+name = "current_extrude_wall_block"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/walls.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The thin-wall block follows the measurement word"
+size = 9
+note = "Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot."
+
+[[record.field]]
+name = "measurement"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The thin-wall block follows the measurement word"
+
+[[record.field]]
+name = "thin"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "the thin flag byte at measurement-word offset `+4`"
+
+[[record.field]]
+name = "first_location"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "the first side's location at measurement-word offset `+5`"
+
+
 # Records of a sketch-driven Extrude (f3d.md §3.1).
 [[record]]
 name = "sketch_extrude_scope_frame"
@@ -17481,12 +17634,74 @@ anchor = "The extent fields follow in the layout `current_extrude_non_target_ext
 note = "The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0."
 
 [[record.field]]
-name = "zero_run_23"
+name = "taper_gap_zero_run_6"
 offset = 124
-type = "bytes[23]"
+type = "bytes[6]"
 source = "spec"
-anchor = "Then come twenty-three zero bytes"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+anchor = "Then come six zero bytes, an absent side-two taper slot"
+value = [0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "side_two_taper_slot"
+offset = 130
+type = "u8"
+source = "spec"
+anchor = "an absent side-two taper slot, a zero byte"
+value = 0
+
+[[record.field]]
+name = "measurement_separator"
+offset = 131
+type = "u8"
+source = "spec"
+anchor = "an absent side-two taper slot, a zero byte"
+value = 0
+
+[[record.field]]
+name = "measurement"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "measurement word `0`, thin flag `0`"
+value = 0
+
+[[record.field]]
+name = "thin"
+offset = 136
+type = "u8"
+source = "spec"
+anchor = "measurement word `0`, thin flag `0`"
+value = 0
+
+[[record.field]]
+name = "first_wall_location"
+offset = 137
+type = "u32"
+source = "spec"
+anchor = "the first-side wall location, an absent wall slot"
+
+[[record.field]]
+name = "first_wall_slot"
+offset = 141
+type = "u8"
+source = "spec"
+anchor = "the first-side wall location, an absent wall slot"
+value = 0
+
+[[record.field]]
+name = "second_wall_location"
+offset = 142
+type = "u32"
+source = "spec"
+anchor = "the second-side wall location, and an absent wall slot"
+
+[[record.field]]
+name = "second_wall_slot"
+offset = 146
+type = "u8"
+source = "spec"
+anchor = "the second-side wall location, and an absent wall slot"
+value = 0
 
 [[record.field]]
 name = "profile_group_count"
@@ -18557,12 +18772,12 @@ anchor = "and the extent fields of the scope frame"
 note = "The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0."
 
 [[record.field]]
-name = "zero_run_23"
+name = "distance_tail_and_walls"
 offset = 124
 type = "bytes[23]"
 source = "spec"
-anchor = "After the extent fields come twenty-three zero bytes"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+anchor = "After the extent fields come the six zero bytes, the absent side-two taper slot"
+note = "The fields at offsets 124 through 146 of `sketch_extrude_scope_frame`."
 
 [[record.field]]
 name = "profile_group_count"
@@ -27670,7 +27885,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A local component occurrence uses the one-element path grammar"
 size = 209
-note = "Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209."
+note = "Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start."
 
 [[record.gap]]
 offset = 0
@@ -27747,6 +27962,7 @@ offset = 120
 type = "bytes[76]"
 source = "spec"
 anchor = "an LP-UTF16 occurrence GUID at offset 120"
+note = "An LP-UTF16 occurrence GUID of 36 code units or a decimal occurrence key of 1 to 36 code units."
 
 [[record.gap]]
 offset = 196
@@ -27781,17 +27997,25 @@ anchor = "The identity frame has flag `1`, ordinal one, and no matrix"
 size = 20
 note = "Offsets are relative to the end of the 209-byte prefix; the identity frame is 229 bytes."
 
-[[record.gap]]
+[[record.field]]
+name = "instance_name_length"
 offset = 0
-size = 9
-note = "Nine zero bytes."
+type = "u32"
+source = "spec"
+anchor = "The 229-byte and 357-byte frames store the empty name."
+value = 0
+
+[[record.gap]]
+offset = 4
+size = 5
+note = "Five zero bytes."
 
 [[record.field]]
 name = "owner_marker"
 offset = 9
 type = "u8"
 source = "spec"
-anchor = "Nine zero bytes and the marker `u8 1` follow the flag or the matrix."
+anchor = "then five zero bytes and the marker `u8 1`"
 value = 1
 
 [[record.field]]
@@ -27822,17 +28046,25 @@ type = "f64[16]"
 source = "spec"
 anchor = "a row-major orthonormal local-to-container transform at offset 209"
 
-[[record.gap]]
+[[record.field]]
+name = "instance_name_length"
 offset = 128
-size = 9
-note = "Nine zero bytes."
+type = "u32"
+source = "spec"
+anchor = "The 229-byte and 357-byte frames store the empty name."
+value = 0
+
+[[record.gap]]
+offset = 132
+size = 5
+note = "Five zero bytes."
 
 [[record.field]]
 name = "owner_marker"
 offset = 137
 type = "u8"
 source = "spec"
-anchor = "Nine zero bytes and the marker `u8 1` follow the flag or the matrix."
+anchor = "then five zero bytes and the marker `u8 1`"
 value = 1
 
 [[record.field]]
@@ -28982,6 +29214,58 @@ source = "spec"
 anchor = "A Hole scope can have a reciprocal tail."
 
 [[record]]
+name = "marked_reciprocal_hole_tail_end"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
+kind = "byte"
+section = "3.1"
+anchor = "An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag."
+size = 26
+note = "Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+value = 1
+source = "spec"
+anchor = "An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag."
+
+[[record.field]]
+name = "second_suppression_flag"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "flag_padding"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "third_companion"
+offset = 3
+type = "bytes[11]"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "closing_self_reference"
+offset = 14
+type = "bytes[11]"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "terminator"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record]]
 name = "assembly_compact_wide_scope"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_frames.rs"
 kind = "byte"
@@ -29393,6 +29677,94 @@ offset = 40
 type = "u32"
 source = "spec"
 anchor = "An attributed local component occurrence carries"
+
+[[record]]
+name = "local_component_occurrence_unmarked_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
+kind = "byte"
+section = "3.1"
+anchor = "An untyped attributed local component occurrence can omit"
+size = 121
+note = "Offsets are relative to the indexed header. The path terminator replaces the attribute run, and the one-byte ordinal prefix follows it."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "empty_instance_name"
+offset = 11
+type = "bytes[8]"
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "path_marker"
+offset = 19
+type = "u8"
+value = 1
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "path_count"
+offset = 20
+type = "u32"
+value = 1
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "component_reference"
+offset = 24
+type = "bytes[9]"
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.gap]]
+offset = 33
+size = 2
+note = "Two zero trailing bytes of the local component reference."
+
+[[record.field]]
+name = "path_discriminator"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "path_terminator"
+offset = 39
+type = "u8"
+value = 0
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "ordinal_prefix"
+offset = 40
+type = "u8"
+value = 0
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "occurrence_ordinal"
+offset = 41
+type = "u32"
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
+
+[[record.field]]
+name = "carrier_guid"
+offset = 45
+type = "bytes[76]"
+source = "spec"
+anchor = "An untyped attributed local component occurrence can omit"
 
 # --- Versioned point-tail prefixes ----------------------------------------
 
@@ -31643,6 +32015,33 @@ anchor = "The scope repeats references three, two, and zero at primary-record of
 offset = 150
 size = 266
 note = "Remaining scope controls and ordered references."
+
+[[record]]
+name = "sheet_metal_scope_flange_side"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/sheet_metal.rs"
+kind = "byte"
+section = "3.1"
+anchor = "stores its material side in two Boolean bytes at primary-record offsets 45 and 46"
+note = "This size-less byte record describes a `Face` or `BaseFlange` scope. Offsets are relative to the scope's primary indexed header. The pair `00 00` is Side One, `01 00` is Side Two, and `00 01` is Centered."
+
+[[record.gap]]
+offset = 0
+size = 45
+note = "Scope header and controls before the side bytes."
+
+[[record.field]]
+name = "second_side"
+offset = 45
+type = "u8"
+source = "spec"
+anchor = "Offset 45 selects Side Two"
+
+[[record.field]]
+name = "centered"
+offset = 46
+type = "u8"
+source = "spec"
+anchor = "offset 46 selects Centered"
 
 [[record]]
 name = "sheet_metal_rule_v0_prefix"
@@ -35074,14 +35473,31 @@ kind = "byte"
 section = "3.1"
 anchor = "Typed local component occurrences use local references with inline type GUIDs."
 size = 60
-note = "Relative to the end of the typed identity prefix."
+note = "Relative to the end of the typed identity prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes."
 
 [[record.field]]
-name = "zero_run"
+name = "instance_name_length"
 offset = 0
-type = "bytes[9]"
+type = "u32"
 source = "spec"
-anchor = "Typed local component occurrences use local references with inline type GUIDs."
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "role_length"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "owner_separator"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
 
 [[record.field]]
 name = "owner_reference"
@@ -35097,7 +35513,7 @@ kind = "byte"
 section = "3.1"
 anchor = "Typed local component occurrences use local references with inline type GUIDs."
 size = 188
-note = "Relative to the end of the typed prefix."
+note = "Relative to the end of the typed prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes."
 
 [[record.field]]
 name = "transform"
@@ -35107,11 +35523,28 @@ source = "spec"
 anchor = "Typed local component occurrences use local references with inline type GUIDs."
 
 [[record.field]]
-name = "zero_run"
+name = "instance_name_length"
 offset = 128
-type = "bytes[9]"
+type = "u32"
 source = "spec"
-anchor = "Typed local component occurrences use local references with inline type GUIDs."
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "role_length"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "owner_separator"
+offset = 136
+type = "u8"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
 
 [[record.field]]
 name = "owner_reference"
@@ -42411,7 +42844,7 @@ name = "thread_extended_compact_trailer"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 size = 34
 
 [[record.field]]
@@ -42419,29 +42852,28 @@ name = "hole_reference"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[record.field]]
 name = "length_reference"
 offset = 11
 type = "bytes[11]"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[record.field]]
 name = "offset_reference"
 offset = 22
 type = "bytes[11]"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[record.field]]
-name = "end_flag"
+name = "right_handed"
 offset = 33
 type = "u8"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
-value = 1
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[not_applicable]]
 area = "Design configuration table and rule payloads"
@@ -43315,10 +43747,31 @@ section = "Assembly operands"
 anchor = "This null-construction matrix locator spans 215 bytes."
 size = 215
 
+note = "Registered locator versions 4 and 5 share the suffix. Version-four admission leaves bytes 22 through 55 unconstrained."
+
 [[record.gap]]
 offset = 0
-size = 56
-note = "Common wide prefix."
+size = 11
+note = "Indexed header."
+
+[[record.field]]
+name = "version_four_zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "ten zero bytes at offsets 11 through 20"
+
+[[record.field]]
+name = "version_four_null_byte"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "a zero byte at 21"
+
+[[record.gap]]
+offset = 22
+size = 34
+note = "Version-four admission imposes no constraint. Version five uses the wide prefix."
 
 [[record.field]]
 name = "construction_reference"
@@ -44316,6 +44769,239 @@ source = "derived"
 note = "Compact-prefix offset plus the four-byte forward shift that the specification states."
 anchor = "The shifted Reverse Normal prefix"
 [[record]]
+name = "rib_scope_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The Rib scope head stores nine zero bytes at offsets 11 through 19"
+size = 42
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The Rib scope head stores"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "byte `1` at offset 20"
+value = 1
+
+[[record.field]]
+name = "zero_word"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "u32 `0` at offset 21"
+value = 0
+
+[[record.field]]
+name = "one_word"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at offset 25"
+value = 1
+
+[[record.field]]
+name = "first_curve"
+offset = 29
+type = "u64"
+source = "spec"
+anchor = "the u64 record index of the first profile sketch curve at offset 29"
+
+[[record.field]]
+name = "group_marker"
+offset = 37
+type = "u8"
+source = "spec"
+anchor = "byte `1` at offset 37"
+value = 1
+
+[[record.field]]
+name = "group_count"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "the u32 profile-group count `g` at offset 38"
+
+[[record]]
+name = "web_scope_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The Web scope head stores the extend byte at offset 25"
+size = 43
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The Rib scope head stores"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "byte `1` at offset 20"
+value = 1
+
+[[record.field]]
+name = "zero_word"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "u32 `0` at offset 21"
+value = 0
+
+[[record.field]]
+name = "extended"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "The Web scope head stores the extend byte at offset 25"
+
+[[record.field]]
+name = "one_word"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at offset 26"
+value = 1
+
+[[record.field]]
+name = "first_curve"
+offset = 30
+type = "u64"
+source = "spec"
+anchor = "the curve index at offset 30"
+
+[[record.field]]
+name = "group_marker"
+offset = 38
+type = "u8"
+source = "spec"
+anchor = "byte `1` at offset 38"
+value = 1
+
+[[record.field]]
+name = "group_count"
+offset = 39
+type = "u32"
+source = "spec"
+anchor = "`g` at offset 39"
+
+[[record]]
+name = "rib_wall_controls"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "Five wall-control bytes follow the group references"
+size = 5
+
+[[record.field]]
+name = "zero_first"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Five wall-control bytes follow the group references: zero"
+value = 0
+
+[[record.field]]
+name = "flipped"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "the flip byte"
+
+[[record.field]]
+name = "zero_second"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "the flip byte, zero, the symmetry byte"
+value = 0
+
+[[record.field]]
+name = "symmetric"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "the symmetry byte"
+
+[[record.field]]
+name = "zero_third"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "the symmetry byte, and zero"
+value = 0
+
+[[record]]
+name = "rib_scope_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/rib.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The Rib scope tail follows them."
+size = 98
+
+[[record.field]]
+name = "extent"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 extent word at tail offset 0"
+
+[[record.field]]
+name = "one_word"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at tail offset 4"
+value = 1
+
+[[record.field]]
+name = "body_group"
+offset = 8
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked body-group reference at tail offset 8"
+
+[[record.field]]
+name = "link_guid"
+offset = 19
+type = "bytes[76]"
+source = "spec"
+anchor = "null link GUID `00000000-0000-0000-0000-000000000000` at tail offset 19"
+
+[[record.field]]
+name = "zero_tail"
+offset = 95
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes at tail offset 95"
+
+[[record]]
 name = "path_pattern_settings"
 kind = "byte"
 section = "Assembly operands"
@@ -45246,6 +45932,66 @@ offset = 32
 type = "u32"
 source = "spec"
 anchor = "at offset 32 with plain references"
+
+[[record]]
+name = "derived_instance_prefix_flagged"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A flagged `DerivedInstance` prefix"
+size = 40
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "has an eleven-byte indexed header, nine zero bytes"
+
+[[record.gap]]
+offset = 11
+size = 9
+note = "Nine zero bytes follow the indexed header."
+
+[[record.field]]
+name = "extension_flag"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`u8 1` at offset 20"
+
+[[record.gap]]
+offset = 21
+size = 4
+note = "Four zero bytes follow the extension flag."
+
+[[record.field]]
+name = "reference_marker"
+offset = 25
+type = "u8"
+value = 1
+source = "spec"
+anchor = "the marked prologue reference at offset 25"
+
+[[record.field]]
+name = "reference_target"
+offset = 26
+type = "u64"
+source = "spec"
+anchor = "names the `ExternalDerived` record"
+
+[[record.gap]]
+offset = 34
+size = 2
+note = "Two zero segment flags follow the prologue record index."
+
+[[record.field]]
+name = "source_count"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the source-placement count follows that reference at offset 36"
 
 [[record]]
 name = "derived_instance_source_entry_prefix"
@@ -46623,7 +47369,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The extended UnStitch prologue"
 size = 34
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs"
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs", "crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs"]
 
 [[record.field]]
 name = "indexed_header"
@@ -46676,6 +47422,43 @@ offset = 30
 type = "u32"
 source = "spec"
 anchor = "stores `N` at offset 30"
+
+[[record]]
+name = "unstitch_group_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "u32 `1` with the face-group reference"
+size = 94
+
+[[record.field]]
+name = "one_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `1` with the face-group reference"
+value = 1
+
+[[record.field]]
+name = "face_group"
+offset = 4
+type = "bytes[11]"
+source = "spec"
+anchor = "the face-group reference"
+
+[[record.field]]
+name = "link_guid"
+offset = 15
+type = "bytes[76]"
+source = "spec"
+anchor = "The 36-code-unit LP-UTF16 GUID `00000000-0000-0000-0000-000000000000`"
+
+[[record.field]]
+name = "zero_tail"
+offset = 91
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes follow"
 
 [[record]]
 name = "surface_delete_face_wide_prologue"
@@ -47256,17 +48039,17 @@ note = "Bytes between the matrix and null GUID."
 name = "legacy_external_leading_placement_prefix"
 kind = "byte"
 section = "1.4"
-anchor = "The empty-attribute generation can insert a source-placement flag"
+anchor = "The source-placement generation inserts a source-placement flag"
 size = 7
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
-note = "Offsets start at the member sequence after the empty attribute block. The optional source matrix and UUIDs follow this prefix."
+note = "Offsets start at the member sequence after the attribute block. The optional source matrix and UUIDs follow this prefix."
 
 [[record.field]]
 name = "control"
 offset = 0
 type = "u16"
 source = "spec"
-anchor = "The empty-attribute generation can insert a source-placement flag"
+anchor = "The source-placement generation inserts a source-placement flag"
 
 [[record.field]]
 name = "ordinal"
@@ -47716,9 +48499,9 @@ note = "Offsets are relative to the ordinal prefix after the attribute run or ob
 name = "ordinal_prefix"
 offset = 0
 type = "u8"
-note = "Zero, or one after an object prelude with property names and a persistent key."
+note = "Zero or one after the attribute run or object prelude; the meaning of value one is unknown."
 source = "spec"
-anchor = "After an object prelude with property names and a persistent key, this one-byte prefix also takes value `1`"
+anchor = "This one-byte prefix takes value `0` or value `1`"
 
 [[record.field]]
 name = "occurrence_ordinal"
@@ -48958,6 +49741,85 @@ offset = 11
 type = "u32"
 source = "spec"
 anchor = "followed by a u32"
+
+[[record]]
+name = "assembly_freedom_entry"
+kind = "byte"
+section = "Assembly operands"
+anchor = "Each freedom entry stores the lock byte at entry offset 4"
+size = 25
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "byte `1`, eight lock bytes"
+value = 1
+
+[[record.gap]]
+offset = 1
+size = 3
+note = "Lock bytes before the lock byte at offset 4; zero."
+
+[[record.field]]
+name = "locked"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "stores the lock byte at entry offset 4"
+
+[[record.gap]]
+offset = 5
+size = 16
+note = "Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code."
+
+[[record.field]]
+name = "code"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "Entry offset 21 stores the u32 freedom code"
+
+[[record]]
+name = "assembly_motion_suffix"
+kind = "byte"
+section = "Assembly operands"
+anchor = "ends with a 64-byte suffix"
+size = 64
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs"
+
+[[record.field]]
+name = "suppressed"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Suffix offset 0 stores the"
+
+[[record.field]]
+name = "joint_type"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "stores the joint type"
+
+[[record.gap]]
+offset = 2
+size = 3
+note = "Zero bytes."
+
+[[record.field]]
+name = "light_bulb"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "Offset 5 stores the light-bulb byte"
+
+[[record.gap]]
+offset = 6
+size = 58
+note = "Suffix remainder after the light-bulb byte."
 
 [[record]]
 name = "motion_link_rotation_scope"
@@ -54081,7 +54943,7 @@ kind = "byte"
 section = "Records of a Base Feature design"
 anchor = "`base_feature_camera`"
 size = 153
-note = "Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the `HOME` camera fields depend on the body."
+note = "Records 164, 166, 168, and 170. Values are stated where every camera of every design agrees; the fields of the fitted form depend on the body."
 
 [[record.field]]
 name = "header"
@@ -56144,7 +57006,7 @@ kind = "byte"
 section = "Records of a Base Feature design"
 anchor = "`base_feature_asset_settings`"
 size = 494
-note = "Record 0. Values are stated where every design agrees; the view block and the scene fields depend on the body."
+note = "Record 0. Values are stated where every design agrees; the view block and the scene fields of the fitted form depend on the body."
 
 [[record.field]]
 name = "header"
@@ -57964,6 +58826,72 @@ source = "spec"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
 
 [[record]]
+name = "joint_record_freedom_lane"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A lane is u32 `1` followed by 51 bytes from the marked self-reference through the freedom code"
+size = 55
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs"
+note = "Offsets start at the lane's u32 `1`. A joint record stores one lane per degree of freedom; zero bytes can separate lanes."
+
+[[record.field]]
+name = "presence"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A lane is u32 `1`"
+
+[[record.field]]
+name = "self_reference_marker"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "51 bytes from the marked self-reference through the freedom code"
+
+[[record.field]]
+name = "self_reference_index"
+offset = 5
+type = "u64"
+source = "spec"
+anchor = "51 bytes from the marked self-reference through the freedom code"
+
+[[record.field]]
+name = "limit_flags"
+offset = 15
+type = "u8"
+source = "spec"
+anchor = "the two limit flags and the rest flag eleven bytes after the self-reference"
+
+[[record.field]]
+name = "maximum"
+offset = 27
+type = "f64"
+source = "spec"
+anchor = "the maximum, minimum and rest f64 values twenty-three bytes after it"
+
+[[record.field]]
+name = "freedom_code"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "the u32 freedom code forty-seven bytes after it"
+
+[[record.gap]]
+offset = 13
+size = 2
+note = "Bytes between the self-reference and the limit flags."
+
+[[record.gap]]
+offset = 16
+size = 11
+note = "The second limit flag, the rest flag and the bytes before the maximum."
+
+[[record.gap]]
+offset = 35
+size = 16
+note = "The minimum and the rest value, both f64 after the maximum."
+
+[[record]]
 name = "compact_body_operand_reference_prefix"
 kind = "byte"
 section = "Assembly operands"
@@ -58018,6 +58946,2383 @@ offset = 55
 type = "u32"
 source = "spec"
 anchor = "the typed body-operand reference prefix has 59 bytes"
+
+
+[[record]]
+name = "current_extrude_tapered_through_all_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+size = 39
+note = "Offsets are relative to the first-side extent word."
+
+[[record.field]]
+name = "first_side_extent"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 4
+
+[[record.field]]
+name = "separator"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+[[record.field]]
+name = "first_control"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 2
+
+[[record.field]]
+name = "target_option"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 1
+
+[[record.field]]
+name = "second_side_extent"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 4
+
+[[record.field]]
+name = "zero_run_2"
+offset = 17
+type = "bytes[2]"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = [0, 0]
+
+[[record.field]]
+name = "second_control"
+offset = 19
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 2
+
+[[record.field]]
+name = "second_taper_reference"
+offset = 23
+type = "bytes[11]"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+
+[[record.field]]
+name = "post_taper_separator"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+[[record.field]]
+name = "measurement"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+# --- §3.1 Assembly operands: GeometricRelationship scope --------------------
+
+[[record]]
+name = "geometric_relationship_linear_relation"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A linear relation record has type GUID `019B95B1-BD83-4A94-9490-F43DD0E6B624` and is 170 bytes."
+size = 170
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
+
+[[record.gap]]
+offset = 0
+size = 22
+note = "Indexed relation header and zero run."
+
+[[record.field]]
+name = "relation_code"
+offset = 22
+type = "u8"
+source = "spec"
+anchor = "Its relation code is the u8 at offset 22."
+
+[[record.gap]]
+offset = 23
+size = 5
+note = "Zero run before the owner reference."
+
+[[record.field]]
+name = "owner"
+offset = 28
+type = "bytes[11]"
+source = "spec"
+anchor = "The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise."
+
+[[record.field]]
+name = "flip_word"
+offset = 39
+type = "u32"
+source = "spec"
+anchor = "The scalar-parameter owner is the marked reference at offset 28, and the u32 flip word at offset 39 is 1 for a flipped constraint and 2 otherwise."
+
+[[record.gap]]
+offset = 43
+size = 4
+note = "The u32 one before the first point reference."
+
+[[record.field]]
+name = "first_point"
+offset = 47
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.gap]]
+offset = 58
+size = 4
+note = "The u32 one before the first locator reference."
+
+[[record.field]]
+name = "first_locator"
+offset = 62
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.field]]
+name = "component"
+offset = 73
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.gap]]
+offset = 84
+size = 4
+note = "The u32 one before the first group reference."
+
+[[record.field]]
+name = "first_group"
+offset = 88
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.gap]]
+offset = 99
+size = 4
+note = "The u32 one before the second group reference."
+
+[[record.field]]
+name = "second_group"
+offset = 103
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.gap]]
+offset = 114
+size = 4
+note = "The u32 one before the second point reference."
+
+[[record.field]]
+name = "second_point"
+offset = 118
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.gap]]
+offset = 129
+size = 4
+note = "The u32 one before the second locator reference."
+
+[[record.field]]
+name = "second_locator"
+offset = 133
+type = "bytes[11]"
+source = "spec"
+anchor = "The linear form places them at offsets 47, 62, 73, 88, 103, 118, and 133"
+
+[[record.gap]]
+offset = 144
+size = 3
+note = "Three bytes before the record-timestamp reference."
+
+[[record.field]]
+name = "timestamp_table"
+offset = 147
+type = "bytes[11]"
+source = "spec"
+anchor = "follows at offset 147 in the linear form and at offset 148 in the angular form"
+
+[[record.gap]]
+offset = 158
+size = 1
+note = "Zero byte before the scope backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 159
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope backlink is the last eleven bytes of the record."
+
+[[record]]
+name = "geometric_relationship_angular_relation"
+kind = "byte"
+section = "Assembly operands"
+anchor = "An angular relation record has type GUID `D24DAEB6-3BD6-4E98-9AA6-44AC73FED8E1` and is 171 bytes."
+size = 171
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed relation header and zero run."
+
+[[record.field]]
+name = "owner"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "Its scalar-parameter owner is the marked reference at offset 21."
+
+[[record.gap]]
+offset = 32
+size = 16
+note = "Zero run and two u32 words before the first point reference."
+
+[[record.field]]
+name = "first_point"
+offset = 48
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.gap]]
+offset = 59
+size = 4
+note = "The u32 one before the first locator reference."
+
+[[record.field]]
+name = "first_locator"
+offset = 63
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.field]]
+name = "component"
+offset = 74
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.gap]]
+offset = 85
+size = 4
+note = "The u32 one before the first group reference."
+
+[[record.field]]
+name = "first_group"
+offset = 89
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.gap]]
+offset = 100
+size = 4
+note = "The u32 one before the second group reference."
+
+[[record.field]]
+name = "second_group"
+offset = 104
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.gap]]
+offset = 115
+size = 4
+note = "The u32 one before the second point reference."
+
+[[record.field]]
+name = "second_point"
+offset = 119
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.gap]]
+offset = 130
+size = 4
+note = "The u32 one before the second locator reference."
+
+[[record.field]]
+name = "second_locator"
+offset = 134
+type = "bytes[11]"
+source = "spec"
+anchor = "and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134"
+
+[[record.gap]]
+offset = 145
+size = 3
+note = "Three bytes before the record-timestamp reference."
+
+[[record.field]]
+name = "timestamp_table"
+offset = 148
+type = "bytes[11]"
+source = "spec"
+anchor = "follows at offset 147 in the linear form and at offset 148 in the angular form"
+
+[[record.gap]]
+offset = 159
+size = 1
+note = "Zero byte before the scope backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 160
+type = "bytes[11]"
+source = "spec"
+anchor = "The scope backlink is the last eleven bytes of the record."
+
+[[record]]
+name = "geometric_relationship_group"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A construction group of a constraint has type GUID `2CA5A1CD-C99B-4C9B-91AF-57989148E841`"
+size = 144
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Indexed group header and zero run."
+
+[[record.field]]
+name = "member_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "Its u32 member count at offset 21 is 1."
+
+[[record.field]]
+name = "selection"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "Its marked member reference at offset 25 names a face-recipe selection"
+
+[[record.field]]
+name = "first_locator"
+offset = 36
+type = "bytes[11]"
+source = "spec"
+anchor = "The marked references at offsets 36 and 47 name the group's two operand locators."
+
+[[record.field]]
+name = "second_locator"
+offset = 47
+type = "bytes[11]"
+source = "spec"
+anchor = "The marked references at offsets 36 and 47 name the group's two operand locators."
+
+[[record.gap]]
+offset = 58
+size = 86
+note = "Carrier reference, timestamp reference, and scope backlink."
+
+[[record]]
+name = "geometric_relationship_point"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A point-data record of a constraint has type GUID `69EE2FA7-BCC7-449E-9CA9-976CEFDFED44`, version 3, and is 217 bytes."
+size = 217
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
+
+[[record.gap]]
+offset = 0
+size = 42
+note = "Indexed point-data header and prefix."
+
+[[record.field]]
+name = "position"
+offset = 42
+type = "f64[3]"
+source = "spec"
+anchor = "Its point3d in centimetres is three f64 values at offset 42."
+
+[[record.field]]
+name = "reference_type"
+offset = 66
+type = "u32"
+source = "spec"
+anchor = "Its u32 reference type at offset 66 is 5 or 11."
+
+[[record.field]]
+name = "direction"
+offset = 70
+type = "f64[3]"
+source = "spec"
+anchor = "Three f64 values of -1.0 follow at offset 70."
+
+[[record.field]]
+name = "selection_count"
+offset = 94
+type = "u32"
+source = "spec"
+anchor = "Its u32 selection count at offset 94 is 1, and the marked selection reference is at offset 98."
+
+[[record.field]]
+name = "selection"
+offset = 98
+type = "bytes[11]"
+source = "spec"
+anchor = "Its u32 selection count at offset 94 is 1, and the marked selection reference is at offset 98."
+
+[[record.field]]
+name = "first_locator"
+offset = 109
+type = "bytes[11]"
+source = "spec"
+anchor = "The marked references at offsets 109 and 120 name the point's two operand locators."
+
+[[record.field]]
+name = "second_locator"
+offset = 120
+type = "bytes[11]"
+source = "spec"
+anchor = "The marked references at offsets 109 and 120 name the point's two operand locators."
+
+[[record.gap]]
+offset = 131
+size = 86
+note = "Carrier reference, timestamp reference, and scope backlink."
+
+[[record]]
+name = "geometric_relationship_operand_locator"
+kind = "byte"
+section = "Assembly operands"
+anchor = "An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1."
+size = 97
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
+
+[[record.gap]]
+offset = 0
+size = 56
+note = "Indexed locator header and prefix."
+
+[[record.field]]
+name = "operation_table"
+offset = 56
+type = "bytes[11]"
+source = "spec"
+anchor = "Its marked reference at offset 56 names the operation table of the occurrence that the locator selects."
+
+[[record.field]]
+name = "identity_flag"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1."
+
+[[record.gap]]
+offset = 68
+size = 29
+note = "Zero separator, scope backlink, wrapper reference, discriminator, and zero tail."
+
+[[record]]
+name = "geometric_relationship_selection_prefix"
+kind = "byte"
+section = "Assembly operands"
+anchor = "Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units."
+size = 190
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/geometric_relationship.rs"
+note = "Offsets are relative to the selection indexed header. The recipe fields follow the prefix."
+
+[[record.gap]]
+offset = 0
+size = 38
+note = "Indexed selection header and the nested-record prefix."
+
+[[record.field]]
+name = "asset_length"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units."
+
+[[record.field]]
+name = "asset_uuid"
+offset = 42
+type = "bytes[72]"
+source = "spec"
+anchor = "Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units."
+
+[[record.field]]
+name = "context_length"
+offset = 114
+type = "u32"
+source = "spec"
+anchor = "Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units."
+
+[[record.field]]
+name = "context_uuid"
+offset = 118
+type = "bytes[72]"
+source = "spec"
+anchor = "Each selection stores a u32 36 at offset 38, the asset UUID as 36 UTF-16 code units, a u32 36, and the context UUID as 36 UTF-16 code units."
+
+[[record]]
+name = "external_derive_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs"
+kind = "byte"
+section = "1.5"
+anchor = "A derive operation is stored as one `ExternalDerived` record"
+size = 24
+note = "Offsets are relative to the primary indexed header of an ExternalDerived record. The counted result elements start at the end of the prefix."
+
+[[record.gap]]
+offset = 0
+size = 19
+note = "The indexed header and eight zero bytes precede the result marker."
+
+[[record.field]]
+name = "result_marker"
+offset = 19
+type = "u8"
+source = "spec"
+anchor = "A derive operation is stored as one `ExternalDerived` record"
+value = 1
+
+[[record.field]]
+name = "result_count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "A derive operation is stored as one `ExternalDerived` record"
+
+[[record]]
+name = "external_derive_result"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs"
+kind = "byte"
+section = "1.5"
+anchor = "Each result element is `u8 1`"
+size = 15
+note = "Offsets are relative to the start of one result element."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Each result element is `u8 1`"
+value = 1
+
+[[record.field]]
+name = "target"
+offset = 1
+type = "u64"
+source = "spec"
+anchor = "Each result element is `u8 1`"
+
+[[record.field]]
+name = "zero"
+offset = 9
+type = "bytes[2]"
+source = "spec"
+anchor = "Each result element is `u8 1`"
+
+[[record.field]]
+name = "flag"
+offset = 11
+type = "u32"
+source = "spec"
+anchor = "Each result element is `u8 1`"
+
+[[record]]
+name = "external_derive_element"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs"
+kind = "byte"
+section = "1.5"
+anchor = "A cross-document typed reference element follows"
+size = 59
+note = "Offsets are relative to the start of one cross-document typed reference element."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+value = 1
+
+[[record.field]]
+name = "target"
+offset = 1
+type = "u64"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+
+[[record.field]]
+name = "document_marker"
+offset = 9
+type = "u8"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+value = 1
+
+[[record.field]]
+name = "document_key"
+offset = 10
+type = "u64"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+
+[[record.field]]
+name = "separator"
+offset = 18
+type = "u8"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+value = 0
+
+[[record.field]]
+name = "type_guid_length"
+offset = 19
+type = "u32"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+value = 36
+
+[[record.field]]
+name = "type_guid_ascii"
+offset = 23
+type = "bytes[36]"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+
+[[record]]
+name = "operation_table_path_ordinals"
+kind = "slot"
+section = "1.4"
+anchor = "a u32 equal to the path count"
+parsed_by = "crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs"
+
+[[record.field]]
+name = "marker"
+type = "u8"
+value = 2
+source = "spec"
+anchor = "byte `02`, a u32 equal to the path count"
+
+[[record.field]]
+name = "count"
+type = "u32"
+source = "spec"
+anchor = "a u32 equal to the path count"
+
+[[record.field]]
+name = "ordinals"
+type = "array"
+source = "spec"
+anchor = "that many u32 path ordinals"
+
+[[record]]
+name = "cut_paste_identity_frame"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The compact CutPaste prefix"
+size = 266
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[72]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "occurrence_key"
+offset = 72
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 148
+type = "bytes[3]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "reference_count"
+offset = 151
+type = "u32"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 155
+type = "bytes[11]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "history_state"
+offset = 166
+type = "u32"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "kind"
+offset = 170
+type = "bytes[20]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "scope_tail"
+offset = 190
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record]]
+name = "cut_paste_matrix_frame"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The compact CutPaste prefix"
+size = 394
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[72]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "target_matrix"
+offset = 72
+type = "f64[16]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "occurrence_key"
+offset = 200
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 276
+type = "bytes[3]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "reference_count"
+offset = 279
+type = "u32"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 283
+type = "bytes[11]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "history_state"
+offset = 294
+type = "u32"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "kind"
+offset = 298
+type = "bytes[20]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "scope_tail"
+offset = 318
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record]]
+name = "cut_paste_shifted_matrix_frame"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The compact CutPaste prefix"
+size = 398
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "target_matrix"
+offset = 76
+type = "f64[16]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "occurrence_key"
+offset = 204
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 280
+type = "bytes[3]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "reference_count"
+offset = 283
+type = "u32"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 287
+type = "bytes[11]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "history_state"
+offset = 298
+type = "u32"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "kind"
+offset = 302
+type = "bytes[20]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record.field]]
+name = "scope_tail"
+offset = 322
+type = "bytes[76]"
+source = "spec"
+anchor = "The compact CutPaste prefix"
+
+[[record]]
+name = "cut_paste_typed_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The typed CutPaste prefix"
+size = 232
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "removal_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 72
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "companion_flag"
+offset = 123
+type = "u8"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 124
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "zero_run_4"
+offset = 175
+type = "bytes[4]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 179
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "placement_flag"
+offset = 230
+type = "u8"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "identity_flag"
+offset = 231
+type = "u8"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record]]
+name = "cut_paste_typed_identity_frame"
+kind = "byte"
+section = "3.1"
+anchor = "The typed CutPaste prefix"
+size = 586
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[232]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "occurrence_key"
+offset = 232
+type = "bytes[76]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 308
+type = "bytes[3]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "reference_count"
+offset = 311
+type = "u32"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 315
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "history_state"
+offset = 366
+type = "u32"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "kind"
+offset = 370
+type = "bytes[20]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "scope_tail"
+offset = 390
+type = "bytes[196]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record]]
+name = "cut_paste_typed_matrix_frame"
+kind = "byte"
+section = "3.1"
+anchor = "The typed CutPaste prefix"
+size = 714
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[232]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "target_matrix"
+offset = 232
+type = "f64[16]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "occurrence_key"
+offset = 360
+type = "bytes[76]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 436
+type = "bytes[3]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "reference_count"
+offset = 439
+type = "u32"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 443
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "history_state"
+offset = 494
+type = "u32"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "kind"
+offset = 498
+type = "bytes[20]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "scope_tail"
+offset = 518
+type = "bytes[196]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record]]
+name = "cut_paste_typed_shifted_matrix_frame"
+kind = "byte"
+section = "3.1"
+anchor = "The typed CutPaste prefix"
+size = 718
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[236]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "target_matrix"
+offset = 236
+type = "f64[16]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "occurrence_key"
+offset = 364
+type = "bytes[76]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "zero_run"
+offset = 440
+type = "bytes[3]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "reference_count"
+offset = 443
+type = "u32"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "relation_reference"
+offset = 447
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "history_state"
+offset = 498
+type = "u32"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "kind"
+offset = 502
+type = "bytes[20]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record.field]]
+name = "scope_tail"
+offset = 522
+type = "bytes[196]"
+source = "spec"
+anchor = "The typed CutPaste prefix"
+
+[[record]]
+name = "paste_typed_context_owner_tail"
+kind = "byte"
+section = "3.1"
+anchor = "The typed context owner tail"
+size = 172
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "collection_reference"
+offset = 0
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed context owner tail"
+
+[[record.field]]
+name = "companion_reference"
+offset = 51
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed context owner tail"
+
+[[record.field]]
+name = "paired_header"
+offset = 102
+type = "bytes[11]"
+source = "spec"
+anchor = "The typed context owner tail"
+
+[[record.field]]
+name = "zero_run"
+offset = 113
+type = "bytes[8]"
+source = "spec"
+anchor = "The typed context owner tail"
+
+[[record.field]]
+name = "component_reference"
+offset = 121
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed context owner tail"
+
+[[record]]
+name = "cut_paste_wide_world_locator"
+kind = "byte"
+section = "3.1"
+anchor = "The CutPaste wide world locator"
+size = 225
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_run_28"
+offset = 11
+type = "bytes[28]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "prefix_word"
+offset = 39
+type = "u32"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_run_13"
+offset = 43
+type = "bytes[13]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "construction_reference"
+offset = 56
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "identity_flag"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "source_world_matrix"
+offset = 68
+type = "f64[16]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_separator"
+offset = 196
+type = "u8"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "scope_backlink"
+offset = 197
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "wrapper_reference"
+offset = 208
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "discriminator"
+offset = 219
+type = "u32"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_tail"
+offset = 223
+type = "bytes[2]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record]]
+name = "cut_paste_wide_world_identity_locator"
+kind = "byte"
+section = "3.1"
+anchor = "The CutPaste wide world locator"
+size = 97
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_run_28"
+offset = 11
+type = "bytes[28]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "prefix_word"
+offset = 39
+type = "u32"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_run_13"
+offset = 43
+type = "bytes[13]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "construction_reference"
+offset = 56
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "identity_flag"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_separator"
+offset = 68
+type = "u8"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "scope_backlink"
+offset = 69
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "wrapper_reference"
+offset = 80
+type = "bytes[11]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "discriminator"
+offset = 91
+type = "u32"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record.field]]
+name = "zero_tail"
+offset = 95
+type = "bytes[2]"
+source = "spec"
+anchor = "The CutPaste wide world locator"
+
+[[record]]
+name = "end_anchored_scope_tail_suffix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
+kind = "byte"
+section = "Records of a sketch-and-extrude design"
+anchor = "The end-anchored suffix is 15 bytes"
+size = 15
+note = "Relative to frame end minus 15. Admission requires a nonzero ordinal, zero prefix word, empty label and zero associated count. Flags are Boolean; state at tail offset 16 is zero when s0 is zero. The reference is untyped local with a nonzero target."
+
+[[record.field]]
+name = "no_result"
+offset = 0
+type = "bool8"
+source = "spec"
+anchor = "`s0` at offset 0"
+
+[[record.field]]
+name = "rolled_back"
+offset = 1
+type = "bool8"
+source = "spec"
+anchor = "`s1` at offset 1"
+
+[[record.field]]
+name = "timestamp_reference"
+offset = 2
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference at offset 2"
+
+[[record.field]]
+name = "zero_bytes"
+offset = 13
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes at offset 13"
+value = [0, 0]
+
+[[record]]
+name = "class_323_two_sided_through_all_extrude_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+size = 140
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/compact_through_all.rs"
+note = "Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "prefix_constant"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 1
+
+[[record.field]]
+name = "zero_run_3"
+offset = 24
+type = "bytes[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "operation"
+offset = 27
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 2
+
+[[record.field]]
+name = "direction"
+offset = 31
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 2
+
+[[record.field]]
+name = "face_extend"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 0
+
+[[record.field]]
+name = "direction_reversed"
+offset = 39
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 0
+
+[[record.field]]
+name = "geometry_kind"
+offset = 40
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 1
+
+[[record.field]]
+name = "start_support"
+offset = 41
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 0
+
+[[record.field]]
+name = "normal_padding"
+offset = 42
+type = "bytes[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "profile_normal"
+offset = 45
+type = "f64[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "absent_slots"
+offset = 69
+type = "bytes[3]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "trailing_reference"
+offset = 72
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "second_body_group_reference"
+offset = 83
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "first_taper_reference"
+offset = 94
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "absent_first_body_group"
+offset = 105
+type = "u8"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+[[record.field]]
+name = "first_side_extent"
+offset = 106
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 4
+
+[[record.field]]
+name = "extent_separator"
+offset = 110
+type = "bytes[9]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "second_side_extent"
+offset = 119
+type = "u32"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = 4
+
+[[record.field]]
+name = "second_taper_padding"
+offset = 123
+type = "bytes[6]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+value = [0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "second_taper_reference"
+offset = 129
+type = "bytes[11]"
+source = "spec"
+anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
+
+
+[[record]]
+name = "class_323_two_sided_through_all_extrude_frame"
+kind = "byte"
+section = "3.1"
+anchor = "The frame is 474 bytes, with nine ordered references counted at offset 262"
+size = 474
+
+[[record.gap]]
+offset = 0
+size = 262
+note = "Operation prefix and scope envelope."
+
+[[record.field]]
+name = "reference_count"
+offset = 262
+type = "u32"
+value = 9
+source = "spec"
+anchor = "The frame is 474 bytes, with nine ordered references counted at offset 262"
+
+[[record.field]]
+name = "reference_table"
+offset = 266
+type = "bytes[99]"
+source = "spec"
+anchor = "The frame is 474 bytes, with nine ordered references counted at offset 262"
+
+[[record.gap]]
+offset = 365
+size = 109
+note = "History state, feature kind, and scope tail."
+
+[[record]]
+name = "circular_pattern_linked_axis_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+size = 241
+note = "The paired header starts at offset 241."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "selection_kind"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+value = 8
+
+[[record.field]]
+name = "origin"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "displacement"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "zero_run_16"
+offset = 73
+type = "bytes[16]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "control"
+offset = 89
+type = "u32"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+value = 7
+
+[[record.field]]
+name = "spacing_flag"
+offset = 93
+type = "u8"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+value = 0
+
+[[record.field]]
+name = "negative_ones"
+offset = 94
+type = "f64[3]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "selection_count"
+offset = 118
+type = "u32"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "selection_reference"
+offset = 122
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "selection_link_one"
+offset = 133
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "selection_link_two"
+offset = 144
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "auxiliary_count"
+offset = 155
+type = "u32"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 159
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "role"
+offset = 170
+type = "u64"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "zero_run_after_role"
+offset = 178
+type = "bytes[10]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "opaque_index"
+offset = 188
+type = "u32"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "opaque_scalar"
+offset = 192
+type = "f64"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "opaque_index_repeat"
+offset = 200
+type = "u32"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "index_plus_two_reference"
+offset = 204
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "separator_flag"
+offset = 215
+type = "u8"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "separator_zero_run"
+offset = 216
+type = "bytes[2]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "index_plus_one_reference"
+offset = 218
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "scope_separator"
+offset = 229
+type = "u8"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+[[record.field]]
+name = "scope_reference"
+offset = 230
+type = "bytes[11]"
+source = "spec"
+anchor = "The linked circular-pattern axis frame has 241 bytes."
+
+
+[[record]]
+name = "assembly_ownerless_as_built_scope"
+kind = "byte"
+section = "Assembly operands"
+anchor = "An ownerless As-built scope"
+size = 334
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/assembly.rs", "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_alignment.rs"]
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Fields outside the connector reference run."
+
+[[record.field]]
+name = "first_leading_reference"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "second_leading_reference"
+offset = 32
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "locator_count"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 51
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 62
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.field]]
+name = "joint_reference"
+offset = 73
+type = "bytes[11]"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.gap]]
+offset = 84
+size = 79
+note = "Fields outside the connector reference run."
+
+[[record.field]]
+name = "reference_count"
+offset = 163
+type = "u32"
+source = "spec"
+anchor = "An ownerless As-built scope"
+
+[[record.gap]]
+offset = 167
+size = 167
+note = "Reference members, family name and scope tail."
+
+[[record]]
+name = "joint_origin_direct_carrier_399"
+kind = "byte"
+section = "3.1"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+size = 399
+
+[[record.gap]]
+offset = 0
+size = 48
+note = "Carrier fields outside the solved-frame prefix and backlink."
+
+[[record.field]]
+name = "prefix_marker"
+offset = 48
+type = "u8"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record.field]]
+name = "construction_reference"
+offset = 49
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record.field]]
+name = "reference_suffix"
+offset = 60
+type = "bytes[9]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "matrix"
+offset = 69
+type = "f64[16]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record.gap]]
+offset = 197
+size = 191
+note = "Carrier fields outside the solved-frame prefix and backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 388
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+
+[[record]]
+name = "assembly_ownerless_as_built_scope_378"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+size = 378
+
+[[record.gap]]
+offset = 0
+size = 43
+note = "Fields outside the counted owner and connector runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "additional_owners"
+offset = 47
+type = "bytes[22]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "locator_count"
+offset = 69
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 73
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 84
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "joint_reference"
+offset = 95
+type = "bytes[11]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.gap]]
+offset = 106
+size = 79
+note = "Fields outside the counted owner and connector runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 185
+type = "u32"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.field]]
+name = "reference_members"
+offset = 189
+type = "bytes[77]"
+source = "spec"
+anchor = "The ownerless As-built form has a counted limit-owner extension"
+
+[[record.gap]]
+offset = 266
+size = 112
+note = "Scope state, family name and tail."
+
+[[record]]
+name = "assembly_placement_as_built_scope_382"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+size = 382
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "property_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 25
+size = 22
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "locator_count"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 55
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 66
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 77
+size = 90
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 167
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "reference_members"
+offset = 171
+type = "bytes[99]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 270
+size = 112
+note = "State, family name and scope tail."
+
+[[record]]
+name = "assembly_placement_as_built_scope_426"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+size = 426
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "property_presence"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "property_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 25
+size = 22
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "additional_owner_count"
+offset = 47
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "additional_owners"
+offset = 51
+type = "bytes[22]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "locator_count"
+offset = 73
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "first_locator_reference"
+offset = 77
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "second_locator_reference"
+offset = 88
+type = "bytes[11]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 99
+size = 90
+note = "Fields outside the property and owner runs."
+
+[[record.field]]
+name = "reference_count"
+offset = 189
+type = "u32"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.field]]
+name = "reference_members"
+offset = 193
+type = "bytes[121]"
+source = "spec"
+anchor = "A placement-ordered wide As-built scope with a present empty property block"
+
+[[record.gap]]
+offset = 314
+size = 112
+note = "State, family name and scope tail."
+
+[[record]]
+name = "assembly_version_four_guid_scope"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+size = 810
+
+[[record.field]]
+name = "reference_count"
+offset = 650
+type = "u32"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_connector_guid"
+offset = 182
+type = "bytes[76]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_connector_guid"
+offset = 404
+type = "bytes[76]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_transform"
+offset = 54
+type = "f64[16]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_transform"
+offset = 276
+type = "f64[16]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "angle_owner"
+offset = 484
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "z_owner"
+offset = 495
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "x_owner"
+offset = 506
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "y_owner"
+offset = 517
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "first_locator"
+offset = 538
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "second_locator"
+offset = 549
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.field]]
+name = "joint_reference"
+offset = 560
+type = "bytes[11]"
+source = "spec"
+anchor = "The expanded version-four scope with connector GUIDs spans 810 bytes."
+
+[[record.gap]]
+offset = 0
+size = 54
+note = "Version-four prologue."
+
+[[record.gap]]
+offset = 258
+size = 18
+note = "Connector separator."
+
+[[record.gap]]
+offset = 480
+size = 4
+note = "Owner-run prefix."
+
+[[record.gap]]
+offset = 528
+size = 10
+note = "Locator-run prefix."
+
+[[record.gap]]
+offset = 571
+size = 79
+note = "Scope state before the reference table."
+
+[[record.gap]]
+offset = 654
+size = 156
+note = "Four marked table references and version-four scope tail."
+
+[[record]]
+name = "base_feature_typed_result_scope_tail"
+kind = "slot"
+section = "3.1"
+anchor = "The ordinary result-body form also has an inline-typed spelling"
+note = "The scope tail GUID starts 79 bytes before the reference count. The kind starts 63 bytes after the count."
+
+[[record.field]]
+name = "guid_to_reference_count"
+type = "bytes[79]"
+source = "spec"
+note = "LP-UTF16 GUID and the bytes before the reference count."
+anchor = "The ordinary result-body form also has an inline-typed spelling"
+
+[[record.field]]
+name = "reference_count_to_kind"
+type = "bytes[63]"
+source = "spec"
+note = "Reference count, one typed reference, and eight bytes."
+anchor = "The ordinary result-body form also has an inline-typed spelling"
 
 [[record]]
 name = "coil_matrix_boolean_section"

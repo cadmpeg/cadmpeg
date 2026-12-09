@@ -68,16 +68,23 @@ macro_rules! declare_records {
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
             /// The native ids of the ASM history states that hold a body.
-            /// The records of a merged archive name none.
-            pub(super) body_states: BTreeSet<String>,
+            /// The records of a merged archive name those of the root document.
+            pub(crate) body_states: BTreeSet<String>,
         }
 
         impl Records {
             /// The records of a merged archive.
-            pub(super) fn load(
+            pub(crate) fn load(
                 ctx: &DecodeContext<'_>,
                 namespace: &NativeNamespace,
             ) -> Result<Self, CodecError> {
+                let histories: Vec<AsmHistory> = namespace.arena_as_for_decode(ctx, HISTORIES)?;
+                let body_states = histories
+                    .iter()
+                    .filter(|history| crate::ids::document_prefix(&history.id).is_empty())
+                    .flat_map(AsmHistory::body_states)
+                    .map(str::to_owned)
+                    .collect();
                 Ok(Self {
                     $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
                     design_parameter_scopes: namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
@@ -93,12 +100,12 @@ macro_rules! declare_records {
                     )?,
                     design_configurations: namespace
                         .arena_as_for_decode(ctx, "design_configurations")?,
-                    histories: namespace.arena_as_for_decode(ctx, HISTORIES)?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
-                    body_states: BTreeSet::new(),
+                    body_states,
+                    histories,
                 })
             }
         }

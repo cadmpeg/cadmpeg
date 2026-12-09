@@ -17,7 +17,7 @@ use std::sync::Arc;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
-use crate::canonical::curve::CurveChart;
+use crate::canonical::curve::{CurveChart, CurveShape};
 use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
@@ -199,7 +199,23 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 }
             }
         }
-        let ends: Vec<(&str, &str)> = listed_coedges
+        let mut chain_coedges = listed_coedges.clone();
+        let mut detached = Vec::new();
+        if matches!(self.chart, Chart::Sphere(_)) {
+            chain_coedges.retain(|coedge| {
+                if self.detached_pole(coedge) {
+                    detached.push(*coedge);
+                    false
+                } else {
+                    true
+                }
+            });
+            if chain_coedges.is_empty() {
+                chain_coedges.clone_from(&listed_coedges);
+                detached.clear();
+            }
+        }
+        let ends: Vec<(&str, &str)> = chain_coedges
             .iter()
             .map(|coedge| self.owners.oriented_ends(coedge))
             .collect();
@@ -236,7 +252,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
         let coedges: Vec<&'ir Coedge> = traversal
             .order
             .iter()
-            .map(|index| listed_coedges[*index])
+            .map(|index| chain_coedges[*index])
             .collect();
         for vertex_use in ring.vertex_uses() {
             let after = coedges
@@ -262,13 +278,52 @@ impl<'ir> FaceFrame<'_, 'ir> {
             Err(MeasureFailure::Refusal(limit)) => return Err(MeasureFailure::Refusal(limit)),
             Err(failure) => Err(failure),
         };
+        let listed = Some(traversal.listed);
+        let mut coedges = coedges;
+        coedges.extend(detached);
         Ok(LoopResolution {
             face_loop,
             declared_role,
             coedges,
-            listed: Some(traversal.listed),
+            listed,
             outcome,
         })
+    }
+
+    /// Whether a coedge is a separate point component at a sphere pole.
+    pub(crate) fn detached_pole(&self, coedge: &'ir Coedge) -> bool {
+        if !matches!(self.chart, Chart::Sphere(_)) {
+            return false;
+        }
+        let Some(owner) = self.owners.loop_(coedge.owner_loop.as_str()) else {
+            return false;
+        };
+        if owner.coedges().len() <= 1 {
+            return false;
+        }
+        let (start, end) = self.owners.oriented_ends(coedge);
+        let isolated = start == end
+            && !owner
+                .coedges()
+                .iter()
+                .filter_map(|id| self.owners.coedge(id.as_str()))
+                .any(|other| {
+                    let (a, b) = self.owners.oriented_ends(other);
+                    other.id != coedge.id && (a == start || b == start)
+                });
+        let pole = self.edges.get(coedge.edge.as_str()).is_some_and(|edge| {
+            let Ok(curve) = &edge.curve else {
+                return false;
+            };
+            let CurveShape::Degenerate { point } = &curve.shape else {
+                return false;
+            };
+            self.owners.vertex_position(start).is_some_and(|vertex| {
+                self.body.point(vertex).distance(*point) <= self.alpha
+                    && self.chart.singular_at(*point, self.alpha)
+            })
+        });
+        isolated && pole
     }
 
     /// Whether another coedge of the same edge belongs to this face.
@@ -513,13 +568,18 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 
     /// The gap two consecutive pieces may leave: the sum of their edges'
-    /// tolerances, at least the face's allowance.
+    /// tolerances or pcurve fit tolerances, at least the face's allowance.
     fn join_allowance(&self, from: &Piece<'ir>, to: &Piece<'ir>) -> f64 {
         let tau = |piece: &Piece<'ir>| {
+            let fit = match &piece.source {
+                piece::Source::Pcurve { span, .. } => span.fit,
+                _ => 0.0,
+            };
             piece
                 .coedge
                 .and_then(|coedge| self.edges.get(coedge.edge.as_str()))
                 .map_or(0.0, |edge| edge.tau)
+                .max(fit)
         };
         self.alpha.max(tau(from) + tau(to))
     }
@@ -550,32 +610,31 @@ impl<'ir> FaceFrame<'_, 'ir> {
         }
         if let Some(pole) = pole {
             if from != to {
-                self.check_segment(eval, from_point, to_point, from, to)?;
+                self.check_segment(eval, [from_point, to_point], [from, to], allowance)?;
             }
             return Ok(Some(Piece::pole(pole, from, to, from_point)));
         }
         if from == to {
             return Ok(None);
         }
-        self.check_segment(eval, from_point, to_point, from, to)?;
+        self.check_segment(eval, [from_point, to_point], [from, to], allowance)?;
         let singular = self.chart.singular_at(from_point, self.alpha)
             && self.chart.singular_at(to_point, self.alpha);
         Ok(Some(Piece::segment(from, to, from_point, singular)))
     }
 
     /// Require the straight parameter segment between two junction points to
-    /// map within the allowance of both.
+    /// map within the junction's allowance of both.
     fn check_segment(
         &self,
         eval: &Eval<'_, '_>,
-        from_point: Point3,
-        to_point: Point3,
-        from: [f64; 2],
-        to: [f64; 2],
+        [from_point, to_point]: [Point3; 2],
+        [from, to]: [[f64; 2]; 2],
+        allowance: f64,
     ) -> Measure<()> {
         let middle = [from[0].midpoint(to[0]), from[1].midpoint(to[1])];
         let reached = self.chart.partials(eval, middle[0], middle[1])?.point;
-        if reached.distance(from_point) > self.alpha || reached.distance(to_point) > self.alpha {
+        if reached.distance(from_point) > allowance || reached.distance(to_point) > allowance {
             return Err(MeasureFailure::unavailable(
                 UnavailableReason::BoundaryNotClosed,
                 None,

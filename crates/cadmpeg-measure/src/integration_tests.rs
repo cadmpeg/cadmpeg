@@ -16,6 +16,7 @@ mod empty_scope;
 mod extrusion;
 mod findings;
 mod mass;
+mod meshes;
 mod nurbs;
 mod occurrences;
 mod offsets;
@@ -29,3 +30,5 @@ mod surfaces;
 mod tori;
 mod volume;
 mod witnesses;
+
+pub(crate) mod procedural;

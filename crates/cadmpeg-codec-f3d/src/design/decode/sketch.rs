@@ -2127,6 +2127,7 @@ fn decode_headers_for_indices_from_stream(
 pub(crate) fn decode_sketch_relations(
     scan: &ContainerScan,
     records: &[DesignRecordHeader],
+    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchRelation>, CodecError> {
     let mut out = Vec::new();
@@ -2143,6 +2144,7 @@ pub(crate) fn decode_sketch_relations(
         let scope = ids::native_scope(&entry.name);
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut framed_offsets = std::collections::HashSet::new();
+        let mut final_ones = 0usize;
         if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
             for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
                 let design_type = frame.design_type;
@@ -2189,7 +2191,7 @@ pub(crate) fn decode_sketch_relations(
                     &record,
                     &bytes[frame.start..frame.end],
                     (design_type.type_guid.as_str(), design_type.version),
-                    given_up,
+                    (&mut final_ones, given_up),
                 )?;
             }
         }
@@ -2216,8 +2218,14 @@ pub(crate) fn decode_sketch_relations(
                 record,
                 payload,
                 (design_type.type_guid.as_str(), design_type.version),
-                given_up,
+                (&mut final_ones, given_up),
             )?;
+        }
+        if final_ones != 0 {
+            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note(format!(
+                "{final_ones} sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
+                entry.name
+            )));
         }
     }
     Ok(out)
@@ -2229,16 +2237,19 @@ fn decode_sketch_relation_or_give_up(
     record: &DesignRecordHeader,
     payload: &[u8],
     (type_guid, version): (&str, u32),
-    given_up: &mut Vec<GivenUpFrame>,
+    (final_ones, given_up): (&mut usize, &mut Vec<GivenUpFrame>),
 ) -> Result<(), CodecError> {
     let previous = out.len();
-    let result = decode_sketch_relation_record(out, stream, record, payload, type_guid, version)
-        .and_then(|()| {
+    let result = decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version)
+        .and_then(|final_byte| {
             if out.len() == previous && SketchRelationClass::of(type_guid, version).is_some() {
                 Err(CodecError::malformed(
                     "F3D sketch relation has an unread member sequence",
                 ))
             } else {
+                if final_byte == Some(1) {
+                    *final_ones += 1;
+                }
                 Ok(())
             }
         });
@@ -2257,6 +2268,19 @@ fn decode_sketch_relation_or_give_up(
     .map(|_| ())
 }
 
+/// The final byte of a shared-grammar relation record whose mask and return
+/// count agree with `state` and `return_count`.
+pub(crate) fn plain_relation_final_byte(
+    record: &[u8],
+    state: u64,
+    return_count: usize,
+) -> Option<u8> {
+    let parsed = parse_classed_sketch_relation(record, SketchRelationClass::Plain).ok()??;
+    (parsed.state == state && parsed.return_members.len() == return_count)
+        .then_some(parsed.final_byte)
+}
+
+#[cfg(test)]
 pub(crate) fn decode_sketch_relation_record(
     out: &mut Vec<SketchRelation>,
     stream: &str,
@@ -2265,25 +2289,39 @@ pub(crate) fn decode_sketch_relation_record(
     type_guid: &str,
     version: u32,
 ) -> Result<(), CodecError> {
+    decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version).map(|_| ())
+}
+
+/// Decode one sketch relation and return its final byte when it is admitted.
+fn decode_admitted_sketch_relation(
+    out: &mut Vec<SketchRelation>,
+    stream: &str,
+    record: &DesignRecordHeader,
+    payload: &[u8],
+    type_guid: &str,
+    version: u32,
+) -> Result<Option<u8>, CodecError> {
     let Some(class) = SketchRelationClass::of(type_guid, version) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(mut parsed) = parse_classed_sketch_relation(payload, class)? else {
-        return Ok(());
+        return Ok(None);
     };
     if payload
         .get(parsed.parsed_end..)
         .is_none_or(|padding| padding.iter().any(|byte| *byte != 0))
     {
-        return Ok(());
+        return Ok(None);
     }
+    let final_byte = parsed.final_byte;
     let pattern = decode_pattern_definition(payload, &mut parsed);
     let Ok(definition) =
         crate::records::sketch_relations::SketchRelationDefinition::new(parsed.state, pattern)
     else {
-        return Ok(());
+        return Ok(None);
     };
-    admit_sketch_relation(out, stream, record, payload, parsed, definition)
+    admit_sketch_relation(out, stream, record, payload, parsed, definition)?;
+    Ok(Some(final_byte))
 }
 
 pub(crate) fn rectangular_pattern_flags(payload: &[u8]) -> Option<[u8; 3]> {
@@ -3203,6 +3241,42 @@ fn decode_indexed_sketch_text_head(
     .transpose()
 }
 
+/// Read the `textex_tag` class tail at `cursor`: the text-type enum, the flag
+/// byte that repeats it, the placement transform of frame text, the trailing
+/// run, and the owning-sketch reference, which ends the record. Returns the
+/// placement, whether the transform mirrors the text, and the owner.
+fn textex_class_tail(
+    payload: &[u8],
+    mut cursor: usize,
+) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+    // The flag byte repeats the enum, so a slot form that has desynchronized
+    // fails here instead of framing a transform out of whatever bytes the walk
+    // landed on.
+    let text_type = View::u32_le_at(payload, cursor)?;
+    (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
+    cursor = cursor.checked_add(5)?;
+    let (placement, mirrored) = match text_type {
+        0 => match read_text_placement(payload, &mut cursor)? {
+            FrameTextPlacement::Planar(placement) => (Some(placement), false),
+            FrameTextPlacement::Mirrored => (None, true),
+        },
+        1 => (None, false),
+        _ => return None,
+    };
+    cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
+    let owner = [0, TEXTEX_OWNER_PADDING].into_iter().find_map(|padding| {
+        let mut at = cursor.checked_add(padding)?;
+        payload
+            .get(cursor..at)?
+            .iter()
+            .all(|byte| *byte == 0)
+            .then_some(())?;
+        let owner = take_reference(payload, &mut at)?;
+        (at == payload.len()).then_some(owner)
+    })?;
+    Some((placement, mirrored, reference_index(&owner)?))
+}
+
 /// Read the alignment fields, text content, and class tail under one pair of
 /// slot forms, requiring the walk to end exactly on the owning-sketch
 /// reference.
@@ -3231,33 +3305,7 @@ fn decode_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        // The class tail opens with the text-type enum, which gates the placement
-        // transform: frame text stores a 4x4 transform, path text stores none. One
-        // flag byte follows the enum and repeats it, so a slot form that has
-        // desynchronized fails here instead of framing a transform out of whatever
-        // bytes the walk landed on.
-        let text_type = View::u32_le_at(payload, cursor)?;
-        (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
-        cursor = cursor.checked_add(5)?;
-        let (placement, mirrored) = match text_type {
-            0 => match read_text_placement(payload, &mut cursor)? {
-                FrameTextPlacement::Planar(placement) => (Some(placement), false),
-                FrameTextPlacement::Mirrored => (None, true),
-            },
-            1 => (None, false),
-            _ => return None,
-        };
-        cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
-        let owner = [0, TEXTEX_OWNER_PADDING].into_iter().find_map(|padding| {
-            let mut at = cursor.checked_add(padding)?;
-            payload
-                .get(cursor..at)?
-                .iter()
-                .all(|byte| *byte == 0)
-                .then_some(())?;
-            let owner = take_reference(payload, &mut at)?;
-            (at == payload.len()).then_some(owner)
-        })?;
+        let (placement, mirrored, owner) = textex_class_tail(payload, cursor)?;
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3271,7 +3319,7 @@ fn decode_sketch_text_tail(
             },
             text,
             font_weight,
-            owner_reference: reference_index(&owner)?,
+            owner_reference: owner,
             neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
         }))
     })()
@@ -3421,12 +3469,12 @@ fn decode_txt_tag_sketch_text_tail(
 }
 
 /// Read the indexed `textex_tag` tail. The member and alignment fields match
-/// the common text body. The indexed class then writes a fixed 35-byte suffix:
-/// a text-type u32, three fixed u32 values, a zero u32, a two-byte zero run,
-/// two positive f32 scales, and a five-byte zero run before the owning-sketch
-/// reference. The text-type values are the same frame (`0`) and path (`1`)
-/// discriminators used by the legacy class tail. The indexed suffix carries no
-/// neutral anchor or rotation; the source record is retained in full.
+/// the common text body. The indexed class then writes a text-type u32, the
+/// frame (`0`) or path (`1`) discriminator of the legacy class tail, and closes
+/// the record with the fixed suffix of [`indexed_text_suffix`]. Frame text can
+/// instead close with the rest of the legacy class tail ([`textex_class_tail`]).
+/// A record that closes with the fixed suffix carries no neutral anchor or
+/// rotation.
 fn decode_indexed_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
@@ -3450,33 +3498,15 @@ fn decode_indexed_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        if !matches!(View::u32_le_at(payload, cursor)?, 0 | 1)
-            || View::u32_le_at(payload, cursor.checked_add(4)?)? != 1
-            || View::u32_le_at(payload, cursor.checked_add(8)?)? != 256
-            || View::u32_le_at(payload, cursor.checked_add(12)?)? != 0
-            || View::u32_le_at(payload, cursor.checked_add(16)?)? != 0
-            || payload
-                .get(cursor.checked_add(20)?..cursor.checked_add(22)?)?
-                .iter()
-                .any(|byte| *byte != 0)
-        {
-            return None;
-        }
-        let mut scale_view = View::over_retained(payload);
-        scale_view.seek(cursor.checked_add(22)?)?;
-        let scale_u = scale_view.f32_le()?;
-        let scale_v = scale_view.f32_le()?;
-        if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
-            return None;
-        }
-        (payload
-            .get(scale_view.position()..cursor.checked_add(35)?)?
-            .iter()
-            .all(|byte| *byte == 0))
-        .then_some(())?;
-        cursor = cursor.checked_add(35)?;
-        let owner = take_reference(payload, &mut cursor)?;
-        (cursor == payload.len()).then_some(())?;
+        let text_type = View::u32_le_at(payload, cursor)?;
+        let suffix = matches!(text_type, 0 | 1)
+            .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
+            .flatten();
+        let (placement, mirrored, owner) = match (suffix, text_type) {
+            (Some(owner), _) => (None, false, owner),
+            (None, 0) => textex_class_tail(payload, cursor)?,
+            (None, _) => return None,
+        };
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3486,15 +3516,48 @@ fn decode_indexed_sketch_text_tail(
                 }),
                 first_reference: reference_index(&first_reference),
                 second_reference: reference_index(&second_reference),
-                placement: None,
+                placement,
             },
             text,
             font_weight,
-            owner_reference: reference_index(&owner)?,
-            neutral_orientation: horizontal_neutral && vertical_neutral,
+            owner_reference: owner,
+            neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
         }))
     })()
     .transpose()
+}
+
+/// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
+/// 256, 0, 0`, two zero bytes, two positive f32 scales, five zero bytes, and
+/// the owning-sketch reference, which ends the record. Returns the owner.
+fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
+    if View::u32_le_at(payload, at)? != 1
+        || View::u32_le_at(payload, at.checked_add(4)?)? != 256
+        || View::u32_le_at(payload, at.checked_add(8)?)? != 0
+        || View::u32_le_at(payload, at.checked_add(12)?)? != 0
+        || payload
+            .get(at.checked_add(16)?..at.checked_add(18)?)?
+            .iter()
+            .any(|byte| *byte != 0)
+    {
+        return None;
+    }
+    let mut scale_view = View::over_retained(payload);
+    scale_view.seek(at.checked_add(18)?)?;
+    let scale_u = scale_view.f32_le()?;
+    let scale_v = scale_view.f32_le()?;
+    if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
+        return None;
+    }
+    (payload
+        .get(scale_view.position()..at.checked_add(31)?)?
+        .iter()
+        .all(|byte| *byte == 0))
+    .then_some(())?;
+    let mut cursor = at.checked_add(31)?;
+    let owner = take_reference(payload, &mut cursor)?;
+    (cursor == payload.len()).then_some(())?;
+    reference_index(&owner)
 }
 
 fn decode_indexed_sketch_text_record_tail(
@@ -4484,6 +4547,7 @@ const SKETCH_CIRCULAR_TYPES: [(&str, u32, &str); 1] = [CURRENT_SKETCH_CIRCULAR_T
 const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
+const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
 
 /// Geometry grammar selected by a sketch curve's stable type identity and
 /// record version. Dynamic class tags are segment-local table ordinals and do
@@ -4495,6 +4559,7 @@ enum SketchCurveClass {
     Ellipse,
     Nurbs,
     TextFrameLine,
+    Conic,
 }
 
 impl SketchCurveClass {
@@ -4520,6 +4585,11 @@ impl SketchCurveClass {
             && module == "MSketch"
         {
             Some(Self::TextFrameLine)
+        } else if type_guid.eq_ignore_ascii_case(SKETCH_CONIC_TYPE.0)
+            && version == SKETCH_CONIC_TYPE.1
+            && module == SKETCH_CONIC_TYPE.2
+        {
+            Some(Self::Conic)
         } else {
             None
         }
@@ -4551,8 +4621,10 @@ fn decode_sketch_curve_identities_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchCurveIdentity>, CodecError> {
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
+    let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
+    let mut fixed_tails = 0usize;
     let mut ellipses = 0usize;
     let mut out = Vec::new();
     for frame in frames {
@@ -4635,14 +4707,19 @@ fn decode_sketch_curve_identities_with_frames(
                 )
             })
             .and_then(|_| planar_curve_tail(payload, geometry_offset));
+        conics += usize::from(matches!(geometry, Some(SketchCurveGeometry::Conic { .. })));
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
+        }
+        if planar_tail.is_some_and(|tail| tail.fixed) {
+            fixed_tails += 1;
         }
         if matches!(geometry, Some(SketchCurveGeometry::Ellipse { .. })) {
             ellipses += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
+            Some(SketchCurveGeometry::Conic { .. }) => false,
             Some(SketchCurveGeometry::Line { .. }) => geometry_offset
                 .checked_add(72)
                 .and_then(|offset| {
@@ -4710,6 +4787,16 @@ fn decode_sketch_curve_identities_with_frames(
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
+        )));
+    }
+    if fixed_tails != 0 {
+        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
+            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does; the reader emits no Fixed relation for them."
+        )));
+    }
+    if conics != 0 {
+        losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
+            "{conics} conic sketch curve(s) in {stream} keep their construction state unread; each is read as profile geometry."
         )));
     }
     Ok(out)
@@ -5179,17 +5266,20 @@ const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
 /// Bytes of the planar tail that the reference run, pad, and marker occupy.
 const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 
-/// Fields of the planar analytic tail after its reference run and zero pad.
+/// Fields of the planar analytic tail after its reference run and pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
     pub(crate) marker: u8,
     pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
+    /// The third pad byte after two references is `1`, which a fixed line stores.
+    pub(crate) fixed: bool,
 }
 
 /// Read the planar analytic tail that follows the payload at
-/// `geometry_offset`: `N` (1 to 3) marked references, `P` zero pad bytes,
+/// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
+/// except the third after two references, which is `0` or `1`),
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. `None` for a tail of another shape.
@@ -5209,11 +5299,13 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
         return None;
     }
     let pad = if references == 1 { 5 } else { 3 };
-    if tail
-        .get(cursor..cursor + pad)?
-        .iter()
-        .any(|&byte| byte != 0)
-    {
+    let pad_bytes = tail.get(cursor..cursor + pad)?;
+    let (zeros, fixed) = if references == 2 {
+        (&pad_bytes[..2], pad_bytes[2])
+    } else {
+        (pad_bytes, 0)
+    };
+    if zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
         return None;
     }
     let fields = cursor + pad;
@@ -5224,6 +5316,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
             marker: *tail.get(fields + 2)?,
             construction: Some(lane == 1),
             short: true,
+            fixed: fixed == 1,
         });
     }
     Some(PlanarCurveTail {
@@ -5236,6 +5329,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
                 _ => None,
             }),
         short: false,
+        fixed: fixed == 1,
     })
 }
 
@@ -5309,6 +5403,9 @@ fn decode_sketch_curve_geometry(
                         .map(|offset| (geometry, offset))
                 },
             )
+        }
+        SketchCurveClass::Conic => {
+            decode_conic(geometry_payload, record_at)?.map(|geometry| (geometry, 133))
         }
     };
     Ok(
@@ -5564,6 +5661,72 @@ fn decode_sketch_nurbs(
         ),
         points_at + 12 + point_count * 24,
     )))
+}
+
+/// Read a conic at offset 133: the f64 rho, a marked reference, the bytes `01
+/// 00`, the u32 degree, the outline-curve token, the knot, weight and
+/// control-point arrays (each `u32 count, u32 capacity, u32 8`), an f64, two
+/// Boolean bytes, and the first and last knots.
+fn decode_conic(
+    payload: &[u8],
+    record_at: usize,
+) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    let parsed = (|| {
+        let rho = View::f64_le_at(payload, 133)?;
+        // A marked same-segment reference: `01`, a u32 record index, six zero
+        // bytes.
+        if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
+            return None;
+        }
+        let mut cursor = 152usize;
+        if payload.get(cursor..cursor.checked_add(2)?)? != [1, 0] {
+            return None;
+        }
+        let degree = View::u32_le_at(payload, cursor.checked_add(2)?)?;
+        cursor = cursor.checked_add(6)?;
+        if payload.get(cursor..cursor.checked_add(8)?)? != TXT_TAG_OUTLINE_CURVE_TOKEN {
+            return None;
+        }
+        cursor = cursor.checked_add(8)?;
+        let mut arrays = [Vec::new(), Vec::new(), Vec::new()];
+        for (lanes, values) in [1usize, 1, 3].into_iter().zip(arrays.iter_mut()) {
+            let stored = View::u32_le_at(payload, cursor)?;
+            if View::u32_le_at(payload, cursor.checked_add(4)?)? < stored
+                || View::u32_le_at(payload, cursor.checked_add(8)?)? != 8
+            {
+                return None;
+            }
+            cursor = cursor.checked_add(12)?;
+            let count = cadmpeg_core::decode::bounded_len(
+                u64::from(stored),
+                lanes.checked_mul(8)?,
+                payload.len().checked_sub(cursor)?,
+            )?;
+            *values = sketch_scalar_values(payload, cursor, count.checked_mul(lanes)?)?;
+            cursor = cursor.checked_add(count.checked_mul(lanes)?.checked_mul(8)?)?;
+        }
+        let [knots, weights, coordinates] = arrays;
+        View::f64_le_at(payload, cursor)?;
+        if payload
+            .get(cursor.checked_add(8)?..cursor.checked_add(10)?)?
+            .iter()
+            .any(|byte| *byte > 1)
+            || View::f64_le_at(payload, cursor.checked_add(10)?)? != *knots.first()?
+            || View::f64_le_at(payload, cursor.checked_add(18)?)? != *knots.last()?
+        {
+            return None;
+        }
+        Some((rho, degree, knots, weights, coordinates))
+    })();
+    let Some((rho, degree, knots, weights, coordinates)) = parsed else {
+        return Ok(None);
+    };
+    let Some(geometry) =
+        admit_source_sketch_nurbs(degree, 0.0, knots, weights, &coordinates, record_at)?
+    else {
+        return Ok(None);
+    };
+    Ok(SketchCurveGeometry::conic_from_parts(rho, geometry).ok())
 }
 
 fn decode_legacy_sketch_nurbs(
@@ -5911,6 +6074,7 @@ struct ParsedSketchRelation {
     entity_genesis: Option<u64>,
     class_members: RelationClassMembers,
     return_members: Vec<crate::records::identity::Located<u32, usize>>,
+    final_byte: u8,
     parsed_end: usize,
 }
 
@@ -6257,8 +6421,8 @@ fn parse_relation_class_members(
 /// The payload is `u8 1`, a u32 count and that many `(reference, u32 relation
 /// ordinal)` pairs, the property-block presence byte and its block, the
 /// class-defined members, the `ParentNode` reference naming the owning sketch,
-/// a u64 constraint mask, a u32 count and that many bare references, and one
-/// zero byte. At relation base-class version 0 the leading byte is zero, the
+/// a u64 constraint mask, a u32 count and that many bare references, and a
+/// final u8 that is `0` or `1`. At relation base-class version 0 the leading byte is zero, the
 /// pair list is absent, and the mask is a u32. Both reference runs hold the
 /// same members; only the second is in semantic order.
 fn parse_classed_sketch_relation(
@@ -6327,7 +6491,8 @@ fn parse_classed_sketch_relation(
         for _ in 0..return_count {
             return_members.push(take_relation_reference(payload, &mut cursor)?);
         }
-        if payload.get(cursor) != Some(&0) {
+        let final_byte = *payload.get(cursor)?;
+        if final_byte > 1 {
             return None;
         }
         let parsed_end = cursor + 1;
@@ -6341,6 +6506,7 @@ fn parse_classed_sketch_relation(
             entity_genesis,
             class_members,
             return_members,
+            final_byte,
             parsed_end,
         }))
     })();

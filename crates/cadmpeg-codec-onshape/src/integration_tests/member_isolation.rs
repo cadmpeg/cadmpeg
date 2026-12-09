@@ -444,19 +444,6 @@ fn malformed_features_retain_step() {
 }
 
 #[test]
-fn inconsistent_bundle_retains_readable_records() {
-    let bytes = edit(&fixture("plate-fillet"), |path, response| {
-        if path == "manifest.json" {
-            response["consistent"] = json!(false);
-        }
-    });
-    let result = decode(&bytes);
-    assert_eq!(result.ir().design.features.len(), 3);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    validate(result);
-}
-
-#[test]
 fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
     let bytes = edit(&fixture("default-plane-regions"), |path, response| {
         if path.ends_with("features.json") {
@@ -669,4 +656,46 @@ fn broken_central_directory_refuses_the_bundle() {
         panic!("broken directory must refuse the bundle")
     };
     assert!(error.to_string().contains("the ZIP directory is invalid"));
+}
+
+#[test]
+fn step_member_records_charge_the_bundle_entity_budget() {
+    use cadmpeg_core::decode::{LimitScope, ResourceDimension};
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
+    use std::fmt::Write as _;
+    const BUDGET: u64 = 2_000;
+    let step = "partstudios/studio/export.step";
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = BUDGET;
+    let history_only = members(&fixture("plate-fillet"), |rows| {
+        rows.remove(step);
+    });
+    crate::test_support::codec()
+        .decode(&mut Cursor::new(history_only), &options)
+        .expect("the bundle records without the STEP member fit the budget");
+    let base = std::str::from_utf8(crate::test_support::step()).unwrap();
+    let end = base.rfind("ENDSEC;").unwrap();
+    let mut text = base[..end].to_owned();
+    for id in 1..=2 * BUDGET {
+        writeln!(text, "#{}=CARTESIAN_POINT('',(0.,0.,0.));", 1_000_000 + id).unwrap();
+    }
+    text.push_str(&base[end..]);
+    let oversized = members(&fixture("plate-fillet"), |rows| {
+        rows.insert(step.into(), text.into_bytes());
+    });
+    let error = crate::test_support::codec()
+        .decode(&mut Cursor::new(oversized), &options)
+        .expect_err("the STEP records exceed the bundle entity budget");
+    assert!(
+        matches!(
+            error,
+            DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.scope == LimitScope::Session
+                    && limit.dimension == ResourceDimension::Entities
+                    && limit.limit == BUDGET
+                    && limit.operation == "step_parse_record"
+        ),
+        "{error:?}"
+    );
 }

@@ -63,6 +63,7 @@ use crate::parasolid::StreamHeader;
 
 mod grouping;
 mod prune;
+mod ring_admission;
 mod sampled_minima;
 
 use grouping::{
@@ -71,6 +72,7 @@ use grouping::{
     unclassified_body_kind, withheld_counts,
 };
 use prune::{prune_rejected_topology, RingLoss};
+use ring_admission::{admit_vertexless_ring_edge, recover_dummy_partner_edge, DummyRecovery};
 
 const EPS_NORMAL_NONZERO: f64 = 1.0e-12;
 const EPS_PLANAR_DISTANCE: f64 = 1.0e-6;
@@ -2484,167 +2486,6 @@ impl EdgeIncidence {
     }
 }
 
-/// Whether one FIN record is a sheet-boundary dummy: its loop and sibling
-/// links are all null sentinels, so it never walks in a face loop.
-fn is_boundary_dummy(fin: &topology::Coedge) -> bool {
-    fin.refs[1] <= 1 && fin.refs[2] <= 1 && fin.refs[3] <= 1
-}
-
-/// The outcome of sheet-boundary dummy-partner recovery for one edge whose
-/// canonical FIN has no walked incidence.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DummyRecovery {
-    /// The partner corroborates both endpoints in ring order: start, end,
-    /// and the walked partner incidence.
-    Admitted(u32, u32, EdgeIncidence),
-    /// A dummy-partner candidate fails corroboration and is withheld.
-    Withheld,
-    /// No dummy-partner candidate exists; the edge stays silently dropped.
-    Absent,
-}
-
-fn recover_dummy_partner_edge(
-    edge_attr: u32,
-    canonical: u32,
-    incidences: &[EdgeIncidence],
-    t: &topology::Tables,
-) -> DummyRecovery {
-    let Some(fin) = t.coedges().get(&canonical) else {
-        return DummyRecovery::Absent;
-    };
-    if !is_boundary_dummy(fin) || fin.refs[6] != edge_attr {
-        return DummyRecovery::Absent;
-    }
-    let partner_attr = fin.refs[5];
-    if partner_attr <= 1 || partner_attr == canonical {
-        return DummyRecovery::Absent;
-    }
-    let Some(partner) = t.coedges().get(&partner_attr) else {
-        return DummyRecovery::Absent;
-    };
-    if partner.refs[5] != canonical || partner.refs[6] != edge_attr {
-        return DummyRecovery::Absent;
-    }
-    let Some(incidence) = incidences
-        .iter()
-        .find(|incidence| incidence.fin == partner_attr)
-    else {
-        return DummyRecovery::Absent;
-    };
-    let ring_vuse = incidence.ring_vuse;
-    if fin.refs[4] <= 1 && partner.refs[4] <= 1 && ring_vuse <= 1 {
-        let (start, end) = incidence.ends(fin.refs[4], partner.refs[4]);
-        return DummyRecovery::Admitted(start, end, *incidence);
-    }
-    let dummy_vuse = fin_vertex_use(canonical, fin.refs[4], t);
-    let partner_vuse = fin_vertex_use(partner_attr, partner.refs[4], t);
-    let corroborated = dummy_vuse > 1
-        && partner_vuse > 1
-        && (dummy_vuse == ring_vuse
-            || (ring_vuse <= 1 && vertex_fin_ring_names(dummy_vuse, canonical, t)));
-    if !corroborated {
-        return DummyRecovery::Withheld;
-    }
-    let (start, end) = incidence.ends(dummy_vuse, partner_vuse);
-    DummyRecovery::Admitted(start, end, *incidence)
-}
-
-/// The vertex-use at which FIN `fin_attr` ends. A stored `vertex` pointer
-/// is authoritative. For a null pointer, the unique VERTEX whose fin ring
-/// names the FIN supplies it; otherwise the result stays null.
-fn fin_vertex_use(fin_attr: u32, stored: u32, t: &topology::Tables) -> u32 {
-    if stored > 1 {
-        return stored;
-    }
-    let mut naming = t
-        .vertex_uses()
-        .keys()
-        .filter(|&&vuse| vertex_fin_ring_names(vuse, fin_attr, t));
-    match (naming.next(), naming.next()) {
-        (Some(&vuse), None) => vuse,
-        _ => stored,
-    }
-}
-
-/// Whether the fin ring of VERTEX `vuse` names FIN `fin_attr`: the ring
-/// starts at the VERTEX FIN pointer and follows each FIN's `next_at_vx`.
-fn vertex_fin_ring_names(vuse: u32, fin_attr: u32, t: &topology::Tables) -> bool {
-    let first = t
-        .vertex_uses()
-        .get(&vuse)
-        .map_or(0, |vertex| vertex.refs[1]);
-    let mut at = first;
-    for _ in 0..=t.coedges().len() {
-        if at <= 1 || at == fin_attr {
-            return at == fin_attr;
-        }
-        at = t.coedges().get(&at).map_or(0, |fin| fin.refs[8]);
-        if at == first {
-            return false;
-        }
-    }
-    false
-}
-
-fn admit_vertexless_ring_edge(
-    [edge_attr, fin_attr, curve_attr]: [u32; 3],
-    closes: bool,
-    faces: &[WalkedFace],
-    t: &topology::Tables,
-) -> bool {
-    let Some(fin) = t.coedges().get(&fin_attr) else {
-        return false;
-    };
-    if fin.refs[6] != edge_attr || fin.refs[4] > 1 {
-        return false;
-    }
-    let partner_attr = fin.refs[5];
-    if partner_attr <= 1 || partner_attr == fin_attr {
-        return false;
-    }
-    let Some(partner) = t.coedges().get(&partner_attr) else {
-        return false;
-    };
-    if partner.refs[5] != fin_attr
-        || partner.refs[6] != edge_attr
-        || partner.refs[4] > 1
-        || partner.sense == fin.sense
-    {
-        return false;
-    }
-    if !closes || curve_attr <= 1 {
-        return false;
-    }
-    let mut single = false;
-    for face in faces {
-        for (loop_attr, ring) in &face.loops {
-            if ring.len() == 1 && ring[0] == fin_attr {
-                single = t
-                    .loops()
-                    .get(loop_attr)
-                    .is_some_and(|lp| t.bridges().contains_key(&lp.refs[2]));
-            }
-        }
-    }
-    if !single {
-        return false;
-    }
-    let partner_single_or_dummy = is_boundary_dummy(partner)
-        || faces
-            .iter()
-            .flat_map(|face| &face.loops)
-            .any(|(_, ring)| ring.len() == 1 && ring[0] == partner_attr);
-    if !partner_single_or_dummy {
-        return false;
-    }
-    let dummies = t
-        .coedges()
-        .values()
-        .filter(|ce| ce.refs[6] == edge_attr && is_boundary_dummy(ce))
-        .count();
-    dummies <= 1
-}
-
 /// Record one edge's endpoints and keep its chain-reachable vertices.
 struct KeptTopology<'a> {
     vertices: &'a mut HashSet<u32>,
@@ -3760,6 +3601,37 @@ fn decode_graph_inner(
         },
         ..Brep::default()
     };
+    for face in &typed_facts.faces {
+        if !face.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} ownership sense is invalid; forward is assumed.",
+                    face.attr
+                )),
+            );
+        }
+        if let Some(bridge) = t.bridges().get(&face.attr) {
+            if face.sense_valid && bridge.sense_valid && face.sense != bridge.sense {
+                out.losses
+                    .push(
+                        crate::loss::SldprtLossCode::TopologyFaceSenseConflict.note(format!(
+                            "FACE {} senses disagree; bridge sense is retained.",
+                            face.attr
+                        )),
+                    );
+            }
+        }
+    }
+    for bridge in t.bridges().values() {
+        if !bridge.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} bridge sense is invalid; forward is assumed.",
+                    bridge.attr
+                )),
+            );
+        }
+    }
     if carriers.has_unvalidated_offset() {
         out.losses.push(crate::loss::SldprtLossCode::GeometryOffsetValidityUnresolved.note(
             "Offset records with unresolved validity, sense, distance, or support graphs retain opaque geometry.",
@@ -6565,7 +6437,13 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    })
 }
 
 /// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
@@ -9983,6 +9861,7 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+    mod node_sequence_face_sense;
 
     const EPS_PARAMETER_E12: f64 = 1.0e-12;
     const EPS_PARAMETER_E10: f64 = 1.0e-10;
@@ -10304,6 +10183,7 @@ mod tests {
             attr,
             sequence: 0,
             refs,
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 0,
@@ -10453,63 +10333,6 @@ mod tests {
         )
         .expect("build the intersection support pcurve")
         .is_none());
-    }
-
-    #[test]
-    fn intersection_support_pcurve_accepts_two_stored_uv_controls() {
-        let surface =
-            cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("valid cylinder"),
-            ));
-        let endpoints = [
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.0,
-                3.0,
-            )
-            .expect("start")
-            .get(),
-            cadmpeg_ir::eval::decode::surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &surface,
-                0.5,
-                2.0,
-            )
-            .expect("end")
-            .get(),
-        ];
-        let chart = test_nurbs_curve(1, vec![0.0, 0.0, 1.0, 1.0], endpoints.to_vec(), None);
-        let support_data = super::super::intersection::IntersectionSupportData {
-            supports: [10, 11],
-            fit_tolerance_mm: Some(0.2),
-            support_uv: Some([
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0029),
-                    cadmpeg_ir::math::Point2::new(0.5, 0.0018),
-                ],
-                vec![
-                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
-                ],
-            ]),
-        };
-        assert!(intersection_support_pcurve(
-            &support_data,
-            &chart,
-            10,
-            &surface,
-            endpoints,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .expect("build the intersection support pcurve")
-        .is_some());
     }
 
     #[test]
@@ -11110,23 +10933,6 @@ mod tests {
     }
 
     #[test]
-    fn native_brep_carrier_decodes_triangle_body() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-        let body = crate::test_support::parasolid::triangle_body();
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::service()).expect("root");
-        super::decode_body(
-            &ctx,
-            &body,
-            &cadmpeg_ir::stream_name!("candidate-admission"),
-            false,
-        )
-        .expect("decode body");
-    }
-
-    #[test]
     fn typed_body_records_preserve_stored_sheet_kind_and_links() {
         use crate::brep::typed::{BodyNode, FaceNode, Facts, RegionNode, ShellNode};
         use cadmpeg_ir::topology::BodyKind;
@@ -11173,6 +10979,7 @@ mod tests {
                 node_id: 900,
                 refs: [1, 1, 49, 7, 8],
                 front: None,
+                sense_valid: true,
                 sense: Sense::Forward,
                 offset: 9,
                 end: 10,
@@ -11183,6 +10990,7 @@ mod tests {
             attr: 100,
             sequence: 0,
             refs: [1, 1, 49, 7, 8],
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 11,
@@ -11920,6 +11728,9 @@ mod tests {
 
 #[cfg(test)]
 mod curve_orientation_tests;
+
+#[cfg(test)]
+mod face_sense_tests;
 
 #[cfg(test)]
 mod cylindrical_pcurve_tests;

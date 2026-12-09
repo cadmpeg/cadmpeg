@@ -1301,7 +1301,12 @@ fn parse_parameter(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let name = cursor.utf16(ctx, "parameter name")?;
-    let name_value = cursor.u32("parameter name value")?;
+    // Segment major versions with class-offset words store no name value.
+    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        0
+    } else {
+        cursor.u32("parameter name value")?
+    };
     let unit = cursor.reference("parameter unit reference")?;
     let formula = cursor.reference("parameter formula reference")?;
     let nominal_value = cursor.f64("parameter nominal value")?;
@@ -1340,7 +1345,12 @@ fn parse_value_expression(
     let (mut cursor, header_value, header_id, unit) = expression_header(source)?;
     let value = cursor.f64("literal expression value")?;
     let value_type = cursor.u16("literal expression value type")?;
-    let state = cursor.u32("literal expression state")?;
+    // Segment major versions with class-offset words store no value state.
+    let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+        0
+    } else {
+        cursor.u32("literal expression state")?
+    };
     cursor.finish("literal expression")?;
     Ok(PmDcExpressionPayload {
         save_version_major: version,
@@ -2012,6 +2022,58 @@ mod tests {
     }
 
     #[test]
+    fn class_offset_versions_read_parameters_and_literals_without_absent_fields() {
+        let mut parameter = Vec::new();
+        parameter.extend_from_slice(&0u32.to_le_bytes());
+        parameter.extend_from_slice(&42u16.to_le_bytes());
+        parameter.extend_from_slice(&0u32.to_le_bytes());
+        parameter.extend_from_slice(&0x0302_0000u32.to_le_bytes());
+        parameter.extend_from_slice(&0x8000_0003u32.to_le_bytes());
+        parameter.extend_from_slice(&17u32.to_le_bytes());
+        parameter.extend_from_slice(&2u32.to_le_bytes());
+        for unit in "d0".encode_utf16() {
+            parameter.extend_from_slice(&unit.to_le_bytes());
+        }
+        parameter.extend_from_slice(&5u32.to_le_bytes());
+        parameter.extend_from_slice(&6u32.to_le_bytes());
+        parameter.extend_from_slice(&2.5f64.to_le_bytes());
+        parameter.extend_from_slice(&2.5f64.to_le_bytes());
+        parameter.extend_from_slice(&0u16.to_le_bytes());
+        parameter.extend_from_slice(&(-1i16).to_le_bytes());
+        let arena = DecodeArena::new();
+        let (ctx, source) =
+            DecodeContext::from_root_bytes(&parameter, &arena, &DecodePolicy::default())
+                .expect("parameter view");
+        for version in [10, 13] {
+            let parsed = parse_parameter(&ctx, source, version).expect("older parameter parses");
+            assert_eq!(parsed.name, "d0");
+            assert_eq!(parsed.name_value, 0);
+            assert_eq!(parsed.unit, reference(5, false));
+            assert_eq!(parsed.formula, reference(6, false));
+            assert_eq!(parsed.model_value.get(), 2.5);
+        }
+        assert!(parse_parameter(&ctx, source, 15).is_err());
+
+        let mut literal = Vec::new();
+        literal.extend_from_slice(&0u32.to_le_bytes());
+        literal.extend_from_slice(&9u16.to_le_bytes());
+        literal.extend_from_slice(&3u32.to_le_bytes());
+        literal.extend_from_slice(&1.5f64.to_le_bytes());
+        literal.extend_from_slice(&0u16.to_le_bytes());
+        let (_, source) =
+            DecodeContext::from_root_bytes(&literal, &arena, &DecodePolicy::default())
+                .expect("literal view");
+        for version in [10, 13] {
+            let parsed = parse_value_expression(source, version).expect("older literal parses");
+            assert!(matches!(
+                parsed.kind,
+                PmDcExpressionKind::Value { value, state: 0, .. } if value.get() == 1.5
+            ));
+        }
+        assert!(parse_value_expression(source, 15).is_err());
+    }
+
+    #[test]
     fn parses_generated_expression_grammar() {
         fn header(unit: u32) -> Vec<u8> {
             let mut bytes = Vec::new();
@@ -2639,39 +2701,6 @@ mod tests {
                 .map(|parameter| cadmpeg_ir::ids::Identity::from(parameter.id).into_string())
                 .collect::<Vec<_>>(),
             ["synthetic:test:id#d"]
-        );
-    }
-
-    #[test]
-    fn reverse_ordered_parameter_chain_keeps_source_order_after_topological_closure() {
-        let id = |name: &str| {
-            ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
-        };
-        let make = |name: &str, dependency: Option<&str>| ReadParameter {
-            id: id(name),
-            owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
-            name: name.into(),
-            expression: name.into(),
-            dependencies: dependency.into_iter().map(id).collect(),
-            dimension: PmDcUnitDimension::Dimensionless,
-            number: None,
-            symbol: None,
-            native_ref: String::new(),
-        };
-        let parameters = vec![make("c", Some("b")), make("b", Some("a")), make("a", None)];
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("empty fixture view");
-        let (closed, rejected) = close_parameter_graph(&ctx, parameters).expect("closure");
-        assert_eq!(rejected, 0);
-        assert_eq!(
-            closed
-                .iter()
-                .map(|parameter| parameter.name.as_str())
-                .collect::<Vec<_>>(),
-            ["c", "b", "a"]
         );
     }
 

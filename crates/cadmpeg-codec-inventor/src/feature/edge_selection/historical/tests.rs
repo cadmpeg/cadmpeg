@@ -113,7 +113,7 @@ fn selector_bytes_with_words(
     for word in [0x8000_000a_u32, topology] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    if !(19..=21).contains(&version) {
+    if !matches!(version, 16 | 19..=21) {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
     }
     bytes.extend_from_slice(&naming.to_le_bytes());
@@ -693,7 +693,7 @@ fn historical_selector_references_require_qualified_typed_targets() {
 
 #[test]
 fn the_body_words_name_the_selected_body_in_any_segment_version() {
-    for version in [19, 20, 21, 23, 25, 29] {
+    for version in [16, 19, 20, 21, 23, 25, 29] {
         let bytes = selector_bytes_with_words(&[31], &[], version, 5, 53, 53);
         let selector = parse(View::over_retained(&bytes), version)
             .expect("framed")
@@ -1117,6 +1117,30 @@ fn historical_projection_checks_the_fillet_class_control_tuple() {
         let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
             .expect("historical projection");
         assert_eq!(states.len(), 1);
+    }
+}
+
+#[test]
+fn matched_input_edges_report_the_unresolved_body_state() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
+            .expect("context");
+    for chamfer in [false, true] {
+        let (inventory, mut feature) = fixture(&ctx, chamfer);
+        assert!(super::input_state_losses(&operations(std::slice::from_ref(&feature))).is_empty());
+        let groups =
+            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
+        assert_eq!(groups.len(), 1);
+        let mut second = feature.clone();
+        second.node.record.push_str("-second");
+        let losses = super::input_state_losses(&operations(&[feature, second]));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.edge-input-state-assumed"
+        );
+        assert!(losses[0].message.starts_with("2 feature(s)"));
     }
 }
 

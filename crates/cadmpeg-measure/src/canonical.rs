@@ -151,7 +151,9 @@ impl<'ir> Carrier<'ir> {
                 leaf: None,
                 shape: Shape::Unsupported {
                     reason: UnavailableReason::CarrierProceduralUnevaluated,
-                    message: "procedural carriers are not measured in this build".to_owned(),
+                    message:
+                        "the procedural carrier has no admitted chart or sampled evaluator result"
+                            .to_owned(),
                 },
             }),
             SurfaceGeometry::Solved(geometry) => Self::resolve_geometry(surface, geometry, body),
@@ -358,6 +360,7 @@ fn analytic_chart(geometry: &SolvedSurfaceGeometry, placement: Placement) -> Sha
                 major: torus.major_radius().get() * s,
                 minor: torus.minor_radius().get() * s,
                 sheet: None,
+                reversed: torus.parameter_frame_reversed(),
             })
         }
         SolvedSurfaceGeometry::Nurbs(_)

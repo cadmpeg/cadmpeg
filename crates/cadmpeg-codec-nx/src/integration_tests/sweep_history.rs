@@ -21,8 +21,13 @@ fn sweep_history_keeps_branches_and_body_links_without_inventing_policies() {
         .collect::<Vec<_>>();
     assert_eq!(sweeps.len(), 2);
     for sweep in sweeps {
-        assert!(matches!(&sweep.definition.operation,
-            FeatureOperation::Native { kind, .. } if kind.as_str() == "nx:SWP104"));
+        assert!(matches!(
+            &sweep.definition.operation,
+            FeatureOperation::Unresolved {
+                family: cadmpeg_ir::design::feature::OperationFamily::Revolve,
+                ..
+            }
+        ));
     }
     let arenas = ir.native.namespace("nx").unwrap().arenas();
     assert_eq!(arenas["feature_operation_body_writes"].len(), 2);

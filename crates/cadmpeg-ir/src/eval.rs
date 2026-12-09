@@ -57,6 +57,7 @@ pub mod decode;
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
 
+mod analytic_partials;
 mod basis;
 mod bezier;
 mod depth;
@@ -74,6 +75,7 @@ mod sweep_law;
 #[cfg(test)]
 mod test_support;
 use admission::EvaluationRefusal;
+use analytic_partials::analytic_surface_second_partials;
 use basis::fill_bspline_basis;
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
@@ -234,21 +236,26 @@ pub fn analytic_surface_parameters_solved(
             // point takes the tube circle it is nearer.
             let major = major_radius.get();
             let minor = minor_radius.get().abs();
+            let mut angle = FiniteReal::atan2(y, x);
+            let mut v = latitude(radial);
             if major < minor {
                 let distance = x.get().portable_hypot(y.get());
                 let residual =
                     |signed: f64| ((signed - major).portable_hypot(z.get()) - minor).abs();
                 if residual(-distance) < residual(distance) {
-                    return Some(FinitePoint2::from_coordinates(
-                        FiniteReal::atan2(y.negated(), x.negated()),
-                        latitude(radial.negated()),
-                    ));
+                    angle = FiniteReal::atan2(y.negated(), x.negated());
+                    v = latitude(radial.negated());
                 }
             }
-            Some(FinitePoint2::from_coordinates(
-                FiniteReal::atan2(y, x),
-                latitude(radial),
-            ))
+            if torus_surface.parameter_frame_reversed() {
+                // A reversed parameter frame turns the azimuth by `π` and
+                // reflects the latitude.
+                return Some(FinitePoint2::from_coordinates(
+                    FiniteReal::new(angle.get() + std::f64::consts::PI)?,
+                    FiniteReal::new(std::f64::consts::PI - v.get())?,
+                ));
+            }
+            Some(FinitePoint2::from_coordinates(angle, v))
         }
         _ => None,
     }
@@ -6036,7 +6043,8 @@ fn placed_point(
     }
 }
 
-const ROLLING_BALL_JET_RADIUS_TOLERANCE: f64 = 1e-8;
+const ROLLING_BALL_JET_RADIUS_TOLERANCE: f64 = 1e-5;
+const ROLLING_BALL_JET_PINCH_ANGLE_TOLERANCE: f64 = 1e-12;
 
 /// Evaluate a quintic rolling-ball jet at spine parameter `t` and arc
 /// fraction `s`.
@@ -6259,7 +6267,7 @@ fn rolling_ball_jet_transverse_point(
     if first_direction_squared <= f64::EPSILON {
         return Err(no_value);
     }
-    if angle == 0.0
+    if angle.abs() <= ROLLING_BALL_JET_PINCH_ANGLE_TOLERANCE
         && first_limit.distance(second_limit) <= ROLLING_BALL_JET_RADIUS_TOLERANCE * radius
     {
         return admit_point(first_limit);
@@ -6433,6 +6441,11 @@ fn analytic_surface_point(geometry: &SolvedSurfaceGeometry, u: f64, v: f64) -> O
             ))
         }
         SolvedSurfaceGeometry::Torus(torus_surface) => {
+            let (u, v) = if torus_surface.parameter_frame_reversed() {
+                (u + std::f64::consts::PI, std::f64::consts::PI - v)
+            } else {
+                (u, v)
+            };
             let axis = torus_surface.frame().axis().as_raw();
             let ref_direction = torus_surface.frame().reference().as_raw();
             let minor_radius = torus_surface.minor_radius().get();
@@ -6445,196 +6458,6 @@ fn analytic_surface_point(geometry: &SolvedSurfaceGeometry, u: f64, v: f64) -> O
                     (minor_radius * v.portable_sin(), *axis),
                 ],
             ))
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    }
-}
-
-/// The raw point and exact first and second partials of an analytic surface
-/// at `(u, v)`, or none for a carrier that is not analytic. The lanes are
-/// formed from finite frames and can leave the finite range.
-fn analytic_surface_second_partials(
-    geometry: &SolvedSurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Option<SurfaceSecondPartials> {
-    let zero = Vector3::new(0.0, 0.0, 0.0);
-    match geometry {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let v_axis = normal.cross(*u_axis);
-            Some(SurfaceSecondPartials {
-                point: offset(origin, &[(u, *u_axis), (v, v_axis)]),
-                du: *u_axis,
-                dv: v_axis,
-                duu: zero,
-                duv: zero,
-                dvv: zero,
-            })
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            let transverse = axis.cross(*ref_direction);
-            let cosine = u.portable_cos();
-            let sine = u.portable_sin();
-            Some(SurfaceSecondPartials {
-                point: offset(
-                    origin,
-                    &[
-                        (radius * cosine, *ref_direction),
-                        (radius * sine, transverse),
-                        (v, *axis),
-                    ],
-                ),
-                du: vector_sum(&[
-                    (-radius * sine, *ref_direction),
-                    (radius * cosine, transverse),
-                ]),
-                dv: *axis,
-                duu: vector_sum(&[
-                    (-radius * cosine, *ref_direction),
-                    (-radius * sine, transverse),
-                ]),
-                duv: zero,
-                dvv: zero,
-            })
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            let transverse = axis.cross(*ref_direction);
-            let cosine = u.portable_cos();
-            let sine = u.portable_sin();
-            let radial_slope = half_angle.portable_tan();
-            let local_radius = radius + v * radial_slope;
-            Some(SurfaceSecondPartials {
-                point: offset(
-                    origin,
-                    &[
-                        (local_radius * cosine, *ref_direction),
-                        (local_radius * ratio * sine, transverse),
-                        (v, *axis),
-                    ],
-                ),
-                du: vector_sum(&[
-                    (-local_radius * sine, *ref_direction),
-                    (local_radius * ratio * cosine, transverse),
-                ]),
-                dv: vector_sum(&[
-                    (radial_slope * cosine, *ref_direction),
-                    (radial_slope * ratio * sine, transverse),
-                    (1.0, *axis),
-                ]),
-                duu: vector_sum(&[
-                    (-local_radius * cosine, *ref_direction),
-                    (-local_radius * ratio * sine, transverse),
-                ]),
-                duv: vector_sum(&[
-                    (-radial_slope * sine, *ref_direction),
-                    (radial_slope * ratio * cosine, transverse),
-                ]),
-                dvv: zero,
-            })
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            let axis = sphere_surface.frame().axis().as_raw();
-            let ref_direction = sphere_surface.frame().reference().as_raw();
-            let radius = sphere_surface.radius().get();
-            let transverse = axis.cross(*ref_direction);
-            let u_cosine = u.portable_cos();
-            let u_sine = u.portable_sin();
-            let v_cosine = v.portable_cos();
-            let v_sine = v.portable_sin();
-            Some(SurfaceSecondPartials {
-                point: offset(
-                    center,
-                    &[
-                        (radius * v_cosine * u_cosine, *ref_direction),
-                        (radius * v_cosine * u_sine, transverse),
-                        (radius * v_sine, *axis),
-                    ],
-                ),
-                du: vector_sum(&[
-                    (-radius * v_cosine * u_sine, *ref_direction),
-                    (radius * v_cosine * u_cosine, transverse),
-                ]),
-                dv: vector_sum(&[
-                    (-radius * v_sine * u_cosine, *ref_direction),
-                    (-radius * v_sine * u_sine, transverse),
-                    (radius * v_cosine, *axis),
-                ]),
-                duu: vector_sum(&[
-                    (-radius * v_cosine * u_cosine, *ref_direction),
-                    (-radius * v_cosine * u_sine, transverse),
-                ]),
-                duv: vector_sum(&[
-                    (radius * v_sine * u_sine, *ref_direction),
-                    (-radius * v_sine * u_cosine, transverse),
-                ]),
-                dvv: vector_sum(&[
-                    (-radius * v_cosine * u_cosine, *ref_direction),
-                    (-radius * v_cosine * u_sine, transverse),
-                    (-radius * v_sine, *axis),
-                ]),
-            })
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            let transverse = axis.cross(*ref_direction);
-            let u_cosine = u.portable_cos();
-            let u_sine = u.portable_sin();
-            let v_cosine = v.portable_cos();
-            let v_sine = v.portable_sin();
-            let ring = major_radius + minor_radius * v_cosine;
-            Some(SurfaceSecondPartials {
-                point: offset(
-                    center,
-                    &[
-                        (ring * u_cosine, *ref_direction),
-                        (ring * u_sine, transverse),
-                        (minor_radius * v_sine, *axis),
-                    ],
-                ),
-                du: vector_sum(&[
-                    (-ring * u_sine, *ref_direction),
-                    (ring * u_cosine, transverse),
-                ]),
-                dv: vector_sum(&[
-                    (-minor_radius * v_sine * u_cosine, *ref_direction),
-                    (-minor_radius * v_sine * u_sine, transverse),
-                    (minor_radius * v_cosine, *axis),
-                ]),
-                duu: vector_sum(&[
-                    (-ring * u_cosine, *ref_direction),
-                    (-ring * u_sine, transverse),
-                ]),
-                duv: vector_sum(&[
-                    (minor_radius * v_sine * u_sine, *ref_direction),
-                    (-minor_radius * v_sine * u_cosine, transverse),
-                ]),
-                dvv: vector_sum(&[
-                    (-minor_radius * v_cosine * u_cosine, *ref_direction),
-                    (-minor_radius * v_cosine * u_sine, transverse),
-                    (-minor_radius * v_sine, *axis),
-                ]),
-            })
         }
         SolvedSurfaceGeometry::Nurbs(_)
         | SolvedSurfaceGeometry::Transformed(_)
@@ -10014,3 +9837,93 @@ fn surface_jet<'ctx, 'arena: 'ctx>(
 
 #[cfg(test)]
 mod numerical_range_tests;
+
+#[cfg(test)]
+mod rolling_ball_pinch_tests {
+    use super::{rolling_ball_jet_point, EvaluationFailure};
+    use crate::geometry::blends::{
+        RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
+    };
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use crate::math::{Point3, Vector3};
+
+    fn zero_derivative() -> RollingBallJetDerivative {
+        RollingBallJetDerivative {
+            first_limit: Vector3::new(0.0, 0.0, 0.0),
+            second_limit: Vector3::new(0.0, 0.0, 0.0),
+            center: Vector3::new(0.0, 0.0, 0.0),
+            angle: 0.0,
+        }
+    }
+
+    fn station_at(knot: f64, radius: f64, angle: f64) -> RollingBallJetStation {
+        let (sin_a, cos_a) = angle.sin_cos();
+        RollingBallJetStation {
+            knot,
+            multiplicity: 6,
+            site: RollingBallJetSite {
+                first_limit: Point3::new(radius, 0.0, knot),
+                second_limit: Point3::new(radius * cos_a, radius * sin_a, knot),
+                center: Point3::new(0.0, 0.0, knot),
+                angle,
+                first_derivative: zero_derivative(),
+                second_derivative: zero_derivative(),
+            },
+        }
+    }
+
+    #[test]
+    fn rolling_ball_jet_admits_sub_tolerance_station_radius_jitter_and_pinched_end() {
+        const TEST_TOL: f64 = 1e-4;
+        let base_r = 3.0;
+        let jittered_r = base_r * (1.0 + 2.0e-6);
+        let pinched = ProceduralSurfaceDefinition::RollingBallJet(
+            RollingBallJetStations::try_new(
+                5,
+                vec![
+                    station_at(0.0, base_r, 0.0),
+                    station_at(10.0, jittered_r, std::f64::consts::FRAC_PI_2),
+                ],
+            )
+            .expect("admitted rolling-ball stations"),
+        );
+
+        let at_pinch = rolling_ball_jet_point(&pinched, 0.0, 0.5)
+            .expect("exact pinch point")
+            .get();
+        assert!(at_pinch.distance(Point3::new(base_r, 0.0, 0.0)) < TEST_TOL);
+
+        // Near-zero Hermite parameter where interpolated angle is non-zero but <= 1e-12.
+        let near_pinch = rolling_ball_jet_point(&pinched, 1.0e-4, 0.5)
+            .expect("near-pinch point")
+            .get();
+        assert!(near_pinch.distance(Point3::new(base_r, 0.0, 0.0)) < TEST_TOL);
+
+        let mid = rolling_ball_jet_point(&pinched, 10.0, 0.5)
+            .expect("open-end midpoint")
+            .get();
+        let expected_xy = base_r * std::f64::consts::FRAC_1_SQRT_2;
+        assert!((mid.x - expected_xy).abs() < TEST_TOL);
+        assert!((mid.y - expected_xy).abs() < TEST_TOL);
+    }
+
+    #[test]
+    fn rolling_ball_jet_still_rejects_large_station_radius_disagreement() {
+        let base_r = 3.0;
+        let bad_r = base_r * (1.0 + 5.0e-5);
+        let mismatched = ProceduralSurfaceDefinition::RollingBallJet(
+            RollingBallJetStations::try_new(
+                5,
+                vec![
+                    station_at(0.0, base_r, std::f64::consts::FRAC_PI_2),
+                    station_at(10.0, bad_r, std::f64::consts::FRAC_PI_2),
+                ],
+            )
+            .expect("stations with distinct per-station radii"),
+        );
+        assert_eq!(
+            rolling_ball_jet_point(&mismatched, 5.0, 0.5),
+            Err(EvaluationFailure::NoValue)
+        );
+    }
+}
