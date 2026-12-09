@@ -11,6 +11,7 @@ use std::ops::Range;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+pub(crate) mod canonical;
 mod numeric_array;
 pub(crate) mod type_code;
 use type_code::LegacyTypeCode;

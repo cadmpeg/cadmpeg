@@ -64,6 +64,7 @@ mod rib;
 mod selections;
 mod sheet_metal;
 mod sketch;
+pub(crate) mod state_picks;
 pub(crate) mod states;
 mod stored;
 mod surfaces;
@@ -145,6 +146,7 @@ pub(crate) struct Projected {
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
+    pub(crate) bound_move_faces: BTreeSet<FeatureId>,
 }
 
 /// Project the design of a decoded Fusion document into `ir.design`, and push
@@ -407,7 +409,7 @@ pub(crate) fn project_with_states(
         &ir.model.occurrences,
         crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
-    let index = read::Index::new(
+    let mut index = read::Index::new(
         records,
         &ir.model.assets,
         walk.map(|walk| walk.scope_histories),
@@ -418,6 +420,10 @@ pub(crate) fn project_with_states(
         ),
         &ir.design.features,
     );
+    // A merged native namespace has no single archive that supplies `records`.
+    if let Some(scan) = sources.and(walk.map(|walk| walk.scan)) {
+        index.body_tails = crate::design::decode::body_reference_tails::decode(ctx, scan)?.nodes;
+    }
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
@@ -435,6 +441,7 @@ pub(crate) fn project_with_states(
     let mut member_scopes = Vec::new();
     let mut unwalked = Vec::new();
     let mut projected_features = Vec::new();
+    let mut bound_move_faces = BTreeSet::new();
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -554,7 +561,7 @@ pub(crate) fn project_with_states(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
-        let (body_marks, body_incomplete) = body::project(
+        let body_projected = body::project(
             ctx,
             &mut projected.features,
             &read,
@@ -567,8 +574,9 @@ pub(crate) fn project_with_states(
             losses,
         )?;
         read.report_face_assumptions(losses);
-        marks.extend(body_marks);
-        incomplete.extend(body_incomplete);
+        marks.extend(body_projected.marks);
+        incomplete.extend(body_projected.incomplete);
+        bound_move_faces.extend(body_projected.bound_move_faces);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -681,6 +689,15 @@ pub(crate) fn project_with_states(
         (Some(root), Some(walk)) => {
             (carried, projected_ends) =
                 states::project(ctx, ir, records, walk, &root, &tails, losses)?;
+            state_picks::resolve(
+                ir,
+                records,
+                &root.definition,
+                walk.scope_histories,
+                &bound_move_faces,
+                &mut marks,
+                losses,
+            )?;
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -698,6 +715,7 @@ pub(crate) fn project_with_states(
         carried,
         marks,
         member_scopes,
+        bound_move_faces,
     })
 }
 

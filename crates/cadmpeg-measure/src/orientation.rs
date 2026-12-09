@@ -16,10 +16,14 @@ use crate::region::Region;
 use crate::report::{Classification, FaceOrientation, NormalReading, RegionRule};
 
 /// The oriented normal a face's sense states, reversed once more on a NURBS
-/// carrier whose oriented normal is opposite `S_u × S_v`.
+/// or canal carrier whose oriented normal is opposite `S_u × S_v`.
 pub(crate) fn declared_normal(face: &Face, chart: Option<&Chart<'_>>) -> NormalReading {
     let reversed = matches!(face.sense, Sense::Reversed)
-        != matches!(chart, Some(Chart::Nurbs(nurbs)) if nurbs.surface.normal_reversed());
+        != match chart {
+            Some(Chart::Nurbs(nurbs)) => nurbs.surface.normal_reversed(),
+            Some(Chart::Canal(canal)) => canal.normal_reversed,
+            _ => false,
+        };
     if reversed {
         NormalReading::Reversed
     } else {

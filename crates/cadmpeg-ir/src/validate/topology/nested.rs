@@ -60,7 +60,14 @@ pub(in crate::validate) fn check(
             check_edge_endpoint_consistency(ctx, &index, &mut findings)?;
         }
         NestRules::All { caches } => {
-            super::super::check_topology_rules(ctx, &index, document, caches, &mut findings)?;
+            super::super::check_topology_rules(
+                ctx,
+                &index,
+                document,
+                caches,
+                super::super::Scope::All,
+                &mut findings,
+            )?;
         }
     }
     Ok(findings)
