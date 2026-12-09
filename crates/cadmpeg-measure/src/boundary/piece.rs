@@ -155,7 +155,7 @@ impl<'ir> Piece<'ir> {
             coedge: Some(use_.coedge),
             source: Source::Pcurve {
                 span,
-                chart: Arc::new(*chart),
+                chart: Arc::new(chart.clone()),
             },
             t0: span.t0,
             t1: span.t1,

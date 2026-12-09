@@ -389,6 +389,64 @@ fn decode_preserves_native_entities_and_graph() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+/// A geometry-depth decode delivers the neutral model, losses, and source
+/// image of a design-depth decode, builds no `native.iges` arena, and states
+/// each Directory entity's ledger row as an omitted native record.
+#[test]
+fn a_geometry_depth_decode_builds_no_native_arena() {
+    let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();
+    let decode = |depth| {
+        IgesCodec
+            .decode(
+                &mut Cursor::new(bytes.as_slice()),
+                &DecodeOptions {
+                    depth,
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap()
+    };
+    let design = decode(cadmpeg_core::decode::DecodeDepth::Design);
+    let geometry = decode(cadmpeg_core::decode::DecodeDepth::Geometry);
+
+    assert!(!design.ir().geometry.faces.is_empty());
+    assert_eq!(geometry.ir().geometry, design.ir().geometry);
+    assert_eq!(geometry.report().losses, design.report().losses);
+    assert_eq!(
+        geometry
+            .source_fidelity()
+            .retained_record(crate::SOURCE_IMAGE_ID),
+        design
+            .source_fidelity()
+            .retained_record(crate::SOURCE_IMAGE_ID)
+    );
+    assert!(geometry
+        .ir()
+        .native
+        .namespace("iges")
+        .is_none_or(|namespace| !namespace.arenas().contains_key("entities")
+            && !namespace.arenas().contains_key("cards")));
+    let ledger = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .transfer_ledger
+            .entries
+            .iter()
+            .map(|entry| (entry.source.clone(), entry.target().map(str::to_owned)))
+            .collect::<Vec<_>>()
+    };
+    let design_rows = ledger(&design);
+    assert!(!design_rows.is_empty());
+    assert!(design_rows.iter().all(|(_, target)| target.is_some()));
+    assert_eq!(
+        ledger(&geometry),
+        design_rows
+            .iter()
+            .map(|(source, _)| (source.clone(), None))
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn absent_native_parameter_record_keeps_empty_wire_fields() {
     let wire = native_entity_wire(

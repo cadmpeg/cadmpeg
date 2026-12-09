@@ -622,6 +622,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "rse.record-selector-assumed",
+            "kind": "noncanonical_source_syntax",
+            "namespace": "inventor"
+          }
+        },
+        "message": "Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "rse.segment-pair-untyped",
             "kind": "record_not_typed",
             "namespace": "inventor"
