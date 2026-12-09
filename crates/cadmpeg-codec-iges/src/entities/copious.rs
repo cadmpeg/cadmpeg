@@ -20,7 +20,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 // resource-cap: MAX_COPIOUS_TUPLES = 2
@@ -199,14 +199,8 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<CopiousProjectionOutcome, CodecError> {
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();

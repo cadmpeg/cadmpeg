@@ -1548,7 +1548,7 @@ Parsed by:
 
 ## `sheet_plane_signed_v_payload`
 
-Spec §6.3 · layout: byte offsets · size: 35 B
+Spec §6.4 · layout: byte offsets · size: 35 B
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
@@ -1561,7 +1561,7 @@ Parsed by:
 
 ## `sheet_plane_implicit_v_payload`
 
-Spec §6.3 · layout: byte offsets · size: 74 B
+Spec §6.4 · layout: byte offsets · size: 74 B
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
@@ -1576,7 +1576,7 @@ Parsed by:
 
 ## `sheet_plane_explicit_v_payload`
 
-Spec §6.3 · layout: byte offsets · size: 82 B
+Spec §6.4 · layout: byte offsets · size: 82 B
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
@@ -1592,7 +1592,7 @@ Parsed by:
 
 ## `sheet_plane_explicit_v_a0_payload`
 
-Spec §6.3 · layout: byte offsets · size: 82 B
+Spec §6.4 · layout: byte offsets · size: 82 B
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
@@ -1920,6 +1920,224 @@ Parsed by:
 | 16 | 8 | `scale` | `f64` | little | spec | `scale:f64le=1.0` at `+16` |
 | 24 | 8 | `offset` | `f64` | little | spec | `offset:f64le=0.0` at `+24` |
 | 32 | 2 | `terminal` | `bytes[2]` | little | spec | terminal `00 07` at `+32` · value `[0, 7]` |
+
+## `sheet_plane_a4_00_payload`
+
+Spec §6.4 · layout: byte offsets · size: 98 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `header` | `bytes[2]` | little | spec | Selector `a4 00` stores origin · value `[164, 0]` |
+| 2 | 24 | `origin` | `f64[3]` | little | derived | Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 26 | 24 | `direction_u` | `f64[3]` | little | derived | Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 50 | 16 | `direction_v_xz` | `f64[2]` | little | derived | Offset 50 is the 2-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 16 bytes. |
+| 66 | 32 | `bounds` | `f64[4]` | little | derived | Offset 66 is the 2-byte selector plus 64 bytes of preceding binary64 fields; this field occupies 32 bytes. |
+
+## `sheet_plane_b4_50_payload`
+
+Spec §6.4 · layout: byte offsets · size: 74 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `header` | `bytes[2]` | little | spec | Selector `b4 50` stores origin · value `[180, 80]` |
+| 2 | 24 | `origin` | `f64[3]` | little | derived | Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 26 | 8 | `direction_u_y` | `f64` | little | derived | Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+| 34 | 8 | `direction_v_z` | `f64` | little | derived | Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+| 42 | 32 | `bounds` | `f64[4]` | little | derived | Offset 42 is the 2-byte selector plus 40 bytes of preceding binary64 fields; this field occupies 32 bytes. |
+
+## `sheet_plane_d4_68_payload`
+
+Spec §6.4 · layout: byte offsets · size: 66 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `header` | `bytes[2]` | little | spec | Selector `d4 68` stores origin · value `[212, 104]` |
+| 2 | 24 | `origin` | `f64[3]` | little | derived | Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 26 | 8 | `direction_v_y` | `f64` | little | derived | Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+| 34 | 32 | `bounds` | `f64[4]` | little | derived | Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 32 bytes. |
+
+## `sheet_plane_b4_de_payload`
+
+Spec §6.4 · layout: byte offsets · size: 42 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `header` | `bytes[2]` | little | spec | Selector `b4 de` stores origin · value `[180, 222]` |
+| 2 | 8 | `origin_x` | `f64` | little | derived | Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+| 10 | 32 | `bounds` | `f64[4]` | little | derived | Offset 10 is the 2-byte selector plus 8 bytes of preceding binary64 fields; this field occupies 32 bytes. |
+
+## `sheet_plane_d4_e8_payload`
+
+Spec §6.4 · layout: byte offsets · size: 58 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `header` | `bytes[2]` | little | spec | Selector `d4 e8` stores origin · value `[212, 232]` |
+| 2 | 24 | `origin` | `f64[3]` | little | derived | Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 26 | 32 | `bounds` | `f64[4]` | little | derived | Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 32 bytes. |
+
+## `sheet_plane_e4_58_payload`
+
+Spec §6.4 · layout: byte offsets · size: 66 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `header` | `bytes[2]` | little | spec | Selector `e4 58` stores origin · value `[228, 88]` |
+| 2 | 24 | `origin` | `f64[3]` | little | derived | Offset 2 is the 2-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 26 | 8 | `direction_v_x` | `f64` | little | derived | Offset 26 is the 2-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+| 34 | 32 | `bounds` | `f64[4]` | little | derived | Offset 34 is the 2-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 32 bytes. |
+
+## `sheet_plane_08_00_1a_payload`
+
+Spec §6.4 · layout: byte offsets · size: 67 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 00 1a` stores origin · value `[8, 0, 26]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 27 | 24 | `direction_u` | `f64[3]` | little | derived | Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 51 | 16 | `direction_v_xz` | `f64[2]` | little | derived | Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 16 bytes. |
+
+## `sheet_plane_08_40_1b_payload`
+
+Spec §6.4 · layout: byte offsets · size: 51 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 40 1b` stores origin · value `[8, 64, 27]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 27 | 16 | `direction_u_xy` | `f64[2]` | little | derived | Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 16 bytes. |
+| 43 | 8 | `direction_v_z` | `f64` | little | derived | Offset 43 is the 3-byte selector plus 40 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+
+## `sheet_plane_08_50_1b_payload`
+
+Spec §6.4 · layout: byte offsets · size: 43 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 50 1b` stores origin · value `[8, 80, 27]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 27 | 8 | `direction_u_y` | `f64` | little | derived | Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+| 35 | 8 | `direction_v_z` | `f64` | little | derived | Offset 35 is the 3-byte selector plus 32 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+
+## `sheet_plane_08_58_1b_payload`
+
+Spec §6.4 · layout: byte offsets · size: 35 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 58 1b` stores origin · value `[8, 88, 27]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 27 | 8 | `direction_v_z` | `f64` | little | derived | Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+
+## `sheet_plane_08_d0_1b_payload`
+
+Spec §6.4 · layout: byte offsets · size: 35 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 d0 1b` stores origin · value `[8, 208, 27]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 27 | 8 | `direction_u_y` | `f64` | little | derived | Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 8 bytes. |
+
+## `sheet_plane_08_d8_1b_payload`
+
+Spec §6.4 · layout: byte offsets · size: 27 B
+
+Selector bytes followed by the stated binary64 fields; size is their summed width.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 d8 1b` stores origin · value `[8, 216, 27]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+
+## `sheet_plane_08_00_18_payload`
+
+Spec §6.4 · layout: byte offsets · size: 75 B
+
+Selector bytes followed by the stated binary64 fields; no bounds are stored.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 00 18` stores origin XYZ · value `[8, 0, 24]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 27 | 24 | `direction_u` | `f64[3]` | little | derived | Offset 27 is the 3-byte selector plus 24 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+| 51 | 24 | `direction_v` | `f64[3]` | little | derived | Offset 51 is the 3-byte selector plus 48 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+
+## `sheet_plane_08_e8_1d_payload`
+
+Spec §6.4 · layout: byte offsets · size: 27 B
+
+Selector bytes followed by the stated binary64 fields; no bounds are stored.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 e8 1d` stores origin XYZ · value `[8, 232, 29]` |
+| 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
 
 ## Not tabulated
 

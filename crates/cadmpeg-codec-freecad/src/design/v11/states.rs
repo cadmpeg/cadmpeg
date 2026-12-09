@@ -19,13 +19,14 @@
 //! copy, the shape of a pattern's stage or of a member the design states no
 //! feature for, a suppressed member's copy of the state before it, and the
 //! material a dress-up or a pattern adds or removes (§5.4, Rule N case (b)).
-//! Each stays in its object's native record, whose shape payload holds the
-//! parsed B-rep.
+//! Each stays in its shape property's native record and the side entry
+//! that property names, whose entry record holds the B-rep bytes.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::ErasedSerialize;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
@@ -33,7 +34,8 @@ use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateD
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, NativeName, NativeNameValue};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
@@ -41,7 +43,8 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
+    BodyId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
+    VertexId,
 };
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -172,7 +175,7 @@ impl Design {
             .iter()
             .filter_map(|feature| {
                 Some((
-                    feature.native_ref.clone()?.into_string(),
+                    feature.native_ref.clone()?.as_str().to_owned(),
                     feature.id.clone(),
                 ))
             })
@@ -184,6 +187,14 @@ impl Design {
             feature_of,
         })
     }
+}
+
+/// Source records used to project persistent element-map names onto states.
+pub(crate) struct NameSources<'a> {
+    pub(crate) objects: &'a [ObjectRecord],
+    pub(crate) properties: &'a [PropertyRecord],
+    pub(crate) element_maps: &'a [crate::native::element_map::ElementMapRecord],
+    pub(crate) occurrences: &'a [crate::topology_transfer::TopologyOccurrence],
 }
 
 /// State each intermediate payload where the specification puts it, and
@@ -198,12 +209,18 @@ pub(crate) fn state(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     intermediate: &[IntermediatePayload<'_>],
-    objects: &[ObjectRecord],
-    properties: &[PropertyRecord],
+    sources: &NameSources<'_>,
     losses: &mut Vec<LossNote>,
-    state_ids: &mut HashMap<String, String>,
+    state_ids: &mut HashMap<FeatureId, HashMap<String, String>>,
 ) -> Result<(), CodecError> {
+    let NameSources {
+        objects,
+        properties,
+        element_maps,
+        occurrences,
+    } = *sources;
     if intermediate.is_empty() {
+        populate_current_names(ir, element_maps, occurrences)?;
         return Ok(());
     }
     let source = Source::of(objects, properties);
@@ -268,12 +285,44 @@ pub(crate) fn state(
             current.bodies.dedup();
         }
     }
+    let tip_shapes = design.as_ref().map_or_else(HashMap::new, |design| {
+        homes
+            .iter()
+            .filter_map(|(key, (home, payload))| {
+                if payload.property != "Shape" {
+                    return None;
+                }
+                let feature = design.feature_of.get(payload.owner)?;
+                let &(body, member) = design.member_of.get(feature)?;
+                (design.bodies[body].tip == Some(member))
+                    .then_some((feature.clone(), (key.as_str(), home)))
+            })
+            .collect::<HashMap<_, _>>()
+    });
     let moving = homes
         .iter()
         .filter(|(_, (home, _))| !matches!(home, Home::Listed | Home::Current(_)))
         .map(|(key, _)| key.as_str())
         .collect::<HashSet<_>>();
     if moving.is_empty() {
+        populate_current_names(ir, element_maps, occurrences)?;
+        if let Some(design) = &design {
+            let mut empty = HashMap::new();
+            for body in &design.bodies {
+                let Some(tip) = body.tip else {
+                    continue;
+                };
+                let feature = &body.members[tip];
+                let current_state = &ir.design.scopes[0].current[body.current];
+                if current_state.bodies.is_empty() {
+                    continue;
+                }
+                let current = Base::current(ir, current_state.at.clone(), &current_state.bodies)?;
+                if let Some(&(key, home)) = tip_shapes.get(feature) {
+                    record_tip_state_ids(feature, home, key, &current, &mut empty, state_ids)?;
+                }
+            }
+        }
         return Ok(());
     }
     let carriers = carrier_index(&ir.geometry);
@@ -281,6 +330,19 @@ pub(crate) fn state(
     close_carriers(ctx, &mut ir.geometry, &carriers)?;
     for records in drained.values_mut() {
         close_carriers(ctx, records, &carriers)?;
+    }
+    populate_current_names(ir, element_maps, occurrences)?;
+    let maps_by_property = element_maps
+        .iter()
+        .map(|map| (map.property.as_str(), map))
+        .collect::<HashMap<_, _>>();
+    let mut occurrences_by_property =
+        HashMap::<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>::new();
+    for occurrence in occurrences {
+        occurrences_by_property
+            .entry(occurrence.property.as_str())
+            .or_default()
+            .push(occurrence);
     }
 
     let mut evaluations = Vec::new();
@@ -315,9 +377,20 @@ pub(crate) fn state(
             } else {
                 current_base(ir)?
             };
+            let mut base_names = base
+                .as_ref()
+                .map(|base| current_state_names(ir, &base.resolved.records))
+                .unwrap_or_default();
             for (member, feature) in body.members.iter().enumerate() {
                 if body.tip == Some(member) {
                     base = current_base(ir)?;
+                    base_names = base
+                        .as_ref()
+                        .map(|base| current_state_names(ir, &base.resolved.records))
+                        .unwrap_or_default();
+                    if let (Some(current), Some(&(key, home))) = (&base, tip_shapes.get(feature)) {
+                        record_tip_state_ids(feature, home, key, current, &mut drained, state_ids)?;
+                    }
                 }
                 let Some((key, payload)) = states.get(&(index, member)) else {
                     continue;
@@ -336,7 +409,18 @@ pub(crate) fn state(
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
-                state_ids.extend(snapshot.selection_ids);
+                let state_names = element_names_for_state(
+                    payload.payload.property.as_str(),
+                    &maps_by_property,
+                    &occurrences_by_property,
+                    &snapshot.id_map,
+                    &snapshot.resolved.records,
+                )?;
+                let delta_names = diff_names(&base_names, &state_names);
+                state_ids
+                    .entry(feature.clone())
+                    .or_default()
+                    .extend(snapshot.selection_ids);
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
@@ -350,15 +434,17 @@ pub(crate) fn state(
                         delta: StateDelta {
                             records: snapshot.records,
                             removed: snapshot.removed,
+                            names: delta_names,
                             ..StateDelta::default()
                         },
                     }),
-                    native_ref: native_record_id(payload.payload.id.clone()),
+                    native_ref: native_record_id(payload.payload.property.clone()),
                 });
                 base = Some(Base {
                     reference: StateBase::Evaluation(id),
                     resolved: snapshot.resolved,
                 });
+                base_names = state_names;
             }
         }
         for (key, (home, payload)) in &homes {
@@ -391,7 +477,7 @@ pub(crate) fn state(
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: native_record_id(payload.payload.id.clone()),
+                native_ref: native_record_id(payload.payload.property.clone()),
             });
         }
     }
@@ -412,6 +498,250 @@ pub(crate) fn state(
         &homes,
         losses,
     )
+}
+
+fn record_tip_state_ids(
+    feature: &FeatureId,
+    home: &Home,
+    key: &str,
+    current: &Base,
+    drained: &mut HashMap<String, Topology>,
+    state_ids: &mut HashMap<FeatureId, HashMap<String, String>>,
+) -> Result<(), CodecError> {
+    let ids = state_ids.entry(feature.clone()).or_default();
+    match home {
+        Home::Current(_) | Home::Listed => {
+            for id in current
+                .resolved
+                .records
+                .edges
+                .iter()
+                .map(|edge| edge.id.as_str())
+                .chain(
+                    current
+                        .resolved
+                        .records
+                        .faces
+                        .iter()
+                        .map(|face| face.id.as_str()),
+                )
+            {
+                ids.insert(id.to_owned(), id.to_owned());
+            }
+        }
+        Home::Native => {
+            if let Some(topology) = drained.get_mut(key) {
+                if !topology.bodies.is_empty() {
+                    topology.finalize();
+                    let map = matches(topology, &current.resolved)?;
+                    for id in topology
+                        .edges
+                        .iter()
+                        .map(|edge| edge.id.as_str())
+                        .chain(topology.faces.iter().map(|face| face.id.as_str()))
+                    {
+                        if let Some(current_id) = map.get(id) {
+                            ids.insert(id.to_owned(), current_id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Home::State { .. } | Home::Tool(_) => {}
+    }
+    Ok(())
+}
+
+fn populate_current_names(
+    ir: &mut CadIr,
+    element_maps: &[crate::native::element_map::ElementMapRecord],
+    occurrences: &[crate::topology_transfer::TopologyOccurrence],
+) -> Result<(), CodecError> {
+    if ir.design.scopes.is_empty() || element_maps.is_empty() {
+        return Ok(());
+    }
+    let faces = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect::<HashSet<_>>();
+    let edges = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| edge.id.as_str())
+        .collect::<HashSet<_>>();
+    let vertices = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.as_str())
+        .collect::<HashSet<_>>();
+    let maps = element_maps
+        .iter()
+        .map(|map| (map.property.as_str(), map))
+        .collect::<HashMap<_, _>>();
+    let mut entries = ir.design.names.entries().clone();
+    for occurrence in occurrences {
+        let Some(map) = maps.get(occurrence.property.as_str()) else {
+            continue;
+        };
+        let id = occurrence.topology_id.as_str();
+        let held = match occurrence.indexed_name {
+            "Face" => faces.contains(id),
+            "Edge" => edges.contains(id),
+            "Vertex" => vertices.contains(id),
+            _ => false,
+        };
+        if !held {
+            continue;
+        }
+        let Some(mapped) = map
+            .maps
+            .resolve_name(occurrence.indexed_name, occurrence.source_index)
+        else {
+            continue;
+        };
+        let Some(text) = NonBlankString::new(mapped) else {
+            continue;
+        };
+        let entity = mint_entity(occurrence.indexed_name, id)?;
+        entries.entry(entity).or_insert(NameEntry {
+            name: None,
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: NativeNameValue::Text(text),
+            }),
+        });
+    }
+    ir.design.names = NameTable::from(entries);
+    Ok(())
+}
+
+fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, NameEntry> {
+    let faces = records
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect::<HashSet<_>>();
+    let edges = records
+        .edges
+        .iter()
+        .map(|edge| edge.id.as_str())
+        .collect::<HashSet<_>>();
+    let vertices = records
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.as_str())
+        .collect::<HashSet<_>>();
+    ir.design
+        .names
+        .entries()
+        .iter()
+        .filter(|(entity, _)| match entity {
+            EntityRef::Face(id) => faces.contains(id.as_str()),
+            EntityRef::Edge(id) => edges.contains(id.as_str()),
+            EntityRef::Vertex(id) => vertices.contains(id.as_str()),
+            _ => false,
+        })
+        .map(|(entity, entry)| (entity.clone(), entry.clone()))
+        .collect()
+}
+
+fn element_names_for_state(
+    property: &str,
+    maps: &HashMap<&str, &crate::native::element_map::ElementMapRecord>,
+    occurrences: &HashMap<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>,
+    id_map: &HashMap<String, String>,
+    records: &Topology,
+) -> Result<BTreeMap<EntityRef, NameEntry>, CodecError> {
+    let Some(map) = maps.get(property) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(items) = occurrences.get(property) else {
+        return Ok(BTreeMap::new());
+    };
+    let faces = records
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect::<HashSet<_>>();
+    let edges = records
+        .edges
+        .iter()
+        .map(|edge| edge.id.as_str())
+        .collect::<HashSet<_>>();
+    let vertices = records
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut entries = BTreeMap::new();
+    for occurrence in items {
+        let id = id_map
+            .get(occurrence.topology_id.as_str())
+            .map_or(occurrence.topology_id.as_str(), String::as_str);
+        let held = match occurrence.indexed_name {
+            "Face" => faces.contains(id),
+            "Edge" => edges.contains(id),
+            "Vertex" => vertices.contains(id),
+            _ => false,
+        };
+        if !held {
+            continue;
+        }
+        let Some(mapped) = map
+            .maps
+            .resolve_name(occurrence.indexed_name, occurrence.source_index)
+        else {
+            continue;
+        };
+        let Some(text) = NonBlankString::new(mapped) else {
+            continue;
+        };
+        let entity = mint_entity(occurrence.indexed_name, id)?;
+        entries.entry(entity).or_insert(NameEntry {
+            name: None,
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: NativeNameValue::Text(text),
+            }),
+        });
+    }
+    Ok(entries)
+}
+
+fn diff_names(
+    base: &BTreeMap<EntityRef, NameEntry>,
+    current: &BTreeMap<EntityRef, NameEntry>,
+) -> BTreeMap<EntityRef, Option<NameEntry>> {
+    let mut delta = BTreeMap::new();
+    for (entity, entry) in current {
+        if base.get(entity) != Some(entry) {
+            delta.insert(entity.clone(), Some(entry.clone()));
+        }
+    }
+    for entity in base.keys() {
+        if !current.contains_key(entity) {
+            delta.insert(entity.clone(), None);
+        }
+    }
+    delta
+}
+
+fn mint_entity(indexed_name: &str, id: &str) -> Result<EntityRef, CodecError> {
+    match indexed_name {
+        "Face" => Ok(EntityRef::Face(
+            FaceId::mint(id).map_err(CodecError::malformed)?,
+        )),
+        "Edge" => Ok(EntityRef::Edge(
+            EdgeId::mint(id).map_err(CodecError::malformed)?,
+        )),
+        _ => Ok(EntityRef::Vertex(
+            VertexId::mint(id).map_err(CodecError::malformed)?,
+        )),
+    }
 }
 
 /// Where the specification states intermediate payload `payload`, which no
@@ -803,6 +1133,7 @@ struct Snapshot {
     /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     selection_ids: Vec<(String, String)>,
+    id_map: HashMap<String, String>,
     resolved: Resolved,
 }
 
@@ -863,6 +1194,8 @@ fn snapshot(
     }
     with_arenas!(restate_arenas);
     identities.finish()?;
+    drop(identities);
+    drop(owners);
     close(ctx, &state, &mut stated)?;
     let bodies = renamed.iter().map(|(_, id)| id.clone()).collect();
     Ok(Snapshot {
@@ -870,6 +1203,7 @@ fn snapshot(
         removed,
         renamed,
         selection_ids,
+        id_map: map,
         resolved: Resolved {
             records: state,
             bodies,
@@ -1462,7 +1796,7 @@ fn restate_references(
 ) -> Result<(), CodecError> {
     let dropped = |id: &str| payload_of(id, |key| native.contains(key)).is_some();
     // The presentation records of a moved shape stay in the GUI document and
-    // the shape payload record: the validator resolves a model-class record's
+    // the shape's side entry: the validator resolves a model-class record's
     // target in the current geometry.
     let away = |id: &str| {
         payload_of(id, |key| {
@@ -1496,7 +1830,7 @@ fn restate_references(
     let tessellations = before - ir.model.tessellations.len();
     if bindings + tessellations > 0 {
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
-            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the shape payload records"
+            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of shapes held outside the current geometry remain in the GUI document and the side entries of their shapes"
         )));
     }
 

@@ -1474,5 +1474,6 @@ mod enriched;
 mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
+mod sheet_metal_thickness;
 mod text;
 mod unread;

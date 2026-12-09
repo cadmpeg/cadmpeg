@@ -82,7 +82,6 @@ use sketch_scalar::{SketchMixedScalars, SketchScalarLaneForm, SketchScaledAtom};
 pub(crate) mod fixed;
 use discriminators::ConstructionBinary64Frame;
 use fixed::Q155;
-pub(crate) mod nonempty;
 pub(crate) mod state_index;
 pub(crate) mod state_slot_lane;
 pub(crate) mod state_slots;
@@ -100,7 +99,7 @@ use roll_forward::{
 pub(crate) mod state_group;
 use state_index::OperationStateIndex;
 mod state_message_text;
-use nonempty::NonEmpty;
+use cadmpeg_core::nonempty::NonEmpty;
 pub(crate) mod state_message;
 use state_message::OperationStateMessage;
 use state_tagged_value::StateTaggedValue;

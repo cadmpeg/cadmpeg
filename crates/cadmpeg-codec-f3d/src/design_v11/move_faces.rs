@@ -110,7 +110,10 @@ pub(super) fn move_faces(
         );
     }
     let faces = match bound {
-        Some(picks) => source.selection(picks, "the moved faces"),
+        Some(picks) => {
+            source.bound_move_faces = true;
+            source.selection(picks, "the moved faces")
+        }
         None => source.members(group, "the moved faces"),
     };
     let motion = stored

@@ -44,8 +44,8 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
-    RuleTerm, Selection, SelectionRule,
+    Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
+    Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
 };
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -189,6 +189,9 @@ pub(super) struct Context<'a> {
     pub(super) stated_features: &'a BTreeSet<FeatureId>,
     /// The features whose own result is in the current state.
     pub(super) current_features: &'a BTreeSet<FeatureId>,
+    /// Top-level sketch features whose shape stays in the current geometry as
+    /// an unproduced scope body.
+    pub(super) unproduced_features: &'a BTreeSet<FeatureId>,
     /// The container of each Body.
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
@@ -360,9 +363,8 @@ impl Stating<'_> {
                 }
                 (selection, false)
             }
-            ReadProfile::Native(name) | ReadProfile::Elements { property: name, .. } => {
-                (unread(Some(name), &self.anchor), false)
-            }
+            ReadProfile::Elements { selection, .. } => (self.ordered_selection(selection), false),
+            ReadProfile::Native(name) => (unread(Some(name), &self.anchor), false),
             ReadProfile::Unresolved(_) => (unread(None, &self.anchor), false),
             ReadProfile::Sketch(_) => (unread(None, &self.anchor), true),
         }
@@ -451,8 +453,15 @@ impl Stating<'_> {
         let mut picks = Vec::new();
         for link in &selection.links {
             let link = link.as_ref()?;
-            let target = link.target.as_ref()?.feature();
-            if self.is_unheld(&at, target) {
+            let Some(target) = link.target.as_ref() else {
+                if !link.subelements.is_empty() {
+                    return None;
+                }
+                picks.push(pick(whole(link)?, None));
+                continue;
+            };
+            let feature = target.feature();
+            if self.is_unheld(&at, feature) {
                 self.named_only.set(true);
                 if link.subelements.is_empty() {
                     picks.push(name_pick(&link.object, None)?);
@@ -466,7 +475,7 @@ impl Stating<'_> {
                 picks.push(pick(whole(link)?, None));
             }
             for name in &link.subelements {
-                picks.push(named_pick(self.owner(link)?, name)?);
+                picks.push(self.subelement_pick(link, target, name)?);
             }
         }
         (!picks.is_empty()).then_some(picks)
@@ -478,7 +487,10 @@ impl Stating<'_> {
         self.anchor == Anchor::Current
             && selection.links.iter().flatten().all(|link| {
                 let target = link.target.as_ref().map(ReadTarget::feature);
-                target.is_some_and(|target| self.context.current_features.contains(target))
+                target.is_some_and(|target| {
+                    self.context.current_features.contains(target)
+                        || self.context.unproduced_features.contains(target)
+                })
             })
     }
 
@@ -531,7 +543,13 @@ impl Stating<'_> {
 
     /// The whole object a link names, where the design holds it.
     fn target(&self, link: &ReadLink) -> Option<PickTarget> {
-        let target = link.target.as_ref()?;
+        let Some(target) = link.target.as_ref() else {
+            return link
+                .subelements
+                .is_empty()
+                .then(|| self.context.targets.origin(&link.object).cloned())
+                .flatten();
+        };
         let result = self.result(target.feature())?;
         Some(match target {
             ReadTarget::Sketch { sketch, .. } => {
@@ -547,6 +565,84 @@ impl Stating<'_> {
             },
             ReadTarget::Feature(_) => result,
         })
+    }
+
+    /// A sub-element pick on `target`, typing sketch frame axes and datum frame
+    /// parts where `FreeCAD` names them explicitly.
+    fn subelement_pick(&self, link: &ReadLink, target: &ReadTarget, name: &str) -> Option<Picked> {
+        match target {
+            ReadTarget::Sketch { sketch, .. }
+                if self.context.sketches.iter().any(|held| held.id == *sketch) =>
+            {
+                let entity = match name {
+                    "H_Axis" => Some(PrincipalEntity::XAxis),
+                    "V_Axis" => Some(PrincipalEntity::YAxis),
+                    "N_Axis" => Some(PrincipalEntity::ZAxis),
+                    _ => None,
+                };
+                if let Some(entity) = entity {
+                    return Some(pick(
+                        PickTarget::SketchFrame {
+                            sketch: sketch.clone(),
+                            entity,
+                        },
+                        None,
+                    ));
+                }
+            }
+            ReadTarget::Datum(feature) if self.context.is_frame(feature) => {
+                let entity = match name {
+                    "X_Axis" | "XAxis" | "X" => Some(PrincipalEntity::XAxis),
+                    "Y_Axis" | "YAxis" | "Y" => Some(PrincipalEntity::YAxis),
+                    "Z_Axis" | "ZAxis" | "Z" => Some(PrincipalEntity::ZAxis),
+                    "XY_Plane" | "XYPlane" | "XY" => Some(PrincipalEntity::XyPlane),
+                    "XZ_Plane" | "XZPlane" | "XZ" => Some(PrincipalEntity::XzPlane),
+                    "YZ_Plane" | "YZPlane" | "YZ" => Some(PrincipalEntity::YzPlane),
+                    _ => None,
+                };
+                if let Some(entity) = entity {
+                    return Some(pick(
+                        PickTarget::Datum {
+                            feature: feature.clone(),
+                            part: Some(DatumPart::Principal(entity)),
+                        },
+                        None,
+                    ));
+                }
+            }
+            _ => {}
+        }
+        named_pick(self.owner(link)?, name)
+    }
+
+    /// Whether a selection anchored at `self.anchor` may name `target` without
+    /// violating dependency order (§5.3).
+    fn can_reference(&self, target: &FeatureId) -> bool {
+        target != self.feature
+            && (self.anchor != Anchor::Input
+                || self
+                    .context
+                    .targets
+                    .precedes_in_container(self.feature, target))
+    }
+
+    /// The selection of `read` when every linked target depend-orders before
+    /// `self.anchor`, else unread.
+    fn ordered_selection<O: MemberOrder>(&self, read: &ReadSelection) -> Selection<O> {
+        let valid = !read.links.is_empty()
+            && read.links.iter().all(|link| {
+                link.as_ref().is_some_and(|link| match &link.target {
+                    Some(target) => self.can_reference(target.feature()),
+                    None => {
+                        link.subelements.is_empty()
+                            && self.context.targets.origin(&link.object).is_some()
+                    }
+                })
+            });
+        if !valid {
+            return unread(Some(&read.property), &self.anchor);
+        }
+        self.selection(self.picks(read), read)
     }
 
     /// The selection of `picks`, and unread where there are none.

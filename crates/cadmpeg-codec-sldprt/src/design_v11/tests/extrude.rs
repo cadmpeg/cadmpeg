@@ -198,6 +198,7 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
                 start: None,
                 termination,
                 reversed: false,
+                travel: None,
             },
         );
     })
@@ -263,6 +264,7 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
                     start: Some(start),
                     termination: None,
                     reversed: false,
+                    travel: None,
                 },
             );
         });
@@ -509,6 +511,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
                     start: None,
                     termination: Some(termination.clone()),
                     reversed: reversal,
+                    travel: None,
                 },
             );
         });
@@ -526,6 +529,86 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
             flagged && start == Some(0.0)
         );
+    }
+}
+
+/// The travel that the depth dimension stores sets the side of a cut over
+/// its reversal flag, where the travel lies on the profile normal.
+#[test]
+fn the_stored_travel_sets_the_side_of_a_cut() {
+    let normal = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
+    let cut = |reversed, travel| {
+        boss(
+            &[("D1", "5")],
+            Some(Solid { start: 0.0 }),
+            |objects, record| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        start: None,
+                        termination: Some(Termination::Blind { depth_m: None }),
+                        reversed,
+                        travel: Some(travel),
+                    },
+                );
+            },
+        )
+    };
+    for (reversed, travel, expected) in [
+        (
+            false,
+            [0.0, 0.0, -1.0],
+            normal(Some(Dimension::Literal(true))),
+        ),
+        (true, [0.0, 0.0, 1.0], normal(None)),
+    ] {
+        let boss = cut(reversed, travel);
+        assert_eq!(boss.extrude.direction, expected, "{travel:?}");
+        assert!(!boss.unread("the side of a reversed cut"));
+        assert!(!boss.unread("the direction of an extrude that its solid contradicts"));
+    }
+    let boss = cut(true, [1.0, 0.0, 0.0]);
+    assert!(boss.unread("the side of a reversed cut"));
+}
+
+/// The travel that the depth dimension stores sets which side of a
+/// two-direction extrude takes the first depth.
+#[test]
+fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
+    let two = Termination::BlindTwoDirections {
+        depth_m: None,
+        second: SecondDirection::Blind { depth_m: None },
+    };
+    for (travel, expected) in [
+        ([0.0, 0.0, 1.0], None),
+        ([0.0, 0.0, -1.0], Some(Dimension::Literal(true))),
+    ] {
+        let boss = boss(
+            &[("D1", "5"), ("D2", "12")],
+            Some(Solid { start: 0.0 }),
+            |objects, record| {
+                objects
+                    .operations
+                    .insert(record.to_owned(), BooleanOp::Join);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        start: None,
+                        termination: Some(two.clone()),
+                        reversed: true,
+                        travel: Some(travel),
+                    },
+                );
+            },
+        );
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{travel:?}"
+        );
+        let (start, end) = ends(&boss);
+        assert!(boss.holds(end, "D1") && boss.holds(start, "D2"));
     }
 }
 
@@ -552,6 +635,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
                 start: None,
                 termination: Some(Termination::Blind { depth_m: None }),
                 reversed,
+                travel: None,
             },
         );
         Read::new(
@@ -623,4 +707,25 @@ fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
     let held = boss(&[("D1", "10")], None, |_, _| {});
     assert!(!held.unread(free));
     assert!(!held.unread("the body form of an extrude"));
+}
+
+#[test]
+fn a_picture_before_a_base_extrude_does_not_supply_a_boolean_target() {
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Picture" Type="Sketch Picture" id="20"/><Extrusion Name="Boss" Type="BossExtrude" id="21" Operation="Join"><Dimension Name="Depth">2mm</Dimension></Extrusion></Keywords>"#,
+        &[("moSketchBitmap_c", "Picture", 20), ("moExtrusion_c", "Boss", 21)],
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
 }
