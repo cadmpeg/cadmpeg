@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::fmt::Write as _;
+
 use super::{display_color, read, Normals};
 use crate::schema::tests::with_layer;
 
@@ -136,4 +138,101 @@ fn a_constant_display_color_and_opacity_are_read() {
             assert!(dropped);
         },
     );
+}
+
+#[test]
+fn color_and_opacity_interpolations_combine() {
+    use cadmpeg_ir::tessellation::ColorAddressing;
+    let topology =
+        "int[] faceVertexCounts = [3, 4]\nint[] faceVertexIndices = [0, 1, 4, 0, 1, 2, 3]";
+    let variants = [
+        None,
+        Some("constant"),
+        Some("uniform"),
+        Some("vertex"),
+        Some("varying"),
+        Some("faceVarying"),
+    ];
+    for color_interp in variants {
+        for opacity_interp in variants {
+            let count = |interp| match interp {
+                None => 0,
+                Some("constant") => 1,
+                Some("uniform") => 2,
+                Some("vertex" | "varying") => 5,
+                Some("faceVarying") => 7,
+                _ => unreachable!(),
+            };
+            let mut body = topology.to_owned();
+            if let Some(interp) = color_interp {
+                let values = vec!["(1, 0, 0)"; count(color_interp)].join(", ");
+                write!(body, "\ncolor3f[] primvars:displayColor = [{values}] (\n interpolation = \"{interp}\"\n)").unwrap();
+            }
+            if let Some(interp) = opacity_interp {
+                let values = vec!["0.5"; count(opacity_interp)].join(", ");
+                write!(body, "\nfloat[] primvars:displayOpacity = [{values}] (\n interpolation = \"{interp}\"\n)").unwrap();
+            }
+            with_layer(&mesh_layer(&body), |stage, issues| {
+                let mesh = read(stage, &stage.prims[0], issues).unwrap();
+                assert!(mesh.dropped_colors.is_empty());
+                let vertex = |i| matches!(i, Some("vertex" | "varying"));
+                let uniform = |i| i == Some("uniform");
+                let corner = color_interp == Some("faceVarying")
+                    || opacity_interp == Some("faceVarying")
+                    || (vertex(color_interp) && uniform(opacity_interp))
+                    || (uniform(color_interp) && vertex(opacity_interp));
+                let expected = if corner {
+                    Some((ColorAddressing::Corner, 9))
+                } else if vertex(color_interp) || vertex(opacity_interp) {
+                    Some((ColorAddressing::Vertex, 5))
+                } else if uniform(color_interp) || uniform(opacity_interp) {
+                    Some((ColorAddressing::Triangle, 3))
+                } else {
+                    None
+                };
+                assert_eq!(
+                    mesh.colors.as_ref().map(|(a, v)| (*a, v.len())),
+                    expected,
+                    "{color_interp:?} {opacity_interp:?}"
+                );
+                let rgba = [
+                    if color_interp.is_some() { 1.0 } else { 0.5 },
+                    if color_interp.is_some() { 0.0 } else { 0.5 },
+                    if color_interp.is_some() { 0.0 } else { 0.5 },
+                    if opacity_interp.is_some() { 0.5 } else { 1.0 },
+                ];
+                if let Some((_, values)) = mesh.colors {
+                    assert!(values.iter().all(|value| *value == rgba));
+                } else {
+                    assert_eq!(
+                        mesh.color,
+                        if color_interp.is_some() || opacity_interp.is_some() {
+                            Some(rgba)
+                        } else {
+                            None
+                        }
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn indexed_corner_colors_follow_retained_faces_and_winding() {
+    with_layer(&mesh_layer("int[] faceVertexCounts = [2, 4]\nint[] faceVertexIndices = [0, 1, 0, 1, 2, 3]\nuniform token orientation = \"leftHanded\"\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (\n interpolation = \"faceVarying\"\n)\nint[] primvars:displayColor:indices = [0, 0, 1, 2, 0, 1]"), |stage, issues| {
+        let mesh = read(stage, &stage.prims[0], issues).unwrap();
+        let (_, values) = mesh.colors.unwrap();
+        assert_eq!(values, [[0., 1., 0., 1.], [1., 0., 0., 1.], [0., 0., 1., 1.], [0., 1., 0., 1.], [0., 1., 0., 1.], [1., 0., 0., 1.]]);
+    });
+}
+
+#[test]
+fn vertex_color_and_uniform_opacity_expand_to_corners() {
+    with_layer(&mesh_layer("int[] faceVertexCounts = [3, 3]\nint[] faceVertexIndices = [0, 1, 2, 0, 2, 3]\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 1, 1)] (\n interpolation = \"vertex\"\n)\nfloat[] primvars:displayOpacity = [0.25, 0.75] (\n interpolation = \"uniform\"\n)"), |stage, issues| {
+        let mesh = read(stage, &stage.prims[0], issues).unwrap();
+        let (addressing, values) = mesh.colors.unwrap();
+        assert_eq!(addressing, cadmpeg_ir::tessellation::ColorAddressing::Corner);
+        assert_eq!(values, [[1., 0., 0., 0.25], [0., 1., 0., 0.25], [0., 0., 1., 0.25], [1., 0., 0., 0.75], [0., 0., 1., 0.75], [1., 1., 0., 0.75]]);
+    });
 }
