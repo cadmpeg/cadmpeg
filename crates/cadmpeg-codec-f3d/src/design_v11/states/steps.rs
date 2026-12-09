@@ -626,7 +626,9 @@ fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
 /// and the removal of each record of `before` that `after` does not hold. A
 /// record that the blob's head holds as it is takes the current geometry's
 /// version. Where `dirty` names the records that may differ, only those and
-/// the records of the slots whose revision changed are compared. The error names a procedural construction of the change whose
+/// the records of `after` whose slot revision changed are compared: a record
+/// of `before` that is no candidate has an equal record with its id in
+/// `after`. The error names a procedural construction of the change whose
 /// owner `after` does not state.
 pub(super) fn step_with_revisions(
     before: &Topology,
@@ -644,7 +646,7 @@ pub(super) fn step_with_revisions(
                 Some(dirty) => {
                     let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
                     (
-                        Some(revised(&before.$field, from, &revisions.changed)),
+                        Some(Cow::Borrowed(from)),
                         Some(revised(&after.$field, into, &revisions.changed)),
                     )
                 }
