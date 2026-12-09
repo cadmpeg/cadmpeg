@@ -691,3 +691,31 @@ fn envelope_version_wins_and_each_storage_disagreement_is_reported() {
             .any(|loss| loss.message.contains(&format!("swVersion {version:?}"))));
     }
 }
+
+fn outer_version_losses(version: u32) -> Vec<String> {
+    let mut source = synthetic_sldprt();
+    source[4..8].copy_from_slice(&version.to_be_bytes());
+    let scan = scan(&source);
+    assert_eq!(scan.version, Some(version));
+    let mut losses = Vec::new();
+    classify_layers(&scan).append_losses(&mut losses);
+    losses
+        .into_iter()
+        .filter(|loss| loss.code == SldprtLossCode::SourceDialectUnverified.kind())
+        .map(|loss| loss.message)
+        .filter(|message| message.starts_with("the outer version word"))
+        .collect()
+}
+
+#[test]
+fn the_observed_outer_version_word_charges_no_assumption() {
+    assert!(outer_version_losses(4).is_empty());
+}
+
+#[test]
+fn another_outer_version_word_decodes_as_an_assumption() {
+    assert_eq!(
+        outer_version_losses(0x1234_5678),
+        ["the outer version word is 0x12345678, not the observed 0x00000004; the native block envelope grammar is applied as an assumption"]
+    );
+}
