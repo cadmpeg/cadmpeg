@@ -259,6 +259,12 @@ pub(super) const ROUNDING_RELATIVE: f64 = 16.0 * f64::EPSILON;
 /// normal there: the surface's own parameter inverse refined by Gauss-Newton
 /// steps on the squared distance, or `None` where the surface has no
 /// inverse or the steps do not converge.
+///
+/// A surface whose parameters are large, such as a plane or cylinder whose
+/// origin lies far from the model, places its points no finer than the
+/// rounding of those parameters. Steps there stop shrinking above the fixed
+/// tolerance, so once the steps run out, a final step within that rounding
+/// still converges.
 pub(super) fn analytic_surface_foot(
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
     point: cadmpeg_ir::math::Point3,
@@ -269,9 +275,11 @@ pub(super) fn analytic_surface_foot(
     let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
     let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
     let [mut u, mut v] = [parameters.get().u, parameters.get().v];
+    let mut last = None;
     for _ in 0..MAX_FOOT_STEPS {
         let partials = analytic_first_partials(solved, u, v)?;
         let (at, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
+        let (u_before, v_before) = (u, v);
         let residual = point.vector_from(at);
         let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
         let determinant = uu * vv - uv * uv;
@@ -288,18 +296,22 @@ pub(super) fn analytic_surface_foot(
         let moved = (du.x * step_u + dv.x * step_v)
             .hypot(du.y * step_u + dv.y * step_v)
             .hypot(du.z * step_u + dv.z * step_v);
+        let foot = (
+            at,
+            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length),
+        );
         if moved <= tolerance {
-            return Some((
-                at,
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-            ));
+            return Some(foot);
         }
+        let parameter_rounding =
+            ROUNDING_RELATIVE * (u_before.abs() * max_norm(du)).max(v_before.abs() * max_norm(dv));
+        last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
     }
-    None
+    last
+}
+
+fn max_norm(vector: cadmpeg_ir::math::Vector3) -> f64 {
+    vector.x.abs().max(vector.y.abs()).max(vector.z.abs())
 }
 
 /// The rounding of a plain floating-point step near `point`.
