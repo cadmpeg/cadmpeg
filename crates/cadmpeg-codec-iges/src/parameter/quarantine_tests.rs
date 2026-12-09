@@ -97,14 +97,14 @@ fn an_unreadable_literal_retains_the_other_fields_and_refuses_required_geometry(
         .unwrap()
         .is_empty());
     assert_eq!(
-        entity.fields().unwrap()["parameters"]
+        crate::test_support::native_parameters(&result, entity)
             .as_array()
             .unwrap()
             .len(),
         5
     );
     assert_eq!(
-        entity.fields().unwrap()["parameters"][3]["value"]["kind"],
+        crate::test_support::native_parameters(&result, entity)[3]["value"]["kind"],
         "unreadable"
     );
     no_quarantine_part(&result);

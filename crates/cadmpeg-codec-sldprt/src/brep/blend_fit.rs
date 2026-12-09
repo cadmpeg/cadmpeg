@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
@@ -112,7 +113,7 @@ impl std::fmt::Display for FitFailure {
 type Section = [[f64; 4]; 3];
 
 /// A solved exact spine, keyed by the indices of its side candidates.
-type ExactSpineEntry = ((usize, usize), Option<Rc<ExactSpine>>);
+type ExactSpineEntry = ((usize, usize), Option<Arc<ExactSpine>>);
 
 /// A constant-radius rolling ball: its spine, the candidate support
 /// surfaces of each side (one surface, or the two members of a support
@@ -230,29 +231,40 @@ impl ExactSpine {
 /// held, and a later build solves that spine again.
 #[derive(Default)]
 pub(super) struct SolvedSpines {
-    spines: RefCell<HashMap<InputKey, SolvedSpine>>,
-    bytes: Cell<u64>,
+    held: Mutex<HeldSpines>,
+}
+
+#[derive(Default)]
+struct HeldSpines {
+    spines: HashMap<InputKey, SolvedSpine>,
+    bytes: u64,
 }
 
 impl SolvedSpines {
     /// Hold `solved` under `key` when the held solves then stay within
     /// [`SOLVED_SPINE_BYTES`].
     fn insert(&self, key: InputKey, solved: SolvedSpine) {
-        let mut spines = self.spines.borrow_mut();
-        let held = spines
+        let mut held_spines = self.lock();
+        let held = held_spines
+            .spines
             .get_key_value(&key)
             .map_or(Some(0), |(key, solved)| solved.bytes(key));
         let bytes = held.and_then(|held| {
-            self.bytes
-                .get()
+            held_spines
+                .bytes
                 .checked_sub(held)?
                 .checked_add(solved.bytes(&key)?)
                 .filter(|bytes| *bytes <= SOLVED_SPINE_BYTES)
         });
         if let Some(bytes) = bytes {
-            spines.insert(key, solved);
-            self.bytes.set(bytes);
+            held_spines.spines.insert(key, solved);
+            held_spines.bytes = bytes;
         }
+    }
+
+    /// The held solves, also after a thread panicked while it held them.
+    fn lock(&self) -> std::sync::MutexGuard<'_, HeldSpines> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -261,7 +273,7 @@ impl SolvedSpines {
 /// whose foot its last centre solve did not find, and the state of each
 /// blend among the side candidates in the order [`side_blends`] gives.
 struct SolvedSpine {
-    spine: Option<Rc<ExactSpine>>,
+    spine: Option<Arc<ExactSpine>>,
     trace: DecodeTrace,
     center_solves: usize,
     foot_miss: Option<usize>,
@@ -1344,7 +1356,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// The exact spine of a choice of side candidates over a stored spine
     /// chart's domain, solved once; `None` for an exact stored spine or a
     /// spine that does not solve.
-    fn exact_spine(&self, members: [usize; 2]) -> Option<Rc<ExactSpine>> {
+    fn exact_spine(&self, members: [usize; 2]) -> Option<Arc<ExactSpine>> {
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = self.spine else {
             return None;
         };
@@ -1370,14 +1382,14 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         &self,
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
         members: [&Side<'a, 'ctx>; 2],
-    ) -> Option<Rc<ExactSpine>> {
+    ) -> Option<Arc<ExactSpine>> {
         let Some(key) = self.spine_key(members) else {
-            return self.solve_spine(nurbs, members).map(Rc::new);
+            return self.solve_spine(nurbs, members).map(Arc::new);
         };
         let reused = self
             .solved_spines
+            .lock()
             .spines
-            .borrow()
             .get(&key)
             .and_then(|solved| {
                 self.take_over(solved, members)
@@ -1390,7 +1402,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let (before, clean) = (self.center_solves.get(), unrefused());
         let (spine, trace) = self
             .ctx
-            .record_trace(|| self.solve_spine(nurbs, members).map(Rc::new));
+            .record_trace(|| self.solve_spine(nurbs, members).map(Arc::new));
         let after = self.center_solves.get();
         if clean && unrefused() && self.ctx.resource_refusal().is_none() {
             let center_solves = after
@@ -2530,16 +2542,16 @@ mod tests {
         };
         let shared = super::SolvedSpines::default();
         let solved = answer(&shared);
-        assert_eq!(shared.spines.borrow().len(), 2, "{solved}");
+        assert_eq!(shared.lock().spines.len(), 2, "{solved}");
         assert!(solved.starts_with("Some("), "{solved}");
         assert_eq!(answer(&shared), solved);
         assert_eq!(answer(&super::SolvedSpines::default()), solved);
 
         let full = super::SolvedSpines::default();
-        full.bytes.set(super::SOLVED_SPINE_BYTES);
+        full.lock().bytes = super::SOLVED_SPINE_BYTES;
         assert_eq!(answer(&full), solved);
-        assert!(full.spines.borrow().is_empty());
-        assert_eq!(full.bytes.get(), super::SOLVED_SPINE_BYTES);
+        assert!(full.lock().spines.is_empty());
+        assert_eq!(full.lock().bytes, super::SOLVED_SPINE_BYTES);
         assert_eq!(answer(&full), solved);
     }
 

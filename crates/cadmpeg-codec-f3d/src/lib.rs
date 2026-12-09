@@ -148,19 +148,20 @@ enum PreservedWritePath {
 
 impl F3dCodec {
     /// Replay retained source bytes when the document is the one the decode
-    /// returned (§3.1, Rule B); otherwise patch, adding to `losses` what the
-    /// patch writes otherwise. Returns which branch ran, and the design edits
-    /// that the patch leaves as the archive stores them.
+    /// returned (§3.1, Rule B), which `edited` states; otherwise patch,
+    /// adding to `losses` what the patch writes otherwise. Returns which
+    /// branch ran, and the design edits that the patch leaves as the archive
+    /// stores them.
     fn write_preserved_bytes(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         ir: &CadIr,
-        fidelity: &cadmpeg_ir::SourceFidelity,
+        edited: bool,
         data: &[u8],
         writer: &mut dyn Write,
         notes: &mut Vec<String>,
         losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<(PreservedWritePath, Vec<writer::patch::design::Dropped>), CodecError> {
-        if fidelity.edited(ctx, ir)? {
+        if edited {
             let dropped = writer::patch::write_semantic(ctx, ir, data, writer, notes, losses)?;
             return Ok((PreservedWritePath::Patched, dropped));
         }

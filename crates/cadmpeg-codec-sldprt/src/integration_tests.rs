@@ -959,4 +959,6 @@ fn ignored_spun_profile_interval_reaches_the_decode_report() {
 
 mod principal_plane_frames;
 
+mod native_sketch_inventory;
+
 mod revolve;
