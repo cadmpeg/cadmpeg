@@ -466,7 +466,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         fidelity
             .annotations
             .exactness()
-            .get(&sketch)
+            .get(sketch.as_str())
             .unwrap()
             .fields()
             .get("plane"),
@@ -476,7 +476,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
     assert!(!fidelity
         .annotations
         .exactness()
-        .get(&feature)
+        .get(feature.as_str())
         .unwrap()
         .fields()
         .contains_key("suppressed"));

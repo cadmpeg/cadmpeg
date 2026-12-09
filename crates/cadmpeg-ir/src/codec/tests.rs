@@ -16,8 +16,8 @@ use crate::source_fidelity::SourceFidelity;
 use crate::CadIr;
 
 use super::{
-    Codec, CodecBackend, Confidence, DecodeBody, DecodeFailure, DecodeOptions, DecodeResult,
-    Decoded, FormatId,
+    Codec, CodecBackend, Confidence, ContentDigest, DecodeBody, DecodeFailure, DecodeOptions,
+    DecodeResult, Decoded, FormatId,
 };
 use crate::ContainerSummary;
 use cadmpeg_core::decode::{
@@ -1392,13 +1392,21 @@ fn add_procedural_surface(
 /// The decode result of `ir` after the wrapper's digest walk in a decode
 /// under the service policy, the stock policy with the lowest recursion
 /// ceiling, with its `record.undecoded` losses.
+/// A decode that records no digest gives up the same records.
 fn given_up(ir: CadIr) -> (DecodeResult, Vec<LossNote>) {
+    let mut omitted = decode_result(ir.clone());
     let mut result = decode_result(ir);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    result
-        .record_content_digest(&ctx, FormatId::new("test"))
-        .expect("a record past the bound does not refuse the decode");
+    for (result, digest) in [
+        (&mut result, ContentDigest::Record),
+        (&mut omitted, ContentDigest::Omit),
+    ] {
+        result
+            .record_content_digest(&ctx, FormatId::new("test"), digest)
+            .expect("a record past the bound does not refuse the decode");
+    }
+    content_digest::assert_same_give_ups(&result, &omitted);
     let undecoded = result
         .report()
         .losses
@@ -1944,6 +1952,7 @@ fn a_binding_on_a_charged_record_is_dropped() {
     )));
 }
 
+mod content_digest;
 mod one_zero;
 mod spool;
 mod unread_xml;

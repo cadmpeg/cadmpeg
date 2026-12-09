@@ -1384,7 +1384,8 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         .native_ref
         .clone()
         .unwrap()
-        .into_string();
+        .as_str()
+        .to_owned();
     let operations = [Record {
         id: feature.clone(),
         native_ref: native_ref.clone(),
