@@ -6,27 +6,55 @@
 //! hit costs less work than the evaluation it replaces, so the cache state a
 //! lane starts from can change its result. A worker runs a lane against a
 //! checkpoint of the decode session and empty caches that log each access.
+//! Replaying those logs in lane order predicts the cache state each lane
+//! meets; a lane whose lookups disagree with its prediction runs once more on
+//! a worker, with the predicted values of the keys it looked up.
 //! Lanes are committed in order: a lane is accepted when the shared caches
 //! answer each of its logged lookups as its own caches did and the session
 //! accepts its resource trace. Then the lane would have run identically in
 //! order. Any other lane runs again in order against the shared state.
 
+use super::blend::BlendSurfaceFrameCache;
 use super::geometry_work::{GeometryWorkBudget, LaneGeometryWork};
-use cadmpeg_core::decode::{DecodeArena, DecodeTrace, ResourceLimit};
+use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace, ResourceLimit};
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::{Point2, Point3};
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 enum WaveCacheAccess<K> {
     Found(K, bool),
     Inserted(K),
 }
 
+/// Equality of every bit of a cached value.
+pub(super) trait SameBits {
+    fn same_bits(&self, other: &Self) -> bool;
+}
+
+impl SameBits for Option<Vec<(Point2, Point3)>> {
+    fn same_bits(&self, other: &Self) -> bool {
+        let bits = |(uv, point): &(Point2, Point3)| {
+            [uv.u, uv.v, point.x, point.y, point.z].map(f64::to_bits)
+        };
+        match (self, other) {
+            (Some(first), Some(second)) => {
+                first.len() == second.len()
+                    && first.iter().zip(second).all(|(a, b)| bits(a) == bits(b))
+            }
+            (first, second) => first.is_none() && second.is_none(),
+        }
+    }
+}
+
 /// Values that the lanes of one completion wave compute once per key.
 pub(super) struct WaveCache<K, V> {
     values: BTreeMap<K, V>,
     log: Option<Vec<WaveCacheAccess<K>>>,
+    /// The entries a recording cache started with.
+    seeded: Vec<(K, V)>,
 }
 
 impl<K: Ord + Clone, V> WaveCache<K, V> {
@@ -34,6 +62,7 @@ impl<K: Ord + Clone, V> WaveCache<K, V> {
         Self {
             values: BTreeMap::new(),
             log: None,
+            seeded: Vec::new(),
         }
     }
 
@@ -41,6 +70,7 @@ impl<K: Ord + Clone, V> WaveCache<K, V> {
         Self {
             values: BTreeMap::new(),
             log: Some(Vec::new()),
+            seeded: Vec::new(),
         }
     }
 
@@ -69,10 +99,20 @@ impl<K: Ord + Clone, V> WaveCache<K, V> {
         self.values.insert(key, value);
     }
 
-    /// Applies the accesses of `recorded`, a cache that started empty, as
-    /// [`super::blend::BlendSurfaceFrameCache::replay`] does. Returns the
-    /// replaced values for [`Self::undo`].
-    fn replay(&mut self, mut recorded: Self) -> Option<Vec<(K, Option<V>)>> {
+    /// Applies the accesses of `recorded`, a cache that started empty or
+    /// seeded, as [`super::blend::BlendSurfaceFrameCache::replay`] does.
+    /// Returns the replaced values for [`Self::undo`].
+    fn replay(&mut self, mut recorded: Self) -> Option<Vec<(K, Option<V>)>>
+    where
+        V: SameBits,
+    {
+        if recorded.seeded.iter().any(|(key, value)| {
+            self.values
+                .get(key)
+                .is_some_and(|held| !held.same_bits(value))
+        }) {
+            return None;
+        }
         let mut undo = Vec::new();
         for access in recorded.log.take().unwrap_or_default() {
             match access {
@@ -91,6 +131,62 @@ impl<K: Ord + Clone, V> WaveCache<K, V> {
             }
         }
         Some(undo)
+    }
+
+    /// This cache's values, without a log, for [`Self::predict`].
+    fn snapshot(&self) -> Self
+    where
+        V: Clone,
+    {
+        Self {
+            values: self.values.clone(),
+            log: None,
+            seeded: Vec::new(),
+        }
+    }
+
+    /// Applies the insertions of `recorded`, a cache that started empty, for
+    /// the keys this cache does not hold, and returns whether each of its
+    /// lookups found a value in this cache exactly when `recorded` found one.
+    fn predict(&mut self, recorded: &Self) -> bool
+    where
+        V: Clone,
+    {
+        let mut consistent = true;
+        for access in recorded.log.iter().flatten() {
+            match access {
+                WaveCacheAccess::Found(key, found) => {
+                    consistent &= self.values.contains_key(key) == *found;
+                }
+                WaveCacheAccess::Inserted(key) => {
+                    if let Some(value) = recorded.values.get(key) {
+                        if !self.values.contains_key(key) {
+                            self.values.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+        consistent
+    }
+
+    /// A cache that logs each access, holding this cache's values for the
+    /// keys that `recorded` looks up. [`Self::replay`] of it refuses a cache
+    /// that holds other bits for one of those keys.
+    fn recording_seeded(&self, recorded: &Self) -> Self
+    where
+        V: Clone,
+    {
+        let mut seeded = Self::recording();
+        for access in recorded.log.iter().flatten() {
+            if let WaveCacheAccess::Found(key, _) = access {
+                if let Some(value) = self.values.get(key) {
+                    seeded.values.insert(key.clone(), value.clone());
+                    seeded.seeded.push((key.clone(), value.clone()));
+                }
+            }
+        }
+        seeded
     }
 
     fn undo(&mut self, undo: Vec<(K, Option<V>)>) {
@@ -131,7 +227,7 @@ where
     L: Sync,
     T: Send,
     K: Ord + Clone + Send,
-    V: Send,
+    V: Clone + Send + SameBits,
 {
     let ctx = lane_work.ctx;
     let lane_limit = lane_work.lane_limit();
@@ -148,18 +244,14 @@ where
         },
         || (!stopped.get()).then(|| ctx.checkpoint()),
         |checkpoint, index| {
-            let arena = DecodeArena::new();
-            let worker = checkpoint.resume(&arena);
-            let work = LaneGeometryWork::recording(&worker, lane_limit);
-            let mut wave = WaveCache::recording();
-            let outcome = attempt(&lanes[index], &work, &mut wave);
-            let blend = work.blend_frame_cache().borrow_mut().take_log();
-            Speculation {
-                outcome,
-                trace: worker.take_trace(),
-                blend,
-                wave,
-            }
+            speculate(
+                checkpoint,
+                lane_limit,
+                &lanes[index],
+                BlendSurfaceFrameCache::recording(),
+                WaveCache::recording(),
+                &attempt,
+            )
         },
     );
     let first = serial.len();
@@ -169,6 +261,7 @@ where
         };
         commit(lane, outcome?);
     }
+    let parallel = respeculate(lane_work, wave_cache, &lanes[first..], parallel, &attempt);
     for (lane, speculation) in lanes[first..].iter().zip(parallel) {
         let outcome = match accept(lane_work, wave_cache, speculation) {
             Some(outcome) => outcome,
@@ -177,6 +270,87 @@ where
         commit(lane, outcome);
     }
     Ok(())
+}
+
+/// Runs `lane` against `checkpoint` with the recording caches `blend` and
+/// `wave`.
+fn speculate<L, T, K, V>(
+    checkpoint: &DecodeCheckpoint,
+    lane_limit: usize,
+    lane: &L,
+    blend: BlendSurfaceFrameCache,
+    mut wave: WaveCache<K, V>,
+    attempt: &impl Fn(&L, &LaneGeometryWork<'_>, &mut WaveCache<K, V>) -> Result<T, CodecError>,
+) -> Speculation<T, K, V> {
+    let arena = DecodeArena::new();
+    let worker = checkpoint.resume(&arena);
+    let work = LaneGeometryWork::recording(&worker, lane_limit, blend);
+    let outcome = attempt(lane, &work, &mut wave);
+    let blend = work.blend_frame_cache().borrow_mut().take_log();
+    Speculation {
+        outcome,
+        trace: worker.take_trace(),
+        blend,
+        wave,
+    }
+}
+
+/// Replays `speculations`, the runs of `lanes` from empty caches, in lane
+/// order on copies of the shared caches. Each lane whose run failed or whose
+/// lookups disagree with the copies runs again on a worker, with the values
+/// the copies hold for the keys it looked up. Returns the speculations with
+/// those runs in place.
+fn respeculate<L, T, K, V>(
+    lane_work: &LaneGeometryWork<'_>,
+    wave_cache: &WaveCache<K, V>,
+    lanes: &[L],
+    mut speculations: Vec<Speculation<T, K, V>>,
+    attempt: &(impl Fn(&L, &LaneGeometryWork<'_>, &mut WaveCache<K, V>) -> Result<T, CodecError> + Sync),
+) -> Vec<Speculation<T, K, V>>
+where
+    L: Sync,
+    T: Send,
+    K: Ord + Clone + Send,
+    V: Clone + Send,
+{
+    let mut blend = lane_work.blend_frame_cache().borrow().snapshot();
+    let mut wave = wave_cache.snapshot();
+    let mut seeded = Vec::new();
+    for (index, speculation) in speculations.iter().enumerate() {
+        let blend_seed = blend.recording_seeded(&speculation.blend);
+        let wave_seed = wave.recording_seeded(&speculation.wave);
+        let consistent = blend.predict(&speculation.blend) & wave.predict(&speculation.wave);
+        if !consistent || speculation.outcome.is_err() {
+            seeded.push((index, Mutex::new(Some((blend_seed, wave_seed)))));
+        }
+    }
+    if seeded.is_empty() {
+        return speculations;
+    }
+    let checkpoint = lane_work.ctx.checkpoint();
+    let lane_limit = lane_work.lane_limit();
+    let run = |slot: usize| {
+        let (index, seed) = &seeded[slot];
+        let (blend, wave) = seed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| (BlendSurfaceFrameCache::recording(), WaveCache::recording()));
+        speculate(
+            &checkpoint,
+            lane_limit,
+            &lanes[*index],
+            blend,
+            wave,
+            attempt,
+        )
+    };
+    let Ordered { serial, parallel } =
+        Schedule::default().ordered(seeded.len(), run, || Some(()), |(), slot| run(slot));
+    for ((index, _), speculation) in seeded.iter().zip(serial.into_iter().chain(parallel)) {
+        speculations[*index] = speculation;
+    }
+    speculations
 }
 
 /// An evaluation run against a session checkpoint and a fresh budget of the
@@ -288,7 +462,7 @@ fn accept_evaluation<T>(budget: &GeometryWorkBudget<'_>, evaluation: Evaluation<
 
 /// Commits a speculation's cache accesses and resource trace when the shared
 /// state answers them as the speculation's own state did.
-fn accept<T, K: Ord + Clone, V>(
+fn accept<T, K: Ord + Clone, V: SameBits>(
     lane_work: &LaneGeometryWork<'_>,
     wave_cache: &mut WaveCache<K, V>,
     speculation: Speculation<T, K, V>,
@@ -316,10 +490,22 @@ fn accept<T, K: Ord + Clone, V>(
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_lanes_in_order, evaluate_in_order, WaveCache};
+    use super::{complete_lanes_in_order, evaluate_in_order, SameBits, WaveCache};
     use crate::decode::geometry_work::{GeometryWorkBudget, LaneGeometryWork};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use std::time::{Duration, Instant};
+
+    impl SameBits for usize {
+        fn same_bits(&self, other: &Self) -> bool {
+            self == other
+        }
+    }
+
+    impl SameBits for () {
+        fn same_bits(&self, (): &Self) -> bool {
+            true
+        }
+    }
 
     #[test]
     fn lanes_commit_the_outcomes_of_running_in_order() {
@@ -379,6 +565,48 @@ mod tests {
             .expect_err("lane 39 fails");
         assert_eq!(committed, (0..39).collect::<Vec<_>>());
         assert!(error.to_string().contains("lane 39"));
+    }
+
+    #[test]
+    fn lanes_that_read_a_mispredicted_value_run_again_in_order() {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("empty input opens a session");
+        let work = LaneGeometryWork::from_context(&ctx, 1);
+        let lanes: Vec<usize> = (0..300).collect();
+        // The first lane of each key stores a value that depends on whether
+        // the previous key is stored, so a run from an empty cache stores
+        // another value than the run in order does.
+        let attempt =
+            |lane: &usize, _: &LaneGeometryWork<'_>, cache: &mut WaveCache<usize, usize>| {
+                let started = Instant::now();
+                while started.elapsed() < Duration::from_micros(200) {}
+                let key = lane / 10;
+                let previous = key
+                    .checked_sub(1)
+                    .is_some_and(|key| cache.contains_key(&key));
+                if !cache.contains_key(&key) {
+                    cache.insert(key, lane * 2 + usize::from(previous));
+                }
+                Ok(cache.get(&key).copied())
+            };
+        let mut serial = WaveCache::new();
+        let expected: Vec<_> = lanes
+            .iter()
+            .map(|lane| {
+                (
+                    *lane,
+                    attempt(lane, &work, &mut serial).expect("no lane fails"),
+                )
+            })
+            .collect();
+        let mut committed = Vec::new();
+        let mut cache = WaveCache::new();
+        complete_lanes_in_order(&work, &mut cache, &lanes, attempt, |lane, value| {
+            committed.push((*lane, value));
+        })
+        .expect("no lane fails");
+        assert_eq!(committed, expected);
     }
 
     #[test]
