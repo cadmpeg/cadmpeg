@@ -538,13 +538,12 @@ jobs:
         run: python3 scripts/ci_cargo.py check
 
   # Byte-level codecs are the code most likely to break across platforms.
-  # These jobs run only for a full gate outside PRs: the nightly run, a manual
-  # dispatch, and a main run whose changes include a manifest, the lock file,
-  # the toolchain, or a gate workflow. The release bump changes
-  # Cargo.toml, so every release passes them.
+  # Temporarily restricted to the nightly run and manual dispatch so macOS
+  # and Windows test runners do not sit on the push-to-main / Cut release
+  # critical path while GitHub's hosted macOS pool is capacity-constrained.
   cross-platform:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
     name: build / test (${{ matrix.os }})
     env:
       CI_PACKAGES: ${{ needs.changes.outputs.packages }}
