@@ -922,7 +922,8 @@ fn decode_with_limits(
             source,
             image
                 .part_id(entities::DIRECTORY_ENTRY_PART, record.source_offset)?
-                .into_string(),
+                .as_str()
+                .to_owned(),
             "quarantined directory record given up; its part keeps the cards",
         );
     }
@@ -933,7 +934,8 @@ fn decode_with_limits(
             source,
             image
                 .part_id(entities::PARAMETER_DATA_PART, record.source_offset())?
-                .into_string(),
+                .as_str()
+                .to_owned(),
             "quarantined parameter data given up; its part keeps the cards",
         );
     }
