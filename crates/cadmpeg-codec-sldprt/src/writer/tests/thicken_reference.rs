@@ -14,6 +14,8 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 fn assert_native_properties(ir: &cadmpeg_ir::CadIr, name: &str, expected: &[(&str, &str)]) {
     let native = sldprt_native(ir);
     let record = native
@@ -79,7 +81,7 @@ fn assert_parameter(
         .find(|parameter| &parameter.id == id)
         .unwrap();
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_VALUE)
     );
 }
 
@@ -135,7 +137,7 @@ fn asserted_thickness(ir: &cadmpeg_ir::CadIr, name: &str) {
         .find(|parameter| &parameter.id == id)
         .unwrap();
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - 2.032).abs() < 1e-12)
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - 2.032).abs() < EPS_VALUE)
     );
 }
 

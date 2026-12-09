@@ -8,6 +8,8 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
+const EPS_ARC_CONNECT: f64 = 1.0e-9;
+
 #[test]
 fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
@@ -36,7 +38,7 @@ fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
         .with_endpoint_refs(vec!["native:100".into(), "native:300".into()]),
     ];
 
-    resolve_connected_marker_arcs(&mut entities, 1.0e-9);
+    resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
 
     assert_eq!(
         entities[3].geometry,
@@ -203,7 +205,7 @@ fn slot_cycle_supplies_the_missing_cap_endpoints_and_center() {
     let (payload, inputs, mut entities) = slot_cycle_fixture();
     let markers = inputs.iter().collect::<Vec<_>>();
 
-    resolve_slot_marker_arcs(&payload, &markers, &mut entities, 1.0e-9);
+    resolve_slot_marker_arcs(&payload, &markers, &mut entities, EPS_ARC_CONNECT);
 
     assert_eq!(
         entities[9].endpoint_refs,

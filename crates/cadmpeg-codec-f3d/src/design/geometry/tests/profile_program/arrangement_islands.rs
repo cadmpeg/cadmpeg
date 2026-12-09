@@ -105,19 +105,23 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
     let (exterior, holes) = single_region(&sketch, &far, &rings);
     assert_eq!(exterior.len(), 4);
     assert!(holes.is_empty());
-    assert!(!selection(&sketch, &far, &rings).island_absence);
+    assert!(!selection(&sketch, &far, &rings).assumptions.island_absence);
     // Centred 5 beyond the side u = 40: the box spans u from 39 to 51, across
     // the side.
     let mut near = outer.clone();
     near.push(large_curve(&id, (45.0, 15.0)));
     assert!(
-        selection(&sketch, &near, &rings).island_absence,
+        selection(&sketch, &near, &rings).assumptions.island_absence,
         "the face cannot exclude the curve"
     );
     // The long side along v: the box spans u from 41 to 47.
     let mut turned = outer.clone();
     turned.push(outside_curve(&id, "turned", (44.0, 15.0), (3.0, 6.0)));
-    assert!(!selection(&sketch, &turned, &rings).island_absence);
+    assert!(
+        !selection(&sketch, &turned, &rings)
+            .assumptions
+            .island_absence
+    );
     let mut unbounded = outer.clone();
     unbounded.push(SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#far-reference").unwrap(),
@@ -128,7 +132,9 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
         }),
     ));
     assert!(
-        selection(&sketch, &unbounded, &rings).island_absence,
+        selection(&sketch, &unbounded, &rings)
+            .assumptions
+            .island_absence,
         "a reference line has no box"
     );
 }
@@ -179,7 +185,9 @@ fn an_outside_curve_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_e
             let mut beside = curves.clone();
             beside.push(tiny_curve(&id, center));
             assert!(
-                !selection(&sketch, &beside, &rings).island_absence,
+                !selection(&sketch, &beside, &rings)
+                    .assumptions
+                    .island_absence,
                 "curve at {center:?}"
             );
         }
@@ -196,7 +204,9 @@ fn an_outside_curve_beyond_the_sampled_bounds_of_a_curved_face_is_found_by_the_e
         assert_eq!(exterior.len(), 3, "arc from {start} degrees");
         assert!(holes.is_empty());
         assert!(
-            selection(&sketch, &straddling, &rings).island_absence,
+            selection(&sketch, &straddling, &rings)
+                .assumptions
+                .island_absence,
             "arc from {start} degrees"
         );
     }
@@ -322,7 +332,9 @@ fn an_outside_curve_clear_of_the_exact_face_box_keeps_the_selection() {
         let mut with_curve = curves.clone();
         with_curve.push(outside(center));
         assert!(
-            !selection(&sketch, &with_curve, &ring).island_absence,
+            !selection(&sketch, &with_curve, &ring)
+                .assumptions
+                .island_absence,
             "curve at {center:?}"
         );
     }
@@ -614,7 +626,11 @@ fn an_outside_curve_lies_in_the_smallest_face_that_holds_it() {
     let in_island = with_curve((7.5, 7.5));
     let (_, holes) = single_region(&sketch, &in_island, &rings);
     assert_eq!(holes.len(), 1);
-    assert!(!selection(&sketch, &in_island, &rings).island_absence);
+    assert!(
+        !selection(&sketch, &in_island, &rings)
+            .assumptions
+            .island_absence
+    );
 }
 
 #[test]

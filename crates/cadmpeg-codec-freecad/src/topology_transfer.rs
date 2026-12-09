@@ -711,6 +711,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         self.current_body = Some(body_id.clone());
         let kind = self.body_kind(root.shape)?.unwrap_or(BodyKind::General);
         let tessellation_start = ir.model.tessellations.len();
+        let topology_start = RepeatableStarts::of(ir);
+        let edge_start = ir.geometry.edges.len();
         let mut regions = Vec::new();
         self.append_shape_regions(
             ctx,
@@ -723,7 +725,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             },
             &mut regions,
         )?;
-        if regions.is_empty() {
+        retain_free_vertex_incidence(ir, &topology_start, edge_start, &mut self.losses);
+        if ir.geometry.regions.len() == topology_start.regions {
             ir.model.tessellations.truncate(tessellation_start);
             return Ok(());
         }
@@ -2670,6 +2673,63 @@ fn exact_transforms_equal(left: Transform, right: Transform) -> bool {
         .flatten()
         .zip(right.rows().into_iter().flatten())
         .all(|(left, right)| left == right)
+}
+
+fn retain_free_vertex_incidence(
+    ir: &mut CadIr,
+    starts: &RepeatableStarts,
+    edge_start: usize,
+    losses: &mut Vec<LossNote>,
+) {
+    let endpoints: HashSet<_> = ir.geometry.edges[edge_start..]
+        .iter()
+        .filter_map(|edge| edge.ends.as_ref())
+        .flat_map(|ends| [ends.start.clone(), ends.end.clone()])
+        .collect();
+    if endpoints.is_empty()
+        || !ir.geometry.shells[starts.shells..]
+            .iter()
+            .any(|shell| shell.free_vertices().any(|id| endpoints.contains(id)))
+    {
+        return;
+    }
+    let mut removed_shells = HashSet::new();
+    for shell in &mut ir.geometry.shells[starts.shells..] {
+        let before = shell.members.len();
+        shell.members.retain(|member| {
+            let ShellMember::FreeVertex { id } = member else {
+                return true;
+            };
+            if !endpoints.contains(id) {
+                return true;
+            }
+            losses.push(FreecadLossCode::TopologyFreeVertexIncidenceRetained.note(format!(
+                "shell {} vertex {id} retains its additional free use in the native shape record; neutral incidence uses the edge endpoint",
+                shell.id,
+            )));
+            false
+        });
+        if shell.members.len() != before
+            && shell.members.is_empty()
+            && !ir.geometry.faces.iter().any(|face| face.shell == shell.id)
+        {
+            removed_shells.insert(shell.id.clone());
+        }
+    }
+    ir.geometry
+        .shells
+        .retain(|shell| !removed_shells.contains(&shell.id));
+    let mut removed_regions = HashSet::new();
+    for region in &mut ir.geometry.regions[starts.regions..] {
+        let before = region.stated_shells().count();
+        region.retain_stated_shells(|id| !removed_shells.contains(id));
+        if before != 0 && region.stated_shells().next().is_none() {
+            removed_regions.insert(region.id.clone());
+        }
+    }
+    ir.geometry
+        .regions
+        .retain(|region| !removed_regions.contains(&region.id));
 }
 
 fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {

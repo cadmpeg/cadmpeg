@@ -135,6 +135,7 @@ pub(in crate::feature) struct SelectedEdge {
     pub(in crate::feature) owners: usize,
     /// Length of the generator array of the selector.
     pub(in crate::feature) generators: usize,
+    pub(in crate::feature) secondary: usize,
     pub(in crate::feature) item: u32,
     pub(in crate::feature) geometry: EdgeGeometry,
     /// Entity indexes of the two faces that use the owner, when the edge has
@@ -143,7 +144,7 @@ pub(in crate::feature) struct SelectedEdge {
 }
 
 pub(crate) const fn supported_schema(schema: u32) -> bool {
-    matches!(schema, 38 | 40 | 42 | 43 | 44)
+    matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
 pub(in crate::feature) fn selected(
@@ -219,6 +220,7 @@ pub(in crate::feature) fn selected(
                 owner,
                 owners: owners.len(),
                 generators: selector.generators.len(),
+                secondary: selector.secondary.len(),
                 item,
                 geometry,
                 faces: if owners.len() == 1 {
@@ -456,6 +458,30 @@ pub(crate) fn project(
     Ok(())
 }
 
+pub(super) fn input_state_losses(
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let count = operations
+        .values()
+        .filter(|operation| {
+            matches!(
+                operation,
+                Operation::Fillet { .. } | Operation::Chamfer { .. }
+            ) && operation
+                .edges()
+                .into_iter()
+                .any(|edge| matches!(edge, EdgeRead::Historical { edges, .. } if !edges.is_empty()))
+        })
+        .count();
+    if count == 0 {
+        Vec::new()
+    } else {
+        vec![crate::loss::InventorLossCode::FeatureEdgeInputStateAssumed.note(format!(
+            "{count} feature(s) use matched edge revisions as input edges; the selection assumes that each revision belongs to the body before the selecting feature."
+        ))]
+    }
+}
+
 /// One note counting the features that use a selected input
 /// edge with several matched owners of identical geometry.
 pub(super) fn ambiguous_owner_losses(
@@ -517,6 +543,34 @@ pub(super) fn generator_losses(
         Vec::new()
     } else {
         vec![crate::loss::InventorLossCode::FeatureEdgeSelectorGeneratorsAssumed.note(format!("{count} feature(s) select an input edge through a selector with three or four generators; the selection assumes that the extra generators do not change the matched edge."))]
+    }
+}
+
+pub(super) fn secondary_losses(
+    inventory: &crate::feature::FeatureInventory,
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let secondary = inventory
+        .edge_inputs
+        .historical
+        .iter()
+        .filter(|(_, edge)| edge.secondary > 0)
+        .filter_map(|((token, source), _)| edge_id(token, *source).ok())
+        .collect::<HashSet<_>>();
+    let count = operations
+        .values()
+        .filter(|operation| {
+            operation
+                .edges()
+                .into_iter()
+                .flat_map(EdgeRead::input_edges)
+                .any(|edge| secondary.contains(&edge.id))
+        })
+        .count();
+    if count == 0 {
+        Vec::new()
+    } else {
+        vec![crate::loss::InventorLossCode::FeatureEdgeSelectorSecondaryAssumed.note(format!("{count} feature(s) select an input edge through a selector with secondary names; the selection assumes that these names do not change the source-index and key join to the matched edge."))]
     }
 }
 

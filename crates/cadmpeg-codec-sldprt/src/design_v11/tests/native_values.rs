@@ -60,6 +60,206 @@ fn a_base_body_is_named() {
 }
 
 #[test]
+fn an_imported_kind_without_an_archive_class_is_named() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords><Feature Name="Base" Type="Imported" id="11"/></Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Base");
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNativeKindRetained,
+    )
+    .unwrap();
+    assert!(note.message.contains(feature.id.as_str()));
+}
+
+#[test]
+fn incomplete_native_forms_have_distinct_losses() {
+    for (kind, code) in [
+        ("Attribute", SldprtLossCode::FeatureAttributeNativeRetained),
+        (
+            "Sketch Picture",
+            SldprtLossCode::FeatureSketchPictureNativeRetained,
+        ),
+        (
+            "Annotations",
+            SldprtLossCode::FeatureAnnotationsNativeRetained,
+        ),
+        ("Weldment", SldprtLossCode::FeatureWeldmentNativeRetained),
+        (
+            "Coincident",
+            SldprtLossCode::FeatureCoincidentNativeRetained,
+        ),
+        (
+            "Surface-Imported",
+            SldprtLossCode::FeatureImportedSurfaceNativeRetained,
+        ),
+    ] {
+        let xml =
+            format!("<Keywords><Feature Name=\"Node\" Type=\"{kind}\" id=\"37\"/></Keywords>");
+        let source = with_history(sldprt_with_body(&triangle_body()), xml.as_bytes(), &[]);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&source)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let node = feature_named(result.ir(), "Node");
+        assert!(matches!(
+            node.definition.operation,
+            FeatureOperation::Native { .. }
+        ));
+        assert!(noted(&result.report().losses, code).is_some(), "{kind}");
+    }
+}
+
+#[test]
+fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
+        &[("moNetBlend_c", "Boundary", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Boundary");
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNetBlendInputsUnresolved,
+    )
+    .unwrap();
+    assert!(note.message.contains(feature.id.as_str()));
+    assert!(note.message.contains("are dropped"), "{}", note.message);
+}
+
+#[test]
+fn a_classless_node_names_its_unresolved_role() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Node" Type="CustomNode" id="19"/></Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Node");
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureClasslessRoleUnresolved,
+    )
+    .unwrap();
+    assert!(note.message.contains(feature.id.as_str()));
+}
+
+#[test]
+fn net_blend_cells_reach_the_native_design_options() {
+    use crate::layout::feature_object_block_tail as tail;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let mut payload = resolved_feature_classes_with_ids(&[("moNetBlend_c", "Boundary", 11)]);
+    payload.extend([0xff, 0xfe, 0xff, 0]);
+    let mut trailer = vec![0; tail::LEN];
+    trailer[..5].copy_from_slice(&[0, 0xff, 0xff, 0, 0]);
+    trailer[tail::TWO..tail::TWO + 2].copy_from_slice(&2u16.to_le_bytes());
+    payload.extend(trailer);
+    payload.extend(0u16.to_le_bytes());
+    for reference in [17u16, 29] {
+        payload.extend(1u32.to_le_bytes());
+        payload.extend(1u16.to_le_bytes());
+        payload.extend(reference.to_le_bytes());
+    }
+    payload.extend(0u16.to_le_bytes());
+    for value in [1u32, 42, 3, 1] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(1u16.to_le_bytes());
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &payload,
+    ));
+    let ir = decode(&source);
+    let FeatureOperation::Native { native_options, .. } =
+        &feature_named(&ir, "Boundary").definition.operation
+    else {
+        panic!("native net blend");
+    };
+    assert!(
+        matches!(&native_options["sldprt:NetBlendReferenceCell1"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "1:17")
+    );
+    assert!(
+        matches!(&native_options["sldprt:NetBlendReferenceCell2"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "1:29")
+    );
+    assert!(
+        matches!(&native_options["sldprt:NetBlendControl3"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "42")
+    );
+}
+
+#[test]
+fn a_split_body_keeps_its_class_and_names_unread_operands() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Stock" Type="Localized" id="11"/></Keywords>"#,
+        &[("moSplitBody_c", "Stock", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Stock");
+    let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
+        panic!("native split body")
+    };
+    assert_eq!(kind.as_str(), "sldprt:moSplitBody_c");
+    assert!(noted(
+        &result.report().losses,
+        SldprtLossCode::SplitBodyOperandsUnread
+    )
+    .is_some());
+    assert!(noted(&result.report().losses, SldprtLossCode::SplitBodyHeadUnread).is_some());
+    assert!(noted(
+        &result.report().losses,
+        SldprtLossCode::SplitBodyHeadInferred
+    )
+    .is_none());
+}
+
+#[test]
 fn a_block_instance_loss_names_its_missing_operands() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),

@@ -99,6 +99,12 @@ use cadmpeg_ir::ContainerSummary;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CatiaCodec;
 
+pub use container::body_metadata::{
+    decode_v5_body_metadata, decode_v5_prtcont_bodies, CatiaBodyContainerKind, CatiaBodyMetadata,
+    CatiaPrtContBody,
+};
+pub use container::{classify_v5_document, V5DocumentKind, V5OuterStreamView};
+
 impl CodecBackend for CatiaCodec {
     const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
     fn detect_impl(

@@ -67,6 +67,8 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::CadIr;
 
+const EPS_CONTAINS: f64 = 1.0e-9;
+
 mod display_references;
 mod display_tables;
 mod extended_forms;
@@ -1580,8 +1582,8 @@ fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
         [0, 1, 2],
     );
 
-    assert!(planar_contains_mesh!(trim, &boundary_chord, 1.0e-9));
-    assert!(!planar_contains_mesh!(trim, &crossing, 1.0e-9));
+    assert!(planar_contains_mesh!(trim, &boundary_chord, EPS_CONTAINS));
+    assert!(!planar_contains_mesh!(trim, &crossing, EPS_CONTAINS));
 }
 
 #[test]
@@ -1919,6 +1921,8 @@ mod cone_supports;
 mod planar_trim;
 
 mod pole_box;
+
+mod patch_boxes;
 
 mod owner_fit;
 

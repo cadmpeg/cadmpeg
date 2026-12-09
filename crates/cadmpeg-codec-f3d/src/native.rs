@@ -177,6 +177,14 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "asm_history_records",
     "body_native_keys",
     "body_visibilities",
+    "cam_operation_definitions",
+    "cam_operations",
+    "cam_parameters",
+    "cam_setup_definitions",
+    "cam_setups",
+    "cam_tool_definitions",
+    "cam_tool_documents",
+    "cam_tools",
     "construction_recipes",
     "creation_timestamps",
     "derived_references",
@@ -210,6 +218,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_face_source_groups",
     "design_feature_timelines",
     "design_fillet_radius_groups",
+    "design_hidden_occurrences",
     "design_intent_failures",
     "design_joint_motions",
     "design_loft_legacy_body_carriers",
@@ -785,6 +794,118 @@ fn emit_asm_history_records(
 
 const F3D_FAMILIES: &[F3dFamilyRow] = &[
     F3dFamilyRow {
+        arena: "cam_setups",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_setups.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_setups)
+            }
+        },
+        len: |model| model.cam_setups.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_operations",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_operations.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_operations)
+            }
+        },
+        len: |model| model.cam_operations.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_tools",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_tools.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_tools)
+            }
+        },
+        len: |model| model.cam_tools.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_parameters",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_parameters.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_parameters)
+            }
+        },
+        len: |model| model.cam_parameters.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_tool_definitions",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_tool_definitions.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_tool_definitions)
+            }
+        },
+        len: |model| model.cam_tool_definitions.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_operation_definitions",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_operation_definitions.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_operation_definitions)
+            }
+        },
+        len: |model| model.cam_operation_definitions.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_setup_definitions",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_setup_definitions.is_empty() {
+                Ok(())
+            } else {
+                namespace.set_arena(ctx, row.arena, &model.cam_setup_definitions)
+            }
+        },
+        len: |model| model.cam_setup_definitions.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_tool_documents",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_tool_documents.is_empty() {
+                namespace.arenas_mut().remove(row.arena);
+                return Ok(());
+            }
+            namespace.set_arena(ctx, row.arena, &model.cam_tool_documents)
+        },
+        len: |model| model.cam_tool_documents.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "act_entities",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -1207,6 +1328,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             namespace.set_arena(ctx, row.arena, &model.design_joint_motions)
         },
         len: |model| model.design_joint_motions.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "design_hidden_occurrences",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena(ctx, row.arena, &model.design_hidden_occurrences)
+        },
+        len: |model| model.design_hidden_occurrences.len(),
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
@@ -1691,6 +1822,22 @@ const F3D_CATALOGUE: Catalogue<'static, F3dNative, (), cadmpeg_ir::NativeNamespa
 /// Autodesk Fusion records retained outside the format-neutral model.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct F3dNative {
+    #[serde(default)]
+    pub(crate) cam_setups: Vec<crate::cam::records::ManufacturingSetup>,
+    #[serde(default)]
+    pub(crate) cam_operations: Vec<crate::cam::records::ManufacturingOperation>,
+    #[serde(default)]
+    pub(crate) cam_tools: Vec<crate::cam::records::ManufacturingTool>,
+    #[serde(default)]
+    pub(crate) cam_parameters: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub(crate) cam_tool_definitions: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub(crate) cam_operation_definitions: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub(crate) cam_setup_definitions: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub(crate) cam_tool_documents: Vec<crate::records::cam::CamToolDocument>,
     /// Fusion ACT change-tracking table entities.
     #[serde(default)]
     pub(crate) act_entities: Vec<ActEntity>,
@@ -1820,6 +1967,11 @@ pub(crate) struct F3dNative {
     /// Freedoms and limits of assembly joints with relative motion.
     #[serde(default)]
     pub(crate) design_joint_motions: Vec<crate::records::feature::joint_motion::DesignJointMotion>,
+    /// Hidden-occurrence records resolved against the occurrence carriers of
+    /// their stream.
+    #[serde(default)]
+    pub(crate) design_hidden_occurrences:
+        Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
     /// MetaStream-bounded common sheet-metal settings frames.
     #[serde(default)]
     pub(crate) design_sheet_metal_settings:
@@ -2304,6 +2456,14 @@ impl F3dNative {
         #[cfg(test)]
         LOAD_COUNT.set(LOAD_COUNT.get() + 1);
         Ok(Self {
+            cam_setups: read_arena!("cam_setups"),
+            cam_operations: read_arena!("cam_operations"),
+            cam_tools: read_arena!("cam_tools"),
+            cam_parameters: read_arena!("cam_parameters"),
+            cam_tool_definitions: read_arena!("cam_tool_definitions"),
+            cam_operation_definitions: read_arena!("cam_operation_definitions"),
+            cam_setup_definitions: read_arena!("cam_setup_definitions"),
+            cam_tool_documents: read_arena!("cam_tool_documents"),
             act_entities: read_arena!("act_entities"),
             act_guids: read_arena!("act_guids"),
             act_registry_channels: read_arena!("act_registry_channels"),
@@ -2362,6 +2522,7 @@ impl F3dNative {
             design_parameter_scopes: read_arena!("design_parameter_scopes"),
             design_sheet_metal_settings: read_arena!("design_sheet_metal_settings"),
             design_joint_motions: read_arena!("design_joint_motions"),
+            design_hidden_occurrences: read_arena!("design_hidden_occurrences"),
             design_surface_trim_operations: read_arena!("design_surface_trim_operations"),
             design_parameters: read_arena!("design_parameters"),
             design_entity_headers: read_arena!("design_entity_headers"),
