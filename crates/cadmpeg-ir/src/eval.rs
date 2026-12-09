@@ -2545,11 +2545,17 @@ fn nurbs_local_sum(
     u_values: &[f64],
     v_values: &[f64],
 ) -> Option<Homogeneous> {
+    let first = [u_span - u_degree, v_span - v_degree];
+    if let Some(sum) =
+        Homogeneous::grid_sum(scratch, surface.pole_grid(), first, [u_values, v_values])
+    {
+        return Some(sum);
+    }
     scratch.admit(Homogeneous::sum(
         scratch,
         LocalPoleTerms {
             surface,
-            first: [u_span - u_degree, v_span - v_degree],
+            first,
             values: [u_values, v_values],
             at: [0, 0],
         },
@@ -9618,6 +9624,18 @@ fn offset2(base: Point2, terms: &[(f64, Point2)]) -> Point2 {
         crate::math::sum::ProductSum::Undefined => f64::NAN,
     };
     Point2::new(coordinate(base.u, |p| p.u), coordinate(base.v, |p| p.v))
+}
+
+/// Whether a test asks each evaluation step to charge as it goes, so that
+/// the paths that pay their work in one charge can be compared with it.
+#[cfg(test)]
+fn charges_each_step() -> bool {
+    tests::CHARGE_EACH_STEP.get()
+}
+
+#[cfg(not(test))]
+const fn charges_each_step() -> bool {
+    false
 }
 
 #[cfg(test)]
