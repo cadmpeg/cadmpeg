@@ -183,7 +183,7 @@ pub(super) fn nurbs_surface_parameter_near_point_keeping<'a>(
 /// with the steps it charged a counting work slice.
 pub(super) struct KeptLocal<'a> {
     at: [u64; 2],
-    local: NurbsSurfaceLocal<'a>,
+    local: Box<NurbsSurfaceLocal<'a>>,
     /// `None` under an admission that counts no steps.
     work: Option<usize>,
 }
@@ -195,7 +195,7 @@ impl<'a> KeptLocal<'a> {
         at: FinitePoint2,
     ) -> Result<Self, EvaluationFailure<Point3>> {
         let before = scratch.admission.counted_work();
-        let local = nurbs_surface_local(scratch, surface, at.u, at.v)?;
+        let local = Box::new(nurbs_surface_local(scratch, surface, at.u, at.v)?);
         let work = before
             .zip(scratch.admission.counted_work())
             .map(|(before, after)| after - before);
