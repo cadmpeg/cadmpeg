@@ -61,7 +61,7 @@ impl CatiaSchemaConfigurationRowChain {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct ChainWire {
-    id: String,
+    pub(super) id: String,
     object_graph: String,
     #[serde(default)]
     links: Vec<LinkWire>,
