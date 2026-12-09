@@ -40,6 +40,7 @@ use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
+use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
 use super::{opaque_record_id, StageOutcome};
 
@@ -633,7 +634,7 @@ pub(super) fn decode(
     let angle_scale = angle_scale.get();
     let source_curve_parameter_scales =
         resolve_source_curve_parameter_scales(exchange, &unit_scales, ctx)?;
-    let mut typed = HashSet::new();
+    let mut typed = Claims::default();
     let mut apll_point_names = BTreeMap::new();
     let mut vectors = BTreeMap::new();
     let mut vectors2 = BTreeMap::new();
@@ -2700,7 +2701,7 @@ fn decode_tessellated_curve_sets(
     unit_scales: &UnitScales,
     placements: &BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     ir: &mut CadIr,
-    typed: &mut HashSet<u64>,
+    typed: &mut Claims,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<BTreeSet<u64>, CodecError> {

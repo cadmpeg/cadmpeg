@@ -121,7 +121,7 @@ pub(super) fn decode(exchange: &Exchange) -> Result<StageOutcome<()>, CodecError
     ordered_notes.extend(notes);
     Ok(StageOutcome {
         value: (),
-        claims: typed,
+        claims: typed.into(),
         notes: ordered_notes,
         losses,
     })
