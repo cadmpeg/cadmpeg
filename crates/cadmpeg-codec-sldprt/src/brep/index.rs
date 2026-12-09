@@ -76,8 +76,9 @@ pub(super) struct CarrierIndex {
     /// Indexes that two different analytic or B-surface readings of one
     /// stream claim (spec §7, GC-09).
     surface_conflicts: HashSet<u32>,
-    /// Curve identities whose records in one stream hold differing geometry
-    /// (open item GC-08). Surface identities with differing records are
+    /// Curve identities whose records in one stream hold differing geometry,
+    /// and surface identities whose records differ only in a sense field
+    /// (open item GC-08). Surface identities with differing geometry are
     /// `surface_conflicts` instead.
     duplicate_identities: HashSet<u32>,
     /// Blend-boundary records naming one side of a rolling-ball construction.
@@ -121,11 +122,15 @@ impl CarrierIndex {
             }
             Carrier::Surface(carrier) => {
                 if let Some(known) = self.surfaces.get(&carrier.attr) {
-                    if known.geometry != carrier.geometry
-                        || known.orientation_reversed != carrier.orientation_reversed
+                    if known.geometry != carrier.geometry {
+                        self.surface_conflicts.insert(carrier.attr);
+                    } else if known.orientation_reversed != carrier.orientation_reversed
                         || known.marker_reversed != carrier.marker_reversed
                     {
-                        self.surface_conflicts.insert(carrier.attr);
+                        // The records agree on the surface and differ only in
+                        // a sense field: the later record supplies the sense,
+                        // and the decode charges the assumption.
+                        self.duplicate_identities.insert(carrier.attr);
                     }
                 }
                 self.surfaces.insert(carrier.attr, carrier);
@@ -1466,6 +1471,76 @@ mod tests {
         assert!(index.surface(8).is_some());
         assert_eq!(index.surface_reading_conflicts(), [7]);
         assert!(!index.has_surface_category_conflict());
+    }
+
+    fn scan_bytes(records: &[Vec<u8>]) -> CarrierIndex {
+        super::scan_carriers(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &records.concat(),
+        )
+        .expect("carrier scan")
+    }
+
+    #[test]
+    fn plane_records_equal_but_for_a_marker_keep_the_later_surface_and_count_a_duplicate() {
+        use crate::test_support::parasolid::plane_carrier;
+
+        let plane = |marker: u8| {
+            let mut bytes = plane_carrier(7, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            bytes[18] = marker;
+            bytes
+        };
+        let first = plane(0x2b);
+        let index = scan_bytes(&[first.clone(), plane(0x2d)]);
+        assert!(index.surface(7).is_some());
+        assert!(index.surface_reading_conflicts().is_empty());
+        assert_eq!(index.duplicate_identity_count(), 1);
+        assert_eq!(index.surface(7).expect("plane").offset, first.len());
+        let same = scan_bytes(&[plane(0x2b), plane(0x2b)]);
+        assert!(same.surface(7).is_some());
+        assert_eq!(same.duplicate_identity_count(), 0);
+    }
+
+    #[test]
+    fn plane_records_of_different_geometry_define_no_surface_through_a_scan() {
+        use crate::test_support::parasolid::plane_carrier;
+
+        let at =
+            |height: f64| plane_carrier(7, [0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let index = scan_bytes(&[at(0.0), at(1.0)]);
+        assert!(index.surface(7).is_none());
+        assert_eq!(index.surface_reading_conflicts(), [7]);
+        assert_eq!(index.duplicate_identity_count(), 0);
+    }
+
+    #[test]
+    fn two_b_surface_records_of_one_index_follow_the_same_rule() {
+        use crate::test_support::parasolid::nurbs_surface_carrier;
+
+        let first = nurbs_surface_carrier(180, 181, 10);
+        let mut moved = nurbs_surface_carrier(180, 191, 20);
+        let half = 0.5f64.to_be_bytes();
+        let at = moved
+            .windows(8)
+            .position(|window| window == half)
+            .expect("pole coordinate");
+        moved[at..at + 8].copy_from_slice(&0.25f64.to_be_bytes());
+        let index = scan_bytes(&[first.clone(), moved]);
+        assert!(index.surface(180).is_none());
+        assert_eq!(index.surface_reading_conflicts(), [180]);
+
+        let mut reversed = nurbs_surface_carrier(180, 191, 20);
+        assert_eq!(reversed[18], b'+');
+        reversed[18] = b'-';
+        let index = scan_bytes(&[first.clone(), reversed]);
+        assert!(index.surface(180).is_some());
+        assert!(index.surface_reading_conflicts().is_empty());
+        assert_eq!(index.duplicate_identity_count(), 1);
+
+        let same = scan_bytes(&[first, nurbs_surface_carrier(180, 191, 20)]);
+        assert!(same.surface(180).is_some());
+        assert!(same.surface_reading_conflicts().is_empty());
+        assert_eq!(same.duplicate_identity_count(), 0);
     }
 
     #[test]

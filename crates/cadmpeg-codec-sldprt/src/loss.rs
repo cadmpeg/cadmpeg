@@ -352,7 +352,7 @@ pub(crate) enum SldprtLossCode {
     /// Different surface carrier categories claim one node index.
     GeometrySurfaceCarrierAmbiguous,
     /// Records of one curve or surface identity in one stream hold differing
-    /// geometry; a B-spline record, else the record at the largest byte
+    /// geometry or sense; a B-spline record, else the record at the largest byte
     /// offset, supplies the carrier.
     GeometryCarrierDuplicateAssumed,
     /// Offset validity does not establish an exact construction.
