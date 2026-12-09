@@ -51,6 +51,7 @@ fn check_repeated_owners(placements: usize) {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: "f3d:xref:reference#0".to_owned(),
         ordinal: 0,
         occurrence_ordinal: 0,
@@ -147,8 +148,10 @@ fn check_repeated_owners(placements: usize) {
         operation_poses: std::collections::BTreeMap::new(),
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
+        linked_assets: std::collections::BTreeMap::new(),
         instance_scopes: &mut instance_scopes,
         joints: Vec::new(),
+        histories: std::collections::BTreeMap::new(),
         linear_tolerances: std::collections::HashMap::new(),
     }
     .merge(&mut ir, &mut report, &mut fidelity, &table)

@@ -241,6 +241,28 @@ pub(super) fn retired_records(
     Ok(retired)
 }
 
+/// The id of each record of `geometry` that the state of a body of `bodies`
+/// holds and the state of `kept` does not, with the position in `bodies` of
+/// the first body whose state holds it.
+pub(crate) fn unstated_records(
+    ctx: &DecodeContext<'_>,
+    geometry: &Topology,
+    bodies: &[BodyId],
+    kept: &[BodyId],
+) -> Result<BTreeMap<String, usize>, CodecError> {
+    let reach = Reach::new(ctx, geometry)?;
+    let kept = reach.state_ids(ctx, kept)?;
+    let mut records = BTreeMap::new();
+    for (position, body) in bodies.iter().enumerate() {
+        for id in reach.state_ids(ctx, std::slice::from_ref(body))? {
+            if !kept.contains(id) {
+                records.entry(id.to_owned()).or_insert(position);
+            }
+        }
+    }
+    Ok(records)
+}
+
 fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecError> {
     let limit = ctx.policy().limits.max_state_chain_depth;
     if base_depth < limit {

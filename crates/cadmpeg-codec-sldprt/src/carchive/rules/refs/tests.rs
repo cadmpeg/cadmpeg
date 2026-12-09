@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use crate::carchive::reader::Reader;
+use crate::carchive::reader::{Ptr, Reader, Stop, V};
 
 /// A declared `moFaceRef_c` with no hops and its eight zero bytes, then `rest`,
 /// with the offset where `rest` starts.
@@ -59,4 +59,98 @@ fn a_swversion_14000_face_reference_ends_with_its_version_word() {
 fn a_swversion_14000_face_reference_without_a_version_word_reads_no_zero_bytes_more() {
     let (bytes, end) = face_reference(&[0, 0, 0, 0, 0xaa, 0xaa]);
     assert_eq!(end_after(&bytes, 14000), end);
+}
+
+/// The bytes that stand after a reference in the stream: a class tag that is no zero run.
+const AFTER: [u8; 6] = [0x42, 0x82, 0x01, 0x00, 0x00, 0x00];
+
+/// A declared reference of `class` with `count` null entries and `trailer` zero bytes, then `AFTER`.
+fn reference(class: &str, count: u32, trailer: usize) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xff, 1, 0];
+    bytes.extend_from_slice(
+        &u16::try_from(class.len())
+            .expect("name fits u16")
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(class.as_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&[0, 2, 0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    bytes.extend_from_slice(&super::MARKER);
+    bytes.extend_from_slice(&[0, 0]);
+    for _ in 0..count {
+        bytes.extend_from_slice(&[0, 0]);
+    }
+    bytes.resize(bytes.len() + trailer, 0);
+    bytes.extend_from_slice(&AFTER);
+    bytes
+}
+
+/// Reads the reference at the start of `bytes` in a file of `ver`; the object's value and the
+/// read position behind it, or the stop.
+fn read(bytes: &[u8], ver: Option<u32>) -> Result<(V, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, ver);
+    match reader.ptr(None)? {
+        Ptr::Obj { value, .. } => Ok((value, reader.p)),
+        other => panic!("an object, not {}", other.kind()),
+    }
+}
+
+#[test]
+fn an_edge_reference_ends_with_eight_zero_bytes() {
+    let bytes = reference("moEdgeRef_c", 3, 8);
+    let (value, end) = read(&bytes, Some(11000)).expect("the reference reads");
+    assert_eq!(value.get("cnt"), &V::from(3_u32));
+    assert_eq!(end, bytes.len() - AFTER.len());
+}
+
+#[test]
+fn a_reference_below_10000_with_eight_zero_bytes_reads_them_all() {
+    let bytes = reference("moEdgeRef_c", 2, 8);
+    let (_, end) = read(&bytes, Some(9000)).expect("the reference reads");
+    assert_eq!(end, bytes.len() - AFTER.len());
+}
+
+#[test]
+fn an_edge_reference_below_10000_can_end_with_four_zero_bytes() {
+    for class in ["moEdgeRef_c", "moLoopRef_c"] {
+        let bytes = reference(class, 5, 4);
+        let (value, end) = read(&bytes, Some(9000)).expect("the reference reads");
+        assert_eq!(value.get("cnt"), &V::from(5_u32));
+        assert_eq!(end, bytes.len() - AFTER.len());
+    }
+}
+
+#[test]
+fn an_edge_reference_from_10000_on_needs_eight_zero_bytes() {
+    let bytes = reference("moEdgeRef_c", 2, 4);
+    for ver in [Some(10000), Some(11000), None] {
+        assert!(matches!(
+            read(&bytes, ver),
+            Err(Stop::Bad(message)) if message == "trailer zeros"
+        ));
+    }
+}
+
+#[test]
+fn a_reference_with_fewer_than_four_zero_bytes_stops_in_any_file() {
+    let bytes = reference("moEdgeRef_c", 2, 3);
+    assert!(matches!(
+        read(&bytes, Some(9000)),
+        Err(Stop::Bad(message)) if message == "trailer zeros"
+    ));
+}
+
+#[test]
+fn a_face_reference_below_10000_keeps_the_eight_zero_byte_trailer() {
+    let bytes = reference("moFaceRef_c", 2, 4);
+    assert!(matches!(
+        read(&bytes, Some(9000)),
+        Err(Stop::Bad(message)) if message == "trailer zeros"
+    ));
 }

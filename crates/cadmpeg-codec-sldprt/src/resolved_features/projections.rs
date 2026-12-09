@@ -1,6 +1,6 @@
 //! Parameter scalar and compact selection projection.
 
-use super::parameters::value_only_scalar_offset;
+use super::parameters::{thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit};
 use super::relation_geometry::{
     owned_relation_parameters, relation_display_scalar_for_parameter, LaneIds,
     RELATION_DISPLAY_SCALAR_ID_PROPERTY, RELATION_PARAMETER_ID_PROPERTY,
@@ -256,6 +256,24 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 if owner != Some(native_feature.id.as_str()) || parameter.native_ref.is_some() {
                     continue;
                 }
+                let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
+                let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
+                    thin_unit.is_some()
+                        && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
+                            value_only_scalar_offset(&lane.native_payload, name)
+                                == usize::try_from(scalar.offset).ok()
+                        })
+                        && match scalar.archive_class {
+                            None => true,
+                            Some(crate::records::ArchiveParameterClass::Length) => {
+                                thin_unit == Some(ScalarUnit::Length)
+                            }
+                            Some(crate::records::ArchiveParameterClass::Angle) => {
+                                thin_unit == Some(ScalarUnit::Angle)
+                            }
+                            _ => false,
+                        }
+                };
                 let mut scalars = Vec::new();
                 for scalar in &lane.scalars {
                     let owned = match scalar.feature_ref.as_deref() {
@@ -270,8 +288,9 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         name.value == parameter.name
-                            && value_only_scalar_offset(&lane.native_payload, name)
+                            && (value_only_scalar_offset(&lane.native_payload, name)
                                 != usize::try_from(scalar.offset).ok()
+                                || thin_value_only(scalar))
                     });
                     if name_matches {
                         scalars.push(scalar);
@@ -313,33 +332,38 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         }
                         continue;
                     };
-                    let matches_value = match parameter.value.as_ref() {
-                        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
-                            let Some(expected) =
-                                crate::history::parameters::eval::exact_integer_f64(*expected)
-                            else {
-                                continue;
-                            };
-                            if length_scalars.contains(scalar.id.as_str())
-                                || angle_scalars.contains(scalar.id.as_str())
-                            {
-                                same_dimension_length(value.get() * 1000.0, expected)
-                            } else {
-                                value.get() == expected
+                    let matches_value = thin_value_only(scalar)
+                        || match parameter.value.as_ref() {
+                            Some(crate::design_read::parameters::ParameterValue::Integer(
+                                expected,
+                            )) => {
+                                let Some(expected) =
+                                    crate::history::parameters::eval::exact_integer_f64(*expected)
+                                else {
+                                    continue;
+                                };
+                                if length_scalars.contains(scalar.id.as_str())
+                                    || angle_scalars.contains(scalar.id.as_str())
+                                {
+                                    same_dimension_length(value.get() * 1000.0, expected)
+                                } else {
+                                    value.get() == expected
+                                }
                             }
-                        }
-                        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
-                            let expected = if *expected { 1.0 } else { 0.0 };
-                            if length_scalars.contains(scalar.id.as_str())
-                                || angle_scalars.contains(scalar.id.as_str())
-                            {
-                                same_dimension_length(value.get() * 1000.0, expected)
-                            } else {
-                                value.get() == expected
+                            Some(crate::design_read::parameters::ParameterValue::Boolean(
+                                expected,
+                            )) => {
+                                let expected = if *expected { 1.0 } else { 0.0 };
+                                if length_scalars.contains(scalar.id.as_str())
+                                    || angle_scalars.contains(scalar.id.as_str())
+                                {
+                                    same_dimension_length(value.get() * 1000.0, expected)
+                                } else {
+                                    value.get() == expected
+                                }
                             }
-                        }
-                        _ => true,
-                    };
+                            _ => true,
+                        };
                     if matches_value {
                         compatible.push(scalar);
                     }
@@ -369,6 +393,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let exact = scalar.archive_class;
                     let evaluated = if exact == Some(crate::records::ArchiveParameterClass::Length)
+                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Length))
                         || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Length(
@@ -381,6 +406,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                             )?,
                         ))
                     } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
+                        || (thin_value_only(scalar) && thin_unit == Some(ScalarUnit::Angle))
                         || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
                         Some(crate::design_read::parameters::ParameterValue::Angle(
@@ -810,14 +836,20 @@ pub(crate) fn note_blend_edge_generators(
     generators: &super::side_generators::SideGenerators,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    for lane in lanes {
+        if super::side_generators::SurfaceClasses::of(lane).is_some_and(|classes| classes.assumed) {
+            losses.push(crate::loss::SldprtLossCode::FeatureSurfaceClassCellAssumed.note(
+                "the sole unmatched surface class cell is taken as the end-face class after inline identity joins".to_owned()));
+        }
+    }
     let history = crate::records::HistoryFeatures::new(histories);
-    let settled = |feature: &cadmpeg_ir::design::feature::Feature| -> bool {
+    let unresolved = |feature: &cadmpeg_ir::design::feature::Feature| -> Vec<String> {
         let Some(native) = feature
             .native_ref
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
         else {
-            return false;
+            return vec!["native feature owner is unresolved".into()];
         };
         let owned = lanes
             .iter()
@@ -825,20 +857,32 @@ pub(crate) fn note_blend_edge_generators(
             .filter(|selection| selection.feature_ref == native)
             .collect::<Vec<_>>();
         let operands = operand_selections(&owned);
-        !operands.is_empty()
-            && operands.iter().all(|selection| {
-                let classes = lanes
-                    .iter()
-                    .find(|lane| lane.id == selection.parent)
-                    .and_then(super::side_generators::SurfaceClasses::of);
-                let source = selection
-                    .terminal_feature_ref
-                    .as_deref()
-                    .and_then(|record| history.get(record))
-                    .and_then(crate::records::Feature::source_value);
-                matches!((classes, source), (Some(classes), Some(source))
-                    if generators.settle(selection, &classes, source))
-            })
+        if operands.is_empty() {
+            return vec!["native edge operands are unresolved".into()];
+        }
+        let mut reasons = Vec::new();
+        for selection in operands {
+            let classes = lanes
+                .iter()
+                .find(|lane| lane.id == selection.parent)
+                .and_then(super::side_generators::SurfaceClasses::of);
+            let source = selection
+                .terminal_feature_ref
+                .as_deref()
+                .and_then(|record| history.get(record))
+                .and_then(crate::records::Feature::source_value);
+            let details = match (classes, source) {
+                (Some(classes), Some(source)) => {
+                    generators.unresolved_components(selection, &classes, source)
+                }
+                (None, _) => vec!["surface identity classes are unresolved".into()],
+                (_, None) => vec!["terminal producer source is unresolved".into()],
+            };
+            for detail in details {
+                reasons.push(detail);
+            }
+        }
+        reasons
     };
     for feature in features {
         let named = match &feature.definition.operation {
@@ -881,7 +925,12 @@ pub(crate) fn note_blend_edge_generators(
                 )),
             );
         }
-        if named && !settled(feature) {
+        let reasons = if named {
+            unresolved(feature)
+        } else {
+            Vec::new()
+        };
+        if !reasons.is_empty() {
             let name = feature
                 .name
                 .as_deref()
@@ -890,10 +939,12 @@ pub(crate) fn note_blend_edge_generators(
                     .as_ref()
                     .map(cadmpeg_ir::ids::Identity::as_str))
                 .unwrap_or(feature.id.as_str());
+            let name = name.chars().take(160).collect::<String>();
             losses.push(
                 crate::loss::SldprtLossCode::FeatureBlendEdgeGeneratorUnstated.note(format!(
                     "the edges of {name} are named by feature-local component paths; the sketch \
-                     entities that generate some of them are not established"
+                     entities that generate some of them are not established: {}",
+                    summarize_generator_reasons(&reasons)
                 )),
             );
         }
@@ -1310,3 +1361,21 @@ fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<R
 
 #[cfg(test)]
 mod projections_tests;
+
+fn summarize_generator_reasons(reasons: &[String]) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for reason in reasons {
+        *counts.entry(reason.as_str()).or_insert(0usize) += 1;
+    }
+    let mut items = counts
+        .iter()
+        .take(8)
+        .map(|(reason, count)| {
+            format!("{} ({count})", reason.chars().take(160).collect::<String>())
+        })
+        .collect::<Vec<_>>();
+    if counts.len() > 8 {
+        items.push(format!("{} more reason kinds", counts.len() - 8));
+    }
+    items.join("; ")
+}

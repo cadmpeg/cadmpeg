@@ -2,13 +2,19 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, Document, Stated, SCOPE, STREAM,
+    group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
+use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::identity::Located;
+use crate::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
+    DesignOperandOwner,
+};
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use cadmpeg_core::serde_erase::json;
 
@@ -54,23 +60,36 @@ fn hole_scope(extent: DesignHoleExtent) -> DesignParameterScope {
 
 /// The face that the hole starts on.
 fn face() -> DesignFaceOperand {
+    face_at(
+        70,
+        0,
+        crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+    )
+}
+
+/// A direct face operand at `record` with the scope-reference `ordinal`.
+fn face_at(
+    record: u32,
+    ordinal: u32,
+    recipe_kind: crate::records::recipes::ConstructionRecipeKind,
+) -> DesignFaceOperand {
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#70"),
+        id: format!("{STREAM}:face-operand#{record}"),
         scope_record_index: SCOPE,
-        scope_reference_ordinal: 0,
+        scope_reference_ordinal: ordinal,
         group: None,
-        record_index: 70,
+        record_index: record,
         byte_offset: 10,
         class_tag: "256".to_owned().try_into().unwrap(),
         paired_byte_offset: 30,
         paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: 73,
+        recipe_record_index: record + 3,
         recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#73"),
+        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
         recipe_prefix_offset: 51,
         recipe_prefix_bytes: Vec::new(),
         recipe_references: Vec::new(),
-        recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+        recipe_kind,
         recipe_program_offset: 60,
         recipe_program: vec![0, -1],
         recipe_nodes: Vec::new(),
@@ -246,20 +265,271 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
         input.value,
         Some(ScalarDimension::Length(Dimension::Parameter(_)))
     ));
-    let two = document(extent())
+    let two_document = document(extent())
         .groups([edge(50), edge(60)])
         .parameter("RefDim1", LENGTH, number(6.0))
-        .parameter("RefDim2", LENGTH, number(7.0))
-        .stated();
-    assert!(two.marked && two.lost("the distances of a position"));
+        .parameter("RefDim2", LENGTH, number(7.0));
+    let two = two_document.stated();
+    assert!(two.complete());
     let HolePositions::Placed(points) = &hole(&two).positions else {
         panic!("expected a placed point")
     };
-    assert_eq!(points[0].inputs.len(), 2);
-    assert!(points[0]
+    let distances = points[0]
         .inputs
         .iter()
-        .all(|input| input.role.is_none() && input.value.is_none()));
+        .map(|input| {
+            assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    let [(first_edge, first), (second_edge, second)] = distances.as_slice() else {
+        panic!("expected two distances")
+    };
+    assert_eq!(
+        (first_edge.as_slice(), second_edge.as_slice()),
+        ([51].as_slice(), [61].as_slice())
+    );
+    let [.., ref_dim_1, ref_dim_2] = two_document.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    assert_eq!((first, second), (&ref_dim_1.id, &ref_dim_2.id));
+    // The reference-table order of the groups, not their record order, pairs
+    // the distances.
+    let reversed = document(extent())
+        .groups([
+            group(1, 50, &[51], DesignOperandRole::ROLE_0X21),
+            group(0, 60, &[61], DesignOperandRole::ROLE_0X21),
+        ])
+        .parameter("RefDim2", LENGTH, number(7.0))
+        .parameter("RefDim1", LENGTH, number(6.0));
+    let reversed_stated = reversed.stated();
+    let HolePositions::Placed(points) = &hole(&reversed_stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [.., ref_dim_2, ref_dim_1] = reversed.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    let paired = points[0]
+        .inputs
+        .iter()
+        .map(|input| {
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paired,
+        [
+            (vec![61], ref_dim_1.id.clone()),
+            (vec![51], ref_dim_2.id.clone())
+        ]
+    );
+    // A second distance with one edge, two edges with one distance, or a
+    // distance with no edge stays unread.
+    for unpaired in [
+        document(extent())
+            .groups([edge(50)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .parameter("RefDim2", LENGTH, number(7.0))
+            .stated(),
+        document(extent())
+            .groups([edge(50), edge(60)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+        document(extent())
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+    ] {
+        assert!(unpaired.marked && unpaired.lost("the distances of a position"));
+    }
+}
+
+/// A whole-body recipe operand of the hole at `record`, named by the scope
+/// reference at `ordinal`.
+fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
+    DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        id: format!("{STREAM}:body-recipe#{record}"),
+        scope_record_index: SCOPE,
+        owner: DesignOperandOwner::ScopeReference {
+            scope_reference_ordinal: ordinal,
+        },
+        record_index: record,
+        byte_offset: 0,
+        class_tag: "312".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 56,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 132,
+        selector_tail: None,
+        references: vec![DesignBodyRecipeReference {
+            design_reference: 301,
+            design_reference_offset: 25,
+            form: 33,
+            form_offset: 33,
+            candidate_faces: Vec::new(),
+            preceding_candidate_faces: Vec::new(),
+            preceding_body_slots: vec![1],
+        }],
+        nested_record_index: u64::from(record + 3),
+        nested_record_index_offset: 38,
+        recipe_id: format!("{STREAM}:recipe#{record}"),
+        resolved_face_slot: None,
+        resolved_body_state_id: None,
+        resolved_body_slot: None,
+        resolved_body_face_slots: Vec::new(),
+        next_record_index: record + 4,
+        next_byte_offset: 300,
+    })
+    .unwrap()
+}
+
+/// The extent of a saved-depth control-1 hole with the ordered references
+/// `references`, the direct face operands `faces`, the role-0x5 group 28 with
+/// `members` beside the further groups `groups`, and the whole-body recipe
+/// operand `body`.
+fn through_all(
+    references: &[u32],
+    faces: Vec<DesignFaceOperand>,
+    members: &[u32],
+    groups: Vec<DesignConstructionOperandGroup>,
+    body: Option<DesignBodyRecipeOperand>,
+) -> Option<Limit<Length>> {
+    let scope = crate::design_v11::body::tests::referring(
+        hole_scope(DesignHoleExtent {
+            extent_control: Some(1),
+            saved_non_distance_depth: Some(located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        }),
+        references,
+    );
+    let mut document = Document::new([scope])
+        .groups([group(8, 28, members, DesignOperandRole::ROLE_0X5)])
+        .groups(groups)
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
+    document.records.design_face_operands.extend(faces);
+    document.records.design_body_recipe_operands.extend(body);
+    hole(&document.stated()).extent.clone()
+}
+
+#[test]
+fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
+    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
+    let start = || {
+        vec![
+            face_at(22, 2, Face),
+            face_at(23, 3, BoundedFace),
+            face_at(24, 4, BoundedFace),
+            face_at(25, 5, BoundedFace),
+        ]
+    };
+    let with = |extra: Vec<DesignFaceOperand>| start().into_iter().chain(extra).collect::<Vec<_>>();
+    let native = Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+        "f3d:hole_extent"
+    )));
+    let follower = || face_at(33, 10, BoundedFace);
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            Vec::new(),
+            Some(body_recipe(29, 9))
+        ),
+        Some(Limit::ThroughAll)
+    );
+    assert_eq!(
+        through_all(&references, with(vec![follower()]), &[29], Vec::new(), None),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29, 30],
+            Vec::new(),
+            Some(body_recipe(29, 9))
+        ),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![face_at(33, 10, Face)]),
+            &[29],
+            Vec::new(),
+            Some(body_recipe(29, 9))
+        ),
+        native
+    );
+    let mut named = follower();
+    named.recipe_references.push(DesignRecipeReference {
+        selector: 1,
+        selector_offset: 61,
+        token: "3".into(),
+        token_integer: 0,
+        token_offset: 62,
+        design_reference: 303,
+        design_reference_offset: 63,
+        candidate_faces: Vec::new(),
+        candidate_edges: Vec::new(),
+        alternate_selector_faces: Vec::new(),
+        alternate_selector_edges: Vec::new(),
+        operand_offset: None,
+    });
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![named]),
+            &[29],
+            Vec::new(),
+            Some(body_recipe(29, 9))
+        ),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![face_at(26, 6, BoundedFace), follower()]),
+            &[29],
+            Vec::new(),
+            Some(body_recipe(29, 9))
+        ),
+        native
+    );
+    assert_eq!(
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            vec![group(7, 27, &[26], DesignOperandRole::ROLE_0X5)],
+            Some(body_recipe(29, 9))
+        ),
+        native
+    );
+    let start_after_body = [20, 21, 28, 29, 33, 34];
+    assert_eq!(
+        through_all(
+            &start_after_body,
+            vec![face_at(33, 4, BoundedFace), face_at(34, 5, BoundedFace)],
+            &[29],
+            Vec::new(),
+            Some(body_recipe(29, 9))
+        ),
+        Some(Limit::ThroughAll)
+    );
 }
 
 #[test]
@@ -288,6 +558,72 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     let unread = build(extent());
     assert!(!unread.marked && unread.lost("the extent"));
     assert_eq!(hole(&unread).extent, Some(Limit::Unread));
+}
+
+#[test]
+fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
+    let thread = |major: f64, pitch_diameter: f64, minor: f64| {
+        let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+            json::from_value(cadmpeg_core::json!({
+                "form": "standard_extended", "designation_offset": 100,
+                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+                "profile": "ISO Metric profile", "major_diameter": major,
+                "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
+                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+                "extended": {"class": "6H", "external": false, "right_handed": true}
+            }))
+            .unwrap();
+        thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+            std::num::NonZeroU32::new(SCOPE).unwrap(),
+        ));
+        thread
+    };
+    let tapped =
+        |tap, thread: Option<crate::records::feature::thread::DesignThreadConstruction>| {
+            let mut document = document(DesignHoleExtent {
+                leading_word: Some(located(tap)),
+                ..extent()
+            });
+            if let Some(thread) = thread {
+                document.records.design_parameter_scopes.push(scope_at(
+                    crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+                    40,
+                ));
+            }
+            document.stated()
+        };
+    let m4 = || Some(thread(0.41095, 0.3645, 0.3332));
+    let drill = Some(Dimension::Parameter(
+        ParameterId::mint("f3d:model:parameter#0").unwrap(),
+    ));
+    let minor = |stated: &Stated| {
+        hole(stated)
+            .thread
+            .as_ref()
+            .and_then(|thread| match thread.minor_diameter {
+                Some(Dimension::Literal(minor)) => Some(minor.get()),
+                _ => None,
+            })
+    };
+
+    let stated = tapped(HOLE_TAP_TAPPED, m4());
+    assert_eq!(bore(&stated).diameter, drill);
+    assert!(minor(&stated).is_some_and(|minor| (minor - 3.332).abs() < 1e-9));
+    assert!(!stated.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    let unthreaded = tapped(HOLE_TAP_TAPPED, None);
+    assert_eq!(bore(&unthreaded).diameter, drill);
+    assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    // Centimetre values whose millimetre values exceed the f64 range.
+    let unread_minor = tapped(HOLE_TAP_TAPPED, Some(thread(1.7e308, 1.6e308, 1.5e308)));
+    assert!(hole(&unread_minor).thread.is_some() && minor(&unread_minor).is_none());
+    assert!(unread_minor.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    let taper = tapped(HOLE_TAP_TAPER_TAPPED, m4());
+    assert_eq!(bore(&taper).diameter, drill);
+    assert!(!taper.noted(F3dLossCode::HoleTappedDiameterStored));
+    assert!(taper.noted(F3dLossCode::HoleTaperTappedBoreCylindrical));
 }
 
 #[test]
@@ -333,11 +669,6 @@ fn a_hole_notes_what_its_sizes_are_read_from() {
     assert!(other.stated().noted(independent));
     let repeated = document(extent()).parameter("HoleDepth", LENGTH, number(2.0));
     assert!(repeated.stated().noted(independent));
-
-    let distance = document(extent()).parameter("RefDim1", LENGTH, number(6.0));
-    assert!(distance
-        .stated()
-        .noted(F3dLossCode::HoleReferenceDimensionsNative));
 }
 
 #[test]

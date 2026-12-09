@@ -48,7 +48,398 @@
             "delta": {
               "instance_bodies": [],
               "members": {},
-              "names": [],
+              "names": [
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:12%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:2;:G;XTR;:H2:2,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:17%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:3;:G;XTR;:H2:2,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:20%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:4;:G;XTR;:H2:2,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:22%40location11"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#14:1;:G0;XTR;:H2:3,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:22%40location13"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:1;FAC;:H2:1,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:7%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:1;:G;XTR;:H2:2,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:10%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:2;:U;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:10%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#b:2;:H2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:14%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#12:2;:G;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:15%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:3;:U;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:15%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#b:3;:H2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:18%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:4;:U;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:18%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#b:4;:H2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:2%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#f:1;:G;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:4%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#10:2;:G;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:5%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:1;:U;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:5%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#b:1;:H2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:9%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#11:2;:G;XTR;:H2:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:1%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#18:1;:U;XTR;:H2:2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:1%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#2:1;:H2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:13%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#1b:2;:U;XTR;:H2:2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:13%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#8:2;:H2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:3%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#19:2;:U;XTR;:H2:2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:3%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#4:2;:H2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:8%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#1a:2;:U;XTR;:H2:2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:8%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#6:2;:H2,V"
+                      }
+                    }
+                  }
+                ]
+              ],
               "owners": {},
               "poses": [],
               "records": {
@@ -2046,7 +2437,545 @@
             "delta": {
               "instance_bodies": [],
               "members": {},
-              "names": [],
+              "names": [
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:12%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:17%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:20%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:22%40location11"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:22%40location13"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pad:Shape:Pad.Shape.brp:7%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:12%40location28"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:4;:H1,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:17%40location28"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:2;:H1,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:20%40location32"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#14:1;:H1,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:25%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#38:1;:M;CUT;:H1:2,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:27%40location28"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:3;:H1,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:32%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#23:1;:M;CUT;:H4:2,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:34%40location24"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#36:1;:H4,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#Pocket:Shape:Pocket.Shape.brp:7%40location28"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#16:1;:H1,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:10%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#30:2;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:10%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:2;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:14%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#1b:2;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:15%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#30:3;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:15%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:3;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:18%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#30:4;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:18%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:4;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:2%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#18:1;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:4%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#19:2;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:5%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#30:1;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:5%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#d:1;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:9%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#1a:2;:H1,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pocket:Shape:Pocket.Shape.brp:23%40location26"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#1d:1;:M;CUT;:H4:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pocket:Shape:Pocket.Shape.brp:29%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#25:2;:M;CUT;:H4:2,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#Pocket:Shape:Pocket.Shape.brp:30%40location25"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#34:1;:H4,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:1%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#28:1;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:1%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#f:1;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:13%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#2e:2;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:13%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#12:2;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:3%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#2a:2;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:3%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#10:2;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:8%40location12"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#2c:2;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pad:Shape:Pad.Shape.brp:8%40location14"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#11:2;:H1,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pocket:Shape:Pocket.Shape.brp:22%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#1f;:M;CUT;:H4:2,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#Pocket:Shape:Pocket.Shape.brp:28%40location25"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "#32:2;:H4,V"
+                      }
+                    }
+                  }
+                ]
+              ],
               "owners": {},
               "poses": [],
               "records": {
@@ -3182,6 +4111,7 @@
       ],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "fillet",
@@ -3212,6 +4142,12 @@
                                 "value": "Edge1"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "edge",
+                                "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:2%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {
@@ -3255,6 +4191,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -3322,6 +4259,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -3333,6 +4271,7 @@
           "native_ref": "fcstd:native:object#PadSketch"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -3403,6 +4342,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -3414,7 +4354,593 @@
           "native_ref": "fcstd:native:object#PocketSketch"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:10%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#53:1;:M;FLT;:H5:2,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:19%40location47"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#58:1;:M;FLT;:H5:2,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:24%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#59:1;:G;FLT;:H5:2,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:29%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#53:2;:H5,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:37%40location40"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#5b:1;:M;FLT;:H5:2,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:40%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#53:4;:M;FLT;:H5:2,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:42%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#53:3;:H5,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:47%40location40"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#55:1;:H5,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:49%40location36"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#57:1;:H5,F;:H6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:12%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#5e:1;:U;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:14%40location45"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4b:2;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:16%40location45"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4b:4;:M;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:17%40location45"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4b:3;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:21%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#5d:4;:U;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:22%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#60:1;:U4;FLT;:H5:3,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:26%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4a:2;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:27%40location44"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4c:2;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:3%40location45"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4b:1;:M;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:31%40location44"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4c:4;:M;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:32%40location44"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4c:3;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:35%40location42"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4e:1;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:38%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#49:2;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:44%40location40"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4f:2;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:45%40location38"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#51:1;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#5d:1;:U;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:7%40location43"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#48:2;:H5,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:8%40location44"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#4c:1;:M;FLT;:H5:2,E;:H6,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:1%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#62:1;:U;FLT;:H5:2,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:11%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#62:4;:U;FLT;:H5:2,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:13%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#40:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:15%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:2%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3a:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:20%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#63:4;:U;FLT;:H5:2,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:25%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#42:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:30%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3f:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:34%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#44;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:4%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#63:1;:U;FLT;:H5:2,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:43%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#46:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:6%40location39"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3c:2;:H5,V;:H6,V"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -7214,7 +8740,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -7225,10 +8779,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:Body.Shape.brp:52%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"

@@ -779,12 +779,18 @@ pub(super) fn nurbs_surface_domain(
     ))
 }
 
-/// The written form of `surface` for a face whose pcurves are `splines`.
-fn face_surface(surface: &SurfaceGeometry, splines: &[Spline]) -> Result<FaceSurface, String> {
+/// The written form of `surface` for a face whose pcurves are `splines`,
+/// over the parameter box `stated_hull` where it is given.
+fn face_surface(
+    surface: &SurfaceGeometry,
+    splines: &[Spline],
+    stated_hull: Option<([f64; 2], [f64; 2])>,
+) -> Result<FaceSurface, String> {
     let solved = solved_surface(surface).ok_or("its surface has no solved form")?;
     let procedural = !matches!(surface, SurfaceGeometry::Solved(_));
     let hull = || {
-        parameter_hull(splines)
+        stated_hull
+            .or_else(|| parameter_hull(splines))
             .ok_or_else(|| "its pcurves span no parameter area of its surface".to_owned())
     };
     match solved {
@@ -833,7 +839,11 @@ fn face_surface(surface: &SurfaceGeometry, splines: &[Spline]) -> Result<FaceSur
                         v,
                     )?))
                 }
-                basis => match face_surface(&SurfaceGeometry::Solved(basis.clone()), splines)? {
+                basis => match face_surface(
+                    &SurfaceGeometry::Solved(basis.clone()),
+                    splines,
+                    stated_hull,
+                )? {
                     FaceSurface::AsIs => FaceSurface::Same(basis.clone()),
                     other => other,
                 },
@@ -868,11 +878,18 @@ fn face_surface(surface: &SurfaceGeometry, splines: &[Spline]) -> Result<FaceSur
 struct CoedgePcurve {
     /// The pcurve record the coedge keeps.
     id: String,
-    /// The written pcurve in the stated surface parameters, `None` where the
-    /// record is written as it is.
-    spline: Option<Spline>,
-    /// Whether the coedge runs `spline` backwards.
-    against: bool,
+    form: PcurveForm,
+}
+
+/// How a coedge's pcurve is written.
+enum PcurveForm {
+    /// The record as it is.
+    AsIs,
+    /// A spline in the stated surface parameters, running the coedge's way.
+    Stated(Spline),
+    /// A new record: a spline in the parameters of the face's NURBS patch,
+    /// running the coedge's way.
+    Patch(Spline),
 }
 
 /// How the face's surface takes its pcurves.
@@ -910,8 +927,7 @@ fn coedge_pcurve(
         if kept {
             return Ok(Some(CoedgePcurve {
                 id: pcurve.id.as_str().to_owned(),
-                spline: None,
-                against: false,
+                form: PcurveForm::AsIs,
             }));
         }
     }
@@ -958,8 +974,7 @@ fn coedge_pcurve(
     }
     Ok(Some(CoedgePcurve {
         id: first.id.as_str().to_owned(),
-        spline: joined,
-        against,
+        form: joined.map_or(PcurveForm::AsIs, PcurveForm::Stated),
     }))
 }
 
@@ -1674,6 +1689,7 @@ pub(super) fn convert_scope(
     let unjoined = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;
+    let projected = analytic_pcurves::state(ctx, &mut unshared)?;
     let ir = &unshared;
     let geometry = &ir.geometry;
     let curves = geometry
@@ -1819,7 +1835,13 @@ pub(super) fn convert_scope(
                 } else {
                     rule
                 };
-                let pcurve = coedge_pcurve(ctx, coedge, origin, edge_range, &pcurves, rule)?;
+                let pcurve = match projected.pcurves.get(coedge.id.as_str()) {
+                    Some((id, spline)) => Some(CoedgePcurve {
+                        id: id.as_str().to_owned(),
+                        form: PcurveForm::Patch(spline.clone()),
+                    }),
+                    None => coedge_pcurve(ctx, coedge, origin, edge_range, &pcurves, rule)?,
+                };
                 if singular && pcurve.is_none() {
                     return Err(format!(
                         "coedge {} runs along singular edge {} and has no pcurve",
@@ -1831,10 +1853,17 @@ pub(super) fn convert_scope(
             }
             let splines = face_pcurves
                 .iter()
-                .filter_map(|(_, pcurve)| pcurve.as_ref()?.spline.clone())
+                .filter_map(|(_, pcurve)| match &pcurve.as_ref()?.form {
+                    PcurveForm::Stated(spline) => Some(spline.clone()),
+                    PcurveForm::AsIs | PcurveForm::Patch(_) => None,
+                })
                 .collect::<Vec<_>>();
-            let written = face_surface(&surface.geometry, &splines)
-                .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
+            let written = face_surface(
+                &surface.geometry,
+                &splines,
+                projected.hulls.get(face.id.as_str()).copied(),
+            )
+            .map_err(|reason| format!("surface {}: {reason}", face.surface.as_str()))?;
             let plane = match &written {
                 FaceSurface::AsIs => matches!(
                     &surface.geometry,
@@ -1851,7 +1880,7 @@ pub(super) fn convert_scope(
                         ))
                     }
                     Some(pcurve)
-                        if pcurve.spline.is_some()
+                        if !matches!(pcurve.form, PcurveForm::AsIs)
                             && pcurve_users.get(pcurve.id.as_str()).copied().unwrap_or(0) > 1 =>
                     {
                         return Err(format!(
@@ -1890,8 +1919,9 @@ pub(super) fn convert_scope(
     }
     let mut kept_pcurves = BTreeSet::new();
     let mut new_pcurves = BTreeMap::<String, PcurveGeometry>::new();
-    let mut coedge_pcurves = BTreeMap::<String, Option<(String, bool)>>::new();
+    let mut coedge_pcurves = BTreeMap::<String, Option<String>>::new();
     let mut new_surfaces = BTreeMap::<String, SolvedSurfaceGeometry>::new();
+    let mut added_pcurves = Vec::new();
     for face in &out.faces {
         let Some(plan) = plans.remove(face.id.as_str()) else {
             continue;
@@ -1913,11 +1943,31 @@ pub(super) fn convert_scope(
                 continue;
             };
             kept_pcurves.insert(pcurve.id.clone());
-            if let Some(spline) = pcurve.spline {
-                let written = match &maps {
+            let written = match pcurve.form {
+                PcurveForm::AsIs => None,
+                PcurveForm::Stated(spline) => Some(match &maps {
                     Some((u, v)) => exact::composed_pcurve(spline, u, v),
                     None => exact::pcurve_geometry(spline),
-                };
+                }),
+                PcurveForm::Patch(spline) => match &maps {
+                    Some(_) => match exact::pcurve_geometry(spline) {
+                        Ok(geometry) => {
+                            added_pcurves.push((
+                                face.id.as_str().to_owned(),
+                                coedge.clone(),
+                                pcurve.id.clone(),
+                                geometry,
+                            ));
+                            None
+                        }
+                        Err(reason) => Some(Err(reason)),
+                    },
+                    None => Some(Err(
+                        "the face's surface is not written as an angular NURBS patch".to_owned(),
+                    )),
+                },
+            };
+            if let Some(written) = written {
                 match written {
                     Ok(geometry) => {
                         new_pcurves.insert(pcurve.id.clone(), geometry);
@@ -1930,7 +1980,7 @@ pub(super) fn convert_scope(
                     }
                 }
             }
-            coedge_pcurves.insert(coedge, Some((pcurve.id, pcurve.against)));
+            coedge_pcurves.insert(coedge, Some(pcurve.id));
         }
     }
     let late = dropped
@@ -1948,21 +1998,12 @@ pub(super) fn convert_scope(
     }
     for coedge in &mut out.coedges {
         match coedge_pcurves.get(coedge.id.as_str()) {
-            Some(Some((id, against))) => {
+            Some(Some(id)) => {
                 coedge.pcurves.retain(|use_| use_.pcurve.as_str() == id);
                 coedge.pcurves.truncate(1);
-                if let Some(geometry) = new_pcurves.get(id) {
+                if new_pcurves.contains_key(id) {
                     if let Some(use_) = coedge.pcurves.first_mut() {
-                        use_.parameter_range = if *against {
-                            pcurve_knot_domain(geometry).and_then(|[lo, hi]| {
-                                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                    [hi, lo],
-                                )
-                                .ok()
-                            })
-                        } else {
-                            None
-                        };
+                        use_.parameter_range = None;
                     }
                 }
             }
@@ -1987,6 +2028,41 @@ pub(super) fn convert_scope(
             pcurve.metadata = metadata;
         }
     }
+    let coedge_index = out
+        .coedges
+        .iter()
+        .enumerate()
+        .map(|(index, coedge)| (coedge.id.as_str().to_owned(), index))
+        .collect::<HashMap<_, _>>();
+    for (face, coedge, id, geometry) in added_pcurves {
+        if late.contains(face.as_str()) {
+            continue;
+        }
+        let (Ok(pcurve), Some(use_coedge)) = (
+            cadmpeg_ir::ids::PcurveId::try_from(id),
+            coedge_index
+                .get(coedge.as_str())
+                .and_then(|index| out.coedges.get_mut(*index)),
+        ) else {
+            continue;
+        };
+        use_coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+            pcurve: pcurve.clone(),
+            isoparametric: Some(false),
+            parameter_range: None,
+        }];
+        let range = pcurve_knot_domain(&geometry);
+        out.pcurves.push(Pcurve {
+            id: pcurve,
+            geometry,
+            metadata: PcurveMetadata::general(
+                None,
+                range.and_then(cadmpeg_ir::units::FiniteVector::new),
+                None,
+            ),
+        });
+    }
+    out.pcurves.sort_by(|left, right| left.id.cmp(&right.id));
     let used = out
         .coedges
         .iter()
@@ -2009,6 +2085,8 @@ pub(super) fn convert_scope(
         },
     })
 }
+
+mod analytic_pcurves;
 
 #[cfg(test)]
 mod tests;

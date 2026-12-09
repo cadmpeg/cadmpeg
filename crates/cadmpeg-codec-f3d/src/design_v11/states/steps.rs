@@ -30,10 +30,13 @@ pub(super) struct Target {
 }
 
 /// The native records that the records of a stored state leave undecoded,
-/// and what their admission leaves unstated.
+/// what their admission leaves unstated, and the helix axes its decode
+/// states.
 pub(super) struct Source {
+    pub(super) projected_ends: usize,
     pub(super) unknowns: Vec<UnknownRecord>,
     pub(super) notes: Vec<Note>,
+    pub(super) helix_axes_assumed: usize,
 }
 
 /// The step of a history into one of its targets.
@@ -52,6 +55,9 @@ pub(super) struct Steps {
     /// The step into each later target, in order, up to the first that is
     /// not read.
     pub(super) changes: Vec<Change>,
+    /// Its first change steps from the head into the head state with the
+    /// unnamed bodies of the head.
+    pub(super) unnamed: bool,
 }
 
 /// The records of a target that a step reads.
@@ -67,11 +73,19 @@ pub(super) struct Stepper<'c> {
     /// The targets, the first one first, with no target equal to the one
     /// before it.
     targets: Vec<Option<Want>>,
-    current: &'c Topology,
+    /// The states keep the unnamed bodies of the head, so a target of the
+    /// head state that keeps no consumed body takes the records of the head
+    /// with them where they are read.
+    unnamed: bool,
+    /// The wants of the head state are all taken.
+    settled: bool,
+    current: &'c Current<'c>,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
+    revisions: BTreeMap<i64, HashMap<i64, i64>>,
+    revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Topology,
     /// The sequence number of the head's records.
     head_sequence: u64,
@@ -90,9 +104,14 @@ pub(super) struct Stepper<'c> {
 }
 
 impl Sink for Stepper<'_> {
+    fn revisions(&mut self, state: i64, revisions: HashMap<i64, i64>) {
+        self.revisions.insert(state, revisions);
+    }
+
     fn head(&mut self, records: Topology, sequence: u64) {
         self.head_sequence = sequence;
-        self.differs = super::ids(&records, None) != super::ids(self.current, Some(self.space));
+        self.differs =
+            super::ids(&records, None) != super::ids(self.current.records, Some(self.space));
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
@@ -102,6 +121,10 @@ impl Sink for Stepper<'_> {
     /// Takes the state `want`, or why it is not read, and steps into each
     /// target that the states read so far reach.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+        let head = self.targets.first().and_then(Option::as_ref);
+        if head.map(|head| head.state) != Some(want.state) {
+            self.settled = true;
+        }
         if self.uses.contains_key(want) {
             self.pending.insert(want.clone(), records);
             self.advance();
@@ -110,11 +133,13 @@ impl Sink for Stepper<'_> {
 }
 
 impl<'c> Stepper<'c> {
-    /// A stepper along `targets` of a history whose record ids begin with
+    /// A stepper along `targets` of a history whose states keep the
+    /// `unnamed` bodies of the head, and whose record ids begin with
     /// `space`. The first target is the head of the history.
     pub(super) fn new(
         targets: Vec<Option<Want>>,
-        current: &'c Topology,
+        unnamed: bool,
+        current: &'c Current<'c>,
         names: &'c HashSet<&'c str>,
         space: &'c str,
     ) -> Self {
@@ -125,9 +150,13 @@ impl<'c> Stepper<'c> {
         let first = targets.first().cloned().flatten();
         Self {
             targets,
+            unnamed,
+            settled: false,
             current,
             names,
             uses,
+            revisions: BTreeMap::new(),
+            revision_work: std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(usize::MAX)),
             head_records: Topology::default(),
             head_sequence: 0,
             empty: Topology::default(),
@@ -143,18 +172,39 @@ impl<'c> Stepper<'c> {
 
     /// Whether the record ids of the head differ from those of the
     /// history's space in the current geometry.
+    pub(super) fn set_revision_budget(
+        &mut self,
+        budget: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
+    ) {
+        self.revision_work = budget;
+    }
+
     pub(super) fn head_differs(&self) -> bool {
         self.differs
     }
 
-    pub(super) fn finish(self) -> Steps {
+    /// The steps, once the walk has handed over every state it reads.
+    pub(super) fn finish(mut self) -> Steps {
+        if self.unnamed {
+            self.settled = true;
+            self.advance();
+        }
         Steps {
+            unnamed: self
+                .targets
+                .get(1)
+                .is_some_and(|target| target.is_some() && Some(target) == self.targets.first()),
             first: self.first,
             changes: self.changes,
         }
     }
 
     fn advance(&mut self) {
+        let head = self
+            .targets
+            .first()
+            .and_then(Option::as_ref)
+            .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
             if matches!(self.changes.last(), Some(Change::Failed(_))) {
                 return;
@@ -163,7 +213,16 @@ impl<'c> Stepper<'c> {
             let next = match &target {
                 None => Held::Empty,
                 Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
-                    Held::Head
+                    if self.unnamed {
+                        match self.pending.remove(want) {
+                            Some(Ok(records)) => Held::State(Box::new(records)),
+                            Some(Err(_)) => Held::Head,
+                            None if self.settled => Held::Head,
+                            None => return,
+                        }
+                    } else {
+                        Held::Head
+                    }
                 }
                 Some(want) => match self.pending.remove(want) {
                     None => return,
@@ -176,27 +235,54 @@ impl<'c> Stepper<'c> {
             };
             let mut delta = StateDelta::default();
             let dirty = self.dirty(&self.previous.1, &next);
-            let stepped = step(
-                self.records(&self.previous.1),
-                self.records(&next),
-                &self.head_records,
-                self.current,
-                &self.versions,
-                dirty,
-                &mut delta,
+            let revisions = RevisionDiff::between(
+                self.previous
+                    .0
+                    .as_ref()
+                    .and_then(|want| self.revisions.get(&want.state)),
+                target
+                    .as_ref()
+                    .and_then(|want| self.revisions.get(&want.state)),
+                head.and_then(|head| self.revisions.get(&head)),
+                &self.revision_work,
             );
+            let stepped = revisions
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|revisions| {
+                    step_with_revisions(
+                        self.records(&self.previous.1),
+                        self.records(&next),
+                        Geometry {
+                            head: &self.head_records,
+                            current: self.current.records,
+                        },
+                        &self.versions,
+                        revisions,
+                        dirty,
+                        &mut delta,
+                    )
+                });
             #[cfg(test)]
             if dirty.is_some() {
                 let mut full = StateDelta::default();
-                let whole = step(
-                    self.records(&self.previous.1),
-                    self.records(&next),
-                    &self.head_records,
-                    self.current,
-                    &self.versions,
-                    None,
-                    &mut full,
-                );
+                let whole = revisions
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(|revisions| {
+                        step_with_revisions(
+                            self.records(&self.previous.1),
+                            self.records(&next),
+                            Geometry {
+                                head: &self.head_records,
+                                current: self.current.records,
+                            },
+                            &self.versions,
+                            revisions,
+                            None,
+                            &mut full,
+                        )
+                    });
                 assert_eq!(
                     (&stepped, &delta),
                     (&whole, &full),
@@ -220,6 +306,15 @@ impl<'c> Stepper<'c> {
                     self.pending.insert(want, Ok(*records));
                 }
             }
+            let previous = self.previous.0.as_ref().map(|want| want.state);
+            let uses = &self.uses;
+            self.revisions.retain(|state, _| {
+                Some(*state) == head
+                    || Some(*state) == previous
+                    || uses
+                        .iter()
+                        .any(|(want, count)| want.state == *state && *count > 0)
+            });
         }
     }
 
@@ -231,8 +326,10 @@ impl<'c> Stepper<'c> {
             }
         }
         Source {
+            projected_ends: state.projected_ends,
             unknowns: state.unknowns.clone(),
             notes: state.notes.clone(),
+            helix_axes_assumed: state.helix_axes_assumed,
         }
     }
 
@@ -313,27 +410,51 @@ macro_rules! versions {
             $($field: HashMap<&'c str, (usize, usize)>,)*
         }
 
+        /// Of each id of each arena of the current geometry, the position
+        /// of its first record.
+        #[derive(Default)]
+        struct Firsts<'c> {
+            $($field: HashMap<&'c str, usize>,)*
+        }
+
         impl<'c> Versions<'c> {
-            pub(super) fn new(head: &Topology, current: &'c Topology) -> Self {
+            pub(super) fn new(head: &Topology, current: &Current<'c>) -> Self {
                 let mut versions = Self::default();
-                $({
-                    let mut held = HashMap::<&str, usize>::new();
+                $(
                     for (at, record) in head.$field.iter().enumerate() {
-                        held.entry(record.record_identity()).or_insert(at);
-                    }
-                    for (at, record) in current.$field.iter().enumerate() {
-                        let id = record.record_identity();
-                        if let Some(&position) = held.get(id) {
-                            versions.$field.entry(id).or_insert((position, at));
+                        if let Some((id, found)) =
+                            current.firsts.$field.get_key_value(record.record_identity())
+                        {
+                            versions.$field.entry(*id).or_insert((at, *found));
                         }
                     }
-                })*
+                )*
                 versions
+            }
+        }
+
+        impl<'c> Current<'c> {
+            /// `records`, indexed.
+            pub(super) fn new(records: &'c Topology) -> Self {
+                let mut firsts = Firsts::default();
+                $(
+                    for (at, record) in records.$field.iter().enumerate() {
+                        firsts.$field.entry(record.record_identity()).or_insert(at);
+                    }
+                )*
+                Self { records, firsts }
             }
         }
     };
 }
 topology_arenas!(versions);
+
+/// The current geometry of a scope, indexed once for the histories that
+/// step into it.
+pub(super) struct Current<'c> {
+    pub(super) records: &'c Topology,
+    firsts: Firsts<'c>,
+}
 
 /// The version of `record` that a delta states: the current geometry's
 /// record where the head holds `record` as it is.
@@ -342,7 +463,11 @@ fn version<'t, R: ArenaRecord + PartialEq>(
     positions: &HashMap<&str, (usize, usize)>,
     head: &[R],
     current: &'t [R],
+    revisions: &RevisionDiff,
 ) -> &'t R {
+    if RevisionDiff::contains(&revisions.historical, record.record_identity()) {
+        return record;
+    }
     match positions.get(record.record_identity()) {
         Some(&(held, found)) if head[held] == *record => &current[found],
         _ => record,
@@ -357,6 +482,14 @@ pub(super) struct Dirty<'d> {
     pub(super) arenas: &'d DirtyArenas,
     /// Whether the candidates `here` are those of the state stepped into.
     pub(super) after_here: bool,
+}
+
+/// The geometry whose records a delta takes: the records of the history's
+/// head and those of the current geometry.
+#[derive(Clone, Copy)]
+pub(super) struct Geometry<'g> {
+    pub(super) head: &'g Topology,
+    pub(super) current: &'g Topology,
 }
 
 /// The records of `arena` at `at`, or all of them.
@@ -383,15 +516,21 @@ fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
 /// version. Where `dirty` names the records that may differ, only those are
 /// compared. The error names a procedural construction of the change whose
 /// owner `after` does not state.
-pub(super) fn step(
+pub(super) fn step_with_revisions(
     before: &Topology,
     after: &Topology,
-    head: &Topology,
-    current: &Topology,
+    geometry: Geometry<'_>,
     versions: &Versions<'_>,
+    revisions: &RevisionDiff,
     dirty: Option<Dirty<'_>>,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
+    let Geometry { head, current } = geometry;
+    let dirty = if revisions.changed.is_empty() {
+        dirty
+    } else {
+        None
+    };
     macro_rules! diff {
         ($($field:ident $arm:ident),*) => {$({
             let (from, into) = match dirty {
@@ -410,10 +549,10 @@ pub(super) fn step(
             for record in after_records {
                 let id = record.record_identity();
                 kept.insert(id);
-                if earlier.get(id) == Some(&record) {
+                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(&revisions.changed, id) {
                     continue;
                 }
-                let value = version(record, &versions.$field, &head.$field, &current.$field);
+                let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
                 delta.records.$field.push(value.clone());
             }
             for record in before_records {
@@ -424,7 +563,7 @@ pub(super) fn step(
         })*};
     }
     topology_arenas!(diff);
-    carry_owners(after, head, current, versions, delta)
+    carry_owners(after, geometry, versions, revisions, delta)
 }
 
 /// Adds to `delta` the owning surface or curve, from `after`, of each
@@ -432,11 +571,12 @@ pub(super) fn step(
 /// its procedural construction together with its owner.
 fn carry_owners(
     after: &Topology,
-    head: &Topology,
-    current: &Topology,
+    geometry: Geometry<'_>,
     versions: &Versions<'_>,
+    revisions: &RevisionDiff,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
+    let Geometry { head, current } = geometry;
     let surfaces = owners_of(
         &delta.records.procedural_surfaces,
         &delta.records.surfaces,
@@ -455,7 +595,16 @@ fn carry_owners(
         ),
     })?
     .into_iter()
-    .map(|owner| version(owner, &versions.surfaces, &head.surfaces, &current.surfaces).clone())
+    .map(|owner| {
+        version(
+            owner,
+            &versions.surfaces,
+            &head.surfaces,
+            &current.surfaces,
+            revisions,
+        )
+        .clone()
+    })
     .collect::<Vec<_>>();
     let curves = owners_of(
         &delta.records.procedural_curves,
@@ -475,7 +624,16 @@ fn carry_owners(
         ),
     })?
     .into_iter()
-    .map(|owner| version(owner, &versions.curves, &head.curves, &current.curves).clone())
+    .map(|owner| {
+        version(
+            owner,
+            &versions.curves,
+            &head.curves,
+            &current.curves,
+            revisions,
+        )
+        .clone()
+    })
     .collect::<Vec<_>>();
     delta.records.surfaces.extend(surfaces);
     delta.records.curves.extend(curves);
@@ -534,4 +692,61 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
         out.push(owner);
     }
     Ok(out)
+}
+
+#[derive(Default)]
+pub(super) struct RevisionDiff {
+    changed: HashSet<i64>,
+    historical: HashSet<i64>,
+}
+
+impl RevisionDiff {
+    pub(super) fn between(
+        before: Option<&HashMap<i64, i64>>,
+        after: Option<&HashMap<i64, i64>>,
+        head: Option<&HashMap<i64, i64>>,
+        budget: &cadmpeg_core::decode::WorkBudget,
+    ) -> Result<Self, String> {
+        let Some(after) = after else {
+            return Ok(Self::default());
+        };
+        if !budget.charge_by(after.len()) {
+            return Err("the state revision comparison work bound is reached".to_owned());
+        }
+        let mut diff = Self::default();
+        for (&slot, revision) in after {
+            if before.and_then(|table| table.get(&slot)) != Some(revision) {
+                diff.changed.insert(slot);
+            }
+            if head.and_then(|table| table.get(&slot)) != Some(revision) {
+                diff.historical.insert(slot);
+            }
+        }
+        Ok(diff)
+    }
+
+    fn contains(slots: &HashSet<i64>, id: &str) -> bool {
+        crate::history::body_closures::stable_ref(id).is_some_and(|slot| slots.contains(&slot))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn step(
+    before: &Topology,
+    after: &Topology,
+    head: &Topology,
+    current: &Topology,
+    versions: &Versions<'_>,
+    dirty: Option<Dirty<'_>>,
+    delta: &mut StateDelta,
+) -> Result<(), String> {
+    step_with_revisions(
+        before,
+        after,
+        Geometry { head, current },
+        versions,
+        &RevisionDiff::default(),
+        dirty,
+        delta,
+    )
 }

@@ -68,7 +68,7 @@ fn read_tip(properties: &[&PropertyRecord], feature_ids: &HashMap<&str, FeatureI
             };
             match feature_ids.get(target) {
                 Some(feature) => Tip::Valid(Some(feature.clone())),
-                None => Tip::Invalid,
+                None => Tip::Valid(None),
             }
         }
         _ => Tip::Invalid,

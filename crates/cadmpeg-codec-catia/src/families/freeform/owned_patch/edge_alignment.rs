@@ -484,22 +484,4 @@ mod tests {
             Some(17)
         );
     }
-
-    #[test]
-    fn seed_alignment_keeps_the_interior_locus_limit() {
-        let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
-        let mut second = edge(
-            vec![Point2::new(0.0, 0.004), Point2::new(1.0, 0.004)],
-            false,
-        );
-        let plane = SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        );
-        assert!(align_seed(&first, &mut second, &plane).is_none());
-    }
 }

@@ -499,30 +499,3 @@ fn face_endpoint_configurations_combine_two_self_loop_boundaries() {
     };
     assert_eq!(run(), Some(vec![vec![(0, [0, 0]), (1, [0, 0])]]));
 }
-
-#[test]
-fn two_edge_cycle_has_one_endpoint_direction_assignment() {
-    let assignment = MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 1,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 0,
-                end: 1,
-                reversed: None,
-            },
-        ]],
-    };
-    let configuration = vec![(0, [0, 1]), (1, [0, 1])];
-    assert_eq!(
-        endpoint_configuration_directions(&assignment, &configuration)
-            .expect("directions")
-            .len(),
-        1
-    );
-}

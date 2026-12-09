@@ -2041,10 +2041,22 @@ impl<'ir> Writer<'ir> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
+        let tolerance = self.ir.tolerances.linear.get();
+        let bound = match ends {
+            Some((start, end)) => records::WireEnds::Vertices(
+                [start.x, start.y, start.z],
+                [end.x, end.y, end.z],
+                edge.start() == edge.end(),
+            ),
+            None if edge.start().is_none() && edge.end().is_none() => records::WireEnds::Whole,
+            None => records::WireEnds::Unbounded,
+        };
         curve_nurbs(
             curve,
             edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
             ends,
+            bound,
+            tolerance,
         )
     }
 
@@ -2100,6 +2112,8 @@ impl<'ir> Writer<'ir> {
                     .parameter_range
                     .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
                 None,
+                records::WireEnds::Whole,
+                self.ir.tolerances.linear.get(),
             ) {
                 Some(nurbs) => written.push(nurbs),
                 None => self.unwritten.free_carriers += 1,
@@ -2276,6 +2290,18 @@ impl<'ir> Writer<'ir> {
         if let Some(note) = design_losses(self.ir) {
             losses.push(note);
         }
+        let excluded = self
+            .ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.excluded_from_bom == Some(true))
+            .count();
+        if excluded > 0 {
+            losses.push(UsdLossCode::ExportBomExclusionNotWritten.note(format!(
+                "the bill-of-materials exclusion of {excluded} occurrence(s) was not written"
+            )));
+        }
         if !unwritten.unmeshed.is_empty() {
             losses.push(UsdLossCode::ExportFaceNotWritten.note(format!(
                 "{} faces of bodies with no tessellation do not mesh and were not written: {}",
@@ -2315,7 +2341,7 @@ impl<'ir> Writer<'ir> {
         }
         if unwritten.curves > 0 {
             losses.push(UsdLossCode::ExportCurveNotWritten.note(format!(
-                "{} wire edges have no line or NURBS curve and were not written",
+                "{} wire edges have no line, conic, or NURBS curve on a stated or derivable range and were not written",
                 unwritten.curves
             )));
         }
@@ -2327,8 +2353,8 @@ impl<'ir> Writer<'ir> {
             .count();
         if unwritten.free_carriers + free_surfaces > 0 {
             losses.push(UsdLossCode::ExportCarrierNotWritten.note(format!(
-                "{} curves with no line or NURBS form and {free_surfaces} surfaces that no face \
-                 uses were not written",
+                "{} curves with no line, conic, or NURBS form on a stated or whole range and \
+                 {free_surfaces} surfaces that no face uses were not written",
                 unwritten.free_carriers
             )));
         }
@@ -2425,11 +2451,14 @@ impl<'ir> Writer<'ir> {
 }
 
 /// The NURBS form of a curve carrier over `range`. A line needs its range
-/// or its end points.
+/// or its end points; another form is bounded as [`records::wire_nurbs`]
+/// states.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
     ends: Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Point3)>,
+    bound: records::WireEnds,
+    tolerance: f64,
 ) -> Option<WireCurve> {
     let geometry = match &curve.geometry {
         CurveGeometry::Solved(geometry) => geometry,
@@ -2483,7 +2512,20 @@ fn curve_nurbs(
                 range: [0.0, 1.0],
             })
         }
-        _ => None,
+        other => {
+            let (nurbs, range) = records::wire_nurbs(other, range, bound, tolerance)?;
+            Some(WireCurve {
+                points: nurbs
+                    .points
+                    .iter()
+                    .map(|[x, y, z]| cadmpeg_ir::math::Point3::new(*x, *y, *z))
+                    .collect(),
+                knots: nurbs.knots,
+                weights: nurbs.weights,
+                degree: u32::try_from(nurbs.order.checked_sub(1)?).ok()?,
+                range,
+            })
+        }
     }
 }
 

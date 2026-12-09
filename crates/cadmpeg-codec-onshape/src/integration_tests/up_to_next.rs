@@ -339,16 +339,21 @@ fn up_to_next_ends_on_the_first_face_a_circular_profile_lies_on() {
     let bytes = up_to_next_circle([0.01, 0.005], 0.004);
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
+        design_kinds(&model),
         ["sketch", "extrude", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let termination = &wire["model"]["features"][2]["definition"]["value"]["value"]["extent"]
-        ["side"]["termination"];
-    assert_eq!(termination["kind"], "to_face");
-    assert_eq!(termination["face"]["value"]["faces"], json!(["high2"]));
+    let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+    assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
+    assert!(
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
+        "{:?}",
+        report.losses()
+    );
 }
 
 #[test]

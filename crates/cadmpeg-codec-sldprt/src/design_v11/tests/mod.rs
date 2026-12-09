@@ -41,7 +41,7 @@ fn decode(source: &[u8]) -> CadIr {
         .clone()
 }
 
-fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
+pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     decode(&with_history(
         sldprt_with_body(&triangle_body()),
         keywords,
@@ -580,13 +580,18 @@ fn face_names_state_the_role_and_index_their_class_stores() {
         ))
     };
     for (face, role, index) in [
-        // A side swept from a sketch entity: the entity's id is an
-        // allocation, not an index.
-        (&[74, 7, STAMP, 0, 5][..], Some(GenerationRole::Side), None),
+        // A side swept from a sketch entity whose generator does not
+        // resolve keeps the entity's local id, so distinct sides stay
+        // distinct.
+        (
+            &[74, 7, STAMP, 0, 5][..],
+            Some(GenerationRole::Side),
+            Some(5),
+        ),
         (
             &[83, 7, STAMP, 0, 5, u32::MAX, 1][..],
             Some(GenerationRole::Side),
-            None,
+            Some(5),
         ),
         // A cap: its end is the role, its region the index, zero included.
         (
@@ -794,13 +799,19 @@ fn sketch_and_extrude_from(
     crate::native::SldprtNative,
     crate::design_read::DesignRead,
 ) {
+    let mut keywords = keywords.to_vec();
+    let root_end = keywords.iter().position(|byte| *byte == b'>').unwrap() + 1;
+    keywords.splice(
+        root_end..root_end,
+        br#"<Configuration Name="Default" id="0"/>"#.iter().copied(),
+    );
     let ir = part_with_history(
-        keywords,
+        &keywords,
         &[
+            ("moOriginProfileFeature_c", "Origin", 106),
             ("moRefPlane_c", "Front", 2),
             ("moRefPlane_c", "Top", 3),
             ("moRefPlane_c", "Right", 4),
-            ("moOriginProfileFeature_c", "Origin", 106),
             ("moProfileFeature_c", "Sketch1", 8),
             ("moExtrusion_c", "Boss", 7),
         ],
@@ -888,6 +899,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -998,6 +1010,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     for parameter in &parameters {
@@ -1078,6 +1091,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1205,6 +1219,7 @@ fn typed_timeline_with_read<'a>(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1267,6 +1282,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     let diameter = parameters
@@ -1492,6 +1508,7 @@ fn assert_sketch_stated(
             driven: typed.references.clone(),
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     parameters.extend(typed.sketches.driven.iter().cloned());
@@ -1592,7 +1609,8 @@ fn members_follow_the_features_they_pick() {
         </Keywords>"#,
     );
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Sketch1"));
+    // Construction order already places the sketch before the extrude that picks it.
+    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
     let boss = picks(&timeline, "Boss", "Sketch1");
     let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
@@ -1630,6 +1648,7 @@ fn members_follow_the_features_they_pick() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1914,6 +1933,7 @@ mod pattern;
 pub(crate) mod restated;
 mod revolve;
 mod rollback;
+mod scene_lights;
 mod sketch_kinds;
 pub(crate) mod state_zero;
 
