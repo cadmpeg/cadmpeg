@@ -252,6 +252,19 @@ impl<'a> Source<'a> {
         self.parameter(kind, |parameter| self.is_owned_by(parameter, record))
     }
 
+    /// Whether an owner record of the feature's own parameter scope lists
+    /// `parameter`.
+    pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
+        let stream = crate::ids::native_stream(&self.scope.id);
+        parameter
+            .native_ref
+            .as_ref()
+            .and_then(|id| self.places.get(id.as_str()))
+            .is_some_and(|place| {
+                Some(place.list.0.as_str()) == stream && place.list.1 == self.scope.record_index
+            })
+    }
+
     pub(super) fn is_owned_by(&self, parameter: &DesignParameter, record: u32) -> bool {
         self.is_listed_by(parameter, self.scope.record_index, record)
     }

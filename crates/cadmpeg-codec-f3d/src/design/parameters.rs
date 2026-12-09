@@ -300,16 +300,24 @@ pub(crate) fn read(
 
 /// The Hole record of each Thread scope whose stored form names a Hole scope
 /// of its stream that no other Thread scope names, by the stream and the
-/// Thread record.
+/// Thread record. A stream with an undecoded Thread scope has none.
 fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
     let holes = scopes
         .iter()
         .filter(|scope| scope.kind() == DesignFeatureKind::Hole)
         .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
         .collect::<HashSet<_>>();
+    let undecoded = scopes
+        .iter()
+        .filter(|scope| {
+            scope.kind() == DesignFeatureKind::Thread && scope.thread_construction().is_none()
+        })
+        .filter_map(|scope| native_stream(&scope.id))
+        .collect::<HashSet<_>>();
     let mut named = HashMap::<(&str, u32), Vec<u32>>::new();
     for thread in scopes {
-        let Some(stream) = native_stream(&thread.id) else {
+        let Some(stream) = native_stream(&thread.id).filter(|stream| !undecoded.contains(stream))
+        else {
             continue;
         };
         let Some(hole) = thread

@@ -215,11 +215,23 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     ];
     assert_eq!(holes(&one), [hole_feature, None, None]);
     let two = [
-        hole,
-        extrude,
+        hole.clone(),
+        extrude.clone(),
         thread(40, 10),
         thread(50, 20),
         thread(60, 10),
     ];
     assert_eq!(holes(&two), [None, None, None]);
+    let undecoded = [
+        hole,
+        extrude,
+        thread(40, 10),
+        thread(50, 20),
+        DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:thread#60",
+            DesignScopePayload::Thread(None),
+            60,
+        ),
+    ];
+    assert_eq!(holes(&undecoded), [None, None, None]);
 }

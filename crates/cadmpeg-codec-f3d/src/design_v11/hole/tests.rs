@@ -905,7 +905,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
     thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
         std::num::NonZeroU32::new(SCOPE).unwrap(),
     ));
-    let length = |depth: Option<f64>| {
+    let length = |depth: Option<f64>, list: u32| {
         let mut document = document(DesignHoleExtent {
             leading_word: Some(located(2)),
             ..extent()
@@ -950,7 +950,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             document.places.insert(
                 native,
                 crate::design_v11::parameters::OwnerPlace {
-                    list: (STREAM.to_owned(), 40),
+                    list: (STREAM.to_owned(), list),
                     ordinal: 1,
                     owner_index: 41,
                     evaluated: FiniteReal::new(depth / 10.0).unwrap(),
@@ -971,7 +971,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
         cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
     )));
     assert_eq!(
-        length(Some(4.0)),
+        length(Some(4.0), 40),
         (
             Some(ThreadLength::Blind(Dimension::Parameter(
                 ParameterId::mint("f3d:model:parameter#3").unwrap()
@@ -979,8 +979,9 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             false
         )
     );
-    assert_eq!(length(None), (literal.clone(), false));
-    assert_eq!(length(Some(6.0)).0, literal);
+    assert_eq!(length(None, 40), (literal.clone(), false));
+    assert_eq!(length(Some(6.0), 40).0, literal);
+    assert_eq!(length(Some(4.0), SCOPE), (literal.clone(), true));
 }
 
 #[test]

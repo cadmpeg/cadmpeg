@@ -288,7 +288,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     }
 }
 
-/// The roles of the parameters that the Thread of a hole gives the hole.
+/// The roles of the parameters that the Thread of a hole lists for the hole.
 const THREAD_ROLES: [&str; 2] = ["ThreadOffset", "ThreadDepth"];
 
 /// The roles of the parameters that a hole states.
@@ -333,10 +333,9 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     };
     let repeated = SIZE_ROLES.iter().any(|role| source.held(role).len() > 1);
     let others = source.own_parameters().any(|parameter| {
-        !SIZE_ROLES
-            .iter()
-            .chain(&THREAD_ROLES)
-            .any(|role| has_role(parameter, role))
+        let thread = !source.is_listed_here(parameter)
+            && THREAD_ROLES.iter().any(|role| has_role(parameter, role));
+        !thread && !SIZE_ROLES.iter().any(|role| has_role(parameter, role))
     });
     if !associated || repeated || others {
         source.assume(

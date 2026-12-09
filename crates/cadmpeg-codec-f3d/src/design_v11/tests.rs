@@ -1849,6 +1849,45 @@ fn a_hole_thread_parameter_takes_no_place_in_the_list_of_its_hole() {
             ("d6".to_owned(), at(THREAD, Some(1))),
         ])
     );
+    let mut losses = Vec::new();
+    let projected = super::parameters::project(
+        &legacy[2..],
+        &places,
+        &scopes,
+        &BTreeSet::new(),
+        &BTreeSet::from(["f3d:model:feature#extrude:20"]),
+        &mut losses,
+    );
+    assert!(projected.is_empty(), "{projected:?}");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ParameterOwnerOutsideTimeline.kind()
+    );
+    assert!(loss.message.starts_with("2 "), "{}", loss.message);
+    let unresolved = [Parameter {
+        owner: crate::design::parameters::Owner::Unresolved(42),
+        ..threaded("d5")
+    }];
+    let mut losses = Vec::new();
+    let projected = super::parameters::project(
+        &unresolved,
+        &places,
+        &scopes,
+        &BTreeSet::new(),
+        &BTreeSet::from([HOLE]),
+        &mut losses,
+    );
+    assert!(projected.is_empty(), "{projected:?}");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
+    );
 }
 
 mod member_component;
