@@ -359,9 +359,7 @@ fn assert_recipe_pad_topology(ir: &cadmpeg_ir::CadIr, periodic: bool, height: f6
             property.owner == crate::native::native_id("object", "Pad") && property.name == "Shape"
         })
         .unwrap_or_else(|| panic!("{label}: Pad.Shape property"));
-    let shape_payloads = native
-        .arena_as::<crate::brep::ShapePayloadRecord>("shape_payloads")
-        .unwrap();
+    let shape_payloads = crate::test_support::shape_payloads(ir);
     let source_shape = shape_payloads
         .iter()
         .find(|payload| payload.property == pad_shape_property.id)

@@ -582,6 +582,7 @@ pub(super) fn check_resolved_states(
         &records.design,
         ids,
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
+        cadmpeg_core::parallelism(),
         findings,
     )
 }
