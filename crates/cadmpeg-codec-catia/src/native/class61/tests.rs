@@ -239,6 +239,7 @@ fn rosters_preserve_logical_order_across_reordered_extents() {
             ctx,
             &bytes,
             &sources,
+            &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })

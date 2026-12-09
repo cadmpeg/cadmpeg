@@ -3064,7 +3064,7 @@ fn try_decode_standard_population(
     let mut consolidated_curve_bindings = match append_freeform_surface_pools(
         &mut ir,
         &mut annotations,
-        (&scan.data, sources),
+        (&scan.data, sources, &scan.edge_blocks),
         consolidated_records,
         surface_alias_tags,
         refusal,
