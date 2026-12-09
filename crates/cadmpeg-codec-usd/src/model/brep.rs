@@ -1257,7 +1257,11 @@ impl super::Builder<'_, '_, '_, '_> {
             ),
             super::RETAIN_MESH,
         )?;
-        let tessellation = match self.tessellation(&tessellation_key, &mesh) {
+        let space = match self.display_color_space(prim) {
+            crate::color::ColorSpace::Unsupported => None,
+            space => Some(space),
+        };
+        let tessellation = match self.tessellation(&tessellation_key, &mesh, space) {
             Ok(tessellation) => tessellation,
             Err(reason) => {
                 self.tallies.given_up.push(GivenUpRecord::new(
