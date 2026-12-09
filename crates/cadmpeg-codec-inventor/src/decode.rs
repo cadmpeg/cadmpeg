@@ -1419,6 +1419,7 @@ fn decode_container<'a>(
         losses.extend(unresolved.loft_losses);
         losses.extend(unresolved.split_losses);
         losses.extend(unresolved.thicken_losses);
+        losses.extend(unresolved.bend_part_losses);
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
         losses.extend(crate::feature::work_plane::native_losses(read.nodes));
@@ -2151,6 +2152,7 @@ struct UnresolvedDesign {
     refused_surface_lofts: std::collections::HashSet<String>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -2238,6 +2240,7 @@ fn project_design(
             refused_surface_lofts: features.refused_surface_lofts,
             split_losses: features.split_losses,
             thicken_losses: features.thicken_losses,
+            bend_part_losses: features.bend_part_losses,
             plate_losses: features.plate_losses,
             mirror_losses: features.mirror_losses,
         },

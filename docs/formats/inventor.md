@@ -1914,7 +1914,7 @@ Exactly one body key is live in `state_after` and in no body record live in `sta
 
 ### 13.13 Solid Bend Part
 
-Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature. Its type-2 property vector has ten slots:
+Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature. In segment major version 14 and later, its type-2 property vector has ten slots:
 
 | Slot | Operand | Record type |
 | ---: | --- | --- |
@@ -1930,6 +1930,8 @@ Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend
 The size-mode selector is the null pattern of slots 2 and 3: angle mode has only slot 2; arc-length mode has only slot 3. Slots 4 and 6 store false, and slot 7 stores true. Their control semantics are open in DR-1244.
 
 Length parameters store centimetres; angle parameters store radians. The boundary patch uses the profile-selection grammar of section 13. The body selection uses the ordered wrapper references of section 13.
+
+These roles do not hold for segment major versions 10 and 13, where slot 3 is null and slot 8 selects a body-reference record. A vector with another marker, another slot count, or an earlier segment major version keeps no slot role; the decoder retains the feature natively without option records.
 
 ## 14. Document kind
 
