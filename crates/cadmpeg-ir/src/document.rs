@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
 use cadmpeg_core::CodecError;
 
@@ -2561,6 +2561,7 @@ pub struct CadIr {
     /// Closed fragment of a larger document.
     pub fragment: bool,
     scope: ContentScope,
+    omitted: Omissions,
     /// Source-container metadata.
     pub source: Option<SourceMeta>,
     /// Document-wide tolerances.
@@ -2584,6 +2585,7 @@ impl crate::one_zero::OneZero for CadIr {
         let Self {
             fragment: _,
             scope: _,
+            omitted: _,
             source: _,
             tolerances,
             up_axis: _,
@@ -2656,6 +2658,9 @@ struct CadIrWriteWire<'a> {
     fragment: bool,
     /// The classes the document holds.
     scope: ContentScope,
+    /// The products the decode skipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omitted: Option<&'a Omissions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a SourceMeta>,
     units: CanonicalUnitsWire,
@@ -2744,6 +2749,8 @@ struct CadIrReadWire {
     ir_version: Option<serde_json::Value>,
     fragment: bool,
     scope: ContentScope,
+    #[serde(default)]
+    omitted: Omissions,
     #[serde(default, deserialize_with = "deserialize_source")]
     source: Option<SourceMeta>,
     #[serde(rename = "units")]
@@ -2788,6 +2795,7 @@ impl CadIr {
             ir_version: IrVersion,
             fragment: self.fragment,
             scope: self.scope,
+            omitted: (!self.omitted.is_empty()).then_some(&self.omitted),
             source: self.source.as_ref(),
             units: CanonicalUnitsWire::default(),
             tolerances: &self.tolerances,
@@ -2914,6 +2922,7 @@ impl From<CadIrReadWire> for CadIr {
         Self {
             fragment: wire.fragment,
             scope: wire.scope,
+            omitted: wire.omitted,
             source: wire.source,
             tolerances: wire.tolerances,
             up_axis: wire.up_axis,
@@ -3111,6 +3120,7 @@ impl CadIr {
         Self {
             fragment: false,
             scope: ContentScope::full(),
+            omitted: Omissions::new(),
             source: None,
             tolerances: Tolerances::default(),
             up_axis: None,
@@ -3149,6 +3159,18 @@ impl CadIr {
     /// [`ScopeViolation`].
     pub fn set_scope(&mut self, scope: ContentScope) {
         self.scope = scope;
+    }
+
+    /// The products this document does not hold because its decode skipped
+    /// them (§2.1).
+    #[must_use]
+    pub const fn omitted(&self) -> &Omissions {
+        &self.omitted
+    }
+
+    /// The products this document does not hold, to edit.
+    pub fn omitted_mut(&mut self) -> &mut Omissions {
+        &mut self.omitted
     }
 
     /// Every breach of the scope rules of §2.1, in this order: the held

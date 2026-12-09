@@ -4,25 +4,28 @@
 //! A lane reads the model and shares two caches with the lanes after it: the
 //! blend-frame cache of its [`LaneGeometryWork`] and a [`WaveCache`]. A cache
 //! hit costs less work than the evaluation it replaces, so the cache state a
-//! lane starts from can change its result. A worker runs a lane against a
-//! checkpoint of the decode session and empty caches that log each access.
+//! lane starts from can change its result. After the schedule's serial span,
+//! each lane runs on a forked context of the decode session
+//! ([`DecodeContext::fork_each`]) with empty caches that log each access.
 //! Replaying those logs in lane order predicts the cache state each lane
 //! meets; a lane whose lookups disagree with its prediction runs once more on
-//! a worker, with the predicted values of the keys it looked up.
+//! a fork, with the predicted values of the keys it looked up.
 //! Lanes are committed in order: a lane is accepted when the shared caches
 //! answer each of its logged lookups as its own caches did and the session
-//! accepts its resource trace. Then the lane would have run identically in
-//! order. Any other lane runs again in order against the shared state.
+//! accepts the fork's operations ([`DecodeContext::commit_fork`]). Then the
+//! lane would have run identically in order. Any other lane runs again in
+//! order against the shared state; from the first fork the session does not
+//! accept, every later lane does.
 
 use super::blend::BlendSurfaceFrameCache;
 use super::geometry_work::{GeometryWorkBudget, LaneGeometryWork};
-use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace, ResourceLimit};
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::decode::{DecodeContext, Forked, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3};
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 enum WaveCacheAccess<K> {
     Found(K, bool),
@@ -102,7 +105,7 @@ impl<K: Ord + Clone, V> WaveCache<K, V> {
     /// Applies the accesses of `recorded`, a cache that started empty or
     /// seeded, as [`super::blend::BlendSurfaceFrameCache::replay`] does.
     /// Returns the replaced values for [`Self::undo`].
-    fn replay(&mut self, mut recorded: Self) -> Option<Vec<(K, Option<V>)>>
+    fn replay(&mut self, recorded: &mut Self) -> Option<Vec<(K, Option<V>)>>
     where
         V: SameBits,
     {
@@ -203,13 +206,23 @@ impl<K: Ord + Clone, V> WaveCache<K, V> {
     }
 }
 
-/// A lane run against a session checkpoint, with the resource trace and the
-/// cache accesses that produced its outcome.
+/// A lane run on a forked context, with the cache accesses that produced its
+/// outcome. A failed run has no outcome: the lane then runs again in order.
 struct Speculation<T, K, V> {
-    outcome: Result<T, CodecError>,
-    trace: DecodeTrace,
+    outcome: Option<T>,
     blend: super::blend::BlendCacheLog,
     wave: WaveCache<K, V>,
+}
+
+/// What the in-order commit does with one fork.
+enum Commit<T> {
+    /// The fork's outcome, with its charges and cache accesses applied.
+    Accepted(T),
+    /// Run this item again in order.
+    Rerun,
+    /// The session does not accept the fork's operations: run this item and
+    /// every later one in order.
+    Stop,
 }
 
 /// Runs `attempt` for each lane and passes each outcome to `commit` in lane
@@ -229,41 +242,42 @@ where
     K: Ord + Clone + Send,
     V: Clone + Send + SameBits,
 {
-    let ctx = lane_work.ctx;
+    let schedule = Schedule::default();
+    let started = Instant::now();
+    let mut first = 0;
+    while first < lanes.len() && started.elapsed() < schedule.serial_span {
+        let lane = &lanes[first];
+        commit(lane, attempt(lane, lane_work, wave_cache)?);
+        first += 1;
+    }
+    let lanes = &lanes[first..];
     let lane_limit = lane_work.lane_limit();
-    let stopped = Cell::new(false);
-    let Ordered { serial, parallel } = Schedule::default().ordered(
-        lanes.len(),
-        |index| {
-            if stopped.get() {
-                return None;
-            }
-            let outcome = attempt(&lanes[index], lane_work, wave_cache);
-            stopped.set(outcome.is_err());
-            Some(outcome)
-        },
-        || (!stopped.get()).then(|| ctx.checkpoint()),
-        |checkpoint, index| {
-            speculate(
-                checkpoint,
+    let forks = lane_work
+        .ctx
+        .fork_each(schedule.workers, lanes, |fork, lane| {
+            Some(speculate(
+                fork,
                 lane_limit,
-                &lanes[index],
+                lane,
                 BlendSurfaceFrameCache::recording(),
                 WaveCache::recording(),
                 &attempt,
-            )
-        },
-    );
-    let first = serial.len();
-    for (lane, outcome) in lanes.iter().zip(serial) {
-        let Some(outcome) = outcome else {
-            break;
+            ))
+        });
+    let mut forks = Some(respeculate(lane_work, wave_cache, lanes, forks, &attempt).into_iter());
+    for lane in lanes {
+        let accepted = match forks.as_mut().and_then(Iterator::next) {
+            Some(forked) => match accept(lane_work, wave_cache, forked) {
+                Commit::Accepted(outcome) => Some(outcome),
+                Commit::Rerun => None,
+                Commit::Stop => {
+                    forks = None;
+                    None
+                }
+            },
+            None => None,
         };
-        commit(lane, outcome?);
-    }
-    let parallel = respeculate(lane_work, wave_cache, &lanes[first..], parallel, &attempt);
-    for (lane, speculation) in lanes[first..].iter().zip(parallel) {
-        let outcome = match accept(lane_work, wave_cache, speculation) {
+        let outcome = match accepted {
             Some(outcome) => outcome,
             None => attempt(lane, lane_work, wave_cache)?,
         };
@@ -272,24 +286,20 @@ where
     Ok(())
 }
 
-/// Runs `lane` against `checkpoint` with the recording caches `blend` and
-/// `wave`.
+/// Runs `lane` on `fork` with the recording caches `blend` and `wave`.
 fn speculate<L, T, K, V>(
-    checkpoint: &DecodeCheckpoint,
+    fork: &DecodeContext<'_>,
     lane_limit: usize,
     lane: &L,
     blend: BlendSurfaceFrameCache,
     mut wave: WaveCache<K, V>,
     attempt: &impl Fn(&L, &LaneGeometryWork<'_>, &mut WaveCache<K, V>) -> Result<T, CodecError>,
 ) -> Speculation<T, K, V> {
-    let arena = DecodeArena::new();
-    let worker = checkpoint.resume(&arena);
-    let work = LaneGeometryWork::recording(&worker, lane_limit, blend);
-    let outcome = attempt(lane, &work, &mut wave);
+    let work = LaneGeometryWork::recording(fork, lane_limit, blend);
+    let outcome = attempt(lane, &work, &mut wave).ok();
     let blend = work.blend_frame_cache().borrow_mut().take_log();
     Speculation {
         outcome,
-        trace: worker.take_trace(),
         blend,
         wave,
     }
@@ -297,16 +307,16 @@ fn speculate<L, T, K, V>(
 
 /// Replays `speculations`, the runs of `lanes` from empty caches, in lane
 /// order on copies of the shared caches. Each lane whose run failed or whose
-/// lookups disagree with the copies runs again on a worker, with the values
+/// lookups disagree with the copies runs again on a fork, with the values
 /// the copies hold for the keys it looked up. Returns the speculations with
 /// those runs in place.
 fn respeculate<L, T, K, V>(
     lane_work: &LaneGeometryWork<'_>,
     wave_cache: &WaveCache<K, V>,
     lanes: &[L],
-    mut speculations: Vec<Speculation<T, K, V>>,
+    mut speculations: Vec<Forked<Speculation<T, K, V>>>,
     attempt: &(impl Fn(&L, &LaneGeometryWork<'_>, &mut WaveCache<K, V>) -> Result<T, CodecError> + Sync),
-) -> Vec<Speculation<T, K, V>>
+) -> Vec<Forked<Speculation<T, K, V>>>
 where
     L: Sync,
     T: Send,
@@ -316,49 +326,43 @@ where
     let mut blend = lane_work.blend_frame_cache().borrow().snapshot();
     let mut wave = wave_cache.snapshot();
     let mut seeded = Vec::new();
-    for (index, speculation) in speculations.iter().enumerate() {
+    for (index, forked) in speculations.iter().enumerate() {
+        let speculation = &forked.value;
         let blend_seed = blend.recording_seeded(&speculation.blend);
         let wave_seed = wave.recording_seeded(&speculation.wave);
         let consistent = blend.predict(&speculation.blend) & wave.predict(&speculation.wave);
-        if !consistent || speculation.outcome.is_err() {
+        if !consistent || speculation.outcome.is_none() {
             seeded.push((index, Mutex::new(Some((blend_seed, wave_seed)))));
         }
     }
-    if seeded.is_empty() {
-        return speculations;
-    }
-    let checkpoint = lane_work.ctx.checkpoint();
     let lane_limit = lane_work.lane_limit();
-    let run = |slot: usize| {
-        let (index, seed) = &seeded[slot];
-        let (blend, wave) = seed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .unwrap_or_else(|| (BlendSurfaceFrameCache::recording(), WaveCache::recording()));
-        speculate(
-            &checkpoint,
-            lane_limit,
-            &lanes[*index],
-            blend,
-            wave,
-            attempt,
-        )
-    };
-    let Ordered { serial, parallel } =
-        Schedule::default().ordered(seeded.len(), run, || Some(()), |(), slot| run(slot));
-    for ((index, _), speculation) in seeded.iter().zip(serial.into_iter().chain(parallel)) {
-        speculations[*index] = speculation;
+    let reruns = lane_work.ctx.fork_each(
+        Schedule::default().workers,
+        &seeded,
+        |fork, (index, seed)| {
+            let (blend, wave) = seed.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+            Some(speculate(
+                fork,
+                lane_limit,
+                &lanes[*index],
+                blend,
+                wave,
+                attempt,
+            ))
+        },
+    );
+    for ((index, _), rerun) in seeded.iter().zip(reruns) {
+        speculations[*index] = rerun;
     }
     speculations
 }
 
-/// An evaluation run against a session checkpoint and a fresh budget of the
-/// shared budget's remainder, with what it charged and the cache accesses
-/// that produced its outcome.
+/// An evaluation run on a forked context with a fresh budget of the shared
+/// budget's remainder, with what it charged and the cache accesses that
+/// produced its outcome. A failed run has no outcome: the item then runs
+/// again in order.
 struct Evaluation<T> {
-    outcome: Result<T, ResourceLimit>,
-    trace: DecodeTrace,
+    outcome: Option<T>,
     blend: super::blend::BlendCacheLog,
     consumed: usize,
     exhausted: bool,
@@ -369,14 +373,14 @@ struct Evaluation<T> {
 /// blend-frame cache are those of running the items one after another; the
 /// first error ends the run.
 ///
-/// A worker runs an item against a checkpoint of the session and a budget of
-/// the shared budget's remainder when the workers start. Work reaches an
-/// evaluation only through charges that succeed or fail, so an item whose
-/// worker budget was never exhausted runs identically in order when the
-/// shared budget can still pay what it charged. Such an item is accepted
-/// when, in addition, the shared blend-frame cache answers its logged lookups
-/// as the worker's did and the session accepts its resource trace. Any other
-/// item runs again in order.
+/// A fork runs an item with a budget of the shared budget's remainder when
+/// the forks start. Work reaches an evaluation only through charges that
+/// succeed or fail, so an item whose fork budget was never exhausted runs
+/// identically in order when the shared budget can still pay what it
+/// charged. Such an item is accepted when, in addition, the shared
+/// blend-frame cache answers its logged lookups as the fork's did and the
+/// session accepts the fork's operations. Any other item runs again in
+/// order.
 pub(super) fn evaluate_in_order<I, T>(
     budget: &GeometryWorkBudget<'_>,
     items: &[I],
@@ -386,106 +390,108 @@ where
     I: Sync,
     T: Send,
 {
-    let ctx = budget.ctx;
-    let stopped = Cell::new(false);
-    let Ordered { serial, parallel } = Schedule::default().ordered(
-        items.len(),
-        |index| {
-            if stopped.get() {
-                return None;
-            }
-            let outcome = attempt(&items[index], budget);
-            stopped.set(outcome.is_err());
-            Some(outcome)
-        },
-        || (!stopped.get() && !budget.exhausted()).then(|| (ctx.checkpoint(), budget.remaining())),
-        |(checkpoint, limit), index| {
-            let arena = DecodeArena::new();
-            let worker = checkpoint.resume(&arena);
-            let work = GeometryWorkBudget::recording(&worker, *limit);
-            let outcome = attempt(&items[index], &work);
+    let schedule = Schedule::default();
+    let started = Instant::now();
+    let mut outcomes = Vec::with_capacity(items.len());
+    while outcomes.len() < items.len() && started.elapsed() < schedule.serial_span {
+        outcomes.push(attempt(&items[outcomes.len()], budget)?);
+    }
+    let items = &items[outcomes.len()..];
+    let forks = if budget.exhausted() {
+        Vec::new()
+    } else {
+        let limit = budget.remaining();
+        budget.ctx.fork_each(schedule.workers, items, |fork, item| {
+            let work = GeometryWorkBudget::recording(fork, limit);
+            let outcome = attempt(item, &work).ok();
             let blend = work.blend_frame_cache().borrow_mut().take_log();
-            Evaluation {
+            Some(Evaluation {
                 outcome,
+                blend,
                 consumed: work.consumed(),
                 exhausted: work.exhausted(),
-                trace: worker.take_trace(),
-                blend,
-            }
-        },
-    );
-    let mut outcomes = Vec::with_capacity(items.len());
-    let first = serial.len();
-    for outcome in serial {
-        let Some(outcome) = outcome else {
-            break;
+            })
+        })
+    };
+    let mut forks = Some(forks.into_iter());
+    for item in items {
+        let accepted = match forks.as_mut().and_then(Iterator::next) {
+            Some(forked) => match accept_evaluation(budget, forked) {
+                Commit::Accepted(outcome) => Some(outcome),
+                Commit::Rerun => None,
+                Commit::Stop => {
+                    forks = None;
+                    None
+                }
+            },
+            None => None,
         };
-        outcomes.push(outcome?);
-    }
-    for (item, evaluation) in items[first..].iter().zip(parallel) {
-        let outcome = match accept_evaluation(budget, evaluation) {
+        outcomes.push(match accepted {
             Some(outcome) => outcome,
             None => attempt(item, budget)?,
-        };
-        outcomes.push(outcome);
+        });
     }
     Ok(outcomes)
 }
 
-/// Commits an evaluation's charges, cache accesses and resource trace when
+/// Commits an evaluation's charges, cache accesses and fork operations when
 /// running it in order against the shared state would have done the same.
-fn accept_evaluation<T>(budget: &GeometryWorkBudget<'_>, evaluation: Evaluation<T>) -> Option<T> {
+fn accept_evaluation<T>(
+    budget: &GeometryWorkBudget<'_>,
+    mut forked: Forked<Evaluation<T>>,
+) -> Commit<T> {
+    let Some(outcome) = forked.value.outcome.take() else {
+        return Commit::Rerun;
+    };
     let Evaluation {
-        outcome,
-        trace,
-        blend,
+        ref blend,
         consumed,
         exhausted,
-    } = evaluation;
-    let outcome = outcome.ok()?;
+        ..
+    } = forked.value;
     if exhausted || budget.exhausted() || budget.remaining() < consumed {
-        return None;
+        return Commit::Rerun;
     }
     let blend_cache = budget.blend_frame_cache();
-    let blend_undo = blend_cache.borrow_mut().replay(&blend)?;
-    if !budget.ctx.accept_trace(&trace) {
+    let Some(blend_undo) = blend_cache.borrow_mut().replay(blend) else {
+        return Commit::Rerun;
+    };
+    if !budget.ctx.commit_fork(&forked) {
         blend_cache.borrow_mut().undo(blend_undo);
-        return None;
+        return Commit::Stop;
     }
     let charged = budget.charge_by(consumed);
     debug_assert!(
         charged,
         "the shared budget pays what it was checked to afford"
     );
-    Some(outcome)
+    Commit::Accepted(outcome)
 }
 
-/// Commits a speculation's cache accesses and resource trace when the shared
-/// state answers them as the speculation's own state did.
+/// Commits a speculation's cache accesses and fork operations when the
+/// shared state answers them as the speculation's own state did.
 fn accept<T, K: Ord + Clone, V: SameBits>(
     lane_work: &LaneGeometryWork<'_>,
     wave_cache: &mut WaveCache<K, V>,
-    speculation: Speculation<T, K, V>,
-) -> Option<T> {
-    let Speculation {
-        outcome,
-        trace,
-        blend,
-        wave,
-    } = speculation;
-    let outcome = outcome.ok()?;
-    let blend_cache = lane_work.blend_frame_cache();
-    let blend_undo = blend_cache.borrow_mut().replay(&blend)?;
-    let Some(wave_undo) = wave_cache.replay(wave) else {
-        blend_cache.borrow_mut().undo(blend_undo);
-        return None;
+    mut forked: Forked<Speculation<T, K, V>>,
+) -> Commit<T> {
+    let Some(outcome) = forked.value.outcome.take() else {
+        return Commit::Rerun;
     };
-    if !lane_work.ctx.accept_trace(&trace) {
+    let blend_cache = lane_work.blend_frame_cache();
+    let Some(blend_undo) = blend_cache.borrow_mut().replay(&forked.value.blend) else {
+        return Commit::Rerun;
+    };
+    let Some(wave_undo) = wave_cache.replay(&mut forked.value.wave) else {
+        blend_cache.borrow_mut().undo(blend_undo);
+        return Commit::Rerun;
+    };
+    if !lane_work.ctx.commit_fork(&forked) {
         wave_cache.undo(wave_undo);
         blend_cache.borrow_mut().undo(blend_undo);
-        return None;
+        return Commit::Stop;
     }
-    Some(outcome)
+    Commit::Accepted(outcome)
 }
 
 #[cfg(test)]

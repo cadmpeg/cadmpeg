@@ -796,9 +796,9 @@ impl<'ir> Writer<'ir> {
                 self.target_paths.insert(key, path.clone());
             }
         }
-        let (prims, unresolved) = physx::resolve(&prims, &self.target_paths);
-        let cut = text::cut_links(&prims, &finished.prims);
-        let prims = cut.text;
+        let (prims, unresolved) = physx::resolve(prims, &self.target_paths);
+        let cut = text::cut_links(prims, &finished.prims);
+        let mut prims = cut.text;
         self.unwritten.past_range_prims = finished.prims;
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
@@ -826,7 +826,8 @@ impl<'ir> Writer<'ir> {
         let header = header.finish();
         self.unwritten.past_range_values.extend(header.values);
         let holds_prims = !prims.trim().is_empty();
-        (header.text + &prims, holds_prims)
+        prims.insert_str(0, &header.text);
+        (prims, holds_prims)
     }
 
     /// The `Looks` scope with one material per appearance, under the root

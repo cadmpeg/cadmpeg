@@ -157,6 +157,9 @@ struct SharedArrangements {
     /// The address and length of the borrowed entity slice.
     entities: (usize, usize),
     built: HashMap<ArrangementKey, ArrangementBuild>,
+    /// The endpoint scale of the borrowed entities, once a profile loop
+    /// needs it.
+    scale: Cell<Option<f64>>,
 }
 
 impl SharedArrangements {
@@ -263,6 +266,16 @@ impl ProfileGeometryWork {
         entities: &'a [crate::design::sketches::SketchEntity],
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
+        entities.get(self.entity_index(entities, id)?)
+    }
+
+    /// The index of the first entity of `entities` with `id`, from the index
+    /// that [`Self::find_entity`] caches.
+    fn entity_index(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        id: &cadmpeg_ir::design::ids::SketchEntityId,
+    ) -> Option<usize> {
         let first_id = entities.first()?.id().as_str();
         let last_id = entities.last()?.id().as_str();
         let ptr = entities.as_ptr().addr();
@@ -275,10 +288,7 @@ impl ProfileGeometryWork {
                     && cache.first_id == first_id
                     && cache.last_id == last_id
                 {
-                    return cache
-                        .by_id
-                        .get(id.as_str())
-                        .and_then(|&index| entities.get(index));
+                    return cache.by_id.get(id.as_str()).copied();
                 }
             }
         }
@@ -288,9 +298,7 @@ impl ProfileGeometryWork {
                 .entry(entity.id().as_str().to_owned())
                 .or_insert(index);
         }
-        let result = by_id
-            .get(id.as_str())
-            .and_then(|&index| entities.get(index));
+        let result = by_id.get(id.as_str()).copied();
         *self.entity_index.borrow_mut() = Some(EntityIndexCache {
             ptr,
             len,
@@ -367,10 +375,34 @@ impl ProfileGeometryWork {
             sketches: range.start.addr()..range.end.addr(),
             entities: (entities.as_ptr().addr(), entities.len()),
             built: HashMap::new(),
+            scale: Cell::new(None),
         }));
         let result = run();
         self.shared_arrangements.replace(outer);
         result
+    }
+
+    /// The endpoint scale `compute` gives for `entities`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds `entities`, it is
+    /// computed once for the call.
+    fn entity_scale(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        compute: impl FnOnce() -> Result<f64, CodecError>,
+    ) -> Result<f64, CodecError> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return compute();
+        };
+        if let Some(scale) = shared.scale.get() {
+            return Ok(scale);
+        }
+        let scale = compute()?;
+        shared.scale.set(Some(scale));
+        Ok(scale)
     }
 
     /// The faces `build` makes for `key`. Inside a
@@ -2770,9 +2802,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     for use_ in candidate_uses {
-        let index = geometric!(entities
-            .iter()
-            .position(|entity| entity.id() == &use_.entity));
+        let index = geometric!(work.entity_index(entities, &use_.entity));
         let entity = &entities[index];
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             circles.push((use_, index, center.get(), radius));
@@ -5533,18 +5563,25 @@ impl<'a> ProfileEntities<'a> {
 
     /// The largest endpoint coordinate magnitude of the entities, and at
     /// least 1.
-    fn scale(&self, ctx: &DecodeContext<'_>) -> Result<f64, CodecError> {
+    fn scale(
+        &self,
+        work: &ProfileGeometryWork,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<f64, CodecError> {
         if let Some(scale) = self.scale.get() {
             return Ok(scale);
         }
-        let mut scale = 1.0_f64;
-        for entity in self.entities {
-            if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
-                for point in ends {
-                    scale = scale.max(point.u.abs()).max(point.v.abs());
+        let scale = work.entity_scale(self.entities, || {
+            let mut scale = 1.0_f64;
+            for entity in self.entities {
+                if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
+                    for point in ends {
+                        scale = scale.max(point.u.abs()).max(point.v.abs());
+                    }
                 }
             }
-        }
+            Ok(scale)
+        })?;
         self.scale.set(Some(scale));
         Ok(scale)
     }
@@ -5558,7 +5595,7 @@ fn certified_profile_loop(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<CertifiedProfileLoop>, CodecError> {
     let entities = sources.entities;
-    let scale = sources.scale(ctx)?;
+    let scale = sources.scale(work, ctx)?;
     // The tube need only separate the selected point and peer boundaries; it
     // is not a geometric approximation exposed by the codec.  A square-root
     // scale keeps the conservative tube practical while exact boundary tests
@@ -5567,7 +5604,7 @@ fn certified_profile_loop(
     let mut pieces = Vec::new();
     let mut previous_end = None;
     for use_ in profile {
-        let entity = geometric!(entities.iter().find(|entity| entity.id() == &use_.entity));
+        let entity = geometric!(work.find_entity(entities, &use_.entity));
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
         } else {
