@@ -22,7 +22,7 @@ use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, LoopBounda
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use cadmpeg_tessellate::{CoedgeTrace, Tessellator};
+use cadmpeg_tessellate::{CoedgeTrace, FaceMesh, Tessellator};
 
 use super::brep::FaceMeshes;
 
@@ -726,6 +726,8 @@ struct Exporter<'t, 'ir> {
     pending: FaceMeshes,
     /// The tessellation of each written face that has one.
     meshes: FaceMeshes,
+    /// Whether [`Self::meshes`] keeps the triangles of each mesh.
+    keep_triangles: bool,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
     edges: BTreeMap<EdgeId, usize>,
@@ -771,6 +773,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             index,
             pending: FaceMeshes::new(),
             meshes: FaceMeshes::new(),
+            keep_triangles: true,
             brep: Brep {
                 tolerance: ir.tolerances.linear.get(),
                 angle_scale: 1.0,
@@ -1251,7 +1254,17 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         });
         self.faces.push(face_id.clone());
         if let Some(tessellated) = tessellated {
-            self.meshes.insert(face_id.clone(), tessellated);
+            let kept = if self.keep_triangles {
+                tessellated
+            } else {
+                tessellated.map(|mesh| FaceMesh {
+                    positions: Vec::new(),
+                    normals: Vec::new(),
+                    triangles: Vec::new(),
+                    ..mesh
+                })
+            };
+            self.meshes.insert(face_id.clone(), kept);
         }
     }
 
@@ -1514,27 +1527,45 @@ fn meshed_faces<'ir>(
         .collect()
 }
 
+/// Most faces [`export`] meshes in one [`Tessellator::faces`] call.
+const MESH_BATCH: usize = 512;
+
 /// The B-rep of `body`, or `None` when it has no faces. Each non-planar
-/// face gets a mesh for its derived pcurves.
+/// face gets a mesh for its derived pcurves. The faces are meshed in
+/// batches of [`MESH_BATCH`] as the export reaches them. The meshes it
+/// returns keep their triangles only when `keep_triangles` holds, and their
+/// coedge traces and deviation otherwise.
 pub(super) fn export<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut Tessellator<'ir>,
+    keep_triangles: bool,
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
     let meshed = meshed_faces(ir, index, &complete);
     let mut exporter = Exporter::new(ir, index);
-    exporter.pending = meshed
-        .iter()
-        .map(|face| (*face).clone())
-        .zip(tessellator.faces(&meshed))
-        .collect();
+    exporter.keep_triangles = keep_triangles;
+    let mut reached = 0;
+    let mut requested = 0;
     for shells in complete {
         let mut region_shells = Vec::new();
         for shell_faces in shells {
             let start = exporter.brep.faces.len();
             for face in shell_faces {
+                if meshed.get(reached) == Some(&&face.id) {
+                    if reached == requested {
+                        let batch = &meshed[requested..(requested + MESH_BATCH).min(meshed.len())];
+                        exporter.pending.extend(
+                            batch
+                                .iter()
+                                .map(|face| (*face).clone())
+                                .zip(tessellator.faces(batch)),
+                        );
+                        requested += batch.len();
+                    }
+                    reached += 1;
+                }
                 exporter.face(&face.id);
             }
             let faces: Vec<usize> = (start..exporter.brep.faces.len()).collect();

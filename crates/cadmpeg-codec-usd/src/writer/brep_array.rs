@@ -87,13 +87,22 @@ fn outward(value: f64, upper: bool) -> f32 {
 impl Writer<'_> {
     /// The `BrepArray` arrays of `body`, in metres, or `None` when a face or
     /// edge of the body has no NURBS form, and the tessellation of each face
-    /// meshed on the way.
-    pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
+    /// meshed on the way, with its triangles when `keep_triangles` holds.
+    pub(super) fn brep_packed(
+        &mut self,
+        body: &Body,
+        keep_triangles: bool,
+    ) -> (Option<Box<BrepPrim>>, FaceMeshes) {
         self.mesh_ahead(body);
         self.tessellator
             .set_options(super::brep::pcurve_options(&self.index, body));
-        let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
-        else {
+        let Some(mut exported) = records::export(
+            self.ir,
+            &self.index,
+            body,
+            &mut self.tessellator,
+            keep_triangles,
+        ) else {
             return (None, FaceMeshes::new());
         };
         let meshes = std::mem::take(&mut exported.meshes);
@@ -104,8 +113,9 @@ impl Writer<'_> {
     /// B-rep export meshes and those of the bodies after it in arena
     /// order, unless an earlier call meshed those of `body`. The bodies
     /// after it hold up to twice the faces exported from the previous
-    /// call's bodies, and at most [`AHEAD_FACES`], so that bodies exported
-    /// out of arena order waste little work.
+    /// call's bodies, so that bodies exported out of arena order waste
+    /// little work. A call meshes at most [`AHEAD_FACES`] faces, the first
+    /// of a body's export order where the body has more.
     fn mesh_ahead(&mut self, body: &Body) {
         if let Some(faces) = self.ahead.bodies.remove(&body.id) {
             self.ahead.taken += faces;
@@ -128,7 +138,8 @@ impl Writer<'_> {
             if total > 0 && total >= target {
                 break;
             }
-            let faces = records::export_meshed(self.ir, &self.index, next);
+            let mut faces = records::export_meshed(self.ir, &self.index, next);
+            faces.truncate(AHEAD_FACES - total);
             total += faces.len();
             bodies.insert(&next.id, faces.len());
             batches.push((faces, super::brep::pcurve_options(&self.index, next)));

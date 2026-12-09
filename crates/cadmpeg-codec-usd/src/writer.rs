@@ -1385,7 +1385,9 @@ impl<'ir> Writer<'ir> {
         let faces = self.body_faces(body);
         let mut meshed_faces = brep::FaceMeshes::new();
         if !faces.is_empty() && self.exact_brep {
-            let (packed, meshes) = self.brep_packed(body);
+            // Only the fallback mesh of a body with no tessellation reads
+            // the triangles of the export meshes.
+            let (packed, meshes) = self.brep_packed(body, tessellations.is_empty());
             meshed_faces = meshes;
             if let Some(packed) = packed {
                 prims.push(Geometry::Brep(packed));
