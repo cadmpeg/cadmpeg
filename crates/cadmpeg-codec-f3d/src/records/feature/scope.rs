@@ -4046,11 +4046,30 @@ impl DesignParameterScope {
             .checked_add(20 + 11)?;
         Some([first, second])
     }
-    /// The suppression that the scope tail stores.
+    /// The byte positions of the suppression flags that a reciprocal Hole
+    /// stores for itself: both flags, or only the first with a Thread member.
+    pub(crate) fn reciprocal_hole_own_suppression_offsets(&self) -> Option<Vec<u64>> {
+        let offsets = self.reciprocal_hole_suppression_offsets()?;
+        Some(if self.reciprocal_hole_member_count()? == 2 {
+            vec![offsets[0]]
+        } else {
+            offsets.to_vec()
+        })
+    }
+
+    /// The suppression that the scope tail stores. A Hole flag at the Thread
+    /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
-        self.tail_flags
-            .map(|flags| flags.suppressed())
-            .or(self.companion_suppressed.as_ref().map(|flag| flag.value))
+        self.tail_flags.map(|flags| flags.suppressed()).or(self
+            .companion_suppressed
+            .as_ref()
+            .filter(|flag| {
+                self.kind() != DesignFeatureKind::Hole
+                    || self
+                        .reciprocal_hole_own_suppression_offsets()
+                        .is_some_and(|offsets| offsets.contains(&flag.offset))
+            })
+            .map(|flag| flag.value))
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored
