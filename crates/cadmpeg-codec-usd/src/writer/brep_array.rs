@@ -81,7 +81,7 @@ impl Writer<'_> {
     /// meshed on the way.
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
         self.tessellator
-            .set_options(super::brep::mesh_options(&self.index, body));
+            .set_options(super::brep::pcurve_options(&self.index, body));
         let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
         else {
             return (None, FaceMeshes::new());
