@@ -270,10 +270,13 @@ fn a_section_of_a_part_of_an_object_is_not_the_whole_object() {
         ]);
         operation(&ir, "Loft")["value"]["sections"][1].to_string()
     };
-    assert!(section("").contains("\"named\""));
+    assert!(section("").contains("\"sketch\""));
     for part in ["Vertex1", "Edge1"] {
-        assert!(section(part).contains("\"unread\""), "{part}");
-        assert!(!section(part).contains("\"named\""), "{part}");
+        let stated = section(part);
+        assert!(stated.contains("\"named\""), "{part}: {stated}");
+        assert!(stated.contains("\"native\""), "{part}: {stated}");
+        assert!(stated.contains(part), "{part}: {stated}");
+        assert!(!stated.contains("\"sketch\""), "{part}: {stated}");
     }
 }
 
@@ -966,10 +969,13 @@ fn a_mirrored_pattern_of_a_vertical_plane_states_its_layout() {
         &faces("MirrorPlane", "Seed", &["Face1"]),
     );
     assert_eq!(mirrored["value"]["layout"]["kind"], json!("mirror"));
+    let picks =
+        &mirrored["value"]["layout"]["value"]["plane"]["inputs"][0]["reference"]["value"]["picks"];
+    assert_eq!(picks["kind"], json!("named"));
+    assert_eq!(picks["value"][0]["target"]["kind"], json!("native"));
     assert_eq!(
-        mirrored["value"]["layout"]["value"]["plane"]["inputs"][0]["reference"]["value"]["picks"]
-            ["kind"],
-        json!("unread")
+        picks["value"][0]["native"]["value"]["value"],
+        json!("Face1")
     );
 }
 

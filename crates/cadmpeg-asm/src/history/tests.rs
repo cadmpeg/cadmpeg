@@ -544,6 +544,48 @@ fn archived_states<'a>(
     vec![with_records(state(0, None, None, &[]), records)]
 }
 
+fn archive_with_active(
+    states: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    active: FramedSpan,
+) -> Result<Option<RecordArchiveFrames>, CodecError> {
+    crate::test_support::with_service_context(bytes, |ctx| {
+        decode_record_archive_with_frames::<std::collections::hash_map::RandomState>(
+            ctx,
+            states,
+            bytes,
+            RefWidth::Eight,
+            Some(active),
+            None,
+        )
+    })?
+}
+
+#[test]
+fn archive_reuses_an_active_span_only_when_it_frames_the_same_bytes() {
+    let (bytes, extents) = archived_fixture();
+    let states = archived_states(&bytes, &extents, ["loop", "coedge"]);
+    let span = |width| {
+        let mut records = archive(&states, &bytes).unwrap().unwrap().active;
+        records[0].name = "marker".to_owned();
+        FramedSpan {
+            start: extents[0].0,
+            limit: bytes.len(),
+            width,
+            records,
+        }
+    };
+    let first = |frames: RecordArchiveFrames| frames.active[0].name.clone();
+    let reused = archive_with_active(&states, &bytes, span(RefWidth::Eight)).unwrap();
+    assert_eq!(reused.map(first).as_deref(), Some("marker"));
+    let other_width = archive_with_active(&states, &bytes, span(RefWidth::Four)).unwrap();
+    assert_eq!(other_width.map(first).as_deref(), Some("face"));
+    let mut shifted = span(RefWidth::Eight);
+    shifted.start += 1;
+    let moved = archive_with_active(&states, &bytes, shifted).unwrap();
+    assert_eq!(moved.map(first).as_deref(), Some("face"));
+}
+
 #[test]
 fn archive_frames_active_and_archived_records() {
     let (bytes, extents) = archived_fixture();

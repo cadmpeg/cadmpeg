@@ -33,9 +33,9 @@ pub(super) fn state(
         inputs: read
             .reference
             .iter()
-            .map(|name| ConstructionInput {
+            .map(|selection| ConstructionInput {
                 role: None,
-                reference: Some(InputReference::Picks(unread(Some(name), &stating.anchor))),
+                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
                 value: None,
                 reversed: None,
             })

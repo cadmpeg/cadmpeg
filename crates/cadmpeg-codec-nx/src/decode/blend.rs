@@ -1399,6 +1399,7 @@ const MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES: usize = 2_048;
 
 /// Values keyed by surface and a per-surface key, holding at most `capacity`
 /// entries and evicting the oldest insertion first.
+#[derive(Clone)]
 struct BoundedSurfaceMap<K, V> {
     capacity: usize,
     values: HashMap<String, HashMap<K, V>>,
@@ -1502,9 +1503,28 @@ enum BlendCacheAccess {
     BoundaryPointFound(String, (u64, usize), bool),
 }
 
-/// The accesses of a cache that started empty, in the order they occurred.
+/// The accesses of a recording cache in the order they occurred, and the
+/// entries it started with.
 #[derive(Default)]
-pub(super) struct BlendCacheLog(Vec<BlendCacheAccess>);
+pub(super) struct BlendCacheLog {
+    accesses: Vec<BlendCacheAccess>,
+    seeded: Vec<BlendCacheAccess>,
+}
+
+/// The bits of a cached frame.
+fn frame_bits(frame: &BlendSurfaceFrame) -> [u64; 13] {
+    let (center, tangent, first, second, radius) = frame;
+    [
+        center.x, center.y, center.z, tangent.x, tangent.y, tangent.z, first.x, first.y, first.z,
+        second.x, second.y, second.z, *radius,
+    ]
+    .map(f64::to_bits)
+}
+
+/// The bits of a cached point.
+fn point_bits(point: &Point3) -> [u64; 3] {
+    [point.x, point.y, point.z].map(f64::to_bits)
+}
 
 enum BlendCacheInsertion {
     Frame(BoundedSurfaceUndo<(u64, bool), BlendSurfaceFrame>),
@@ -1550,7 +1570,7 @@ impl BlendSurfaceFrameCache {
 
     fn record(&mut self, access: impl FnOnce() -> BlendCacheAccess) {
         if let Some(log) = &mut self.log {
-            log.0.push(access());
+            log.accesses.push(access());
         }
     }
 
@@ -1606,14 +1626,29 @@ impl BlendSurfaceFrameCache {
         self.record(|| BlendCacheAccess::BoundaryPoint(surface.as_str().to_owned(), key, point));
     }
 
-    /// Applies the accesses of `log`, recorded by a cache that started empty,
-    /// to this cache. Every lookup must find a value exactly when the
+    /// Applies the accesses of `log`, recorded by a cache that started empty
+    /// or seeded, to this cache. Each seeded entry this cache holds must have
+    /// the same bits, and every lookup must find a value exactly when the
     /// recording cache found one; then the recorded work would have run the
     /// same way against this cache, and this cache ends in the state that
     /// work leaves. Otherwise the cache is unchanged and the result is `None`.
     pub(super) fn replay(&mut self, log: &BlendCacheLog) -> Option<BlendCacheUndo> {
+        let differs = |access: &BlendCacheAccess| match access {
+            BlendCacheAccess::Frame(surface, key, frame) => self
+                .frames
+                .get(surface, *key)
+                .is_some_and(|held| frame_bits(&held) != frame_bits(frame)),
+            BlendCacheAccess::BoundaryPoint(surface, key, point) => self
+                .boundary_points
+                .get(surface, *key)
+                .is_some_and(|held| point_bits(&held) != point_bits(point)),
+            BlendCacheAccess::FrameFound(..) | BlendCacheAccess::BoundaryPointFound(..) => false,
+        };
+        if log.seeded.iter().any(differs) {
+            return None;
+        }
         let mut undo = BlendCacheUndo(Vec::new());
-        for access in &log.0 {
+        for access in &log.accesses {
             let consistent = match access {
                 BlendCacheAccess::FrameFound(surface, key, found) => {
                     self.frames.get(surface, *key).is_some() == *found
@@ -1638,6 +1673,77 @@ impl BlendSurfaceFrameCache {
             }
         }
         Some(undo)
+    }
+
+    /// This cache's entries, without a log, for [`Self::predict`].
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            frames: self.frames.clone(),
+            boundary_points: self.boundary_points.clone(),
+            log: None,
+        }
+    }
+
+    /// Applies the insertions of `log`, recorded by a cache that started
+    /// empty, for the keys this cache does not hold, and returns whether each
+    /// of its lookups found a value in this cache exactly when the recording
+    /// cache found one.
+    pub(super) fn predict(&mut self, log: &BlendCacheLog) -> bool {
+        let mut consistent = true;
+        for access in &log.accesses {
+            match access {
+                BlendCacheAccess::FrameFound(surface, key, found) => {
+                    consistent &= self.frames.get(surface, *key).is_some() == *found;
+                }
+                BlendCacheAccess::BoundaryPointFound(surface, key, found) => {
+                    consistent &= self.boundary_points.get(surface, *key).is_some() == *found;
+                }
+                BlendCacheAccess::Frame(surface, key, frame) => {
+                    if self.frames.get(surface, *key).is_none() {
+                        self.frames.insert(surface, *key, *frame);
+                    }
+                }
+                BlendCacheAccess::BoundaryPoint(surface, key, point) => {
+                    if self.boundary_points.get(surface, *key).is_none() {
+                        self.boundary_points.insert(surface, *key, *point);
+                    }
+                }
+            }
+        }
+        consistent
+    }
+
+    /// A cache that logs each access, holding this cache's values for the
+    /// keys that `log` looks up. [`Self::replay`] of its log refuses a cache
+    /// that holds other bits for one of those keys.
+    pub(super) fn recording_seeded(&self, log: &BlendCacheLog) -> Self {
+        let mut seeded = Self::recording();
+        let mut entries = Vec::new();
+        for access in &log.accesses {
+            match access {
+                BlendCacheAccess::FrameFound(surface, key, _) => {
+                    if let Some(frame) = self.frames.get(surface, *key) {
+                        seeded.frames.insert(surface, *key, frame);
+                        entries.push(BlendCacheAccess::Frame(surface.clone(), *key, frame));
+                    }
+                }
+                BlendCacheAccess::BoundaryPointFound(surface, key, _) => {
+                    if let Some(point) = self.boundary_points.get(surface, *key) {
+                        seeded.boundary_points.insert(surface, *key, point);
+                        entries.push(BlendCacheAccess::BoundaryPoint(
+                            surface.clone(),
+                            *key,
+                            point,
+                        ));
+                    }
+                }
+                BlendCacheAccess::Frame(..) | BlendCacheAccess::BoundaryPoint(..) => {}
+            }
+        }
+        if let Some(log) = &mut seeded.log {
+            log.seeded = entries;
+        }
+        seeded
     }
 
     /// Reverts a [`Self::replay`].

@@ -34,6 +34,7 @@
       "evaluations": [],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "primitive",
@@ -145,6 +146,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -2179,7 +2181,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -2190,10 +2220,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:Body.Shape.brp:34%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2226,7 +2274,6 @@
           "physical_ledger": 64,
           "product_nodes": 0,
           "properties": 122,
-          "shape_payloads": 6,
           "string_tables": 1
         }
       },
@@ -2250,7 +2297,6 @@
           "physical_ledger": "da07a73d66bd6f7741c46a477d707f536f3805865f661e2b081691ccf792cdcb",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "a0f7e1afbc003c1c1b2298dfdb7548569cd91d264c11d87e3a6864d0d75897c7",
-          "shape_payloads": "8eb659f85d8fb50cdcb392b3a9bb52c5b9d5346b05827cc0bdcb4da5917f247e",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
       },

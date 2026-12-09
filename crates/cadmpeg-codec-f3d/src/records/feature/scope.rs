@@ -505,6 +505,11 @@ cadmpeg_core::named_optional_field!(
     "work_plane_construction"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_work_plane_input_selections,
+    Vec<DesignWorkPlaneInputSelection>,
+    "work_plane_input_selections"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_work_plane_reference,
     u32,
     "work_plane_reference"
@@ -1955,6 +1960,9 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_construction")]
     #[serde(rename = "work_plane_construction")]
     construction: Option<DesignWorkPlaneConstruction>,
+    #[serde(default, deserialize_with = "deserialize_work_plane_input_selections")]
+    #[serde(rename = "work_plane_input_selections")]
+    input_selections: Option<Vec<DesignWorkPlaneInputSelection>>,
 }
 
 fn deserialize_work_plane_frame<'de, D>(
@@ -1979,13 +1987,20 @@ where
         }
     };
     match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.construction.is_none() => Ok(None),
+        (None, None)
+            if reference.is_none()
+                && wire.construction.is_none()
+                && wire.input_selections.is_none() =>
+        {
+            Ok(None)
+        }
         (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
             Ok(Some(DesignWorkPlaneTransform {
                 work_plane_transform,
                 work_plane_transform_offset,
                 reference,
                 work_plane_construction: wire.construction,
+                input_selections: wire.input_selections,
             }))
         }
         _ => Err(serde::de::Error::custom(
@@ -2364,6 +2379,26 @@ pub(crate) struct DesignWorkPlaneTransform {
     /// Exact construction rule carried by this `WorkPlane` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_construction: Option<DesignWorkPlaneConstruction>,
+    /// The persistent entity selections among the scope's reference-table
+    /// members, in table order, when any member is one.
+    #[serde(
+        rename = "work_plane_input_selections",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) input_selections: Option<Vec<DesignWorkPlaneInputSelection>>,
+}
+
+/// A persistent entity selection that a `WorkPlane` scope's reference table
+/// names: its record and the primary persistent identity it selects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignWorkPlaneInputSelection {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Primary persistent identity of the selected entity.
+    pub(crate) primary_identity: u64,
+    /// Byte offset of `primary_identity`.
+    pub(crate) primary_identity_offset: u64,
 }
 
 /// Construction record named by a `WorkPlane` frame.
@@ -3807,7 +3842,7 @@ impl DesignParameterScope {
                     && !(kind == "Hole"
                         && ((!typed
                             && draft.label.is_none()
-                            && matches!(tail, 98 | 108 | 109 | 119))
+                            && matches!(tail, 98 | 108 | 109 | 110 | 119 | 120))
                             || named_hole_history.is_some())))
                 {
                     return Err(fail(
@@ -4001,8 +4036,9 @@ impl DesignParameterScope {
         self.history_state_id
     }
     /// The start of a reciprocal Hole tail, after the feature ordinal and the
-    /// label of a named tail, with its member count.
-    fn reciprocal_hole_tail_start(&self) -> Option<(u64, usize)> {
+    /// label of a named tail, with its member count and the number of marker
+    /// bytes before its second flag.
+    fn reciprocal_hole_tail_start(&self) -> Option<(u64, usize, u64)> {
         if self.kind() != DesignFeatureKind::Hole {
             return None;
         }
@@ -4010,27 +4046,28 @@ impl DesignParameterScope {
             u64_from_index(label.value.encode_utf16().count() * 2)
         });
         let start = self.feature_ordinal_offset.checked_add(label_bytes)?;
-        let member_count = match (
+        let (member_count, marker) = match (
             self.label.is_some(),
             self.paired_byte_offset.checked_sub(start)?,
         ) {
-            (false, 98 | 108) => 1,
-            (false, 109 | 119) | (true, 110 | 120) => 2,
+            (false, 98 | 108) => (1, 0),
+            (false, 109 | 119) | (true, 110 | 120) => (2, 0),
+            (false, 110 | 120) => (2, 1),
             _ => return None,
         };
-        Some((start, member_count))
+        Some((start, member_count, marker))
     }
     /// The number of members of a reciprocal Hole tail, one for the Hole alone
     /// and two when its Thread is a member.
     pub(crate) fn reciprocal_hole_member_count(&self) -> Option<usize> {
         self.reciprocal_hole_tail_start()
-            .map(|(_, member_count)| member_count)
+            .map(|(_, member_count, _)| member_count)
     }
     /// The byte position of the marked Thread member reference of a reciprocal
     /// Hole tail with two members.
     pub(crate) fn reciprocal_hole_thread_reference_offset(&self) -> Option<u64> {
         use crate::layout::reciprocal_hole_tail as tail;
-        let (start, member_count) = self.reciprocal_hole_tail_start()?;
+        let (start, member_count, _) = self.reciprocal_hole_tail_start()?;
         (member_count == 2)
             .then(|| start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11)))
             .flatten()
@@ -4038,12 +4075,12 @@ impl DesignParameterScope {
     /// The byte positions of the two suppression flags of a reciprocal Hole.
     pub(crate) fn reciprocal_hole_suppression_offsets(&self) -> Option<[u64; 2]> {
         use crate::layout::reciprocal_hole_tail as tail;
-        let (start, member_count) = self.reciprocal_hole_tail_start()?;
+        let (start, member_count, marker) = self.reciprocal_hole_tail_start()?;
         let first =
             start.checked_add(u64_from_index(tail::SELF_REFERENCE + 11 * member_count + 1))?;
         let second = self
             .previous_history_state_id_offset?
-            .checked_add(20 + 11)?;
+            .checked_add(20 + 11 + marker)?;
         Some([first, second])
     }
     /// The byte positions of the suppression flags that a reciprocal Hole
@@ -4961,6 +4998,7 @@ impl DesignParameterScope {
             work_plane_transform_offset: 0,
             reference: None,
             work_plane_construction: None,
+            input_selections: None,
         }));
     }
 

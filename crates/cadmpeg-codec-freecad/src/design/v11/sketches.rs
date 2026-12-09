@@ -234,6 +234,11 @@ impl Targets {
             _ => false,
         }
     }
+
+    /// The principal target for an origin object (`XY_Plane`, `X_Axis`, ...).
+    pub(super) fn origin(&self, object: &str) -> Option<&PickTarget> {
+        self.origins.get(object)
+    }
 }
 
 /// The sketch of each sketch feature among `features` and its records. Each
@@ -272,7 +277,7 @@ pub(super) fn project(
                     }
                 );
                 Some((
-                    feature.native_ref.clone()?.into_string(),
+                    feature.native_ref.clone()?.as_str().to_owned(),
                     (feature.id.clone(), datum),
                 ))
             })
@@ -282,7 +287,7 @@ pub(super) fn project(
             .iter()
             .filter_map(|feature| {
                 Some((
-                    feature.native_ref.clone()?.into_string(),
+                    feature.native_ref.clone()?.as_str().to_owned(),
                     projected(feature)?.id.clone(),
                 ))
             })

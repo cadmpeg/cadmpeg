@@ -29214,6 +29214,58 @@ source = "spec"
 anchor = "A Hole scope can have a reciprocal tail."
 
 [[record]]
+name = "marked_reciprocal_hole_tail_end"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs"
+kind = "byte"
+section = "3.1"
+anchor = "An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag."
+size = 26
+note = "Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+value = 1
+source = "spec"
+anchor = "An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag."
+
+[[record.field]]
+name = "second_suppression_flag"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "flag_padding"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "third_companion"
+offset = 3
+type = "bytes[11]"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "closing_self_reference"
+offset = 14
+type = "bytes[11]"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record.field]]
+name = "terminator"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail."
+
+[[record]]
 name = "assembly_compact_wide_scope"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_frames.rs"
 kind = "byte"
@@ -58917,6 +58969,95 @@ type = "u32"
 source = "spec"
 anchor = "the typed body-operand reference prefix has 59 bytes"
 
+
+[[record]]
+name = "current_extrude_tapered_through_all_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+size = 39
+note = "Offsets are relative to the first-side extent word."
+
+[[record.field]]
+name = "first_side_extent"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 4
+
+[[record.field]]
+name = "separator"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+[[record.field]]
+name = "first_control"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 2
+
+[[record.field]]
+name = "target_option"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 1
+
+[[record.field]]
+name = "second_side_extent"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 4
+
+[[record.field]]
+name = "zero_run_2"
+offset = 17
+type = "bytes[2]"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = [0, 0]
+
+[[record.field]]
+name = "second_control"
+offset = 19
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 2
+
+[[record.field]]
+name = "second_taper_reference"
+offset = 23
+type = "bytes[11]"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+
+[[record.field]]
+name = "post_taper_separator"
+offset = 34
+type = "u8"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
+[[record.field]]
+name = "measurement"
+offset = 35
+type = "u32"
+source = "spec"
+anchor = "The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2`"
+value = 0
+
 # --- §3.1 Assembly operands: GeometricRelationship scope --------------------
 
 [[record]]
@@ -59499,6 +59640,32 @@ offset = 23
 type = "bytes[36]"
 source = "spec"
 anchor = "A cross-document typed reference element follows"
+
+[[record]]
+name = "operation_table_path_ordinals"
+kind = "slot"
+section = "1.4"
+anchor = "a u32 equal to the path count"
+parsed_by = "crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs"
+
+[[record.field]]
+name = "marker"
+type = "u8"
+value = 2
+source = "spec"
+anchor = "byte `02`, a u32 equal to the path count"
+
+[[record.field]]
+name = "count"
+type = "u32"
+source = "spec"
+anchor = "a u32 equal to the path count"
+
+[[record.field]]
+name = "ordinals"
+type = "array"
+source = "spec"
+anchor = "that many u32 path ordinals"
 
 [[record]]
 name = "cut_paste_identity_frame"
@@ -61157,6 +61324,27 @@ note = "Scope state before the reference table."
 offset = 654
 size = 156
 note = "Four marked table references and version-four scope tail."
+
+[[record]]
+name = "base_feature_typed_result_scope_tail"
+kind = "slot"
+section = "3.1"
+anchor = "The ordinary result-body form also has an inline-typed spelling"
+note = "The scope tail GUID starts 79 bytes before the reference count. The kind starts 63 bytes after the count."
+
+[[record.field]]
+name = "guid_to_reference_count"
+type = "bytes[79]"
+source = "spec"
+note = "LP-UTF16 GUID and the bytes before the reference count."
+anchor = "The ordinary result-body form also has an inline-typed spelling"
+
+[[record.field]]
+name = "reference_count_to_kind"
+type = "bytes[63]"
+source = "spec"
+note = "Reference count, one typed reference, and eight bytes."
+anchor = "The ordinary result-body form also has an inline-typed spelling"
 
 [[record]]
 name = "coil_matrix_boolean_section"

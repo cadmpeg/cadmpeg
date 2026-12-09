@@ -20,6 +20,21 @@ pub(crate) const EXTREMUM_PARAMETER_RESOLUTION: f64 = 1.0e-12;
 /// own magnitude.
 pub(crate) const INNER_QUADRATURE_RELATIVE_TARGET: f64 = 1.0e-12;
 
+/// A rolling-ball centre is solved when its distances to both supports and
+/// to its section plane are within this fraction of the radius plus the
+/// centre's largest coordinate magnitude; Newton steps continue while they
+/// shrink.
+pub(crate) const CANAL_CENTRE_RELATIVE_RESOLUTION: f64 = 1.0e-12;
+
+/// The difference step of a canal's spine partial, relative to the spine's
+/// domain width.
+pub(crate) const CANAL_DIFFERENCE_RELATIVE_STEP: f64 = 1.0e-4;
+
+/// A NURBS parameter outside its domain by at most this fraction of the
+/// domain width, or of one unit for a narrower domain, is roundoff, and the
+/// column evaluation reads it at the domain end.
+pub(crate) const DOMAIN_ROUNDOFF_RELATIVE: f64 = 1.0e-12;
+
 /// Newton refinement of an inverted surface point stops when its step is
 /// below this fraction of the domain span.
 pub(crate) const INVERSION_PARAMETER_RESOLUTION: f64 = 1.0e-12;
@@ -70,6 +85,10 @@ pub(crate) const PRINCIPAL_AXIS_RELATIVE_SEPARATION: f64 = 1.0e-6;
 /// A cyclic Jacobi sweep stops when the off-diagonal norm is below this
 /// fraction of the matrix norm.
 pub(crate) const JACOBI_RELATIVE_RESIDUAL: f64 = f64::EPSILON;
+
+/// Rounding units of `f64::EPSILON` charged against the magnitude bound of
+/// each triangle term of a mesh flux.
+pub(crate) const MESH_FLUX_ROUNDING_UNITS: f64 = 16.0;
 
 /// Largest of the inputs, ignoring absent ones.
 fn largest(values: impl IntoIterator<Item = f64>) -> f64 {

@@ -27,6 +27,7 @@ use crate::variant::Variant;
 use crate::CatiaCodec;
 
 mod chart_domains;
+mod geometry_depth;
 mod give_ups;
 mod owned_sheet;
 

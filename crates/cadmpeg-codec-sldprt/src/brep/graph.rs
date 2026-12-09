@@ -5395,7 +5395,7 @@ fn decode_graph_inner(
             })
             .map(|face| id_face(face.bridge_attr))
             .filter(|face| emitted_faces.contains_key(face.as_str()))
-            .map(cadmpeg_ir::ids::FaceId::into_string);
+            .map(|face| face.as_str().to_owned());
     }
     for (owner, values) in attrib::unique_payloads(entity_facts.face_payloads) {
         if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
@@ -6552,8 +6552,8 @@ pub(super) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = super::inverse_cache::key(&(
-        nurbs,
         [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+        nurbs,
     ));
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)

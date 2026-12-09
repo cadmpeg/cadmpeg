@@ -1146,11 +1146,17 @@ fn bind_occurrences(
         }
         let keep_reference_id = table.derived_references.is_empty()
             && occurrences.len() == 1
-            && legacy_attributed_placement_details(&occurrences[0].0.frame_bytes).is_some()
-            && View::u16_le_at(
-                &occurrences[0].0.frame_bytes,
-                legacy_prefix::LEN + legacy_attributes::LEN + legacy_members::CONTROL,
-            ) == Some(legacy_identity_control::CONTROL_VALUE);
+            && legacy_attributed_placement_details(&occurrences[0].0.frame_bytes).is_some_and(
+                |details| {
+                    View::u16_le_at(
+                        &occurrences[0].0.frame_bytes,
+                        legacy_prefix::LEN
+                            + legacy_attributes::LEN
+                            + legacy_members::CONTROL
+                            + details.lead,
+                    ) == Some(legacy_identity_control::CONTROL_VALUE)
+                },
+            );
         for (
             occurrence_ordinal,
             (placement, stream, current_pose, (contained_poses, owned_poses)),
@@ -1811,6 +1817,8 @@ struct LegacyExternalPlacementDetails<'a> {
     role_offset: usize,
     transform: Option<[[f64; 4]; 4]>,
     transform_offset: Option<usize>,
+    /// Bytes that path elements before the target add to the fixed prefix.
+    lead: usize,
 }
 
 fn legacy_external_placement(
@@ -1943,13 +1951,81 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
         role_offset,
         transform,
         transform_offset,
+        lead: 0,
     })
 }
 
 fn legacy_attributed_placement_details(body: &[u8]) -> Option<LegacyExternalPlacementDetails<'_>> {
     legacy_attributed_placement_generation(body, false)
         .or_else(|| legacy_attributed_placement_generation(body, true))
+        .or_else(|| legacy_leading_path_placement_details(body))
 }
+
+/// The attributed legacy placement whose path holds elements before its
+/// target. Each leading element is a null reference or a repeat of the target,
+/// and each stores a u32 discriminator. The frame after them is the
+/// single-element frame, so the elements are retained in the source frame and
+/// every later offset shifts by their length.
+fn legacy_leading_path_placement_details(
+    body: &[u8],
+) -> Option<LegacyExternalPlacementDetails<'_>> {
+    let count = usize::try_from(View::u32_le_at(body, legacy_prefix::PATH_COUNT)?).ok()?;
+    if !(2..=LEADING_PATH_ELEMENTS_MAX + 1).contains(&count) {
+        return None;
+    }
+    let mut at = legacy_prefix::TARGET_REFERENCE;
+    let mut elements = Vec::with_capacity(count);
+    for _ in 0..count {
+        let start = at;
+        let target = match *body.get(at)? {
+            0 => {
+                at += 1;
+                None
+            }
+            _ => Some(take_legacy_occurrence_reference(body, &mut at)?),
+        };
+        View::u32_le_at(body, at)?;
+        at += 4;
+        elements.push((start, target));
+    }
+    let (last_start, last) = elements.pop()?;
+    let last = last?;
+    if elements.iter().any(|(_, element)| {
+        element.as_ref().is_some_and(|element| {
+            element.entity != last.entity
+                || element.source_occurrence_identity != last.source_occurrence_identity
+                || !element.type_guid.eq_ignore_ascii_case(last.type_guid)
+        })
+    }) {
+        return None;
+    }
+    let lead = last_start - legacy_prefix::TARGET_REFERENCE;
+    let mut single = body.get(..legacy_prefix::PATH_COUNT)?.to_vec();
+    single.extend_from_slice(&legacy_prefix::PATH_COUNT_VALUE.to_le_bytes());
+    single.extend_from_slice(body.get(last_start..)?);
+    let details = legacy_attributed_placement_generation(&single, false)
+        .or_else(|| legacy_attributed_placement_generation(&single, true))?;
+    let role_offset = details.role_offset.checked_add(lead)?;
+    let units = usize::try_from(legacy_identity_tail::ROLE_LENGTH_VALUE).ok()?;
+    Some(LegacyExternalPlacementDetails {
+        carrier_record_index: details.carrier_record_index,
+        occurrence_guid: details.occurrence_guid,
+        occurrence_guid_offset: details.occurrence_guid_offset.checked_add(lead)?,
+        owner: details.owner,
+        role: lp_utf16_bounded_view(body, role_offset.checked_sub(4)?, units..=units)?.0,
+        role_offset,
+        transform: details.transform,
+        transform_offset: match details.transform_offset {
+            Some(offset) => Some(offset.checked_add(lead)?),
+            None => None,
+        },
+        lead,
+    })
+}
+
+/// The most path elements before the target that an attributed legacy
+/// placement stores.
+const LEADING_PATH_ELEMENTS_MAX: usize = 8;
 
 fn legacy_attributed_placement_generation(
     body: &[u8],
@@ -1996,9 +2072,7 @@ fn legacy_attributed_placement_generation(
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
     if (control != legacy_members::CONTROL_VALUE
         && !(control == legacy_identity_control::CONTROL_VALUE
-            && (leading_placement
-                || (attributes_len == legacy_attributes::LEN
-                    && members.get(member_offset(legacy_members::IDENTITY_FLAG)) == Some(&1)))))
+            && (leading_placement || attributes_len == legacy_attributes::LEN)))
         || View::u32_le_at(members, legacy_members::ORDINAL)? == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
@@ -2105,6 +2179,7 @@ fn legacy_attributed_placement_generation(
         role_offset: identity_tail_start + legacy_identity_tail::ROLE_LENGTH + 4,
         transform,
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
+        lead: 0,
     })
 }
 
@@ -2915,8 +2990,8 @@ fn legacy_root_component_path_order(
 /// The entity and source occurrence identity of the legacy target that opens a
 /// legacy attributed occurrence-placement record.
 pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
-    legacy_external_placement_details(body)?;
-    let mut at = legacy_prefix::TARGET_REFERENCE;
+    let lead = legacy_external_placement_details(body)?.lead;
+    let mut at = legacy_prefix::TARGET_REFERENCE + lead;
     let target = take_legacy_occurrence_reference(body, &mut at)?;
     Some((target.entity, target.source_occurrence_identity))
 }

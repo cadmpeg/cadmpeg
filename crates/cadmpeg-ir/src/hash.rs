@@ -120,6 +120,22 @@ pub(crate) fn measured_content_digest(
     (rendering.map_err(DigestError::from), measured)
 }
 
+/// What [`measured_content_digest`] finds past a bound, and how its walk
+/// ends, without the canonical JSON or its digest.
+pub(crate) fn measured_bounds(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> (Result<(), DigestError>, crate::bounds::Measured) {
+    let admission =
+        finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest");
+    let (walked, measured) = crate::bounds::probe::probe(
+        admission,
+        crate::bounds::probe::Floats::Refused,
+        &|serializer| ir.serialize_pretty_erased(serializer, admission),
+    );
+    (walked.map_err(DigestError::from), measured)
+}
+
 /// [`measured_canonical_json`] appended to `spool` in place of a buffer.
 pub(crate) fn spooled_canonical_json(
     ir: &CadIr,
@@ -146,7 +162,7 @@ fn measured_rendering(
         spool.restart();
     }
     let mut rendered = Rendered {
-        sha: Sha256::new(),
+        sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
         spool,
     };
     let mut measure = crate::bounds::Measure::new(&mut rendered);
@@ -155,7 +171,10 @@ fn measured_rendering(
             ir.serialize_pretty_erased(serializer, admission)
         });
     let measured = measure.finish();
-    (written.map(|()| Rendering(rendered.sha)), measured)
+    (
+        written.map(|()| Rendering(rendered.sha.finalize())),
+        measured,
+    )
 }
 
 /// The SHA-256 state after the canonical JSON of a document (§2.5).
@@ -206,7 +225,7 @@ impl std::fmt::Debug for Rendering {
 
 /// A canonical JSON walk's destination: its SHA-256 and the caller's spool.
 struct Rendered<'s> {
-    sha: Sha256,
+    sha: cadmpeg_core::digest_stream::Sha256Stream,
     spool: Option<&'s dyn Spool>,
 }
 
@@ -217,6 +236,20 @@ impl crate::bounds::Sink for Rendered<'_> {
             spool.append(bytes);
         }
     }
+}
+
+/// What [`measure_document_bounds`] finds, without writing the JSON.
+pub(crate) fn probe_document_bounds(
+    ir: &CadIr,
+) -> Result<crate::bounds::Measured, CanonicalJsonError> {
+    let admission = finite_json::admission::CanonicalAdmission::unlimited();
+    let (walked, measured) = crate::bounds::probe::probe(
+        admission,
+        crate::bounds::probe::Floats::Null,
+        &|serializer| ir.serialize_pretty_erased(serializer, admission),
+    );
+    walked?;
+    Ok(measured)
 }
 
 /// Measures every record and outside value of `ir` past a bound of §2.5 in a
@@ -633,6 +666,45 @@ impl Serialize for PrettyRecords<'_, '_> {
 /// Depth of `NormalizedDocument.native.<format>.<arena>[i]` in pretty JSON.
 const NATIVE_RECORD_INDENT_LEVEL: usize = 4;
 
+/// Where [`pretty_format_compact_json`] writes its text: a `String`, or
+/// nothing where only the nesting is wanted.
+trait PrettyText {
+    fn push_str(&mut self, text: &str);
+    fn push(&mut self, character: char);
+    fn push_line(&mut self, comma: bool, level: usize);
+}
+
+impl PrettyText for String {
+    #[inline]
+    fn push_str(&mut self, text: &str) {
+        String::push_str(self, text);
+    }
+
+    #[inline]
+    fn push(&mut self, character: char) {
+        String::push(self, character);
+    }
+
+    #[inline]
+    fn push_line(&mut self, comma: bool, level: usize) {
+        push_line(self, comma, level);
+    }
+}
+
+/// Text that is not kept.
+struct Discarded;
+
+impl PrettyText for Discarded {
+    #[inline]
+    fn push_str(&mut self, _: &str) {}
+
+    #[inline]
+    fn push(&mut self, _: char) {}
+
+    #[inline]
+    fn push_line(&mut self, _: bool, _: usize) {}
+}
+
 /// Pushes a line break at `level`, after a comma where `comma`.
 #[inline]
 fn push_line(out: &mut String, comma: bool, level: usize) {
@@ -662,7 +734,11 @@ struct Nesting {
 /// Format canonical compact JSON text into `serde_json::ser::PrettyFormatter`
 /// text starting at `base_indent`, normalizing `-0.0` outside strings to
 /// `0.0`, and return the nesting of the text.
-fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut String) -> Nesting {
+fn pretty_format_compact_json<T: PrettyText>(
+    compact: &str,
+    base_indent: usize,
+    out: &mut T,
+) -> Nesting {
     let bytes = compact.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -701,7 +777,7 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                     max_depth = max_depth.max(depth);
                     containers = containers.max(depth);
                     out.push('{');
-                    push_line(out, false, base_indent + depth);
+                    out.push_line(false, base_indent + depth);
                     i += 1;
                 }
             }
@@ -716,24 +792,24 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                     max_depth = max_depth.max(depth);
                     containers = containers.max(depth);
                     out.push('[');
-                    push_line(out, false, base_indent + depth);
+                    out.push_line(false, base_indent + depth);
                     i += 1;
                 }
             }
             b'}' => {
                 depth = depth.max(1) - 1;
-                push_line(out, false, base_indent + depth);
+                out.push_line(false, base_indent + depth);
                 out.push('}');
                 i += 1;
             }
             b']' => {
                 depth = depth.max(1) - 1;
-                push_line(out, false, base_indent + depth);
+                out.push_line(false, base_indent + depth);
                 out.push(']');
                 i += 1;
             }
             b',' => {
-                push_line(out, true, base_indent + depth);
+                out.push_line(true, base_indent + depth);
                 i += 1;
             }
             b':' => {
@@ -781,11 +857,16 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             let mut buf = scratch.borrow_mut();
             buf.clear();
             let text = self.record.json_text();
-            let reserve = text.len().min(usize::MAX / 2) * 2;
-            if buf.capacity() < reserve {
-                buf.reserve(reserve);
-            }
-            let nesting = pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut buf);
+            let probing = crate::bounds::probe::probing();
+            let nesting = if probing {
+                pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut Discarded)
+            } else {
+                let reserve = text.len().min(usize::MAX / 2) * 2;
+                if buf.capacity() < reserve {
+                    buf.reserve(reserve);
+                }
+                pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut *buf)
+            };
             let max_depth = nesting.levels;
             if max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH {
                 drop(buf);
@@ -826,8 +907,9 @@ impl Serialize for DigestNativeRecord<'_, '_> {
                 }
             }
             let mut state = serializer.serialize_struct("$serde_json::private::RawValue", 1)?;
-            crate::bounds::note_balanced(buf.len(), nesting.containers);
-            let written = state.serialize_field("$serde_json::private::RawValue", buf.as_str());
+            let written = if probing { text } else { buf.as_str() };
+            crate::bounds::note_balanced(written.len(), nesting.containers);
+            let written = state.serialize_field("$serde_json::private::RawValue", written);
             crate::bounds::clear_balanced();
             written?;
             state.end()

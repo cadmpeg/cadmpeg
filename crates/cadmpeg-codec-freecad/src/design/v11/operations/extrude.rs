@@ -12,10 +12,10 @@ use crate::design::extrude::{
 use crate::design::operand::ReadProfile;
 
 use super::{
-    face_maker_loops, kinds, stated_boolean, unread, Angle, BodyForm, Construction,
-    ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin,
-    FeatureOperation, HoleDraft, InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote,
-    NativeOption, SketchPlane, SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
+    face_maker_loops, kinds, stated_boolean, Angle, BodyForm, Construction, ConstructionInput,
+    Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, FeatureOperation, HoleDraft,
+    InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote, NativeOption, SketchPlane,
+    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
     PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
@@ -194,9 +194,9 @@ fn stated_direction(
         }
         ReadDirection::Explicit { vector, source } => {
             let inputs = match source {
-                ReadDirectionSource::Edge(name) => vec![ConstructionInput {
+                ReadDirectionSource::Edge(selection) => vec![ConstructionInput {
                     role: None,
-                    reference: Some(InputReference::Picks(unread(Some(name), &stating.anchor))),
+                    reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
                     value: None,
                     reversed: None,
                 }],

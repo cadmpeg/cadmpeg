@@ -1746,7 +1746,7 @@
             }
           },
           "id": "fcstd:design:evaluation#Pad:Shape:Pad.Shape.brp",
-          "native_ref": "fcstd:native:shape-payload#Pad:Shape:Pad.Shape.brp",
+          "native_ref": "fcstd:native:property#Pad:Shape",
           "of": {
             "kind": "state",
             "value": {
@@ -2420,7 +2420,7 @@
             }
           },
           "id": "fcstd:design:evaluation#Pocket:AddSubShape:Pocket.AddSubShape.brp",
-          "native_ref": "fcstd:native:shape-payload#Pocket:AddSubShape:Pocket.AddSubShape.brp",
+          "native_ref": "fcstd:native:property#Pocket:AddSubShape",
           "of": {
             "kind": "tool",
             "value": "fcstd:design:feature#Pocket"
@@ -4094,7 +4094,7 @@
             }
           },
           "id": "fcstd:design:evaluation#Pocket:Shape:Pocket.Shape.brp",
-          "native_ref": "fcstd:native:shape-payload#Pocket:Shape:Pocket.Shape.brp",
+          "native_ref": "fcstd:native:property#Pocket:Shape",
           "of": {
             "kind": "state",
             "value": {
@@ -4111,6 +4111,7 @@
       ],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "fillet",
@@ -4190,6 +4191,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -4257,6 +4259,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -4268,6 +4271,7 @@
           "native_ref": "fcstd:native:object#PadSketch"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -4338,6 +4342,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -8735,7 +8740,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -8746,10 +8779,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:Body.Shape.brp:52%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"
@@ -8782,7 +8833,6 @@
           "physical_ledger": 169,
           "product_nodes": 0,
           "properties": 243,
-          "shape_payloads": 14,
           "string_tables": 1
         }
       },
@@ -8806,7 +8856,6 @@
           "physical_ledger": "4fb5d63dcd06f2f653f52ac622d45012b99edc3707554c65f8865f9bd7a9cc6d",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "properties": "2c209f69b2e49b36dc1ecbcc3e11cb960aebe4566de07860adc62593e5d9e403",
-          "shape_payloads": "ce5ba65480fedf021bab48348fbcdf5a3bcace2f14b2890dcdc533828b9e7895",
           "string_tables": "1a8d3136975c2ad289f938ea79a5919ce8d87b1c2658cc687a05a9a1273c5fd9"
         }
       },

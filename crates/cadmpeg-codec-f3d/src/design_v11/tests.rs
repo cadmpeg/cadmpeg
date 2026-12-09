@@ -192,7 +192,11 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
             Storage::Embedded,
             &["f3d:brep:entity#2"],
         ),
-        definition(&member, Storage::Embedded, &["f3d:brep:entity#3"]),
+        definition(
+            &member,
+            file_definition(&member).storage,
+            &["f3d:brep:entity#3"],
+        ),
         definition(
             &format!("f3d:{XREF}model:component#b"),
             Storage::Embedded,
@@ -211,10 +215,13 @@ fn a_definition_and_its_bodies_belong_to_the_scope_that_spans_it() {
         member
     );
     let scopes = BTreeMap::from([
-        (String::new(), (root, ())),
+        (String::new(), (root, super::timeline::Projected::default())),
         (
             XREF.to_owned(),
-            (ProductDefinitionId::mint(&member).unwrap(), ()),
+            (
+                ProductDefinitionId::mint(&member).unwrap(),
+                super::timeline::Projected::default(),
+            ),
         ),
     ]);
     let spans = validator_spans(
@@ -1809,6 +1816,117 @@ fn validator_spans<T>(
         );
     }
     spans
+}
+
+#[test]
+fn embedded_root_scope_spans_only_placed_components() {
+    let root = "f3d:model:component#root";
+    let child = "f3d:model:component#child";
+    let detached = "f3d:model:component#detached";
+    let definitions = [
+        definition(root, Storage::Embedded, &["f3d:brep:entity#1"]),
+        definition(child, Storage::Embedded, &["f3d:brep:entity#2"]),
+        definition(detached, Storage::Embedded, &["f3d:brep:entity#3"]),
+    ];
+    let scopes = BTreeMap::from([(
+        String::new(),
+        (ProductDefinitionId::mint(root).unwrap(), ()),
+    )]);
+    let span = validator_spans(&definitions, &scopes, &[(root, child)])
+        .remove("")
+        .unwrap();
+    assert_eq!(
+        span.definitions,
+        BTreeSet::from([
+            ProductDefinitionId::mint(root).unwrap(),
+            ProductDefinitionId::mint(child).unwrap(),
+        ])
+    );
+    assert_eq!(
+        span.bodies,
+        BTreeSet::from([
+            BodyId::mint("f3d:brep:entity#1").unwrap(),
+            BodyId::mint("f3d:brep:entity#2").unwrap(),
+        ])
+    );
+}
+
+#[test]
+fn linked_design_bodies_follow_the_settled_host_scope_span() {
+    let root = "f3d:model:component#root";
+    let child = "f3d:model:component#child";
+    let linked = "f3d:xref:product-definition#linked.f3d";
+    let (mut ir, _, owners) = component_document(
+        root,
+        vec![
+            definition(root, Storage::Embedded, &["f3d:brep:entity#1"]),
+            definition(child, Storage::Embedded, &[]),
+            definition(
+                linked,
+                file_definition(linked).storage,
+                &["f3d:linked.f3d@brep:entity#2"],
+            ),
+            definition(
+                "f3d:model:component#detached",
+                Storage::Embedded,
+                &["f3d:brep:entity#3"],
+            ),
+        ],
+        &[("child", child)],
+    );
+    for (index, prototype) in [child, linked].into_iter().enumerate() {
+        let occurrence =
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{index}")).unwrap();
+        ir.model.product_definitions[0]
+            .occurrences
+            .push(occurrence.clone());
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occurrence,
+                ProductDefinitionId::mint(prototype).unwrap(),
+                None,
+            ));
+    }
+    let projected = super::timeline::Projected {
+        features: std::mem::take(&mut ir.design.features),
+        containers: std::mem::take(&mut ir.design.containers),
+        ..Default::default()
+    };
+    ir.design.scopes.clear();
+    let mut scopes = BTreeMap::from([(
+        String::new(),
+        (ProductDefinitionId::mint(root).unwrap(), projected),
+    )]);
+    let mut losses = Vec::new();
+    let spanned = super::settle_projected_components(
+        &mut ir,
+        &mut scopes,
+        &owners,
+        &BTreeSet::new(),
+        &mut losses,
+    );
+    let span = super::span(&ir.model.product_definitions, &spanned, &scopes)
+        .remove("")
+        .unwrap();
+    assert_eq!(
+        span.definitions,
+        [root, child, linked]
+            .into_iter()
+            .map(|id| ProductDefinitionId::mint(id).unwrap())
+            .collect()
+    );
+    assert_eq!(
+        span.bodies,
+        ["f3d:brep:entity#1", "f3d:linked.f3d@brep:entity#2"]
+            .into_iter()
+            .map(|id| BodyId::mint(id).unwrap())
+            .collect()
+    );
+    assert!(losses.is_empty());
+    assert!(ir.design.scopes.is_empty());
+    assert!(ir.design.features.is_empty());
+    assert!(ir.design.containers.is_empty());
 }
 
 mod rollback;

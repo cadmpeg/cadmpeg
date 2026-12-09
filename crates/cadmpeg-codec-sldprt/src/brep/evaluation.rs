@@ -65,9 +65,9 @@ pub(crate) fn nurbs_surface_parameter_near_point(
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
     let key = super::inverse_cache::key(&(
-        surface,
         [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
         seed.map(|p| [p.u.to_bits(), p.v.to_bits()]),
+        surface,
     ));
     super::inverse_cache::surface(key, || {
         Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(

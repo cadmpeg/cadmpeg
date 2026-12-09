@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::f64::consts::{FRAC_PI_4, TAU};
+
+use cadmpeg_ir::math::{Point3, Vector3};
+
+use super::super::{ArcAxis, Spline};
+use super::{
+    product, sign_changes, split, value, Built, Cylinder, Projection, BREAK_PARAMETER_TOLERANCE,
+};
+
+const RADIUS: f64 = 10.0;
+
+fn cylinder() -> Cylinder {
+    Cylinder {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        x: Vector3::new(1.0, 0.0, 0.0),
+        y: Vector3::new(0.0, 1.0, 0.0),
+        z: Vector3::new(0.0, 0.0, 1.0),
+        radius: RADIUS,
+    }
+}
+
+/// The cut of the cylinder by the plane `z = height + tilt x` over the
+/// angles `[lo, hi]`, as rational quadratic arcs of `spans` equal spans.
+fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline {
+    bulged_arc(height, tilt, spans, [lo, hi], 1.0)
+}
+
+/// [`tilted_arc`] with the middle control point of each arc moved away
+/// from the axis by the factor `bulge`, which keeps the arc ends on the
+/// cylinder and moves its middle off it.
+fn bulged_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2], bulge: f64) -> Spline {
+    let half = (hi - lo) / (2.0 * f64::from(spans));
+    let weight = half.cos();
+    let point = |angle: f64, scale: f64, weight: f64| {
+        let (x, y) = (RADIUS * angle.cos() * scale, RADIUS * angle.sin() * scale);
+        [x * weight, y * weight, (height + tilt * x) * weight, weight]
+    };
+    let mut knots = vec![lo; 3];
+    let mut poles = Vec::new();
+    for span in 0..spans {
+        let start = lo + 2.0 * half * f64::from(span);
+        poles.push(point(start, 1.0, 1.0));
+        poles.push(point(start + half, bulge / weight, weight));
+        if span + 1 < spans {
+            knots.extend([start + 2.0 * half; 2]);
+        }
+    }
+    poles.push(point(hi, 1.0, 1.0));
+    knots.extend([hi; 3]);
+    Spline {
+        degree: 2,
+        knots,
+        poles,
+        rational: true,
+    }
+}
+
+/// The homogeneous point of `spline` at `parameter`.
+fn at(spline: &Spline, parameter: f64) -> [f64; 4] {
+    let [lo, hi] = spline.domain();
+    let mut knots = spline.knots.clone();
+    knots.dedup();
+    let index = knots
+        .windows(2)
+        .position(|pair| parameter <= pair[1])
+        .unwrap_or(knots.len() - 2);
+    let (from, to) = (knots[index].max(lo), knots[index + 1].min(hi));
+    let piece = spline.clamped(from, to).expect("a knot span");
+    value(&piece.poles, (parameter - from) / (to - from))
+}
+
+fn polynomial(roots: &[f64]) -> Vec<f64> {
+    roots.iter().fold(vec![1.0], |coefficients, root| {
+        product(&coefficients, &[-root, 1.0 - root])
+    })
+}
+
+#[test]
+fn a_crossing_is_found_within_the_break_tolerance() {
+    let mut roots = Vec::new();
+    sign_changes(&polynomial(&[0.3]), [0.0, 1.0], &mut roots).expect("roots");
+    assert_eq!(roots.len(), 1);
+    assert!(
+        (roots[0] - 0.3).abs() <= BREAK_PARAMETER_TOLERANCE,
+        "{roots:?}"
+    );
+}
+
+#[test]
+fn two_crossings_in_one_piece_are_both_found() {
+    let mut roots = Vec::new();
+    sign_changes(&polynomial(&[0.2, 0.7]), [0.0, 1.0], &mut roots).expect("roots");
+    roots.sort_by(f64::total_cmp);
+    assert_eq!(roots.len(), 2, "{roots:?}");
+    assert!(
+        (roots[0] - 0.2).abs() <= BREAK_PARAMETER_TOLERANCE,
+        "{roots:?}"
+    );
+    assert!(
+        (roots[1] - 0.7).abs() <= BREAK_PARAMETER_TOLERANCE,
+        "{roots:?}"
+    );
+}
+
+#[test]
+fn a_halved_polynomial_keeps_its_values() {
+    let poles = [[1.0], [-2.0], [4.0], [0.5]];
+    let (left, right) = split(&poles, 0.25);
+    for fraction in [0.0, 0.5, 1.0] {
+        assert!((value(&left, fraction)[0] - value(&poles, 0.25 * fraction)[0]).abs() < 1e-12);
+        assert!(
+            (value(&right, fraction)[0] - value(&poles, 0.25 + 0.75 * fraction)[0]).abs() < 1e-12
+        );
+    }
+}
+
+/// A cut of the cylinder by a tilted plane, over a whole turn in three
+/// spans that do not meet the four arcs of the patch, has a pcurve at the
+/// edge's own parameter that lands on the edge.
+#[test]
+fn a_tilted_cut_maps_onto_the_patch_parameters() {
+    let edge = tilted_arc(5.0, 0.3, 3, [0.0, TAU]);
+    let projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
+    let [start, end] = projection.ends();
+    assert!(
+        start.u.abs() < 1e-12 && (end.u - TAU).abs() < 1e-9,
+        "{start:?} {end:?}"
+    );
+    assert!((start.v - 8.0).abs() < 1e-12 && (end.v - 8.0).abs() < 1e-12);
+    let axis = ArcAxis::new(0.0, TAU, false).expect("an axis");
+    let pcurve = projection.pcurve(&axis, false).expect("a pcurve");
+    assert_eq!(pcurve.domain(), [0.0, TAU]);
+    assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
+    for step in 0..=48 {
+        let parameter = TAU * f64::from(step) / 48.0;
+        let point = at(&edge, parameter);
+        let patch = at(&pcurve, parameter);
+        let angle = axis.analytic(patch[0] / patch[3]);
+        let turn = (point[1] / point[3]).atan2(point[0] / point[3]) - angle;
+        assert!(
+            (turn - (turn / TAU).round() * TAU).abs() < 1e-9,
+            "{parameter}: {angle} against {turn}"
+        );
+        assert!(
+            (patch[1] / patch[3] - point[2] / point[3]).abs() < 1e-9,
+            "{parameter}"
+        );
+    }
+}
+
+#[test]
+fn a_reversed_use_runs_the_pcurve_backward() {
+    let edge = tilted_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4]);
+    let projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
+    let axis = ArcAxis::new(0.0, 2.0 * FRAC_PI_4, false).expect("an axis");
+    let forward = projection.pcurve(&axis, false).expect("a pcurve");
+    let backward = projection.pcurve(&axis, true).expect("a pcurve");
+    let [lo, hi] = forward.domain();
+    for fraction in [0.0, 0.3, 1.0] {
+        let ahead = at(&forward, lo + (hi - lo) * fraction);
+        let behind = at(&backward, hi - (hi - lo) * fraction);
+        for lane in 0..2 {
+            assert!((ahead[lane] / ahead[3] - behind[lane] / behind[3]).abs() < 1e-12);
+        }
+    }
+}
+
+/// A shifted projection keeps its heights and moves its angles by whole
+/// turns.
+#[test]
+fn a_shift_moves_the_angles_by_whole_turns() {
+    let edge = tilted_arc(5.0, 0.0, 1, [0.0, 1.0]);
+    let mut projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
+    projection.shift(-1.0);
+    let [start, end] = projection.ends();
+    assert!((start.u + TAU).abs() < 1e-12 && (end.u - 1.0 + TAU).abs() < 1e-12);
+    let (u, v) = projection.hull();
+    assert!(
+        u[0] <= start.u && u[1] >= end.u && v.iter().all(|height| (height - 5.0).abs() < 1e-12),
+        "{u:?} {v:?}"
+    );
+}
+
+#[test]
+fn an_edge_through_the_axis_is_refused() {
+    let edge = Spline {
+        degree: 1,
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        poles: vec![[-RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 0.0, 1.0]],
+        rational: false,
+    };
+    assert!(Projection::new(&edge, &cylinder(), 1e-9).is_err());
+}
+
+fn built(axis: &ArcAxis) -> Built<'_> {
+    Built {
+        radius: 1.0,
+        tolerance: f64::MAX,
+        axis,
+        joined: None,
+        count: 0,
+    }
+}
+
+/// A cubic whose denominator `1 + x` is positive on the piece, but whose
+/// second and third control points give it negative Bernstein
+/// coefficients, gets positive weights by halving.
+#[test]
+fn weights_that_are_not_positive_are_halved_until_they_are() {
+    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
+    let mut built = built(&axis);
+    let poles = vec![
+        [1.0, 0.0, 0.0, 1.0],
+        [-1.5, 0.0, 0.0, 1.0],
+        [-1.5, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+    ];
+    built
+        .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+        .expect("positive weights");
+    assert!(built.count > 1, "{}", built.count);
+    let pcurve = built.joined.expect("a pcurve");
+    assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
+    assert_eq!(pcurve.domain(), [0.0, 1.0]);
+}
+
+/// A denominator with a root on the piece never turns positive and is
+/// refused.
+#[test]
+fn a_denominator_with_a_root_is_refused() {
+    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
+    let mut built = built(&axis);
+    let poles = vec![
+        [1.0, 0.0, 0.0, 1.0],
+        [-3.0, 0.0, 0.0, 1.0],
+        [-3.0, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+    ];
+    let refusal = built
+        .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+        .expect_err("a refusal");
+    assert!(refusal.contains("not positive"), "{refusal}");
+}
+
+/// An arc whose middle leaves the cylinder by more than the tolerance has
+/// no pcurve.
+#[test]
+fn an_edge_off_the_cylinder_is_refused() {
+    let edge = bulged_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4], 1.01);
+    let projection = Projection::new(&edge, &cylinder(), 1e-6).expect("a projection");
+    let axis = ArcAxis::new(0.0, 2.0 * FRAC_PI_4, false).expect("an axis");
+    let refusal = projection.pcurve(&axis, false).expect_err("a refusal");
+    assert!(refusal.contains("misses its edge"), "{refusal}");
+}

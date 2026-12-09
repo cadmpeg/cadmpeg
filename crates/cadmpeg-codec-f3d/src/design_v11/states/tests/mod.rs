@@ -38,7 +38,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 
-use super::steps::{step, Stepper, Versions};
+use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
     omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
@@ -50,7 +50,9 @@ mod consumed_owners;
 mod gaps_and_stops;
 mod helix_axes;
 mod hidden_bodies;
+mod member_bindings;
 mod native_carry;
+mod revision_changes;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(
@@ -86,7 +88,7 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let head = points(vec![point("3", 3.0)]);
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
-    let versions = Versions::new(&head, &current);
+    let versions = Versions::new(&head, &Current::new(&current));
     step(
         &before, &after, &head, &current, &versions, None, &mut delta,
     )
@@ -100,7 +102,7 @@ fn a_step_between_equal_states_is_empty() {
     let state = points(vec![point("1", 0.0), point("2", 1.0)]);
     let mut delta = StateDelta::default();
     let current = Topology::default();
-    let versions = Versions::new(&state, &current);
+    let versions = Versions::new(&state, &Current::new(&current));
     step(
         &state, &state, &state, &current, &versions, None, &mut delta,
     )
@@ -249,7 +251,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         fidelity: &fidelity,
     };
     let mut losses = Vec::new();
-    let carried = project(
+    let (carried, _) = project(
         &ctx,
         &mut design.ir,
         &super::super::records::Records::default(),
@@ -526,6 +528,7 @@ fn walks(
         .keys()
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
+    let records = Current::new(current.records());
     reads
         .iter()
         .enumerate()
@@ -536,7 +539,7 @@ fn walks(
             let mut stepper = Stepper::new(
                 targets(head, wants, at, projected),
                 projected,
-                current.records(),
+                &records,
                 &names,
                 &histories[at].space,
             );
@@ -546,6 +549,7 @@ fn walks(
                     .as_ref()
                     .map_err(Clone::clone)
                     .map(|records| StateRecords {
+                        projected_ends: records.projected_ends,
                         records: records.records.clone(),
                         unknowns: records.unknowns.clone(),
                         notes: records.notes.clone(),
@@ -577,6 +581,7 @@ fn want(state: i64, consumed: &[u64]) -> Want {
 
 fn records(records: Topology) -> StateRecords {
     StateRecords {
+        projected_ends: 0,
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
@@ -679,6 +684,7 @@ fn run_under(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut reader = Reader {
+        projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,
         fidelity,
@@ -1546,6 +1552,7 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
         vec![(
             want(1, &[]),
             Ok(StateRecords {
+                projected_ends: 0,
                 records: Topology {
                     surfaces: vec![surface],
                     ..Topology::default()
@@ -1751,6 +1758,7 @@ fn an_admission_note_of_a_record_that_a_state_states_charges_a_loss_keyed_by_its
         curve: point(name, 0.0).id.as_str().to_owned(),
     };
     let state = StateRecords {
+        projected_ends: 0,
         notes: vec![note("own"), note("held")],
         ..records(points(vec![point("own", 1.0), point("held", 2.0)]))
     };
@@ -1823,6 +1831,25 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(delta.removed.contains(&RecordRef::Body(body("1", None).id)));
     assert!(!delta.removed.contains(&RecordRef::Body(mesh.id.clone())));
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
+}
+
+/// A member scope reads the histories of the member's own document, not of
+/// the document whose xref table holds the member's `File` definition.
+#[test]
+fn a_member_scope_reads_the_histories_of_its_own_document() {
+    assert_eq!(super::history_prefix("f3d:model:component#root"), "");
+    assert_eq!(
+        super::history_prefix("f3d:xref:product-definition#part.f3d"),
+        "part.f3d@"
+    );
+    assert_eq!(
+        super::history_prefix("f3d:outer.f3d@xref:product-definition#inner.f3d"),
+        "inner.f3d@"
+    );
+    assert_eq!(
+        super::history_prefix("f3d:outer.f3d@model:component#part"),
+        "outer.f3d@"
+    );
 }
 
 mod current_body;

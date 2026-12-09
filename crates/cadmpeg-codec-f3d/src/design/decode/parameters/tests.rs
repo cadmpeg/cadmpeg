@@ -1426,8 +1426,7 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
             recipes: &recipes,
             stream_lengths: &std::collections::HashMap::from([(stream.to_owned(), 200)]),
         },
-    )
-    .unwrap();
+    );
 
     let payload = bound[0].payload().expect("bound payload");
     assert_eq!(payload.byte_offset(), 68);
@@ -1470,7 +1469,7 @@ fn parameter_companion_binding_owns_its_recipe() {
         recipes: std::slice::from_ref(&recipe),
         stream_lengths: &lengths,
     };
-    let bound = super::bind_parameter_companion_payloads(vec![companion], &inputs).unwrap();
+    let bound = super::bind_parameter_companion_payloads(vec![companion], &inputs);
     assert_eq!(bound[0].payload().unwrap().owned_recipe_ids(), [recipe.id]);
 }
 
