@@ -273,9 +273,9 @@ pub(super) fn resolve_certified(
     for region in regions {
         for member in &region.members {
             let has_identity = curves.iter().any(|curve| {
-                crate::ids::native_stream(&curve.id) == Some(stream)
-                    && curve.owner_reference == Some(owner)
+                curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                    && crate::ids::native_stream(&curve.id) == Some(stream)
             });
             if !has_identity {
                 return Ok(None);
@@ -327,9 +327,9 @@ pub(super) fn resolve_stale(
         let mut members = Vec::new();
         for member in &region.members {
             let has_identity = curves.iter().any(|curve| {
-                crate::ids::native_stream(&curve.id) == Some(stream)
-                    && curve.owner_reference == Some(owner)
+                curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                    && crate::ids::native_stream(&curve.id) == Some(stream)
             });
             if has_identity {
                 let Some(entity) = sketch_profile_member_entity(

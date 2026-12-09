@@ -4033,6 +4033,16 @@ pub(crate) fn assemble(
     })
 }
 
+/// `records` keyed by their Directory Entry sequence; a later record of a
+/// repeated sequence replaces an earlier one. The map is built in bulk from
+/// the sorted keys.
+pub(crate) fn by_directory(records: &[ParameterRecord]) -> BTreeMap<u32, &ParameterRecord> {
+    records
+        .iter()
+        .map(|record| (record.directory_sequence, record))
+        .collect()
+}
+
 pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {
     let mut notes = Vec::new();
     notes.push(format!("parameter_records={}", records.len()));
