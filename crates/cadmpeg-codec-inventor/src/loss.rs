@@ -388,7 +388,7 @@ pub(crate) enum InventorLossCode {
     PmiDatumSystemUnresolved,
     /// A plain hole note stores an earlier run of bytes, unaligned with its
     /// hole parameters, that also reads as four parameter references; the
-    /// decoder takes the run that the plain hole flags follow.
+    /// decoder takes the later run that the plain hole flags follow.
     PmiHoleParametersAssumed,
     /// A `PmDc` record of a segment major version with class-offset words has
     /// no class-offset layout, or does not parse without its words; its
