@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::loss::SldprtLossCode;
 use crate::test_support::nist::ftc_08;
 
 #[test]
@@ -7,7 +8,7 @@ fn unreconciled_class_map_reports_the_counters_instead_of_skipping_the_walk() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code.local_code() == "feature.input-class-map-unreconciled")
+        .filter(|loss| loss.code == SldprtLossCode::FeatureInputClassMapUnreconciled.kind())
         .collect();
     assert!(!losses.is_empty());
     assert!(losses
