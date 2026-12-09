@@ -131,6 +131,8 @@ Focused parser coverage. Focused codec parser targets import `::fuzz` only.
   `cadmpeg_codec_edrawings::fuzz`
 - OpenUSD: `usd_layer` goes through `cadmpeg_codec_usd::fuzz`
 - IronCAD: `ironcad_scene` goes through `cadmpeg_codec_ironcad::fuzz`
+- SolidCraft: `solidcraft_source` goes through `cadmpeg_codec_solidcraft::fuzz`
+  and the whole-codec inspect and decode paths
 
 IR and STEP:
 

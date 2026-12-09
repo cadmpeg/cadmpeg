@@ -25,6 +25,7 @@ mod nurbs;
 mod partial;
 mod planar;
 mod reported_writes;
+mod schedule;
 mod targets;
 
 #[test]

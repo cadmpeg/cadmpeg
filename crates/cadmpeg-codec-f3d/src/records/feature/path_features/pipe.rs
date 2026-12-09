@@ -56,7 +56,12 @@ pub(crate) fn is_point(data: &SegmentTypeData) -> bool {
     has_type(data, POINT_GUID, GROUP_GUID, &[2, 3])
 }
 
-fn is_recipe(data: &SegmentTypeData) -> bool {
+/// Whether `data` is the persistent entity-selection type of version 1.
+pub(crate) fn is_persistent(data: &SegmentTypeData) -> bool {
+    has_type(data, PERSISTENT_GUID, SELECTION_BASE, &[1])
+}
+
+pub(crate) fn is_recipe(data: &SegmentTypeData) -> bool {
     has_type(data, RECIPE_GUID, SELECTION_BASE, &[2, 3])
 }
 
@@ -277,9 +282,7 @@ impl<'a> PipeIndex<'a> {
                     DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B => {
                         has_type(data, BODY_GUID, SELECTION_BASE, &[1])
                     }
-                    DesignOperandRole::ROLE_0X5 => {
-                        has_type(data, PERSISTENT_GUID, SELECTION_BASE, &[1]) || is_recipe(data)
-                    }
+                    DesignOperandRole::ROLE_0X5 => is_persistent(data) || is_recipe(data),
                     _ => false,
                 };
                 if !typed

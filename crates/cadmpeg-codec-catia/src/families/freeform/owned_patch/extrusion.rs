@@ -41,7 +41,7 @@ impl Extrusion {
         let limits = [view.f64_le()?, view.f64_le()?];
         let indices = view.take(2)?;
         if !limits.iter().all(|v| v.is_finite() && *v >= 0.0)
-            || !indices.iter().all(|index| *index % 4 == 1)
+            || !indices.iter().all(|index| matches!(*index % 4, 1 | 3))
             || !view.is_empty()
         {
             return None;
