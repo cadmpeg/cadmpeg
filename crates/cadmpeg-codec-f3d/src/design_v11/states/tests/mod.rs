@@ -38,7 +38,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 
-use super::steps::{step, Stepper, Versions};
+use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
     omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
@@ -88,7 +88,7 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let head = points(vec![point("3", 3.0)]);
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
-    let versions = Versions::new(&head, &current);
+    let versions = Versions::new(&head, &Current::new(&current));
     step(
         &before, &after, &head, &current, &versions, None, &mut delta,
     )
@@ -102,7 +102,7 @@ fn a_step_between_equal_states_is_empty() {
     let state = points(vec![point("1", 0.0), point("2", 1.0)]);
     let mut delta = StateDelta::default();
     let current = Topology::default();
-    let versions = Versions::new(&state, &current);
+    let versions = Versions::new(&state, &Current::new(&current));
     step(
         &state, &state, &state, &current, &versions, None, &mut delta,
     )
@@ -528,6 +528,7 @@ fn walks(
         .keys()
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
+    let records = Current::new(current.records());
     reads
         .iter()
         .enumerate()
@@ -538,7 +539,7 @@ fn walks(
             let mut stepper = Stepper::new(
                 targets(head, wants, at, projected),
                 projected,
-                current.records(),
+                &records,
                 &names,
                 &histories[at].space,
             );

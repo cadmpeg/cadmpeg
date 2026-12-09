@@ -80,7 +80,7 @@ pub(super) struct Stepper<'c> {
     unnamed: bool,
     /// The wants of the head state are all taken.
     settled: bool,
-    current: &'c Topology,
+    current: &'c Current<'c>,
     /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
@@ -111,7 +111,8 @@ impl Sink for Stepper<'_> {
 
     fn head(&mut self, records: Topology, sequence: u64) {
         self.head_sequence = sequence;
-        self.differs = super::ids(&records, None) != super::ids(self.current, Some(self.space));
+        self.differs =
+            super::ids(&records, None) != super::ids(self.current.records, Some(self.space));
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
@@ -139,7 +140,7 @@ impl<'c> Stepper<'c> {
     pub(super) fn new(
         targets: Vec<Option<Want>>,
         unnamed: bool,
-        current: &'c Topology,
+        current: &'c Current<'c>,
         names: &'c HashSet<&'c str>,
         space: &'c str,
     ) -> Self {
@@ -255,7 +256,7 @@ impl<'c> Stepper<'c> {
                         self.records(&next),
                         Geometry {
                             head: &self.head_records,
-                            current: self.current,
+                            current: self.current.records,
                         },
                         &self.versions,
                         revisions,
@@ -275,7 +276,7 @@ impl<'c> Stepper<'c> {
                             self.records(&next),
                             Geometry {
                                 head: &self.head_records,
-                                current: self.current,
+                                current: self.current.records,
                             },
                             &self.versions,
                             revisions,
@@ -410,27 +411,51 @@ macro_rules! versions {
             $($field: HashMap<&'c str, (usize, usize)>,)*
         }
 
+        /// Of each id of each arena of the current geometry, the position
+        /// of its first record.
+        #[derive(Default)]
+        struct Firsts<'c> {
+            $($field: HashMap<&'c str, usize>,)*
+        }
+
         impl<'c> Versions<'c> {
-            pub(super) fn new(head: &Topology, current: &'c Topology) -> Self {
+            pub(super) fn new(head: &Topology, current: &Current<'c>) -> Self {
                 let mut versions = Self::default();
-                $({
-                    let mut held = HashMap::<&str, usize>::new();
+                $(
                     for (at, record) in head.$field.iter().enumerate() {
-                        held.entry(record.record_identity()).or_insert(at);
-                    }
-                    for (at, record) in current.$field.iter().enumerate() {
-                        let id = record.record_identity();
-                        if let Some(&position) = held.get(id) {
-                            versions.$field.entry(id).or_insert((position, at));
+                        if let Some((id, found)) =
+                            current.firsts.$field.get_key_value(record.record_identity())
+                        {
+                            versions.$field.entry(*id).or_insert((at, *found));
                         }
                     }
-                })*
+                )*
                 versions
+            }
+        }
+
+        impl<'c> Current<'c> {
+            /// `records`, indexed.
+            pub(super) fn new(records: &'c Topology) -> Self {
+                let mut firsts = Firsts::default();
+                $(
+                    for (at, record) in records.$field.iter().enumerate() {
+                        firsts.$field.entry(record.record_identity()).or_insert(at);
+                    }
+                )*
+                Self { records, firsts }
             }
         }
     };
 }
 topology_arenas!(versions);
+
+/// The current geometry of a scope, indexed once for the histories that
+/// step into it.
+pub(super) struct Current<'c> {
+    pub(super) records: &'c Topology,
+    firsts: Firsts<'c>,
+}
 
 /// The version of `record` that a delta states: the current geometry's
 /// record where the head holds `record` as it is.
