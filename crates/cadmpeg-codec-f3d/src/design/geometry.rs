@@ -122,15 +122,6 @@ pub(crate) struct ProfileGeometryWork {
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<SharedArrangements>>,
-    entity_index: RefCell<Option<EntityIndexCache>>,
-}
-
-struct EntityIndexCache {
-    ptr: usize,
-    len: usize,
-    first_id: String,
-    last_id: String,
-    by_id: HashMap<String, usize>,
 }
 
 /// The arrangement that the profile lookups inside one
@@ -160,6 +151,9 @@ struct SharedArrangements {
     /// The endpoint scale of the borrowed entities, once a profile loop
     /// needs it.
     scale: Cell<Option<f64>>,
+    /// The index of the first borrowed entity of each id, once a lookup
+    /// needs it.
+    positions: std::cell::OnceCell<HashMap<String, usize>>,
 }
 
 impl SharedArrangements {
@@ -255,58 +249,17 @@ impl ProfileGeometryWork {
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
-            entity_index: RefCell::new(None),
         }
     }
 
-    /// Look up one sketch entity by id in `entities`, caching an index for the
-    /// borrowed entity slice across repeated profile-selection calls.
+    /// The first entity of `entities` with `id`, through
+    /// [`Self::entity_position`].
     pub(crate) fn find_entity<'a>(
         &self,
         entities: &'a [crate::design::sketches::SketchEntity],
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
-        entities.get(self.entity_index(entities, id)?)
-    }
-
-    /// The index of the first entity of `entities` with `id`, from the index
-    /// that [`Self::find_entity`] caches.
-    fn entity_index(
-        &self,
-        entities: &[crate::design::sketches::SketchEntity],
-        id: &cadmpeg_ir::design::ids::SketchEntityId,
-    ) -> Option<usize> {
-        let first_id = entities.first()?.id().as_str();
-        let last_id = entities.last()?.id().as_str();
-        let ptr = entities.as_ptr().addr();
-        let len = entities.len();
-        {
-            let borrowed = self.entity_index.borrow();
-            if let Some(cache) = borrowed.as_ref() {
-                if cache.ptr == ptr
-                    && cache.len == len
-                    && cache.first_id == first_id
-                    && cache.last_id == last_id
-                {
-                    return cache.by_id.get(id.as_str()).copied();
-                }
-            }
-        }
-        let mut by_id = HashMap::with_capacity(len);
-        for (index, entity) in entities.iter().enumerate() {
-            by_id
-                .entry(entity.id().as_str().to_owned())
-                .or_insert(index);
-        }
-        let result = by_id.get(id.as_str()).copied();
-        *self.entity_index.borrow_mut() = Some(EntityIndexCache {
-            ptr,
-            len,
-            first_id: first_id.to_owned(),
-            last_id: last_id.to_owned(),
-            by_id,
-        });
-        result
+        entities.get(self.entity_position(entities, id)?)
     }
 
     /// A same-sketch extrude profile group did not resolve to one selection.
@@ -376,10 +329,41 @@ impl ProfileGeometryWork {
             entities: (entities.as_ptr().addr(), entities.len()),
             built: HashMap::new(),
             scale: Cell::new(None),
+            positions: std::cell::OnceCell::new(),
         }));
         let result = run();
         self.shared_arrangements.replace(outer);
         result
+    }
+
+    /// The index of the first entity of `entities` with `id`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds `entities`, the
+    /// positions of the borrowed slice are indexed once for the call.
+    fn entity_position(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        id: &cadmpeg_ir::design::ids::SketchEntityId,
+    ) -> Option<usize> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return entities.iter().position(|entity| entity.id() == id);
+        };
+        shared
+            .positions
+            .get_or_init(|| {
+                let mut positions = HashMap::with_capacity(entities.len());
+                for (index, entity) in entities.iter().enumerate() {
+                    positions
+                        .entry(entity.id().as_str().to_owned())
+                        .or_insert(index);
+                }
+                positions
+            })
+            .get(id.as_str())
+            .copied()
     }
 
     /// The endpoint scale `compute` gives for `entities`. Inside a
@@ -2802,7 +2786,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     for use_ in candidate_uses {
-        let index = geometric!(work.entity_index(entities, &use_.entity));
+        let index = geometric!(work.entity_position(entities, &use_.entity));
         let entity = &entities[index];
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             circles.push((use_, index, center.get(), radius));
