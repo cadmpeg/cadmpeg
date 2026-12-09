@@ -2079,6 +2079,34 @@ impl<'a> Binder<'a> {
         out
     }
 
+    /// Whether a change to a shell or subshell can add or remove a wire walk
+    /// while wires are live. A shell starts its walks from its subshell (4)
+    /// and wire (6) links alone. A subshell resolves its ancestor shell
+    /// through owner chains, so while any subshell is live, every shell or
+    /// subshell change counts.
+    fn wire_roots_changed(&self, changed: &Slots, versions: &FastMap<i64, i64>) -> bool {
+        if self.wires.is_empty() {
+            return false;
+        }
+        let subshells = self.live.kind("subshell").next().is_some();
+        let roots = |record: Option<&Record>| match record {
+            Some(record) if record.head() == "shell" => (record.ref_at(4), record.ref_at(6)),
+            _ => (None, None),
+        };
+        changed.iter().any(|slot| {
+            let old = self.live.table.get(slot).copied();
+            let new = versions
+                .get(slot)
+                .and_then(|revision| self.archive.get(revision));
+            let walks = |record: Option<&Record>| {
+                record.is_some_and(|record| {
+                    record.head() == "subshell" || (subshells && record.head() == "shell")
+                })
+            };
+            walks(old) || walks(new) || roots(old) != roots(new)
+        })
+    }
+
     /// Rows depend on record content, so a revision with identical content
     /// changes only the slot's version.
     fn same_content(&self, slot: i64, versions: &FastMap<i64, i64>) -> bool {
@@ -2144,7 +2172,8 @@ impl<'a> Binder<'a> {
             .filter(|slot| self.container_reverse.contains_key(slot))
             .copied()
             .collect();
-        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot));
+        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
+            || self.wire_roots_changed(changed, versions);
         self.update(&all, versions)?;
         let targets = self.attribute_targets(changed);
         touched.extend(self.units.touching(&targets));
@@ -2524,7 +2553,8 @@ impl<'a> Binder<'a> {
             .filter(|slot| self.container_reverse.contains_key(slot))
             .copied()
             .collect();
-        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot));
+        let mut wire_changed = changed.iter().any(|slot| self.wires.contains(slot))
+            || self.wire_roots_changed(changed, versions);
         if self.update(all, versions).is_none() {
             return Ok(None);
         }
@@ -3012,16 +3042,12 @@ fn shell_nonempty(live: &Live<'_>, shell: &Record) -> bool {
     false
 }
 
-/// Wire reachability affects non-container rows, which the container splice omits.
+/// Wire reachability affects non-container rows, which the container splice
+/// omits. Shells and subshells start the walks; `Binder::wire_roots_changed`
+/// tracks them.
 fn wire_slots(live: &Live<'_>) -> FastSlots {
     let mut unit = FastSlots::default();
     let mut pending = live.kind("wire").collect::<Vec<_>>();
-    if pending.is_empty() {
-        return unit;
-    }
-    // A shell or subshell link can add or remove a complete wire walk.
-    unit.extend(live.kind("shell"));
-    unit.extend(live.kind("subshell"));
     while let Some(slot) = pending.pop() {
         if !unit.insert(slot) {
             continue;
