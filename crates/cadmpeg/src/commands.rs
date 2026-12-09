@@ -4,9 +4,10 @@
 pub(crate) mod reporting;
 
 use reporting::{
-    command_body_json, command_report_json, fidelity_diff, fidelity_differs, print_check_report,
-    print_decode_report, print_export_emission, print_fidelity_summary, print_id_delta,
-    print_source_diff, write_command_report, write_json_report, CommandReportBody, Payload,
+    command_body_json, command_report_json, fidelity_diff, fidelity_differs, listing::FullReport,
+    print_check_report, print_decode_report, print_export_emission, print_fidelity_summary,
+    print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
+    Payload,
 };
 
 use std::fs::File;
@@ -15,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, Context};
-use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
+use cadmpeg_core::decode::{DecodeDemand, InspectOptions};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
@@ -105,11 +106,11 @@ pub(crate) fn report_failure<T>(
             let mut stderr = io::stderr();
             let diagnostics = (|| -> io::Result<()> {
                 if let Some(report) = reports.decode {
-                    print_decode_report(&mut stderr, report)?;
+                    print_decode_report(&mut stderr, report, FullReport::of(output))?;
                     writeln!(stderr)?;
                 }
                 if let Some(report) = reports.check {
-                    print_check_report(&mut stderr, report)?;
+                    print_check_report(&mut stderr, report, FullReport::of(output))?;
                 }
                 Ok(())
             })();
@@ -118,7 +119,9 @@ pub(crate) fn report_failure<T>(
             }
         } else if command == "check" && !json {
             if let Some(report) = reports.check {
-                if let Err(error) = print_check_report(&mut io::stdout(), report) {
+                if let Err(error) =
+                    print_check_report(&mut io::stdout(), report, FullReport::of(output))
+                {
                     eprintln!("warning: could not write check diagnostics: {error}");
                 }
             }
@@ -383,10 +386,17 @@ pub(crate) fn dump(
             }
         }
         let spool = destination.path().and_then(PayloadSpool::beside);
-        let loaded =
-            loader::load_artifact_spooled(inputs, path, &args.options(), forced, spool.as_ref())?;
+        let loaded = loader::load_artifact_spooled(
+            inputs,
+            path,
+            &args.options(),
+            forced,
+            spool.as_ref(),
+            loader::DigestReaders::Any,
+        )?;
         let encoder = build_encoder(Format::Cadir);
-        let mut input = cadmpeg_ir::codec::write::EncodeInput::new(&loaded.ir, loaded.fidelity())
+        let mut input = loaded
+            .encode_input()
             .with_limits(args.options().policy.limits);
         if let Some(spool) = &spool {
             input = input.with_spool(spool, loaded.rendering.as_ref());
@@ -399,9 +409,9 @@ pub(crate) fn dump(
         let emission =
             emit_export_plan(plan, Format::Cadir, &destination, &loaded.origin, spool)
                 .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
-        print_export_emission(&mut io::stderr(), &emission)?;
+        print_export_emission(&mut io::stderr(), &emission, FullReport::of(report_path))?;
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report)?;
+            print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;
         }
         // Dump does not check. Convert/check compose validate_neutral +
         // fidelity + native; salvage mode may emit IR with findings.
@@ -434,7 +444,7 @@ pub(crate) fn check_cmd(
         let loaded = loader::load_artifact(inputs, path, &args.options(), forced)?;
         let mut stdout = io::stdout();
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report)?;
+            print_decode_report(&mut io::stderr(), report, FullReport::of(report_path))?;
         }
         let report = validate_loaded(
             inputs,
@@ -460,7 +470,7 @@ pub(crate) fn check_cmd(
         if json {
             writeln!(stdout, "{}", command_body_json("check", body)?)?;
         } else {
-            print_check_report(&mut stdout, &report)?;
+            print_check_report(&mut stdout, &report, FullReport::of(report_path))?;
         }
         Ok(())
     })();
@@ -495,17 +505,17 @@ pub(crate) fn convert(
             }
         }
 
-        let depth = if conversion.full_decode || conversion.strictness.needs_full_decode() {
-            DecodeDepth::Design
+        let demand = if conversion.full_decode || conversion.strictness.needs_full_decode() {
+            DecodeDemand::everything()
         } else {
-            target.request()
+            target.demand()
         };
         let source = SourceRequest {
             path,
             forced: conversion.forced_input,
             options: cadmpeg_ir::DecodeOptions {
                 strictness: conversion.strictness.decode(),
-                ..args.options_at(depth)
+                ..args.options_for(demand)
             },
             work: args.policy.limits.work_profile(),
             geometry: if conversion.geometry_findings {
@@ -529,12 +539,20 @@ pub(crate) fn convert(
             let prepared = planned.prepared();
             let mut stderr = io::stderr();
             if let Some(report) = prepared.document.decode_report() {
-                print_decode_report(&mut stderr, report)?;
+                print_decode_report(
+                    &mut stderr,
+                    report,
+                    FullReport::of(conversion.report.as_ref()),
+                )?;
                 writeln!(stderr)?;
             }
             match &prepared.validation {
                 Validation::Complete(report) => {
-                    print_check_report(&mut stderr, report)?;
+                    print_check_report(
+                        &mut stderr,
+                        report,
+                        FullReport::of(conversion.report.as_ref()),
+                    )?;
                     let total = report.error_count();
                     if total > 0 {
                         writeln!(
@@ -559,7 +577,11 @@ pub(crate) fn convert(
         let emission = planned
             .write()
             .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
-        print_export_emission(&mut io::stderr(), &emission)?;
+        print_export_emission(
+            &mut io::stderr(),
+            &emission,
+            FullReport::of(conversion.report.as_ref()),
+        )?;
         if let Err(error) = write_command_report(
             path,
             conversion.report.as_ref(),

@@ -146,8 +146,8 @@ impl<'a> Read<'a> {
             .flat_map(|history| &history.features)
             .filter(|record| {
                 record
-                    .ordinal
-                    .checked_sub(hole.ordinal)
+                    .source_ordinal()
+                    .checked_sub(hole.source_ordinal())
                     .is_some_and(|after| (1..=2).contains(&after))
             })
             .filter(|record| classify(record) == Some(FeatureClass::Sketch));

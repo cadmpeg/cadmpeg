@@ -167,7 +167,7 @@ fn duplicate_definitions_retain_every_record_and_locate_every_ambiguity() {
                     .decode(
                         &mut Cursor::new(&source),
                         &DecodeOptions {
-                            depth,
+                            demand: depth.into(),
                             ..DecodeOptions::default()
                         },
                     )
@@ -346,7 +346,7 @@ fn nil_definition_identity_is_not_admitted_and_keeps_source_membership() {
                     .decode(
                         &mut Cursor::new(&source),
                         &DecodeOptions {
-                            depth,
+                            demand: depth.into(),
                             ..DecodeOptions::default()
                         },
                     )

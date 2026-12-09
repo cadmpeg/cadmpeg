@@ -212,3 +212,33 @@ fn a_resolved_in_value_reads_its_configuration() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("resolved_in test:design:configuration#large"));
 }
+
+#[test]
+fn an_angle_plane_meets_its_angle_in_either_sign_and_its_supplement() {
+    let at = |degrees: f64| {
+        let normal = [degrees.to_radians().sin(), 0.0, degrees.to_radians().cos()];
+        move |angle: f64| {
+            datum(DatumElement::Plane(construction(
+                vec![input(
+                    Subject::Whole,
+                    Relation::Angle,
+                    Some(principal(PrincipalEntity::XyPlane)),
+                    Some(ScalarDimension::Angle(Dimension::Literal(
+                        crate::scalar::Angle::new(angle.to_radians()).unwrap(),
+                    ))),
+                )],
+                Some(plane_at(0.0, normal)),
+            )))
+        }
+    };
+    let obtuse = at(110.0);
+    for angle in [110.0, -110.0, 70.0, -70.0] {
+        assert!(warnings(&obtuse(angle)).is_empty(), "{angle}");
+    }
+    assert_eq!(warnings(&obtuse(40.0)).len(), 1);
+    let acute = at(40.0);
+    for angle in [40.0, -40.0, 140.0] {
+        assert!(warnings(&acute(angle)).is_empty(), "{angle}");
+    }
+    assert_eq!(warnings(&acute(110.0)).len(), 1);
+}

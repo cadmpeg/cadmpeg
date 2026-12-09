@@ -1384,7 +1384,8 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         .native_ref
         .clone()
         .unwrap()
-        .into_string();
+        .as_str()
+        .to_owned();
     let operations = [Record {
         id: feature.clone(),
         native_ref: native_ref.clone(),
@@ -1564,7 +1565,7 @@ fn a_part_with_no_history_states_no_design_record() {
 #[test]
 fn a_geometry_decode_states_no_design_record() {
     let options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+        demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
         ..DecodeOptions::default()
     };
     let result = decode(standard_catpart_with_formula_relation(4, false), &options);

@@ -255,6 +255,36 @@ pub(super) fn exact_position_operand_path(
     Ok(candidate)
 }
 
+pub(super) fn version_four_wide_prefix_loss(
+    bytes: &[u8],
+    path: &DesignAssemblyOperandPath,
+    types: &StreamTypes<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let link = path.link();
+    let (guid, version) = types.get(&u64::from(link.locator_record_index))?;
+    if *version != 4
+        || !guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
+        || path.byte_offset().checked_sub(link.locator_byte_offset)?
+            != cadmpeg_core::decode::u64_from_index(
+                crate::layout::assembly_wide_null_matrix_locator::LEN,
+            )
+    {
+        return None;
+    }
+    let at = usize::try_from(link.locator_byte_offset).ok()?;
+    let word = View::u32_le_at(bytes, at.checked_add(wide_locator::PREFIX_WORD)?)?;
+    let zeros = bytes.get(
+        at.checked_add(wide_locator::ZERO_RUN_13)?
+            ..at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?,
+    )?;
+    (!(matches!(word, 2 | 3) && zeros.iter().all(|byte| *byte == 0))).then(|| {
+        crate::loss::F3dLossCode::AssemblyLocatorPrefixFrameAssumed.note(format!(
+            "Version-four locator {} uses its matrix at offset 58 as the operand frame; the unaccounted prefix is assumed to leave that frame unchanged (DR-1195).",
+            link.locator_record_index,
+        ))
+    })
+}
+
 fn local_record_reference(bytes: &[u8], at: usize, typed: bool) -> Option<(u32, u64)> {
     Some((
         crate::bytes::local_reference_target(bytes, at, typed)?,
@@ -292,7 +322,9 @@ fn exact_assembly_operand_path_envelope(
             .get(&u64::from(locator_record_index))
             .filter(|(guid, _)| guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID));
         let locator_end = next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?;
-        let assemble = position.is_some() || super::assembly_v3::registered(scope, stream_types);
+        let assemble = position.is_some()
+            || super::assembly_v3::registered(scope, stream_types)
+            || crate::design::assembly::wide_as_built_scope(scope);
         let group_layout = if rigid_as_built || compact_as_built || assemble {
             Some(if assemble {
                 RigidGroupLocatorLayout::admit_assemble(

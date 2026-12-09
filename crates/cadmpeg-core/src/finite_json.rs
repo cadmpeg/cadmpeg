@@ -9,19 +9,21 @@
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Display;
+use std::rc::Rc;
 
 use serde::ser::{
     Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
     SerializeTupleStruct, SerializeTupleVariant, Serializer,
 };
-use sha2::{Digest as _, Sha256};
+use sha2::Digest as _;
 
 use crate::decode::{DecodeContext, DepthGuard, ResourceLimit};
+use crate::digest_stream::Sha256Stream;
 use crate::serde_erase::{serialize_with, SerAdapter, SerError};
 use crate::CodecError;
 
 /// How a pretty-JSON walk writes floating-point numbers.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonFloats {
     /// Refuse a non-finite float and write negative zero as zero.
     Canonical,
@@ -55,7 +57,7 @@ pub enum FiniteJsonError {
     Write(std::io::Error),
 }
 
-struct DigestWriter(Sha256);
+struct DigestWriter(Sha256Stream);
 
 impl std::io::Write for DigestWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -79,16 +81,20 @@ pub fn canonical_json_sha256_erased(
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<[u8; 32], FiniteJsonError> {
     let mut buffered =
-        std::io::BufWriter::with_capacity(DIGEST_BUFFER_BYTES, DigestWriter(Sha256::new()));
+        std::io::BufWriter::with_capacity(DIGEST_BUFFER_BYTES, DigestWriter(Sha256Stream::new()));
     write_pretty_json_erased(admission, JsonFloats::Canonical, None, &mut buffered, write)?;
     let writer = buffered
         .into_inner()
         .map_err(|error| FiniteJsonError::Write(error.into_error()))?;
-    Ok(writer.0.finalize().into())
+    Ok(writer.0.finalize().finalize().into())
 }
 
 /// Writes an erased value as pretty JSON through `writer` with float policy
 /// `floats`, optional depth admission `admission`, and optional struct callbacks.
+///
+/// A walk without struct callbacks is the current walk of this thread while
+/// it runs ([`current_walk`]), so a value it writes can render parts of
+/// itself on other threads.
 pub fn write_pretty_json_erased(
     admission: Option<(&DecodeContext<'_>, &'static str)>,
     floats: JsonFloats,
@@ -96,8 +102,14 @@ pub fn write_pretty_json_erased(
     writer: &mut dyn std::io::Write,
     write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<(), FiniteJsonError> {
-    let guard = FiniteGuard::new(admission, floats, structs);
-    let mut json = serde_json::Serializer::with_formatter(writer, PrettyLines::default());
+    let walk = Rc::new(WalkShared::new(
+        floats,
+        0,
+        admission.map(|(ctx, _)| ctx.nesting_headroom()),
+    ));
+    let _current = CurrentWalk::replace(structs.is_none().then(|| Rc::clone(&walk)));
+    let guard = FiniteGuard::new(admission, floats, structs, &walk);
+    let mut json = serde_json::Serializer::with_formatter(writer, PrettyLines::new(&walk.level));
     let outcome = serialize_with(FiniteSerializer::new(&mut json, &guard), write);
     if let Some(limit) = guard.resource.borrow_mut().take() {
         return Err(FiniteJsonError::Resource(limit));
@@ -108,12 +120,145 @@ pub fn write_pretty_json_erased(
     outcome.map_err(FiniteJsonError::Serialize)
 }
 
+/// Appends to `out` the pretty JSON text an erased value takes as an
+/// element of an array whose elements a walk writes at `level` (the
+/// containers open around them), with float policy `floats` and no depth
+/// admission, and returns the deepest nesting the value enters: one for a
+/// scalar, as a walk's admission counts it.
+///
+/// The text is the one [`write_pretty_json_erased`] writes for that element
+/// after its line break and indentation. The rendering is no current walk of
+/// this thread, so the value renders no part of itself on other threads.
+pub fn render_pretty_at(
+    level: usize,
+    floats: JsonFloats,
+    out: &mut Vec<u8>,
+    write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
+) -> Result<usize, FiniteJsonError> {
+    let walk = WalkShared::new(floats, level, None);
+    let _current = CurrentWalk::replace(None);
+    let guard = FiniteGuard::new(None, floats, None, &walk);
+    let writer: &mut dyn std::io::Write = out;
+    let mut json = serde_json::Serializer::with_formatter(writer, PrettyLines::new(&walk.level));
+    let outcome = serialize_with(FiniteSerializer::new(&mut json, &guard), write);
+    if let Some(value) = guard.refused() {
+        return Err(FiniteJsonError::NonFinite(value));
+    }
+    outcome.map_err(FiniteJsonError::Serialize)?;
+    Ok(walk.peak.get())
+}
+
+/// What a pretty-JSON walk shares with the values it writes.
+struct WalkShared {
+    floats: JsonFloats,
+    /// The containers the formatter has open.
+    level: Cell<usize>,
+    /// The values the walk has entered and not yet left.
+    depth: Cell<usize>,
+    /// The deepest `depth` the walk reached.
+    peak: Cell<usize>,
+    /// The nesting levels the walk's admission admitted below its root, or
+    /// `None` where it admits every depth.
+    headroom: Option<u64>,
+    /// Further nested levels that the admission of the next value entered
+    /// also enters and leaves.
+    pending: Cell<usize>,
+}
+
+impl WalkShared {
+    fn new(floats: JsonFloats, level: usize, headroom: Option<u64>) -> Self {
+        Self {
+            floats,
+            level: Cell::new(level),
+            depth: Cell::new(0),
+            peak: Cell::new(0),
+            headroom,
+            pending: Cell::new(0),
+        }
+    }
+}
+
+thread_local! {
+    static CURRENT_WALK: RefCell<Option<Rc<WalkShared>>> = const { RefCell::new(None) };
+}
+
+/// Makes a walk the current walk of this thread until dropped, then restores
+/// the enclosing one.
+struct CurrentWalk(Option<Rc<WalkShared>>);
+
+impl CurrentWalk {
+    fn replace(walk: Option<Rc<WalkShared>>) -> Self {
+        Self(CURRENT_WALK.with(|current| current.replace(walk)))
+    }
+}
+
+impl Drop for CurrentWalk {
+    fn drop(&mut self) {
+        let outer = self.0.take();
+        CURRENT_WALK.with(|current| *current.borrow_mut() = outer);
+    }
+}
+
+/// The pretty-JSON walk running on this thread, seen from a value it is
+/// about to write: how the value may render its elements on other threads
+/// with [`render_pretty_at`] and write them as raw text.
+pub struct CurrentWalkView(Rc<WalkShared>);
+
+/// The walk [`write_pretty_json_erased`] runs on this thread without struct
+/// callbacks, if one runs.
+#[must_use]
+pub fn current_walk() -> Option<CurrentWalkView> {
+    CURRENT_WALK.with(|current| current.borrow().clone().map(CurrentWalkView))
+}
+
+impl CurrentWalkView {
+    /// The walk's float policy.
+    #[must_use]
+    pub fn floats(&self) -> JsonFloats {
+        self.0.floats
+    }
+
+    /// The containers the walk has open: for a value about to open an
+    /// array, its elements are written at one more.
+    #[must_use]
+    pub fn level(&self) -> usize {
+        self.0.level.get()
+    }
+
+    /// The values the walk has entered and not yet left. A value that opens
+    /// a container through the walk's own serializer enters one more.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        self.0.depth.get()
+    }
+
+    /// Whether the walk's admission admits `nesting` more levels below the
+    /// values it has entered, nesting as [`render_pretty_at`] reports it.
+    #[must_use]
+    pub fn admits(&self, nesting: usize) -> bool {
+        self.0.headroom.is_none_or(|headroom| {
+            self.0
+                .depth
+                .get()
+                .checked_add(nesting)
+                .and_then(|need| u64::try_from(need).ok())
+                .is_some_and(|need| need <= headroom)
+        })
+    }
+
+    /// Makes the admission of the next value the walk enters also enter
+    /// `nesting` further levels and leave them, so that the walk charges a
+    /// value written as raw text the depth of the value it renders.
+    pub fn charge_next(&self, nesting: usize) {
+        self.0.pending.set(nesting);
+    }
+}
+
 /// The text of `serde_json::ser::PrettyFormatter` with its two-space indent.
 /// Each line break goes to the writer with its separator and indentation in
 /// one write, where `PrettyFormatter` writes each indentation level apart.
-#[derive(Default)]
-struct PrettyLines {
-    level: usize,
+struct PrettyLines<'w> {
+    level: &'w Cell<usize>,
     has_value: bool,
 }
 
@@ -126,12 +271,19 @@ static LINE: [u8; 2 + 2 * 128] = {
     line
 };
 
-impl PrettyLines {
+impl<'w> PrettyLines<'w> {
+    fn new(level: &'w Cell<usize>) -> Self {
+        Self {
+            level,
+            has_value: false,
+        }
+    }
+
     /// Writes a line break at the current level, after a comma where
     /// `comma`.
     fn line<W: ?Sized + std::io::Write>(&self, writer: &mut W, comma: bool) -> std::io::Result<()> {
         let start = usize::from(!comma);
-        let mut spaces = 2 * self.level;
+        let mut spaces = 2 * self.level.get();
         let first = spaces.min(LINE.len() - 2);
         writer.write_all(&LINE[start..2 + first])?;
         spaces -= first;
@@ -148,7 +300,7 @@ impl PrettyLines {
         writer: &mut W,
         bracket: &[u8],
     ) -> std::io::Result<()> {
-        self.level -= 1;
+        self.level.set(self.level.get() - 1);
         if self.has_value {
             self.line(writer, false)?;
         }
@@ -156,9 +308,9 @@ impl PrettyLines {
     }
 }
 
-impl serde_json::ser::Formatter for PrettyLines {
+impl serde_json::ser::Formatter for PrettyLines<'_> {
     fn begin_array<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
-        self.level += 1;
+        self.level.set(self.level.get() + 1);
         self.has_value = false;
         writer.write_all(b"[")
     }
@@ -184,7 +336,7 @@ impl serde_json::ser::Formatter for PrettyLines {
     }
 
     fn begin_object<W: ?Sized + std::io::Write>(&mut self, writer: &mut W) -> std::io::Result<()> {
-        self.level += 1;
+        self.level.set(self.level.get() + 1);
         self.has_value = false;
         writer.write_all(b"{")
     }
@@ -223,6 +375,19 @@ struct FiniteGuard<'a, 'input> {
     floats: JsonFloats,
     structs: Option<&'a dyn JsonStructs>,
     resource: RefCell<Option<ResourceLimit>>,
+    walk: &'a WalkShared,
+}
+
+/// One value the guard has entered, left when dropped.
+struct Entered<'g> {
+    walk: &'g WalkShared,
+    _depth: Option<DepthGuard<'g>>,
+}
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        self.walk.depth.set(self.walk.depth.get() - 1);
+    }
 }
 
 impl<'a, 'input> FiniteGuard<'a, 'input> {
@@ -230,6 +395,7 @@ impl<'a, 'input> FiniteGuard<'a, 'input> {
         admission: Option<(&'a DecodeContext<'input>, &'static str)>,
         floats: JsonFloats,
         structs: Option<&'a dyn JsonStructs>,
+        walk: &'a WalkShared,
     ) -> Self {
         Self {
             refused: Cell::new(None),
@@ -237,25 +403,48 @@ impl<'a, 'input> FiniteGuard<'a, 'input> {
             floats,
             structs,
             resource: RefCell::new(None),
+            walk,
         }
     }
 
-    fn enter<E: serde::ser::Error>(&self) -> Result<Option<DepthGuard<'_>>, E> {
-        let Some((ctx, operation)) = self.admission else {
-            return Ok(None);
-        };
-        match ctx.enter_nested(operation) {
-            Ok(depth) => Ok(Some(depth)),
-            Err(error) => {
-                if let CodecError::ResourceLimit(limit) = error {
-                    let mut refusal = self.resource.borrow_mut();
-                    if refusal.is_none() {
-                        *refusal = Some(limit);
-                    }
+    fn enter<E: serde::ser::Error>(&self) -> Result<Entered<'_>, E> {
+        let pending = self.walk.pending.replace(0);
+        let admitted = match self.admission {
+            None => None,
+            Some((ctx, operation)) => {
+                let admitted = self.admit(ctx.enter_nested(operation))?;
+                let mut nested = Vec::with_capacity(pending);
+                for _ in 0..pending {
+                    nested.push(self.admit::<E>(ctx.enter_nested(operation))?);
                 }
-                Err(E::custom("canonical JSON resource admission refused"))
+                drop(nested);
+                Some(admitted)
             }
+        };
+        let depth = self.walk.depth.get() + 1;
+        self.walk.depth.set(depth);
+        if depth > self.walk.peak.get() {
+            self.walk.peak.set(depth);
         }
+        Ok(Entered {
+            walk: self.walk,
+            _depth: admitted,
+        })
+    }
+
+    fn admit<'g, E: serde::ser::Error>(
+        &self,
+        entered: Result<DepthGuard<'g>, CodecError>,
+    ) -> Result<DepthGuard<'g>, E> {
+        entered.map_err(|error| {
+            if let CodecError::ResourceLimit(limit) = error {
+                let mut refusal = self.resource.borrow_mut();
+                if refusal.is_none() {
+                    *refusal = Some(limit);
+                }
+            }
+            E::custom("canonical JSON resource admission refused")
+        })
     }
 
     fn refused(&self) -> Option<f64> {
@@ -294,16 +483,16 @@ impl<T: ?Sized + Serialize> Serialize for FiniteValue<'_, '_, '_, '_, T> {
 struct FiniteCompound<'guard, 'ctx, 'input, C> {
     inner: C,
     guard: &'guard FiniteGuard<'ctx, 'input>,
-    _depth: Option<DepthGuard<'guard>>,
-    _variant_depth: Option<DepthGuard<'guard>>,
+    _depth: Entered<'guard>,
+    _variant_depth: Option<Entered<'guard>>,
 }
 
 impl<'guard, 'ctx, 'input, C> FiniteCompound<'guard, 'ctx, 'input, C> {
     fn new(
         inner: C,
         guard: &'guard FiniteGuard<'ctx, 'input>,
-        depth: Option<DepthGuard<'guard>>,
-        variant_depth: Option<DepthGuard<'guard>>,
+        depth: Entered<'guard>,
+        variant_depth: Option<Entered<'guard>>,
     ) -> Self {
         Self {
             inner,
@@ -523,7 +712,7 @@ impl<'guard, 'ctx, 'input, S: Serializer> Serializer for FiniteSerializer<'guard
         let guard = self.guard;
         self.inner
             .serialize_tuple_variant(name, index, variant, len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, variant_depth))
+            .map(|inner| FiniteCompound::new(inner, guard, depth, Some(variant_depth)))
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
@@ -564,7 +753,7 @@ impl<'guard, 'ctx, 'input, S: Serializer> Serializer for FiniteSerializer<'guard
         let guard = self.guard;
         self.inner
             .serialize_struct_variant(name, index, variant, len)
-            .map(|inner| FiniteCompound::new(inner, guard, depth, variant_depth))
+            .map(|inner| FiniteCompound::new(inner, guard, depth, Some(variant_depth)))
     }
 
     fn collect_str<T: ?Sized + Display>(self, value: &T) -> Result<Self::Ok, Self::Error> {

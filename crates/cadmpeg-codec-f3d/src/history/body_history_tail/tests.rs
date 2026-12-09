@@ -934,7 +934,12 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
     use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
     use cadmpeg_asm::sab::{Record, Token};
 
-    for (changed_body, identical, expected) in [(1, false, 0), (2, false, 1), (2, true, 0)] {
+    for (changed_body, identical, archived, expected) in [
+        (1, false, true, 0),
+        (2, false, true, 1),
+        (2, true, true, 0),
+        (2, true, false, 1),
+    ] {
         let source = three_state_history(false);
         let mut archive = HashMap::new();
         let states = source
@@ -975,10 +980,12 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
             .collect();
         let history =
             crate::test_support::history::history(source.id.clone(), 0, None, false, states);
-        history.cache_record_archive(CachedRecordArchive {
-            archive,
-            subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
-        });
+        if archived {
+            history.cache_record_archive(CachedRecordArchive {
+                archive,
+                subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
+            });
+        }
         let output = [body(2)];
         let first = FeatureId::mint("test:model:feature#first").unwrap();
         let last = FeatureId::mint("test:model:feature#last").unwrap();
