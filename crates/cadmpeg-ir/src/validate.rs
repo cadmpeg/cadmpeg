@@ -123,16 +123,122 @@ pub(crate) fn state_chain_refusal(
     )
 }
 
-/// Validate `ir` under the caller’s resource policy.
-fn validate_model(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ValidationReport, CodecError> {
-    let index = crate::index::ModelIndex::build(ir);
-    validate_model_with_index(ctx, ir, &index)
+/// The findings a validation run produces.
+#[derive(Clone, Copy)]
+enum Scope<'r> {
+    /// Every finding of every rule.
+    All,
+    /// Every finding `route` admits. A pass that reports none of the route's
+    /// rules does not run.
+    Route(&'r admit::Admission),
+    /// Whether `route` admits an Error finding. A pass that reports none of
+    /// the route's rules does not run, and the run stops after the first
+    /// pass that reports such a finding.
+    Verdict(&'r admit::Admission),
+}
+
+impl Scope<'_> {
+    fn runs(self, families: &[&str]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Route(route) | Self::Verdict(route) => {
+                families.iter().any(|family| route.lists_family(family))
+            }
+        }
+    }
+
+    fn decided(self, findings: &[Finding]) -> bool {
+        match self {
+            Self::All | Self::Route(_) => false,
+            Self::Verdict(route) => findings
+                .iter()
+                .any(|finding| finding.severity >= Severity::Error && route.admits(finding)),
+        }
+    }
+}
+
+/// The work of one validation pass.
+type PassFn<'p> = Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p>;
+
+/// One validation pass and the rule families of the findings it reports
+/// outside the design and process layers.
+struct Pass<'p> {
+    families: &'static [&'static str],
+    run: PassFn<'p>,
+}
+
+impl<'p> Pass<'p> {
+    fn new(
+        families: &'static [&'static str],
+        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p,
+    ) -> Self {
+        Self {
+            families,
+            run: Box::new(run),
+        }
+    }
+
+    /// A pass that charges nothing and cannot fail.
+    fn plain(families: &'static [&'static str], run: impl Fn(&mut Vec<Finding>) + 'p) -> Self {
+        Self::new(families, move |_, findings| {
+            run(findings);
+            Ok(())
+        })
+    }
+}
+
+/// The rule families of [`check_topology_rules`].
+const TOPOLOGY_FAMILIES: &[&str] = &[
+    "topology",
+    "carriers_parameterization",
+    "validate",
+    "geometry_consistency",
+    "eval",
+];
+
+/// Whether `finding` belongs to one of `families` or to the design and
+/// process layers, which no admission route reads.
+fn reported_by(families: &[&str], finding: &Finding) -> bool {
+    let rule = finding.rule.as_str();
+    let family = rule.split_once('.').map_or(rule, |(family, _)| family);
+    matches!(finding.check, Check::Design | Check::Process) || families.contains(&family)
+}
+
+/// Run `passes` in order into `findings`, as `scope` selects them.
+fn run_passes(
+    ctx: &DecodeContext<'_>,
+    scope: Scope<'_>,
+    passes: Vec<Pass<'_>>,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    for pass in passes {
+        if !scope.runs(pass.families) {
+            continue;
+        }
+        let start = findings.len();
+        (pass.run)(ctx, findings)?;
+        debug_assert!(
+            findings[start..]
+                .iter()
+                .all(|finding| reported_by(pass.families, finding)),
+            "a validation pass reported a rule outside its families {:?}: {:?}",
+            pass.families,
+            findings[start..]
+                .iter()
+                .find(|finding| !reported_by(pass.families, finding))
+        );
+        if scope.decided(&findings[start..]) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn validate_model_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     ids: &crate::index::ModelIndex<'ir>,
+    scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
 
@@ -140,34 +246,85 @@ fn validate_model_with_index<'ir>(
     let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
     let state_records = std::rc::Rc::new(design::states::States::new(ir));
     let doc_records = std::cell::OnceCell::new();
+    let file_keys = products::decode_set::file_keys(ir);
 
     // The identity walk enumerates every entity id in the product document;
     // native links resolve against that set.
-    check_identity_and_order(ids, &products::decode_set::file_keys(ir), &mut findings)?;
-    check_tolerances(ir, &mut findings);
-    topology::check_references_with(ctx, ir, ids, &doc_records, &mut findings)?;
-    check_procedural_owners(ir, &mut findings);
-    check_evaluation_cycles(ctx, ir, ids, &mut findings)?;
-    check_pmi(ir, &mut findings);
-    check_topology_rules(ctx, ids, ids.native_view(), true, &mut findings)?;
-    check_native_links(ids.native_view(), ids, &mut findings);
-    geometry_payloads::check_tessellations_with(ids, &state_records, &mut findings);
-    products::check_products_with(ctx, ir, &design_records, &mut findings)?;
-    physics::check_physics(ir, &mut findings);
-    point_clouds::check_point_clouds(ir, &mut findings);
-    check_presentation(ids, &mut findings);
-    appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
-    native_links::check_native_links(ir, ids, &mut findings);
-    drawings::check_drawings(ir, ids, &mut findings);
-    referential_integrity::check_typed_references_with(
-        ctx,
-        ir,
-        ids,
-        &state_records,
-        &mut findings,
-    )?;
-    let matchers = design::matching::Matchers::shared(state_records);
-    process::check_design_and_process_with(ctx, design_records, ids, &matchers, &mut findings)?;
+    let passes = vec![
+        Pass::new(&["identity_order", "products"], |_, findings| {
+            check_identity_and_order(ids, &file_keys, findings)
+        }),
+        Pass::plain(&["topology"], |findings| {
+            check_tolerances(ir, findings);
+        }),
+        Pass::new(&["topology"], |ctx, findings| {
+            topology::check_references_with(ctx, ir, ids, &doc_records, findings)
+        }),
+        Pass::plain(&["topology"], |findings| {
+            check_procedural_owners(ir, findings);
+        }),
+        Pass::new(&["evaluation_cycles"], |ctx, findings| {
+            check_evaluation_cycles(ctx, ir, ids, findings)
+        }),
+        Pass::plain(&["pmi"], |findings| {
+            check_pmi(ir, findings);
+        }),
+        Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
+            check_topology_rules(ctx, ids, ids.native_view(), true, scope, findings)
+        }),
+        Pass::plain(&["annotations_native"], |findings| {
+            check_native_links(ids.native_view(), ids, findings);
+        }),
+        Pass::plain(&["geometry_payloads"], |findings| {
+            geometry_payloads::check_tessellations_with(ids, &state_records, findings);
+        }),
+        Pass::new(&["products"], |ctx, findings| {
+            products::check_products_with(ctx, ir, &design_records, findings)
+        }),
+        Pass::plain(&["physics"], |findings| {
+            physics::check_physics(ir, findings);
+        }),
+        Pass::plain(&["point_clouds"], |findings| {
+            point_clouds::check_point_clouds(ir, findings);
+        }),
+        Pass::plain(&["presentation"], |findings| {
+            check_presentation(ids, findings);
+        }),
+        Pass::plain(&["appearance_attributes"], |findings| {
+            appearance_attributes::check_appearance_attributes_with(
+                ir,
+                ids,
+                &doc_records,
+                findings,
+            );
+        }),
+        Pass::plain(&["native_links"], |findings| {
+            native_links::check_native_links(ir, ids, findings);
+        }),
+        Pass::plain(&["drawings"], |findings| {
+            drawings::check_drawings(ir, ids, findings);
+        }),
+        Pass::new(&["referential_integrity"], |ctx, findings| {
+            referential_integrity::check_typed_references_with(
+                ctx,
+                ir,
+                ids,
+                &state_records,
+                findings,
+            )
+        }),
+        Pass::new(&["products"], |ctx, findings| {
+            let matchers = design::matching::Matchers::shared(std::rc::Rc::clone(&state_records));
+            process::check_design_and_process_with(
+                ctx,
+                std::rc::Rc::clone(&design_records),
+                ids,
+                &matchers,
+                findings,
+            )
+        }),
+    ];
+    run_passes(ctx, scope, passes, &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -183,40 +340,81 @@ fn validate_model_with_index<'ir>(
 /// `index` holds the topology as the geometry of its document; `reach` is
 /// the document whose records also reach carriers. With `caches`, each
 /// procedural curve is compared with its solved carrier (Caches, K2).
+/// `scope` selects the rules as [`run_passes`] does.
 fn check_topology_rules(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
     reach: crate::native::view::NativeView<'_>,
     caches: bool,
+    scope: Scope<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = index.ir();
-    check_coedge_pairing(ir, findings)?;
-    check_child_list_reciprocity(ir, findings);
-    check_closed_edges(ir, findings);
-    check_shell_connectivity(index, findings);
-    check_loopless_faces(index, findings);
-    check_solid_edge_uses(index, findings);
-    check_partial_topology(ir, findings);
-    check_wire_topology(ir, findings);
-    if reach.ir.fragment {
-        record_finding(findings, Check::FragmentSkipped, Severity::Info, None,
-            crate::rule!("validate.skipped-carrier-reachability-document-wide-ownership", "skipped carrier_reachability: document-wide ownership requires a complete document"));
-    } else {
-        check_carrier_reachability(ctx, reach, &ir.geometry, findings)?;
-    }
-    check_parameter_domains(ctx, ir, findings)?;
-    check_surface_curve_fit_home(ir, findings);
-    check_edge_endpoint_consistency(ctx, index, findings)?;
-    let evaluations = crate::eval::admission::ModelEvaluationPass::new();
-    check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
-    if caches {
-        check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
-    }
-    evaluations.report(findings);
-    check_topology_tolerances(ir, findings);
-    check_subdivision_schemes(&ir.geometry, findings);
-    Ok(())
+    let passes = vec![
+        Pass::new(&["topology"], move |_, findings| {
+            check_coedge_pairing(ir, findings)
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_child_list_reciprocity(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_closed_edges(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_shell_connectivity(index, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_loopless_faces(index, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_solid_edge_uses(index, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_partial_topology(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_wire_topology(ir, findings);
+        }),
+        Pass::new(
+            &["carriers_parameterization", "validate"],
+            move |ctx, findings| {
+                if reach.ir.fragment {
+                    record_finding(findings, Check::FragmentSkipped, Severity::Info, None,
+                    crate::rule!("validate.skipped-carrier-reachability-document-wide-ownership", "skipped carrier_reachability: document-wide ownership requires a complete document"));
+                    Ok(())
+                } else {
+                    check_carrier_reachability(ctx, reach, &ir.geometry, findings)
+                }
+            },
+        ),
+        Pass::new(&["carriers_parameterization"], move |ctx, findings| {
+            check_parameter_domains(ctx, ir, findings)
+        }),
+        Pass::plain(&["geometry_consistency"], move |findings| {
+            check_surface_curve_fit_home(ir, findings);
+        }),
+        Pass::new(&["geometry_consistency"], move |ctx, findings| {
+            check_edge_endpoint_consistency(ctx, index, findings)
+        }),
+        // The pcurve and procedural support comparisons share one allowance
+        // of model evaluations.
+        Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
+            let evaluations = crate::eval::admission::ModelEvaluationPass::new();
+            check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
+            if caches {
+                check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
+            }
+            evaluations.report(findings);
+            Ok(())
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_topology_tolerances(ir, findings);
+        }),
+        Pass::plain(&["topology"], move |findings| {
+            check_subdivision_schemes(&ir.geometry, findings);
+        }),
+    ];
+    run_passes(ctx, scope, passes, findings)
 }
 
 /// `finding` on a record of a topology that the record `holder` holds, as a
@@ -276,9 +474,10 @@ fn validate_model_with_annotations(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
+    scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, &index)?;
+    let mut report = validate_model_with_index(ctx, ir, &index, scope)?;
     validate_annotations(
         ctx,
         &index,
@@ -296,7 +495,7 @@ pub fn validate_neutral_with_additional_native_identities<'a>(
 ) -> Result<ValidationReport, CodecError> {
     standalone_validation(|ctx| {
         let index = crate::index::ModelIndex::with_additional_native_identities(ir, additional);
-        validate_model_with_index(ctx, ir, &index)
+        validate_model_with_index(ctx, ir, &index, Scope::All)
     })
 }
 
@@ -310,7 +509,8 @@ pub fn validate_neutral_for_decode(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<ValidationReport, CodecError> {
-    validate_model(ctx, ir)
+    let index = crate::index::ModelIndex::build(ir);
+    validate_model_with_index(ctx, ir, &index, Scope::All)
 }
 
 /// Validate an application-owned model together with borrowed annotations.
@@ -318,7 +518,7 @@ pub fn validate_neutral_with_annotations(
     ir: &CadIr,
     annotations: &crate::annotations::Annotations,
 ) -> Result<ValidationReport, CodecError> {
-    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations))
+    standalone_validation(|ctx| validate_model_with_annotations(ctx, ir, annotations, Scope::All))
 }
 
 /// Validate an application-owned model together with its decode-time source sidecar.
@@ -338,7 +538,7 @@ pub fn validate_neutral_with_source_fidelity_for_decode(
     source_fidelity: &SourceFidelity,
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
-    let mut report = validate_model_with_index(ctx, ir, &index)?;
+    let mut report = validate_model_with_index(ctx, ir, &index, Scope::All)?;
     validate_annotations(
         ctx,
         &index,

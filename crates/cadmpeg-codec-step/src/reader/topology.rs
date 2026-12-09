@@ -40,10 +40,11 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
+use super::claims::Claims;
 use super::geometry::surface_periodic_domains;
 use super::groups::NonemptyGroup;
 use super::index::CarrierIndex;
-use super::{merge_claims, StageOutcome};
+use super::StageOutcome;
 
 const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -78,7 +79,7 @@ fn push_source_identity<T>(groups: &mut BTreeMap<u64, NonemptyGroup<T>>, source:
 pub(super) fn retain_noncanonical_face_sources(
     exchange: &Exchange,
     topology: &TopologyData,
-    typed: &mut dyn super::claims::SourceClaims,
+    typed: &mut Claims,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     for &face_step in topology.faces_by_source.keys() {
@@ -480,7 +481,7 @@ pub(super) fn decode(
             edges_by_source: BTreeMap::new(),
             vertices_by_source: BTreeMap::new(),
         },
-        claims: HashSet::new(),
+        claims: Claims::default(),
         losses: Vec::new(),
         notes: Vec::new(),
     };
@@ -596,7 +597,7 @@ pub(super) fn decode(
                         .entry(model)
                         .or_default()
                         .push(built.body_id.clone());
-                    merge_claims(&mut result.claims, std::mem::take(&mut built.typed));
+                    result.claims.append(std::mem::take(&mut built.typed));
                 }
             }
             let scoped = exchange
@@ -653,7 +654,7 @@ pub(super) fn decode(
                     .entry(model)
                     .or_default()
                     .push(built.body_id.clone());
-                merge_claims(&mut result.claims, std::mem::take(&mut built.typed));
+                result.claims.append(std::mem::take(&mut built.typed));
             }
         }
         settle_lost_members(
@@ -822,7 +823,7 @@ pub(super) fn decode(
                         .insert(built.body_id.clone());
                 }
                 body_ids.push(built.body_id.clone());
-                merge_claims(&mut result.claims, std::mem::take(&mut built.typed));
+                result.claims.append(std::mem::take(&mut built.typed));
                 // A rejected draft transfers no relation, so only a committed
                 // body contributes its admitted relations to the document.
                 admissions.append(&mut built.pcurve_admissions);
@@ -972,7 +973,7 @@ pub(super) fn decode(
                 .entry(id)
                 .or_default()
                 .push(built.body_id.clone());
-            merge_claims(&mut result.claims, std::mem::take(&mut built.typed));
+            result.claims.append(std::mem::take(&mut built.typed));
         }
     }
     for (id, record) in exchange.entities_any(&[
@@ -1356,13 +1357,13 @@ fn build_wire_set(
     } else {
         IdentityKeyTail::empty()
     };
-    let mut typed = HashSet::new();
+    let mut typed = Claims::default();
     typed.insert(id);
     typed.insert(set_id);
     if set_type == "CONNECTED_EDGE_SUB_SET"
         && !validate_subset_parent(set_id, set, set_type, exchange, losses)
     {
-        typed.remove(&set_id);
+        typed.remove(set_id);
     }
     let mut used_vertices = BTreeSet::new();
     let mut wire_edges = Vec::new();
@@ -1559,7 +1560,7 @@ fn build_shell_wire_set(
     let Some(shell_record) = exchange.records().get(shell_id) else {
         return Ok(None);
     };
-    let mut typed = HashSet::new();
+    let mut typed = Claims::default();
     typed.insert(id);
     typed.insert(shell_id);
     let mut edge_uses = Vec::new();
@@ -1768,7 +1769,7 @@ fn mark_standalone_geometric_set(
     representation: &RawRecord,
     exchange: &Exchange,
     carrier_index: &CarrierIndex,
-    typed: &mut HashSet<u64>,
+    typed: &mut Claims,
 ) -> bool {
     let Some(set_ids) = representation_item_values(representation) else {
         return false;
@@ -1820,7 +1821,7 @@ fn build_geometric_set(
         )));
         return Ok(None);
     };
-    let mut typed = HashSet::new();
+    let mut typed = Claims::default();
     typed.insert(id);
     let body = BodyId::from(ids::data(kind!("body"), id));
     let region = RegionId::from(ids::data(kind!("region"), id));
@@ -2846,7 +2847,7 @@ fn edge_same_sense(record: &RawRecord) -> Option<bool> {
 }
 
 struct Built {
-    typed: HashSet<u64>,
+    typed: Claims,
     draft: ModelDraft,
     body_id: BodyId,
     shell_sources: BTreeSet<u64>,
@@ -2903,7 +2904,7 @@ impl From<CodecError> for StageError {
 }
 
 struct StagedTopologyParts {
-    typed: HashSet<u64>,
+    typed: Claims,
     points: Vec<cadmpeg_ir::topology::Point>,
     vertices: Vec<Vertex>,
     edges: Vec<Edge>,
@@ -3305,7 +3306,7 @@ fn build_one(
     let solid = root.partial("MANIFOLD_SOLID_BREP").is_some()
         || root.partial("BREP_WITH_VOIDS").is_some()
         || root.partial("FACETED_BREP").is_some();
-    let mut typed = HashSet::new();
+    let mut typed = Claims::default();
     typed.insert(id);
     let mut vertices = Vec::new();
     let mut edges = Vec::new();
@@ -3374,7 +3375,7 @@ fn build_one(
             if set_type == "CONNECTED_FACE_SUB_SET"
                 && !validate_subset_parent(shell_step, sr, set_type, exchange, losses)
             {
-                typed.remove(&shell_step);
+                typed.remove(shell_step);
             }
             let members = require_carrier(
                 connected_set_members(sr, set_type),
@@ -5925,7 +5926,7 @@ fn shell_def_cached(
 fn shell_def_for(
     reference: u64,
     shells: &BTreeMap<u64, ShellDef>,
-    typed: &mut HashSet<u64>,
+    typed: &mut Claims,
 ) -> Option<(u64, bool)> {
     let definition = shells.get(&reference)?;
     for &id in &definition.typed {
