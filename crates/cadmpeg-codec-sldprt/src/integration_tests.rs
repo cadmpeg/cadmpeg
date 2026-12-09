@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
+mod cam;
+mod construction_order;
 mod scan;
+mod sheet_metal;
 
 mod component_mirrors;
 mod encode_sets;
@@ -955,3 +958,5 @@ fn ignored_spun_profile_interval_reaches_the_decode_report() {
 }
 
 mod principal_plane_frames;
+
+mod revolve;
