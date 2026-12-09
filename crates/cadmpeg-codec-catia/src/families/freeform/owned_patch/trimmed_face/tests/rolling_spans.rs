@@ -253,6 +253,18 @@ fn mapped_rolling_bridge_requires_matching_controls_and_preceding_carrier() {
         .start;
     distant[start + 1] = 9;
     assert!(!mapped_carrier(&distant));
+    distant[start + 1] = 5;
+    let records = consolidated_records(&distant);
+    let source = Source {
+        bytes: &distant,
+        records: &records,
+        tensors: &BTreeMap::new(),
+        physical: Some,
+        resolve: |_, _| Some(0),
+    };
+    assert!(source
+        .mapped_rolling_carrier(2, payload(&distant, &records[2]).expect("bridge payload"))
+        .is_none());
     let mut wrong_class = bytes;
     wrong_class[2] = 0x31;
     assert!(!mapped_carrier(&wrong_class));
