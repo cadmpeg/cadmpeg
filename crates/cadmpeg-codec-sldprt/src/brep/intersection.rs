@@ -901,16 +901,18 @@ pub(super) fn from_nodes_of<N: NodeFields>(nodes: &[N], body_offset: usize) -> O
     Some(inputs)
 }
 
-/// The intersection carriers of `inputs` whose referenced chart and
-/// terminators resolve, keyed by carrier attribute.
+/// The intersection carriers of `inputs` whose referenced chart resolves,
+/// keyed by carrier attribute.
 ///
 /// Terminators replace the approximate chart endpoints. When a chart has
 /// several candidates, as when both 24-byte and 88-byte strides of a scanned
 /// chart frame, the referenced terminators select the unique candidate with
-/// the least endpoint displacement. A pointer that names no
-/// record in the stream leaves the curve unresolved. An absent or
-/// inconsistent optional UV record does not invalidate the model-space curve;
-/// only a unique complete width-4 record supplies solved pcurves.
+/// the least endpoint displacement. An end whose terminator pointer names no
+/// terminator record in the stream keeps the chart endpoint, and the curve is
+/// named in a `geometry.intersection-terminator-absent` note (GC-02). An
+/// absent or inconsistent optional UV record does not invalidate the
+/// model-space curve; only a unique complete width-4 record supplies solved
+/// pcurves.
 pub(super) fn carriers(
     inputs: &Inputs,
     lane_refusals: &mut Vec<LossNote>,
@@ -921,24 +923,31 @@ pub(super) fn carriers(
         terms,
         uvs,
     } = inputs;
-    if charts.is_empty() || terms.is_empty() {
+    if charts.is_empty() {
         return HashMap::new();
     }
     let mut out = HashMap::new();
+    let mut absent_terminators = crate::loss::NamedCount::default();
     for &(offset, ref node) in nodes {
         let attr = node.attr;
         let Some(candidates) = charts.get(&node.chart) else {
             continue;
         };
+        let start_absent = !terms.contains_key(&node.start);
+        let end_absent = !terms.contains_key(&node.end);
         let mut chart_refusal = crate::lane_refusal::LaneRefusals::new();
         let mut selected: Option<SolvedChart> = None;
         let mut ambiguous = false;
         for chart in candidates {
             let [first, last] = chart.endpoints;
-            let Some((start, start_distance)) = nearest_term(terms, node.start, first) else {
+            let Some((start, start_distance)) =
+                nearest_term(terms, node.start, first).or(start_absent.then_some((first, 0.0)))
+            else {
                 continue;
             };
-            let Some((end, end_distance)) = nearest_term(terms, node.end, last) else {
+            let Some((end, end_distance)) =
+                nearest_term(terms, node.end, last).or(end_absent.then_some((last, 0.0)))
+            else {
                 continue;
             };
             let endpoint_displacement = start_distance + end_distance;
@@ -985,6 +994,9 @@ pub(super) fn carriers(
         if ambiguous {
             continue;
         }
+        if start_absent || end_absent {
+            absent_terminators.push(&format!("attr {attr}"));
+        }
         let support_uv = solved_support_uv(
             &selected.parameters,
             selected.reversed,
@@ -1007,6 +1019,14 @@ pub(super) fn carriers(
                 support_uv,
             },
         });
+    }
+    if !absent_terminators.is_empty() {
+        lane_refusals.push(
+            crate::loss::SldprtLossCode::GeometryIntersectionTerminatorAbsent.note(format!(
+                "{} intersection curve(s) name a terminator record that the stream does not hold; the chart endpoint, which lies on both supports, stands for the exact curve end, within the chart's chordal_error: {absent_terminators}.",
+                absent_terminators.count(),
+            )),
+        );
     }
     out
 }
@@ -1501,6 +1521,119 @@ mod tests {
             *curve.control_points().last().expect("points"),
             Point3::new(end[0] * LEN_TO_MM, end[1] * LEN_TO_MM, end[2] * LEN_TO_MM),
         );
+    }
+
+    fn terminator_absent_notes(
+        notes: &[cadmpeg_ir::report::loss::LossNote],
+    ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
+        notes
+            .iter()
+            .filter(|note| {
+                note.code
+                    == crate::loss::SldprtLossCode::GeometryIntersectionTerminatorAbsent.kind()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_absent_terminator_keeps_the_chart_endpoint_and_is_a_loss() {
+        let mut bytes = composite(9, [2, 3, 4, 5, 6]);
+        bytes.extend(chart(4, &POINTS));
+        bytes.extend(term(5, POINTS[0]));
+        let mut notes = Vec::new();
+        let carriers = scan_intersection_carriers(&bytes, &mut notes);
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = &carriers
+            .get(&9)
+            .expect("composite decoded")
+            .carrier
+            .geometry
+        else {
+            panic!("expected a NURBS polyline");
+        };
+        assert_eq!(curve.control_points().len(), POINTS.len());
+        assert_eq!(
+            *curve.control_points().last().expect("points"),
+            Point3::new(
+                POINTS[2][0] * LEN_TO_MM,
+                POINTS[2][1] * LEN_TO_MM,
+                POINTS[2][2] * LEN_TO_MM,
+            ),
+        );
+        let absent = terminator_absent_notes(&notes);
+        assert_eq!(absent.len(), 1);
+        assert!(absent[0].message.starts_with("1 intersection curve(s)"));
+        assert!(absent[0].message.contains("attr 9"));
+    }
+
+    #[test]
+    fn a_chart_with_no_terminator_records_keeps_both_chart_endpoints() {
+        let mut bytes = composite(9, [2, 3, 4, 5, 6]);
+        bytes.extend(chart(4, &POINTS));
+        let mut notes = Vec::new();
+        let carriers = scan_intersection_carriers(&bytes, &mut notes);
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = &carriers
+            .get(&9)
+            .expect("composite decoded")
+            .carrier
+            .geometry
+        else {
+            panic!("expected a NURBS polyline");
+        };
+        assert_eq!(curve.control_points()[0], Point3::new(0.0, 0.0, 0.0));
+        assert_eq!(terminator_absent_notes(&notes).len(), 1);
+    }
+
+    #[test]
+    fn resolved_terminators_give_no_terminator_loss() {
+        let mut notes = Vec::new();
+        assert!(scan_intersection_carriers(&stream(), &mut notes).contains_key(&9));
+        assert!(terminator_absent_notes(&notes).is_empty());
+    }
+
+    #[test]
+    fn absent_terminators_do_not_select_a_chart_stride() {
+        let end = POINTS[2];
+        let mut chart_bytes = extended_chart(4, &[POINTS[0], end], [0.5, 0.0, 0.0]);
+        let bare_endpoint = 2 + 6 + 52 + 24;
+        for (index, value) in end.into_iter().enumerate() {
+            chart_bytes[bare_endpoint + index * 8..bare_endpoint + (index + 1) * 8]
+                .copy_from_slice(&value.to_be_bytes());
+        }
+        let (_, candidates) = chart_candidates(&chart_bytes, 2).expect("chart candidates");
+        assert_eq!(candidates.len(), 2);
+        let mut bytes = composite(9, [2, 3, 4, 5, 6]);
+        bytes.extend(chart_bytes);
+        let mut notes = Vec::new();
+        assert!(scan_intersection_carriers(&bytes, &mut notes).is_empty());
+        assert!(terminator_absent_notes(&notes).is_empty());
+    }
+
+    #[test]
+    fn chart_fields_count_from_the_byte_after_the_attr_cell() {
+        for attr in [4, WIDE] {
+            let mut bytes = composite(9, [2, 3, attr, 5, 6]);
+            let tag = bytes.len();
+            bytes.extend(chart(attr, &POINTS));
+            bytes.extend(term(5, POINTS[0]));
+            bytes.extend(term(6, POINTS[2]));
+            let fields = tag + 2 + 4 + cell(attr).len();
+            assert_eq!(
+                f64::from_be_bytes(bytes[fields + 36..fields + 44].try_into().unwrap()),
+                MISSING_PARAMETER
+            );
+            assert_eq!(
+                f64::from_be_bytes(bytes[fields + 44..fields + 52].try_into().unwrap()),
+                MISSING_PARAMETER
+            );
+            bytes[fields + 28..fields + 36].copy_from_slice(&7.5f64.to_be_bytes());
+            assert!(scan_intersection_carriers(&bytes, &mut Vec::new()).contains_key(&9));
+            for sentinel in [36, 44] {
+                let mut moved = bytes.clone();
+                moved[fields + sentinel..fields + sentinel + 8]
+                    .copy_from_slice(&7.5f64.to_be_bytes());
+                assert!(scan_intersection_carriers(&moved, &mut Vec::new()).is_empty());
+            }
+        }
     }
 
     #[test]

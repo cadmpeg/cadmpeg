@@ -35,6 +35,11 @@ use std::collections::BTreeSet;
 pub(super) const CHAMFER_SIDE: &str =
     "the first chamfer setback is read on the face whose loop runs along the edge, swapped by oppositeDirection (ONSHAPE-013)";
 
+/// The assumption a variable fillet states when an item names only one end
+/// of a selected edge: the other end takes the feature's `radius`.
+pub(super) const FILLET_END: &str =
+    "a variable fillet edge end that no vertexSettings item names takes the feature radius";
+
 fn controls() -> BlendControls {
     BlendControls {
         corner_style: None,
@@ -60,7 +65,10 @@ fn stored_edges(ids: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+pub(super) fn fillet(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, bool)> {
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
         || source.tag("crossSection") != Some("CIRCULAR")
     {
@@ -135,13 +143,16 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             ));
         }
         let default = length("radius", "Radius")?;
-        let sets = variable_sets(source, &ids, seeds, input.as_deref(), &default)?;
-        return Ok(FeatureOperation::Fillet(Box::new(Fillet {
-            sets,
-            controls: controls(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })));
+        let (sets, filled) = variable_sets(source, &ids, seeds, input.as_deref(), &default)?;
+        return Ok((
+            FeatureOperation::Fillet(Box::new(Fillet {
+                sets,
+                controls: controls(),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+            filled,
+        ));
     }
     let blend = source.peek_tag("blendControlType");
     let size = if blend == Some("WIDTH") {
@@ -181,21 +192,24 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     } else {
         picks::selection(seeds)?
     };
-    Ok(FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![FilletSet::Edges {
-            edges,
-            section: FilletSection {
-                size: Some(size),
-                profile: Some(FilletProfile::Circular),
-                weight: None,
-            },
-            spine: None,
-            hold: [None, None],
-        }],
-        controls: controls(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    Ok((
+        FeatureOperation::Fillet(Box::new(Fillet {
+            sets: vec![FilletSet::Edges {
+                edges,
+                section: FilletSection {
+                    size: Some(size),
+                    profile: Some(FilletProfile::Circular),
+                    weight: None,
+                },
+                spine: None,
+                hold: [None, None],
+            }],
+            controls: controls(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
+        false,
+    ))
 }
 
 /// The parameters a `vertexSettings` item states.
@@ -291,7 +305,7 @@ fn variable_sets(
     seeds: Vec<Picked>,
     state: Option<&InputState>,
     default: &Dimension<PositiveLength>,
-) -> Reading<Vec<FilletSet>> {
+) -> Reading<(Vec<FilletSet>, bool)> {
     let refuse = |key: &str, reason: &str| Refusal::new(Cause::Parameter(key.to_owned()), reason);
     for (key, reason) in [
         (
@@ -366,6 +380,7 @@ fn variable_sets(
     }
     let tangent_stated = features::parameter(source.record, "tangentPropagation").is_ok();
     let mut sets = Vec::new();
+    let mut filled = false;
     for (seed, [start, end]) in seeds.into_iter().zip(ends) {
         let edges = if tangent_stated {
             picks::blend(vec![seed.clone()], false, Vec::new())?
@@ -375,6 +390,7 @@ fn variable_sets(
         let size = if start.is_none() && end.is_none() {
             FilletSize::Radius(default.clone())
         } else {
+            filled |= start.is_none() || end.is_none();
             let station = |fraction: f64, radius: Option<Dimension<NonNegativeLength>>| {
                 Ok::<_, Refusal>(ValueStation {
                     at: StationAt::Parameter {
@@ -417,7 +433,7 @@ fn variable_sets(
         "width",
         "blendControlType",
     ]);
-    Ok(sets)
+    Ok((sets, filled))
 }
 
 pub(super) fn chamfer(
