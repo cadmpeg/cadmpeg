@@ -516,7 +516,7 @@ impl StateDecoder<'_> {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(reason)),
         };
-        let regions = crate::brep::graph_ops::sketch_region_bodies(&asm);
+        let mut regions = None;
         let kept_consumed = consumed
             .iter()
             .chain(held.unconsumed)
@@ -528,7 +528,10 @@ impl StateDecoder<'_> {
             if held.current.contains(&id)
                 || kept_consumed.contains(&id)
                 || held.unnamed && head.unnamed.contains(&id)
-                || !(head.bodies.contains(&id) || regions.contains(&body.id))
+                || !(head.bodies.contains(&id)
+                    || regions
+                        .get_or_insert_with(|| crate::brep::graph_ops::sketch_region_bodies(&asm))
+                        .contains(&body.id))
             {
                 kept.push(body.id.clone());
             }
