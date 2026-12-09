@@ -102,6 +102,9 @@ pub(crate) enum CanalSupport<'ir> {
 /// A constant-radius circular rolling-ball blend.
 #[derive(Debug, Clone)]
 pub(crate) struct CanalChart<'ir> {
+    /// The address of the blend the canal is the chart of, which with the
+    /// placement determines the canal.
+    pub(crate) blend: usize,
     pub(crate) spine: &'ir Curve,
     pub(crate) supports: [CanalSupport<'ir>; 2],
     /// The ball radius in model millimetres.
@@ -483,6 +486,14 @@ impl<'ir> CanalChart<'ir> {
     /// exact; `B_t` is a second-order difference over sections that do not
     /// cross a spine knot or a domain end.
     pub(crate) fn column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
+        eval.work
+            .canal_column(eval.ctx, (self.blend, self.placement), t, || {
+                self.computed_column(eval, t)
+            })
+    }
+
+    /// [`Self::column`] computed afresh, never reused.
+    pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
         let spine = self.spine()?;
         let centre = self.frame(eval, t, [None, None])?;
         let h = CANAL_DIFFERENCE_RELATIVE_STEP * Self::span(&spine);
