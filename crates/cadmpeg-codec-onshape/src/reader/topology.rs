@@ -127,6 +127,7 @@ pub(crate) struct Inputs<'a> {
         BTreeMap<(String, String), super::refusal::Reading<super::selection::Profile>>,
     >,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
+    assumed_states: std::cell::RefCell<BTreeSet<usize>>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
     /// The stored states before the edge blends, by their positions.
     blend_states: std::cell::RefCell<BTreeMap<usize, Rc<InputState>>>,
@@ -221,7 +222,7 @@ impl<'a> Inputs<'a> {
                         report.push_coded(
                             &path,
                             crate::loss::OnshapeLossCode::SnapshotUnreadable,
-                            reason,
+                            format!("{reason}; used the legacy rollback responses for topology"),
                         );
                         None
                     }
@@ -261,6 +262,7 @@ impl<'a> Inputs<'a> {
             regions: std::cell::RefCell::default(),
             profiles: std::cell::RefCell::default(),
             sampling_report: std::cell::RefCell::default(),
+            assumed_states: std::cell::RefCell::default(),
             sketches: std::cell::RefCell::default(),
             blend_states: std::cell::RefCell::default(),
         }
@@ -285,26 +287,36 @@ impl<'a> Inputs<'a> {
     }
 
     pub(crate) fn sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
-        if let Some(plane) = self
+        let snapshot = self
             .snapshot
             .as_ref()
             .and_then(|s| s.get("sketchPlanes"))
             .and_then(|s| s.get(native))
             .filter(|v| !v.is_null())
-        {
-            let origin = plane
-                .get("origin")
-                .ok_or("snapshot plane origin is missing")?;
-            let normal = plane
-                .get("normal")
-                .ok_or("snapshot plane normal is missing")?;
-            let x = plane
-                .get("x")
-                .ok_or("snapshot plane x direction is missing")?;
-            return Ok(Some(
-                json!({"origin": point(vector(origin, 1000.0)?), "normal": point(unit(vector(normal, 1.0)?)?), "x": point(unit(vector(x, 1.0)?)?)}),
-            ));
+            .map(snapshot_plane);
+        let unread = match snapshot {
+            Some(Ok(plane)) => return Ok(Some(plane)),
+            Some(Err(reason)) => Some(reason),
+            None => None,
+        };
+        let legacy = self.legacy_sketch_plane(native);
+        if let Some(reason) = unread {
+            match legacy {
+                Ok(Some(plane)) => {
+                    self.sampling_report.borrow_mut().push_coded(
+                        native,
+                        crate::loss::OnshapeLossCode::SnapshotUnreadable,
+                        format!("{reason}; used the legacy sketch attachment"),
+                    );
+                    return Ok(Some(plane));
+                }
+                _ => return Err(reason),
+            }
         }
+        legacy
+    }
+
+    fn legacy_sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
         let index = self.sketch_planes.as_ref().map_err(Clone::clone)?;
         match index.get(native) {
             None => Ok(None),
@@ -332,6 +344,20 @@ impl<'a> Inputs<'a> {
     pub(crate) fn load(&self, ordinal: usize, feature: &Value) -> Mapping<State> {
         if !self.indices.contains(&ordinal) {
             if let Some(response) = &self.final_topology {
+                if self.body_features.iter().any(|&later| later >= ordinal)
+                    && self.assumed_states.borrow_mut().insert(ordinal)
+                {
+                    self.sampling_report.borrow_mut().push_coded(
+                        feature
+                            .get("featureId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("feature"),
+                        crate::loss::OnshapeLossCode::SnapshotInputStateAssumed,
+                        format!(
+                            "no rollback response for index {ordinal}; the state before this feature was read as the final snapshot topology"
+                        ),
+                    );
+                }
                 return load_response(
                     response,
                     ordinal,
@@ -1199,3 +1225,24 @@ impl State {
 
 #[cfg(test)]
 mod tests;
+
+/// A snapshot sketch plane with every coordinate of its origin, normal and x
+/// direction stated.
+fn snapshot_plane(plane: &Value) -> Mapping<Value> {
+    let triple = |key: &str, factor: f64| -> Mapping<[f64; 3]> {
+        let row = plane
+            .get(key)
+            .ok_or_else(|| format!("snapshot plane {key} is missing"))?;
+        if row.is_object() && ["x", "y", "z"].iter().any(|axis| row.get(axis).is_none()) {
+            return Err(format!(
+                "snapshot plane {key} does not state three coordinates"
+            ));
+        }
+        vector(row, factor)
+    };
+    Ok(json!({
+        "origin": point(triple("origin", 1000.0)?),
+        "normal": point(unit(triple("normal", 1.0)?)?),
+        "x": point(unit(triple("x", 1.0)?)?),
+    }))
+}
