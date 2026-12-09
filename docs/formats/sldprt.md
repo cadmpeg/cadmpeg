@@ -1915,9 +1915,9 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`, `moFeatSolidBodyFolder_c` | twelve zero bytes; ten zero bytes in a file whose `swVersion` is below 10000 |
 | `moSolidBodyFolder_c` | twelve zero bytes (ten zero bytes in a file whose `swVersion` is below 10000), then a reference to an object already written, or nothing when the next object is written in place |
 | `moInkMarkupFolder_c` | a reference to an object already written, or nothing when the next object is written in place |
-| `moMaterialFolder_c` | a Unicode `CString`, then a little-endian u32 |
+| `moMaterialFolder_c` | a Unicode `CString`, then a little-endian u32, or nothing when the next object is written in place |
 | `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` or `moHistoryCompItemData_c` objects |
-| `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
+| `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1`; u32 `1` alone before an object written in place; or nothing when the next object is written in place |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
 | `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
@@ -1952,7 +1952,7 @@ After the feature-object block, a `moRefPlane_c` reference plane writes these by
 
 The plane's plane-data object follows these bytes, as a class token or a class declaration and the object's fields. A plane-data object written as a class token behind six zero bytes stores its frame immediately after the token, in the 121-byte matrix form, the 97-byte fixed form or the 81-byte form (open item DI-96).
 
-A `moRefAxis_c` reference axis writes the same bytes as a reference plane.
+A `moRefAxis_c` reference axis writes the same bytes as a reference plane. The explicit line frame of a `moLineAxisData_c` (two end points, two f64 parameters and a unit direction) stores the parameters as the end points' coordinates along the direction, so the end-point separation equals the difference of the parameters. A scan of the 88 bytes at every offset reads a second, shifted frame beside an axis along a coordinate direction (the zeros between its scalars line up one scalar later, for example a +Z line also reads as a +Y line); the frame whose parameters agree with its end points is the axis. A frame whose parameters disagree stays a candidate only when no candidate agrees.
 
 A `moOriginProfileFeature_c` object writes ten zero bytes of its own.
 
@@ -3632,7 +3632,7 @@ Every attribute and pointer in the composite and in its witness records uses the
 
 Terminator and support-UV bodies also occur inline after their field labels: `term_use` followed by `00 00 00 01 01 63 43 5a`, and `values` followed by `00 00 00 02 01 66 01`, each directly preceding the same body layout.
 
-Each non-null chart and limit pointer resolves to a node in the same stream. If a pointer does not resolve, the curve is unresolved. Do not use a record from another stream. The chart and terminators alone define the solved curve.
+Each non-null chart and limit pointer resolves to a node in the same stream. Do not use a record from another stream. The chart and terminators alone define the solved curve. A chart pointer that does not resolve gives a chartless composite (below). A start or end pointer that names no terminator record in the stream gives no exact end. The chart endpoint at that end lies on both supports and stands for the exact end, within `chordal_error`; the loss `geometry.intersection-terminator-absent` names the curve. Where the authoritative end is stored is open item GC-02. An absent terminator gives no endpoint displacement: when two entry widths remain and no terminator separates them, the displacement is equal and the chart is unresolved.
 
 The chart is a solved cache: the exact curve is the surface–surface intersection, and the stored chart polyline reproduces it to within `chordal_error`. The referenced terminators replace the approximate chart endpoints and are the exact ends of the intersection curve. They are an edge's endpoints when they reproduce its vertex positions; a composite whose terminators lie past an edge's vertices carries more of the intersection than that edge, and the edge is a sub-arc of the terminated curve. An absent or structurally inconsistent optional support-UV record does not invalidate the model-space curve. A unique complete width-4 UV cache with exactly `n` rows forms two degree-one NURBS pcurves over the chart's chord-length parameter knots. Length-valued surface parameters convert to millimetres. When that UV cache is unavailable, the inverse of each chart point on an analytic or positive-weight NURBS support forms the pcurve. Each periodic analytic parameter and each NURBS inverse selects the branch nearest to its preceding value. The exact inverse of each terminator replaces its endpoint UV on the same branch. A pcurve attaches only when all surface-evaluated controls reproduce the endpoint-corrected chart within `chordal_error`, its two surface-evaluated endpoints reproduce the edge vertices, and the face surface selects exactly one of the two support slots. For an analytic support, a second-derivative bound keeps every mapped segment within `chordal_error` of its model-space chord. For a NURBS support, each parameter segment splits at every surface knot; its positive-weight rational Bézier residual control hull bounds the complete mapped segment against the model-space chord within `chordal_error`. The pcurve fit tolerance is `chordal_error` converted to millimetres.
 
