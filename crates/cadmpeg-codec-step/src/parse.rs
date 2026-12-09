@@ -79,6 +79,8 @@ pub(crate) enum Value {
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Text(Box<str>);
 
+// A parsed value is three words on a 64-bit target.
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Value>() == 24);
 
 impl Text {
