@@ -34,15 +34,6 @@ pub(super) struct Ahead<'ir> {
     taken: usize,
 }
 
-/// The tessellation limits of the faces that the B-rep export of `body`
-/// meshes.
-fn export_options(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    body: &Body,
-) -> cadmpeg_tessellate::Options {
-    super::brep::mesh_options(index, body)
-}
-
 /// `value` with a negative zero written as zero.
 fn unsigned_zero(value: f64) -> f64 {
     if value == 0.0 {
@@ -100,7 +91,7 @@ impl Writer<'_> {
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
         self.mesh_ahead(body);
         self.tessellator
-            .set_options(export_options(&self.index, body));
+            .set_options(super::brep::pcurve_options(&self.index, body));
         let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
         else {
             return (None, FaceMeshes::new());
@@ -140,7 +131,7 @@ impl Writer<'_> {
             let faces = records::export_meshed(self.ir, &self.index, next);
             total += faces.len();
             bodies.insert(&next.id, faces.len());
-            batches.push((faces, export_options(&self.index, next)));
+            batches.push((faces, super::brep::pcurve_options(&self.index, next)));
         }
         let taken = bodies.remove(&body.id).unwrap_or_default();
         self.ahead = Ahead { bodies, taken };
