@@ -11,7 +11,9 @@
 //! shell of a withheld face states unstated members, and the face's part
 //! lists it as marked.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use super::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -114,7 +116,7 @@ pub(super) fn list_withheld(
         .chain(out.curves.iter().map(|record| record.id.as_str()))
         .chain(out.pcurves.iter().map(|record| record.id.as_str()))
         .chain(out.regions.iter().map(|record| record.id.as_str()))
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let mut withheld = Vec::new();
     for r in records {
         let i = i64::try_from(r.index)
@@ -127,8 +129,8 @@ pub(super) fn list_withheld(
             withheld.push((r, kind, cause, reason, own));
         }
     }
-    let mut named = HashSet::new();
-    let mut retained = HashSet::new();
+    let mut named = FastSet::default();
+    let mut retained = FastSet::default();
     if bytes.is_some() {
         named.extend(withheld.iter().map(|(.., own)| own.as_str().to_owned()));
         retained.extend(out.unknowns.iter().map(|record| record.id().as_str()));
@@ -136,7 +138,7 @@ pub(super) fn list_withheld(
     let shells = if withheld.iter().any(|(_, kind, ..)| *kind == "face") {
         subshell_ancestor_shells(records, by_index)?
     } else {
-        HashMap::new()
+        FastMap::default()
     };
     for (r, kind, cause, reason, own) in withheld {
         let mut marked = None;
@@ -223,7 +225,7 @@ fn withheld_cause(
             )
         }),
         _ if is_coedge_record(r) && reach.coedges.contains(&i) => {
-            let held = |slot: usize, set: &HashSet<i64>| r.ref_at(slot).map(|at| set.contains(&at));
+            let held = |slot: usize, set: &FastSet<i64>| r.ref_at(slot).map(|at| set.contains(&at));
             let (cause, reason) = match (
                 held(3, &reach.coedges),
                 held(4, &reach.coedges),
@@ -301,7 +303,7 @@ fn face_children<'record>(
     let mut children = Children {
         by_index,
         reached: Vec::new(),
-        seen: HashSet::new(),
+        seen: FastSet::default(),
     };
     let mut next_loop = face.ref_at(4);
     while let Some(loop_index) = next_loop {
@@ -344,7 +346,7 @@ fn face_children<'record>(
 struct Children<'a, 'record> {
     by_index: &'a HashMap<i64, &'record Record>,
     reached: Vec<(i64, &'record Record)>,
-    seen: HashSet<i64>,
+    seen: FastSet<i64>,
 }
 
 impl<'record> Children<'_, 'record> {

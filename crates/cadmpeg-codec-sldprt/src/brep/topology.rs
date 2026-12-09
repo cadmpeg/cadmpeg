@@ -1535,6 +1535,14 @@ impl Tables {
         &self.bridges
     }
 
+    /// FACE identities withheld because their complete records conflict (BC-04).
+    pub(super) fn ambiguous_bridge_count(&self) -> usize {
+        self.bridge_frames
+            .iter()
+            .filter(|(attr, frame)| frame.bytes.is_none() && !self.bridges.contains_key(attr))
+            .count()
+    }
+
     pub(super) fn has_looped_bridge_frame(&self, attr: u32) -> bool {
         self.looped_bridge_attrs.contains(&attr)
     }

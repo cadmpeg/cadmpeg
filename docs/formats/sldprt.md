@@ -87,7 +87,7 @@ no stream and is given up whole.
 
 ### 1.1 Outer header and block frame
 
-The file starts with an 8-byte header: `file_id` (u32), then `version` (u32 **big-endian**; observed value `0x00000004`). The decoder stores the word in the `outer_version` attribute; every value decodes (`dialect.rs`). The rest is a sequence of compressed blocks.
+The file starts with an 8-byte header: `file_id` (u32), then `version` (u32 **big-endian**; observed value `0x00000004`). The decoder stores the word in the `outer_version` attribute. Every value decodes; another value applies the native block grammar as an assumption and charges `source.dialect-unverified`. A compound-file part has no outer header and no `outer_version` attribute. The rest is a sequence of compressed blocks.
 
 Native compressed members use ZIP local-file-header fields with a substituted
 four-byte signature token and nibble-swapped member names. The signature token
@@ -887,7 +887,7 @@ An `moTempAxisRef_w` declaration stores two `c7 cf ff ff` handle words at declar
 
 The Hole Wizard `moTempAxisRef_w` form stores the handle pair at declaration offsets `+267` and `+271`, a zero u32 at `+275`, and a nonzero stream address at `+279`. Seven little-endian f64 values begin at `+299`: the first is the hole depth in metres, the next xyz triple is an axis point in metres, and the final xyz triple is the unit operation direction. The scalar record ends at `+355`; at most 24 zero bytes separate it from the next class declaration or typed high-bit token.
 
-An `moRevolution_c` object's Boolean form is the little-endian u32 followed by four zero bytes immediately before its declared class marker or compact object-name token. Form `8` joins existing bodies. Form `6` occurs on a revolution that makes the first body of the part and on a revolution whose material joins an earlier body, so it does not determine the Boolean operation (open item DI-92). Other forms have unresolved Boolean semantics.
+An `moRevolution_c` object's Boolean form is the little-endian u32 followed by four or eight zero bytes immediately before its declared class marker or compact object-name token; `corpus/sldprt/Pair5/revolve_90_default.SLDPRT` and `corpus/sldprt/Pair5/revolve_90_flipped.SLDPRT` follow it with eight. Form `8` joins existing bodies. Form `6` occurs on a revolution that makes the first body of the part and on a revolution whose material joins an earlier body, so it does not determine the Boolean operation (open item DI-92). Other forms, and an object whose form frame is not one of these, leave the Boolean operation unread. An unread operation does not leave the design's Boolean unstated where nothing before the revolution can hold a body: the design states a revolution that adds material as a new body when no unsuppressed member before it can hold a body, whatever its stored form, and states no Boolean, under `design.operand-unread`, when such a member precedes it. Datum planes, axes, points and coordinate systems, sketches, spatial sketches and curves hold no body. The two `corpus/sldprt/Pair5` revolutions are stated as a new body.
 
 An `moRevolution_c` or `moRevCut_c` object consumes the immediately preceding profile feature-input object as its profile. When profile objects and revolution objects form separate ordered groups, the line-reference source identifies the consumed profile object. A profile history record without an XML source ID uses its unique feature-input object ID. A non-unique display name does not establish object identity. The consumed sketch supplies the revolution profile region. Construction lines supply axis candidates separately from the region boundary. The placed axis stores a point in model space and a unit direction. A sketch line coincident with that axis supplies its neutral line operand; its endpoints use the sketch placement. The turn reverse byte reverses the placed axis direction and preserves the positive angle (open item EV-25).
 
@@ -2182,7 +2182,7 @@ An `sgSketch` object writes, in order:
 | little-endian u32 count *N*, a u16 (`0`; `1` in some parts of `swVersion` 10000, open item EV-52), u16, u16 `0`, little-endian u32 |
 | *N* point records; in a spatial sketch each record before the last is followed by a 16-byte gap: eight zero bytes, a little-endian u32 (`0` in most sketches) and the little-endian u32 index (`1` to `15`) of the next record |
 | little-endian u32, then curve records for as long as one follows (lines and arcs); a record projected from outside the sketch (an `sgExtEnt_c` at +35) can stand among them, and it can be a point record: a coordinate mask (`1e 00`, `1f 00` or `0e 00`) follows its head where a curve record holds its endpoint indices, and no f64 `-1` stands eight bytes after the mask. The list ends at its last curve record |
-| further curve lists: a 12-byte header (little-endian u32 `0` or `0x10000`, a little-endian u32, and a little-endian u32 flag `1`) before each later run of curve records, or a 16-byte header (little-endian u16 `0`, a little-endian u16, then the 12-byte form) before a run of ellipses; or a little-endian u32 alone (as before the first list), or two zero bytes alone (before a list of text records), or — after a list ending in a line from an external reference (5 parts) — eight zero bytes, u32 `0x10000`, a u32 (`0x80000`, `0x800000`), a u32 (`4`, `7`) and u32 `1`; or — after a line that follows a point record or a curve record — six zero bytes, u16 `1`, u16 `0`, a u32 and u32 `1`; then zero bytes, 36 of them in the sketches examined when the last curve list holds lines, 22 when it holds arcs, 20 or 24 when it holds ellipses and 14 when it ends with a parabola (open item EV-16) |
+| further curve lists: a 12-byte header (little-endian u32 `0` or `0x10000`, a little-endian u32, and a little-endian u32 flag `1`) before each later run of curve records, or a 16-byte header (little-endian u16 `0`, a little-endian u16, then the 12-byte form) before a run of ellipses; or a little-endian u32 alone (as before the first list), or two zero bytes alone (before a list of text records), or — after a list ending in a line from an external reference (5 parts) — eight zero bytes, u32 `0x10000`, a u32 (`0x80000`, `0x800000`), a u32 (`4`, `7`) and u32 `1`; or — after a line that follows a point record or a curve record — six zero bytes, u16 `1`, u16 `0`, two bytes, a little-endian u32, and u32 `1`; then zero bytes, 36 of them in the sketches examined when the last curve list holds lines, 22 when it holds arcs, 20 or 24 when it holds ellipses and 14 when it ends with a parabola (open item EV-16) |
 | three dimension groups, each a little-endian u16 count and that many dimension objects; after offset dimensions a group's entries can be relation entries, as in the relation groups (2 designs) |
 | eight relation groups, each a little-endian u16 count and that many entries; an entry is an object (a dimension, for example the `sgOffsetDim` objects of an offset) when its first word is a class tag or declaration, a polygon or sketch-pattern entry (below), and an inline relation otherwise. A group that holds polygon or pattern entries is followed by a little-endian u16 count *m* and *m* two-operand relations, each followed by 20 bytes. Some sketches write fewer groups (seven; three in a block definition's sketch): no group count has bit 15 set, so a class tag or declaration where a count would be ends the groups |
 | an object pointer to a `suObList` (the sketch's dimension displays) |
@@ -2295,7 +2295,7 @@ A `moEndSpec_c` object writes sixteen bytes and a little-endian u32 end type at 
 
 At `swVersion` 9000, the drafted extrusion tail has 30 bytes: 22 zero bytes, a little-endian u32 flag `1`, and four zero bytes. A `moFromEndSpec_c` object follows this tail. Its layout is [extrusion_drafted_short_tail](../layouts/sldprt.md#extrusion_drafted_short_tail). At `swVersion` 10000, the compact drafted tail has 32 bytes: 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes. A `moFromEndSpec_c` object follows the compact tail. Its layout is [extrusion_drafted_compact_tail](../layouts/sldprt.md#extrusion_drafted_compact_tail).
 
-The `moFromEndSpec_c` object follows the extrusion's block, which is 76 bytes or 72 bytes. The 72-byte block has no u32 word: 64 zero bytes follow its eight header bytes. The class of the object is a class token or the direct declaration `ff ff 01 00 0f 00 moFromEndSpec_c`, and its body follows at once. The first little-endian u32 of the body is the start type. Type `0` starts on the sketch plane, and its body begins with the u32 `0` and the 16-byte stamp. Type `5` starts on a plane parallel to the sketch plane: the u32 `5` is followed by the object pointer of the offset's display-distance dimension. The first named value-only scalar after the type word is the value of that dimension, a distance in metres. The start plane lies at that distance from the sketch plane, on one side of it.
+The `moFromEndSpec_c` object follows the extrusion's block, which is 76 bytes or 72 bytes. The 72-byte block has no u32 word: 64 zero bytes follow its eight header bytes. In some files of `swVersion` 14000 the block is 74 bytes: the 76-byte block without its first two zero bytes, so it opens `01 00 00 01` (`cut_blind_default.SLDPRT`, `cut_two_dir_unequal.SLDPRT`, `extrude_two_dir_unequal.SLDPRT`). The class of the object is a class token or the direct declaration `ff ff 01 00 0f 00 moFromEndSpec_c`, and its body follows at once. The first little-endian u32 of the body is the start type. Type `0` starts on the sketch plane, and its body begins with the u32 `0` and the 16-byte stamp. Type `5` starts on a plane parallel to the sketch plane: the u32 `5` is followed by the object pointer of the offset's display-distance dimension. The first named value-only scalar after the type word is the value of that dimension, a distance in metres. The start plane lies at that distance from the sketch plane, on one side of it.
 
 An extrusion that ends at a face writes its 76-byte block in two parts: the first five bytes, `00 00 01 01 00` (byte 3 set), then a `moSingleFaceRef_w`, its handle block, four f64 (after u16 `0` in files of `swVersion` 15000), u32 `0` and two little-endian u32 identifiers, then the block's remaining 71 bytes (`01 00 00`, the f64 offset, 48 zero bytes, u32 `1` and eight zero bytes in files of `swVersion` 14000, 15000 and 17000). A reference's handle block can end with twelve zero bytes and no i32 `-1` in files of `swVersion` 14000 and 15000.
 
@@ -2877,6 +2877,32 @@ Complete FIN frames include the optional `ff`, transmit index, all nine pointer
 cells, and sense. Equal loop, vertex, and edge pointers do not establish equal
 FIN frames. A partition FIN supplies the current record for its transmit index;
 companion deltas retain historical versions.
+
+One site can hold more than one complete FACE, LOOP, FIN, VERTEX, or POINT
+record of one transmit index. These rules apply to each pair of records of
+one index:
+
+1. A partition record supplies the current record. A deltas record of the
+   same index does not change it, and does not resolve a partition index that
+   rule 3 leaves unresolved.
+2. Two records of one section with equal complete frames are one record.
+3. Two records of one section with different complete frames leave the index
+   unresolved. Two records of one section of which one has no known frame end
+   also leave the index unresolved. No record is selected, and a later record
+   of the section does not select one.
+
+A null-loop typed FACE and a loop-bearing compact FACE of one transmit index
+are one FACE, not a pair under rules 2 and 3: the typed record supplies
+ownership and the compact record supplies the frame (§7.1).
+
+The format has no field that gives precedence between two records of one
+section. An unresolved FACE is withheld and gives the loss
+`topology.face-record-ambiguous`. An unresolved LOOP, FIN, or POINT that a
+current record refers to gives `topology.loop-record-ambiguous`,
+`topology.fin-record-ambiguous`, or `geometry.point-record-ambiguous`. An
+unresolved VERTEX that a current FIN or vertex loop refers to gives
+`topology.vertex-record-unresolved`. The rule for EDGE records is open item
+BC-04.
 
 `loop_bare` has a 14-byte body: `loop_bare.attr at +0` (u16), `loop_bare.node_id at +2` (u32), `loop_bare.refs at +6` (u16[4]).
 
