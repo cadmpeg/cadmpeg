@@ -320,7 +320,7 @@ fn profile(profile: &PlanarProfileRef, sources: &Sources<'_>) -> Option<DesignSe
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                 sketch: sketch.clone(),
-                regions: vec![sole_region(held(sketch)?, sources.entities, profiles)?],
+                regions: nested_regions(held(sketch)?, sources.entities, profiles)?,
             }))
         }
         PlanarProfileRef::SketchEntities { entities, .. } => Some(DesignSelectedProfile::Entities(
@@ -402,29 +402,42 @@ fn ring(sketch: &Sketch, index: usize) -> Option<Vec<BoundaryUse>> {
     Some(uses.collect())
 }
 
-/// The region of the one loop of `sketch`, where no further curve can bound a
-/// hole of it.
-fn sole_region(
+fn nested_regions(
     sketch: &Sketch,
     entities: &[SketchEntity],
     selected: &[u32],
-) -> Option<SketchRegion> {
-    let (outer, [0], 1) = (ring(sketch, 0)?, selected, sketch.profiles.len()) else {
-        return None;
-    };
-    let bounds_hole = |entity: &SketchEntity| {
-        entity.sketch == sketch.id
-            && !entity.construction
-            && !matches!(
-                &entity.geometry,
+) -> Option<Vec<SketchRegion>> {
+    let covered = |entity: &SketchEntity| {
+        entity.sketch != sketch.id
+            || entity.construction
+            || matches!(
+                entity.geometry,
                 SketchGeometry::Curve(PlanarCurve::Point(_))
             )
-            && !outer.iter().any(|usage| usage.entity == *entity.id())
+            || sketch
+                .profiles
+                .iter()
+                .flatten()
+                .any(|usage| usage.entity == *entity.id())
     };
-    (!entities.iter().any(bounds_hole)).then(|| SketchRegion {
-        outer,
-        holes: Vec::new(),
-    })
+    if !entities.iter().all(covered) {
+        return None;
+    }
+    let nesting = crate::design::geometry::profile_nesting(sketch, entities)?;
+    selected
+        .iter()
+        .map(|index| {
+            let index = usize::try_from(*index).ok()?;
+            Some(SketchRegion {
+                outer: ring(sketch, index)?,
+                holes: nesting
+                    .get(index)?
+                    .iter()
+                    .map(|hole| ring(sketch, *hole))
+                    .collect::<Option<_>>()?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
