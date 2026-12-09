@@ -11,6 +11,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
@@ -35,6 +36,13 @@ pub(super) fn operation(
     history: &[Feature],
     by_source: &HashMap<FeatureSource, &Feature>,
 ) -> FeatureOperation {
+    if feature.input_class.as_deref() == Some("moFlatPattern_c") {
+        return FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::FlatPattern { fixed: None },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }));
+    }
     if feature.input_class.as_deref() == Some(BASE_BODY_CLASS) {
         return native(feature);
     }
@@ -125,7 +133,12 @@ fn unresolved(family: OperationFamily) -> FeatureOperation {
 
 /// The native operation of `feature`, written `sldprt:<type>`.
 fn native(feature: &Feature) -> FeatureOperation {
-    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &feature.kind)
+    let native_kind = if feature.input_class.as_deref() == Some("moSplitBody_c") {
+        "moSplitBody_c"
+    } else {
+        &feature.kind
+    };
+    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), native_kind)
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     FeatureOperation::Native {
         kind,

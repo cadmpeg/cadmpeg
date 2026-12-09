@@ -5958,7 +5958,404 @@
             "delta": {
               "instance_bodies": [],
               "members": {},
-              "names": [],
+              "names": [
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#LinearPattern:Shape:LinearPattern.Shape.brp:10%40location6"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Face6;:H10,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#LinearPattern:Shape:LinearPattern.Shape.brp:17%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Face1;:H,F;:M;FUS;:H10:1,F;:M(Face1;:M;FUS;:H10:1,F|Face1;_2;:H:3,F;:M;FUS;:H10:1,F|Face1;_3;:H:3,F;:M;FUS;:H10:1,F);RFI;:H10:9,F;:H10,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#LinearPattern:Shape:LinearPattern.Shape.brp:24%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Face5;_3;:H:3,F;:H10,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#LinearPattern:Shape:LinearPattern.Shape.brp:27%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Face3;:H,F;:M;FUS;:H10:1,F;:M(Face3;:M;FUS;:H10:1,F|Face3;_2;:H:3,F;:M;FUS;:H10:1,F|Face3;_3;:H:3,F;:M;FUS;:H10:1,F);RFI;:H10:9,F;:H10,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#LinearPattern:Shape:LinearPattern.Shape.brp:30%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Face4;:H,F;:M;FUS;:H10:1,F;:M(Face4;:M;FUS;:H10:1,F|Face4;_2;:H:3,F;:M;FUS;:H10:1,F|Face4;_3;:H:3,F;:M;FUS;:H10:1,F);RFI;:H10:9,F;:H10,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#LinearPattern:Shape:LinearPattern.Shape.brp:32%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Face2;:H,F;:M;FUS;:H10:1,F;:M(Face2;:M;FUS;:H10:1,F|Face2;_2;:H:3,F;:M;FUS;:H10:1,F|Face2;_3;:H:3,F;:M;FUS;:H10:1,F);RFI;:H10:9,F;:H10,F"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:10%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:20%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:24%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:28%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:30%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:32%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:12%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge3;:H,E;:M;FUS;:H10:1,E;:M(Edge3;:M;FUS;:H10:1,E|Edge3;_2;:H:3,E;:M;FUS;:H10:1,E|Edge3;_3;:H:3,E;:M;FUS;:H10:1,E);RFI;:H10:9,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:14%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge4;_3;:H:3,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:15%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge1;:H,E;:M;FUS;:H10:1,E;:M(Edge1;:M;FUS;:H10:1,E|Edge1;_2;:H:3,E;:M;FUS;:H10:1,E|Edge1;_3;:H:3,E;:M;FUS;:H10:1,E);RFI;:H10:9,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:19%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge11;_3;:H:3,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:21%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge8;_3;:H:3,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:22%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge9;_3;:H:3,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:25%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge5;:H,E;:M;FUS;:H10:1,E;:M(Edge5;:M;FUS;:H10:1,E|Edge5;_2;:H:3,E;:M;FUS;:H10:1,E|Edge5;_3;:H:3,E;:M;FUS;:H10:1,E);RFI;:H10:9,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#LinearPattern:Shape:LinearPattern.Shape.brp:28%40location1"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Edge7;:H,E;:M;FUS;:H10:1,E;:M(Edge7;:M;FUS;:H10:1,E|Edge7;_2;:H:3,E;:M;FUS;:H10:1,E|Edge7;_3;:H:3,E;:M;FUS;:H10:1,E);RFI;:H10:9,E;:H10,E"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:13%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:17%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:18%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:21%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:25%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:3%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:7%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "edge",
+                    "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:8%40location1"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#LinearPattern:Shape:LinearPattern.Shape.brp:11%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Vertex4;_3;:H:3,V;:H10,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#LinearPattern:Shape:LinearPattern.Shape.brp:13%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Vertex2;_3;:H:3,V;:H10,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#LinearPattern:Shape:LinearPattern.Shape.brp:18%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Vertex8;_3;:H:3,V;:H10,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#LinearPattern:Shape:LinearPattern.Shape.brp:20%40location7"
+                  },
+                  {
+                    "native": {
+                      "codec": "fcstd",
+                      "value": {
+                        "kind": "text",
+                        "value": "Vertex6;_3;:H:3,V;:H10,V"
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:12%40location4"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:16%40location4"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:2%40location4"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "vertex",
+                    "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:6%40location4"
+                  },
+                  null
+                ]
+              ],
               "owners": {},
               "poses": [],
               "records": {
@@ -7633,6 +8030,7 @@
           "native_ref": "fcstd:native:object#DatumPoint"
         },
         {
+          "component": "fcstd:model:product_definition#DraftBody:definition",
           "definition": {
             "operation": {
               "kind": "draft",
@@ -7664,6 +8062,23 @@
                       }
                     }
                   ],
+                  "resolved": {
+                    "normal": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 1.0
+                    },
+                    "origin": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 4.0
+                    },
+                    "x_axis": {
+                      "x": 0.0,
+                      "y": 1.0,
+                      "z": 0.0
+                    }
+                  },
                   "resolved_in": {}
                 },
                 "pull": {
@@ -7734,6 +8149,12 @@
                                 "value": "Face1"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "face",
+                                "value": "fcstd:model:face#DraftBase:Shape:DraftBase.Shape.brp:10%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {
@@ -7752,6 +8173,12 @@
                                 "value": "Face2"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "face",
+                                "value": "fcstd:model:face#DraftBase:Shape:DraftBase.Shape.brp:20%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {
@@ -7781,6 +8208,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#DraftBody:definition",
           "definition": {
             "operation": {
               "kind": "stored",
@@ -7848,6 +8276,7 @@
           "native_ref": "fcstd:native:object#ExtrusionProfile"
         },
         {
+          "component": "fcstd:model:product_definition#HoleBody:definition",
           "definition": {
             "operation": {
               "kind": "hole",
@@ -7985,6 +8414,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#HoleBody:definition",
           "definition": {
             "operation": {
               "kind": "stored",
@@ -8010,6 +8440,7 @@
           }
         },
         {
+          "component": "fcstd:model:product_definition#HoleBody:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -8021,6 +8452,7 @@
           "native_ref": "fcstd:native:object#HoleProfile"
         },
         {
+          "component": "fcstd:model:product_definition#PatternBody:definition",
           "definition": {
             "operation": {
               "kind": "pattern",
@@ -8497,6 +8929,7 @@
           "native_ref": "fcstd:native:object#PartFillet"
         },
         {
+          "component": "fcstd:model:product_definition#PatternBody:definition",
           "definition": {
             "operation": {
               "kind": "primitive",
@@ -8973,7 +9406,3578 @@
           "native_ref": "fcstd:native:object#ThicknessBase"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#DraftBody:Shape:DraftBody.Shape.brp:10%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:G;DFT;:H7:1,F;:Hb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#DraftBody:Shape:DraftBody.Shape.brp:20%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:G;DFT;:H7:1,F;:Hb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#DraftBody:Shape:DraftBody.Shape.brp:24%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:M;DFT;:H7:1,F;:Hb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#DraftBody:Shape:DraftBody.Shape.brp:28%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face4;:M;DFT;:H7:1,F;:Hb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#DraftBody:Shape:DraftBody.Shape.brp:30%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face5;:M;DFT;:H7:1,F;:Hb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#DraftBody:Shape:DraftBody.Shape.brp:32%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face6;:M;DFT;:H7:1,F;:Hb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:10%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:Hc,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:17%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:Hc,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:25%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face6;:M;CUT;:Hc:1,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:30%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face4;:Hc,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:33%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face5;:Hc,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:35%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:Hc,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:40%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M2;MAK;:Hd:2,F;:He,F;:M;CUT;:He:1,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:45%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M3;MAK;:Hd:2,F;:He,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#HoleBody:Shape:HoleBody.Shape.brp:50%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M4;MAK;:Hd:2,F;:He,F;:Hf,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Loft:Shape:Loft.Shape.brp:11%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#23:1;:L;LFT;:H4:1,F;:L;LFT;:H3:6,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Loft:Shape:Loft.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G#1f;LFT;:H4:5,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Loft:Shape:Loft.Shape.brp:9%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#21:1;:L;LFT;:H4:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Mirror:Shape:Mirror.Shape.brp:11%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:M;MIR;:Ha:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Mirror:Shape:Mirror.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:M;MIR;:Ha:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Mirror:Shape:Mirror.Shape.brp:9%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:M;MIR;:Ha:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:10%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:M;CHF;:H9:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:19%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face6;:M;CHF;:H9:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:24%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:29%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face4;:H9,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:34%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face5;:M;CHF;:H9:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:37%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:M;CHF;:H9:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartChamfer:Shape:PartChamfer.Shape.brp:39%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:H9,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:10%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:M;FLT;:H8:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:19%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face6;:M;FLT;:H8:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:24%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:29%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face4;:H8,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:34%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face5;:M;FLT;:H8:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:37%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:M;FLT;:H8:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PartFillet:Shape:PartFillet.Shape.brp:39%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:H8,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:10%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:H10,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:20%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:H10,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:24%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:H10,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:28%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face4;:H10,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:30%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face5;:H10,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#PatternBody:Shape:PatternBody.Shape.brp:32%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face6;:H10,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Revolution:Shape:Revolution.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#5:1;:G;RVL;:H1:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Sweep:Shape:Sweep.Shape.brp:12%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2a:2;:G#2b;SWP;:H5:5,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Sweep:Shape:Sweep.Shape.brp:14%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#31:1;:U2;SWP;:H6:2,V;:L;SWP;:H5:7,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Sweep:Shape:Sweep.Shape.brp:16%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#32:2;:U2;SWP;:H6:2,V;:L;SWP;:H5:7,F;:L;SWP;:H5:8,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Sweep:Shape:Sweep.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2a:1;:G#28;SWP;:H5:5,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:12%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:2;:G;MAK;:H2:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:17%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:3;:G;MAK;:H2:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:20%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:4;:G;MAK;:H2:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:27%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:1;:G2;MAK;:H2:2,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:32%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:2;:G2;MAK;:H2:2,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:37%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:3;:G2;MAK;:H2:2,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:40%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:4;:G2;MAK;:H2:2,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:42%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#1b:1;:L#19;MAK;:H2:5,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:44%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#1d:1;:L#1c;MAK;:H2:5,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#10:1;:G;MAK;:H2:1,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:13%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:2;:U;DFT;:H7:1,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:15%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:2;:U2;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:17%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:2;:U3;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:18%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:2;:U4;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:21%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3f:3;:U;DFT;:H7:1,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:22%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3f:3;:U3;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:25%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3f:4;:U;DFT;:H7:1,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:26%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3f:4;:U3;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:3%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:1;:U;DFT;:H7:1,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:1;:U2;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:1;:U3;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#DraftBody:Shape:DraftBody.Shape.brp:8%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3d:1;:U4;DFT;:H7:2,E;:Hb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:12%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge9;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:14%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge5;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:15%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge10;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:19%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge12;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:20%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge6;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:23%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M2;MAK;:Hd:2,F;:U;MAK;:Hd:1,E;:He,E;:M;CUT;:He:1,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:27%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge11;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:28%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge7;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:3%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:31%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge8;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:37%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M2;MAK;:Hd:2,F;:U3;MAK;:Hd:2,E;:He,E;:M;CUT;:He:1,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:38%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M2;MAK;:Hd:2,F;:U2;MAK;:Hd:2,E;:He,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:42%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M3;MAK;:Hd:2,F;:U2;MAK;:Hd:2,E;:He,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:43%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M3;MAK;:Hd:2,F;:U3;MAK;:Hd:2,E;:He,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:47%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M4;MAK;:Hd:2,F;:U2;MAK;:Hd:2,E;:He,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:48%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M4;MAK;:Hd:2,F;:U3;MAK;:Hd:2,E;:He,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:5%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:7%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#HoleBody:Shape:HoleBody.Shape.brp:8%40location12"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge4;:Hc,E;:Hf,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Loft:Shape:Loft.Shape.brp:2%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:H4,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Loft:Shape:Loft.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:G#1e;LFT;:H4:5,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Loft:Shape:Loft.Shape.brp:5%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:H3,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Mirror:Shape:Mirror.Shape.brp:2%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M;MIR;:Ha:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Mirror:Shape:Mirror.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:M;MIR;:Ha:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Mirror:Shape:Mirror.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:M;MIR;:Ha:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:12%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U4;CHF;:H9:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:14%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge12;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:16%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge10;:M;CHF;:H9:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:17%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge6;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:21%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U;CHF;:H9:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:22%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U3;CHF;:H9:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:26%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge11;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:27%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge7;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:3%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:M;CHF;:H9:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:31%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge9;:M;CHF;:H9:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:32%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge8;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:35%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge5;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U2;CHF;:H9:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:7%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:H9,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartChamfer:Shape:PartChamfer.Shape.brp:8%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge4;:M;CHF;:H9:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:12%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U4;FLT;:H8:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:14%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge12;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:16%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge10;:M;FLT;:H8:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:17%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge6;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:21%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U;FLT;:H8:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:22%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U3;FLT;:H8:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:26%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge11;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:27%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge7;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:3%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:M;FLT;:H8:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:31%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge9;:M;FLT;:H8:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:32%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge8;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:35%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge5;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U2;FLT;:H8:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:7%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:H8,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PartFillet:Shape:PartFillet.Shape.brp:8%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge4;:M;FLT;:H8:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:13%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge5;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:15%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge6;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:17%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge7;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:18%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge8;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:21%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge9;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:22%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge10;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:25%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge11;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:26%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge12;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:3%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#PatternBody:Shape:PatternBody.Shape.brp:8%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge4;:H10,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Revolution:Shape:Revolution.Shape.brp:2%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2;:G;RVL;:H1:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Revolution:Shape:Revolution.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3;:G;RVL;:H1:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Revolution:Shape:Revolution.Shape.brp:5%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#7:1;:U;RVL;:H1:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Revolution:Shape:Revolution.Shape.brp:5%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#5:1;:H1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:3%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "g1;SKT"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Sweep:Shape:Sweep.Shape.brp:10%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#27:2;:G;SWP;:H5:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Sweep:Shape:Sweep.Shape.brp:3%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:G;SWP;:H6:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Sweep:Shape:Sweep.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#25:1;:G;SWP;:H5:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Sweep:Shape:Sweep.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#25:2;:G;SWP;:H5:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Sweep:Shape:Sweep.Shape.brp:9%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:G2;SWP;:H6:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:10%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:3;:G;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:14%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#12:3;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:14%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:H2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:15%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:4;:G;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:18%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#12:4;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:18%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge4;:H2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:22%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:2;:G2;MAK;:H2:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:24%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#14:1;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:25%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:1;:G2;MAK;:H2:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:29%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:3;:G2;MAK;:H2:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:3%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#12:1;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:3%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:H2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:30%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#14:2;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:34%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:4;:G2;MAK;:H2:2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:35%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#14:3;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:38%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#14:4;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:2;:G;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:5%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#d:1;:G;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:9%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#12:2;:U;MAK;:H2:1,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:9%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:H2,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:1%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#41:1;:U2;DFT;:H7:2,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:11%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#41:2;:U2;DFT;:H7:2,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:12%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#43:2;:U2;DFT;:H7:2,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:14%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#41:2;:U;DFT;:H7:1,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:16%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#45:2;:U2;DFT;:H7:2,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:2%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#43:1;:U2;DFT;:H7:2,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:4%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#41:1;:U;DFT;:H7:1,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#DraftBody:Shape:DraftBody.Shape.brp:6%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#45:1;:U2;DFT;:H7:2,V;:Hb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:1%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:11%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex6;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:13%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex5;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:18%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex7;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:2%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex2;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:22%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M2;MAK;:Hd:2,F;:U3;MAK;:Hd:2,E;:U;MAK;:Hd:1,V;:He,V;:M;CUT;:He:1,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:26%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex8;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:36%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M2;MAK;:Hd:2,F;:U2;MAK;:Hd:2,E;:U;MAK;:Hd:1,V;:He,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:4%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex3;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:41%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M3;MAK;:Hd:2,F;:U2;MAK;:Hd:2,E;:U;MAK;:Hd:1,V;:He,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:46%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:M4;MAK;:Hd:2,F;:U2;MAK;:Hd:2,E;:U;MAK;:Hd:1,V;:He,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#HoleBody:Shape:HoleBody.Shape.brp:6%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex4;:Hc,V;:Hf,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Loft:Shape:Loft.Shape.brp:1%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:H4,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Loft:Shape:Loft.Shape.brp:3%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:H3,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Mirror:Shape:Mirror.Shape.brp:1%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:M;MIR;:Ha:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Mirror:Shape:Mirror.Shape.brp:3%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex2;:M;MIR;:Ha:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:1%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U2;CHF;:H9:2,E;:U2;CHF;:H9:2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:11%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U3;CHF;:H9:2,E;:U2;CHF;:H9:2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:13%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex7;:H9,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:15%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex5;:H9,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:2%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex3;:H9,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:20%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U3;CHF;:H9:2,E;:U;CHF;:H9:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:25%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex8;:H9,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:30%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex6;:H9,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;CHF;:H9:1,F;:U2;CHF;:H9:2,E;:U;CHF;:H9:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartChamfer:Shape:PartChamfer.Shape.brp:6%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex4;:H9,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:1%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U2;FLT;:H8:2,E;:U2;FLT;:H8:2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:11%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U3;FLT;:H8:2,E;:U2;FLT;:H8:2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:13%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex7;:H8,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:15%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex5;:H8,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:2%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex3;:H8,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:20%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U3;FLT;:H8:2,E;:U;FLT;:H8:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:25%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex8;:H8,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:30%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex6;:H8,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:G;FLT;:H8:1,F;:U2;FLT;:H8:2,E;:U;FLT;:H8:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PartFillet:Shape:PartFillet.Shape.brp:6%40location6"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex4;:H8,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:1%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:11%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex5;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:12%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex6;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:14%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex7;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:16%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex8;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:2%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex2;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:4%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex3;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#PatternBody:Shape:PatternBody.Shape.brp:6%40location4"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex4;:H10,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Revolution:Shape:Revolution.Shape.brp:1%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#9:2;:U;RVL;:H1:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Revolution:Shape:Revolution.Shape.brp:1%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2:1;:H1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Revolution:Shape:Revolution.Shape.brp:3%40location10"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#a:3;:U;RVL;:H1:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Revolution:Shape:Revolution.Shape.brp:3%40location11"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#3:2;:H1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:1%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "g1v1;SKT"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:2%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "g1v2;SKT"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Sweep:Shape:Sweep.Shape.brp:1%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2d:1;:U;SWP;:H6:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Sweep:Shape:Sweep.Shape.brp:2%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2f:1;:U;SWP;:H6:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Sweep:Shape:Sweep.Shape.brp:8%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#2f:1;:U2;SWP;:H6:2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:1%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:H2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:1%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#16:1;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:13%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex4;:H2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:13%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#16:4;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:2%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex2;:H2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:2%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#16:2;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:21%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#18:2;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:23%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#18:1;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:28%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#18:3;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:33%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#18:4;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:8%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex3;:H2,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:8%40location9"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "#16:3;:U;MAK;:H2:1,V"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -37266,7 +41270,89 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#DraftBody:container",
+          "name": "fcstd:native:object#DraftBody",
+          "native_ref": "fcstd:native:object#DraftBody",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#DraftBody:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "id": "fcstd:model:occurrence#HoleBody:container",
+          "name": "fcstd:native:object#HoleBody",
+          "native_ref": "fcstd:native:object#HoleBody",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#HoleBody:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        },
+        {
+          "id": "fcstd:model:occurrence#PatternBody:container",
+          "name": "fcstd:native:object#PatternBody",
+          "native_ref": "fcstd:native:object#PatternBody",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#PatternBody:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -37275,32 +41361,87 @@
       "product_definitions": [
         {
           "bodies": [
-            "fcstd:model:body#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:4%40location1",
-            "fcstd:model:body#Revolution:Shape:Revolution.Shape.brp:8%40location1",
+            "fcstd:model:body#DraftBody:Shape:DraftBody.Shape.brp:34%40location1"
+          ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#DraftBody:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "DraftBody",
+          "native_ref": "fcstd:native:object#DraftBody",
+          "occurrences": [],
+          "source_name": "DraftBody",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [
+            "fcstd:model:body#HoleBody:Shape:HoleBody.Shape.brp:53%40location1"
+          ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#HoleBody:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "HoleBody",
+          "native_ref": "fcstd:native:object#HoleBody",
+          "occurrences": [],
+          "source_name": "HoleBody",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [
+            "fcstd:model:body#PatternBody:Shape:PatternBody.Shape.brp:34%40location1"
+          ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#PatternBody:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "PatternBody",
+          "native_ref": "fcstd:native:object#PatternBody",
+          "occurrences": [],
+          "source_name": "PatternBody",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [
+            "fcstd:model:body#ChamferBase:Shape:ChamferBase.Shape.brp:34%40location1",
+            "fcstd:model:body#DressupBase:Shape:DressupBase.Shape.brp:34%40location1",
             "fcstd:model:body#ExtrusionProfile:Shape:ExtrusionProfile.Shape.brp:9%40location1",
-            "fcstd:model:body#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:46%40location1",
+            "fcstd:model:body#Loft:Shape:Loft.Shape.brp:13%40location1",
             "fcstd:model:body#LoftSectionA:Shape:LoftSectionA.Shape.brp:3%40location1",
             "fcstd:model:body#LoftSectionB:Shape:LoftSectionB.Shape.brp:3%40location1",
-            "fcstd:model:body#Loft:Shape:Loft.Shape.brp:13%40location1",
+            "fcstd:model:body#Mirror:Shape:Mirror.Shape.brp:13%40location1",
+            "fcstd:model:body#MirrorBase:Shape:MirrorBase.Shape.brp:13%40location1",
+            "fcstd:model:body#PartChamfer:Shape:PartChamfer.Shape.brp:42%40location1",
+            "fcstd:model:body#PartFillet:Shape:PartFillet.Shape.brp:42%40location1",
+            "fcstd:model:body#Revolution:Shape:Revolution.Shape.brp:8%40location1",
+            "fcstd:model:body#RevolutionProfile:Shape:RevolutionProfile.Shape.brp:4%40location1",
+            "fcstd:model:body#Sweep:Shape:Sweep.Shape.brp:18%40location1",
             "fcstd:model:body#SweepSection:Shape:SweepSection.Shape.brp:3%40location1",
             "fcstd:model:body#SweepSpine:Shape:SweepSpine.Shape.brp:6%40location1",
-            "fcstd:model:body#Sweep:Shape:Sweep.Shape.brp:18%40location1",
-            "fcstd:model:body#DressupBase:Shape:DressupBase.Shape.brp:34%40location1",
-            "fcstd:model:body#PartFillet:Shape:PartFillet.Shape.brp:42%40location1",
-            "fcstd:model:body#ChamferBase:Shape:ChamferBase.Shape.brp:34%40location1",
-            "fcstd:model:body#PartChamfer:Shape:PartChamfer.Shape.brp:42%40location1",
-            "fcstd:model:body#ThicknessBase:Shape:ThicknessBase.Shape.brp:34%40location1",
+            "fcstd:model:body#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:46%40location1",
             "fcstd:model:body#Thickness:Shape:Thickness.Shape.brp:66",
-            "fcstd:model:body#MirrorBase:Shape:MirrorBase.Shape.brp:13%40location1",
-            "fcstd:model:body#Mirror:Shape:Mirror.Shape.brp:13%40location1",
-            "fcstd:model:body#DraftBody:Shape:DraftBody.Shape.brp:34%40location1",
-            "fcstd:model:body#HoleBody:Shape:HoleBody.Shape.brp:53%40location1",
-            "fcstd:model:body#PatternBody:Shape:PatternBody.Shape.brp:34%40location1"
+            "fcstd:model:body#ThicknessBase:Shape:ThicknessBase.Shape.brp:34%40location1"
           ],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#DraftBody:container",
+            "fcstd:model:occurrence#HoleBody:container",
+            "fcstd:model:occurrence#PatternBody:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"

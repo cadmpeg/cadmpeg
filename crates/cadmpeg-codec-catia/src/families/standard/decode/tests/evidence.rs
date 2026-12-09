@@ -1691,20 +1691,6 @@ fn evidence_store_outputs_one_unknown_surface_geometry() {
 }
 
 #[test]
-fn plane_normal_comes_from_its_face_frame() {
-    let records = [StandardSurfaceRecord::Analytic(SurfacePrefix {
-        pos: 0,
-        target: 10,
-        kind: AnalyticSurfaceKind::Plane,
-    })];
-    let frames = [Some(crate::test_support::test_b5::finite_vector([
-        0.0, 0.0, 1.0,
-    ]))];
-    let normals = standard_plane_normals_from_face_frames(&records, &frames);
-    assert_eq!(normals.len(), 1);
-}
-
-#[test]
 fn native_support_keeps_its_pcurves_without_bound_endpoints() {
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(

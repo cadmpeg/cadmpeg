@@ -5,11 +5,13 @@
 //! `serde_json::to_value` tree of a record of finite numbers: object keys in
 //! key order at every depth, and the `Value` scalar conventions (an `f32`
 //! widens to `f64`, an integer map key becomes its decimal string). It adds the
-//! three admissions the plain value serializer does not make: a NaN or
+//! four admissions the plain value serializer does not make: a NaN or
 //! infinite number is refused by its member path, where `serde_json::to_value`
-//! writes `null`; object keys must be distinct; and a `RawValue` payload is
-//! read through one-container replay, so a record nested deeper than the JSON
-//! parser's recursion limit is still admitted.
+//! writes `null`; object keys must be distinct; an object key that begins with
+//! the name of `RawValue`'s struct protocol is refused, because `serde_json`
+//! refuses raw JSON text that holds such an object; and a `RawValue` payload
+//! is read through one-container replay, so a record nested deeper than the
+//! JSON parser's recursion limit is still admitted.
 //!
 //! Every value is written in place into one output buffer. An object's members
 //! are written in arrival order; when they did not arrive in key order, the
@@ -951,6 +953,11 @@ impl<'o> CanonMap<'_, 'o> {
         key: Cow<'static, str>,
         value: &T,
     ) -> Result<(), Error> {
+        if key.starts_with(RAW_VALUE_STRUCT) {
+            return Err(CanonError::Message(format!(
+                "object key {key} begins with the reserved RawValue protocol name"
+            )));
+        }
         let members = &mut self.members;
         let after_last = members.entries.last().is_none_or(|(last, _)| key > *last);
         let position = members.place(&key, after_last)?;

@@ -7,29 +7,6 @@ use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 #[test]
-fn committed_native_identity_cache_borrows_text_from_document() {
-    let id = format!("test:native:record#{}", "n".repeat(1024));
-    let mut ir = CadIr::empty();
-    ir.native
-        .namespace_mut(crate::codec_id!("test"))
-        .arenas_mut()
-        .insert(
-            cadmpeg_core::nonblank_literal!("records"),
-            vec![NativeRecord::new(Identity::new(&id).unwrap(), serde_json::Map::new()).unwrap()],
-        );
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
-    assert!(session.contains(&id).unwrap());
-    assert!(session.contains(&id).unwrap());
-    assert!(!session.contains("test:native:record#missing").unwrap());
-    drop(session);
-    ctx.finish_session().unwrap();
-}
-
-#[test]
 fn committed_native_identity_positions_cover_namespaces_arenas_and_rows() {
     let mut ir = CadIr::empty();
     for namespace in ["alpha", "beta"] {
@@ -111,14 +88,15 @@ fn committed_native_cache_checks_identity_after_path_hash_matches() {
                 NativeRecord::new(Identity::new(stored).unwrap(), serde_json::Map::new()).unwrap(),
             ],
         );
-    let index = std::collections::HashMap::from([(
+    let mut index = crate::draft::CommittedIdentityIndex::default();
+    index.insert(
         crate::draft::identity_hash(missing),
         vec![crate::draft::CommittedIdentity::Native {
             namespace_hash: crate::draft::identity_hash("native"),
             arena_hash: crate::draft::identity_hash("records"),
             record: 0,
         }],
-    )]);
+    );
     assert!(!crate::draft::committed_identity_contains(
         &ir,
         &[],

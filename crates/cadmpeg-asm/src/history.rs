@@ -457,7 +457,7 @@ pub fn decode_record_archive(
     width: RefWidth,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
     decode_record_archive_with_preframed::<std::collections::hash_map::RandomState>(
-        ctx, states, bytes, width, None, None,
+        ctx, states, bytes, width, None,
     )
 }
 
@@ -477,9 +477,21 @@ pub struct FramedSpan {
 
 /// Variant of [`decode_record_archive`] that reuses already-framed history
 /// records keyed by byte offset when their span and name match the stream,
-/// and the active records of `active` when it frames the same span with the
-/// same width.
+/// avoiding redundant lexing of archived records.
 pub fn decode_record_archive_with_preframed<S: std::hash::BuildHasher>(
+    ctx: &DecodeContext<'_>,
+    states: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    width: RefWidth,
+    preframed: Option<&mut HashMap<usize, Record, S>>,
+) -> Result<Option<RecordArchiveFrames>, CodecError> {
+    decode_record_archive_with_frames(ctx, states, bytes, width, None, preframed)
+}
+
+/// Variant of [`decode_record_archive_with_preframed`] that also takes the
+/// active records of `active` when it frames the same span with the same
+/// width.
+pub fn decode_record_archive_with_frames<S: std::hash::BuildHasher>(
     ctx: &DecodeContext<'_>,
     states: &[DeltaStateView<'_>],
     bytes: &[u8],

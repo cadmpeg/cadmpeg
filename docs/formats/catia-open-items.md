@@ -309,7 +309,7 @@ terminal meaning remain unresolved. Exact framing does not supply those roles.
 
 **Known.** `catia.md` §6.3 "A B-family scalar class-`25` parameter map" defines the complete affine and sampled maps, allocation addressing forms, sites, fit tolerance, and adjacent class-`06` use-pair framing. The same section defines the target and source representation order and the width-coded allocation addresses. B-family class `25` and A8 class `25` have separate headers and payloads. Two-operand scalar maps retain exact sample pairing and source positions. The separate A8 sampled parameter map is defined in §6.7. An A-family scalar sampled map can carry more than twelve site pairs. Its operands select the same representations as its class-`62` owner occurrences.
 
-**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84` separately. Obtain a complete witness before admitting an unlisted scalar selector.
+**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84`, as well as the `82 <ref1> <ref2> 0a 05 00` dual-carrier extrusion directrix selector (`0x0005`) and field roles, separately. Obtain a complete witness before admitting an unlisted scalar selector.
 
 **Conflict.** A record-distance reading and a weighted-address reading can select different wrappers for a backward-distance operand. Their parameter ranges do not distinguish the alternatives when the selected wrappers have no evaluable domain.
 
@@ -544,7 +544,7 @@ different, independently constrained orientation route.
 
 **Question.** Which detection and variant productions admit `.CATProduct`, `.CATShape`, and `.cgr` documents, and which production transfers their assembly or tessellated structure?
 
-**Known.** `container.rs:1090` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:112` scores that admission `High`. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:370` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
+**Known.** `container.rs:1408` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:110` scores that admission `High`. `catia.md` §3.1 and `container.rs:1320` (`classify_v5_with_outer`) classify outer container declarations and directory signatures into `CATPart`, `CATProduct`, `CGR`, `CATShape`, `CATDrawing`, or `unknown`. `ContainerSummary` reports the classified kind, `identify_variant` still runs for every `V5_CFV2` container so nested freeform surfaces are not withheld, and `source.non-part-document-kind` is charged alongside the summary and decode route. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:316` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
 
 **Need.** A CATProduct, CATShape, or CGR specimen and an explicit admission decision must establish whether those kinds decode, which variant each selects, and whether occurrences, placements, or tessellation transfer. A shared container magic leaves product structure undecoded.
 
@@ -555,6 +555,14 @@ different, independently constrained orientation route.
 **Known.** `catia.md` §1 and `container.rs:1696` (`identify_variant`) state the precedence: a coherent E5 walk supersedes a partial FBB-only spine but not a complete standard spine. Every dialect-registry witness fixture selects one variant at a time: `fbb_only_fallthrough.catpart` witnesses `catia:fbb-only` and `e5_circle.catpart` witnesses `catia:e5-stream`. A fixture with both a partial spine and a coherent walk is still missing.
 
 **Need.** A frozen coexistence fixture must pin the E5 route selection and its golden snapshots before the precedence rule counts as covered. The documented precedence and the single-variant witnesses leave the coexistence branch uncovered.
+
+### CN-05. Width-2 FBB delimiter trailing bytes
+
+**Question.** What meanings do byte 2 and bytes 5–7 carry in a width-2 FBB edge-table delimiter?
+
+**Known.** `catia.md` §10 states that a width-2 delimiter is `10 F4 04 ff ff 00 00 00`, where the high nibble `F` is a nonzero family discriminator other than `2`, and both delimiters in one stream carry the same discriminator. Whether byte 2 can take values other than `04` or bytes 5–7 can take nonzero values as a variable lane when both delimiters of a stream match byte-for-byte is unestablished; the decoder admits only `04` at byte 2 and `00 00 00` at bytes 5–7.
+
+**Need.** A width-2 FBB-only specimen with non-`04` byte 2 or nonzero bytes 5–7 must establish the field roles and whether both tables require byte-for-byte equality or only equal family nibbles before widening the delimiter gate.
 
 ## 8. Appearance
 
@@ -596,3 +604,57 @@ limits do not establish the endpoint parameters of an operand-only side.
 sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
+
+### SN-42. `b2 03 2c` extrusion tail flags, `b2 03 27` extended bitmasks, and `a5 03 39` 48-byte tail
+
+**Question.** What roles do 8-byte or non-direct 2-byte tails on `b2 03 2c` extrusions carry, which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes, and what is the field layout of the 48-byte `a5 03 39` tail?
+
+**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`, and direct `b2 03 2c` extrusions with controls `05 05` or `[01|05, 29]`. Consolidated `b2 03 2c` carriers with other controls or 8-byte tails and `a5 03 39` guide-curve surfaces return `None` in journal carrier binding until settled.
+
+**Need.** Author extrusions with varied draft/extension limits and bitmask planes across tilted axes and compare the tail bytes and layout masks.
+
+### SN-43. Zero-thickness standard plane normal sign and antipodal semicircle fallback
+
+**Question.** Which stored record field resolves the normal sign of an axis-aligned zero-thickness standard plane lacking a trim frame or `b2 03 27` carrier, and which witness resolves antipodal semicircle pairs lacking differing opposite face centers?
+
+**Known.** The decoder assigns the zero-thickness plane normal sign relative to the part AABB center with `geometry.plane-normal-inferred` and assigns ambiguous antipodal semicircles from loop ordering with `geometry.antipodal-semicircle-inferred`.
+
+**Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
+
+### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
+
+**Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?
+
+**Known.** `catia.md` §3.6 defines the 42-byte `BagRep` header (`04 FD FF`, `has_sphere` at `+3`, `entity_id` at `+28`, `kind` at `+32`, `vis_byte` at `+34`, `child_count` at `+38`) and 32-byte `3DRep` header (`cgm_allocation_end` at `+28`). The decoder skips both reserved regions and treats any ancestor `NoShow` or `vis_byte == 0` as hidden.
+
+**Need.** Save nested `PartBody`, `HybridBody`, and `Geometrical Set` containers with bounding spheres enabled and disabled, and toggle parent vs child Show/NoShow states to settle the reserved header fields and override precedence.
+
+### CN-04. `7C0B` per-entity property opcodes
+
+**Question.** Which visualization attributes correspond to `7C0B` per-entity value packets outside `VPGlobal` (`0x83..=0x86`, `0x87 E6..=E9`, `0x8C`/`0x8F`, `0x8E EE`, `0x8E E5`)?
+
+**Known.** `catia.md` §7.4 defines the per-entity property framing and `VPGlobal` inline visibility bits (`0x01` present, `0x08` `NoShow`). Other packets are skipped structurally while matching catalog keys.
+
+**Need.** Toggle color, transparency, line type, thickness, and rendering attributes on individual bodies and compare the resulting `7C0B` property key selectors and value packets.
+
+### EX-01. Sheet offset-extrusion parameter correspondence
+
+**Question.** Which relation maps the result U coordinate of a sheet-owned
+class-`2c` extrusion onto its class-`14` source directrix, and which bounds
+control continuation beyond the declared base surface chart?
+
+**Known.** The class-`14` record stores a source interval, signed offset,
+unit normal, and result interval. Its source reference can select a
+class-`23` identity map between two class-`20` pcurves. A containing
+class-`30` kind-`21` record stores the extrusion result bounds. Source and
+result intervals can have different endpoints. The source pcurve retains
+its knot domain separately from the result and face-ring bounds. The retained
+extrusion chart uses the per-axis union of its stated bounds and the face-ring
+rectangle. This union can extend the extrusion axis even when the source and
+result directrix intervals agree. This ring contribution charges
+`geometry.parameter-map-accuracy-inferred`.
+
+**Need.** Save an extrusion of a curved offset directrix with shifted and
+rescaled parameter intervals, then change its trim bounds. Compare the
+class-`14` intervals, source pcurve, base surface limits, ring curves and
+model-space vertices to identify the map and permitted continuation.

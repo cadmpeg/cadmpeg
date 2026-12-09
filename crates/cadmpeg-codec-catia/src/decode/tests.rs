@@ -419,3 +419,86 @@ fn unresolved_outer_stream_identity_withholds_every_modeling_graph() {
         loss.code == crate::loss::CatiaLossCode::HistoryModelingScopeUnresolved.kind()
     }));
 }
+
+#[test]
+fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
+    let bytes = crate::test_support::test_container::standard_catpart_from_streams(
+        &[],
+        &crate::test_support::test_b2::b2_line_profile_stream(),
+    );
+    crate::test_support::with_service_context(|ctx| {
+        let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+        let fallback = crate::families::try_decode_wire_fallback(
+            ctx,
+            &scan,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("wire decode")
+        .expect("wire result");
+        let mut ir = fallback.ir.clone();
+        ir.geometry.edges.clear();
+        let shell = &ir.geometry.shells[0];
+        ir.geometry.shells[0] = cadmpeg_ir::topology::Shell::with_members(
+            shell.id.clone(),
+            ir.geometry.regions[0].id.clone(),
+            Vec::new(),
+            ir.geometry
+                .vertices
+                .iter()
+                .map(|vertex| vertex.id.clone())
+                .collect(),
+        );
+        let mut unique_curve = ir.geometry.curves[0].clone();
+        unique_curve.id =
+            cadmpeg_ir::ids::CurveId::mint("catia:test:curve#standard-only".to_owned())
+                .expect("curve id");
+        ir.geometry.curves.push(unique_curve.clone());
+        let standard = crate::families::FamilyOutput {
+            ir: ir.clone(),
+            report: cadmpeg_ir::codec::DecodeBody::new(
+                cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
+            ),
+            annotations: fallback.annotations.clone(),
+            unknowns: Vec::new(),
+            given_up: Vec::new(),
+            admitted_model_entities: 0,
+        };
+        let output = super::merge_standard_with_wire(ctx, standard, fallback).expect("merge");
+        assert_eq!(output.ir.geometry.edges.len(), 1);
+        assert_eq!(output.ir.geometry.points.len(), 4);
+        assert_eq!(output.ir.geometry.vertices.len(), 4);
+        assert_eq!(output.ir.geometry.bodies.len(), 2);
+        assert_eq!(output.ir.geometry.curves.len(), 2);
+        assert!(output.ir.geometry.curves.contains(&unique_curve));
+        for point in ir.geometry.points {
+            assert!(output.ir.geometry.points.contains(&point));
+        }
+        for vertex in ir.geometry.vertices {
+            assert!(output.ir.geometry.vertices.contains(&vertex));
+        }
+        let notes: Vec<_> = output
+            .report
+            .losses
+            .iter()
+            .filter(|note| {
+                note.code == crate::loss::CatiaLossCode::TopologyStandardPointsUnlinked.kind()
+            })
+            .collect();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].message,
+            "Standard vertices and points remain unlinked to the wire edges."
+        );
+        assert!(!output.report.losses.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometryBrepNotTransferred.kind()
+        }));
+        let mut merged = output.ir;
+        cadmpeg_ir::examples::add_document_root(&mut merged);
+        merged.finalize();
+        let validation = cadmpeg_ir::validate_neutral(&merged).expect("validate");
+        assert!(validation.is_ok(), "{:?}", validation.findings);
+    });
+}

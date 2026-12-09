@@ -64,9 +64,16 @@ pub(crate) fn nurbs_surface_parameter_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
-    Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
-        ctx, surface, point, seed,
-    )?)
+    let key = super::inverse_cache::key(&(
+        surface,
+        [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
+        seed.map(|p| [p.u.to_bits(), p.v.to_bits()]),
+    ));
+    super::inverse_cache::surface(key, || {
+        Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+            ctx, surface, point, seed,
+        )?)
+    })
 }
 
 pub(crate) fn nurbs_surface_partials(
@@ -369,6 +376,11 @@ mod tests {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
+    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
+    const EPS_SAME_POINT_E9: f64 = 1.0e-9;
+    const EPS_COORD: f64 = 1.0e-12;
+    const EPS_DERIVATIVE: f64 = 1.0e-12;
+
     /// A dense wavy cubic patch grid whose global inversion of an off-surface
     /// point needs more than the local solver slice.
     fn dense_wavy_surface() -> NurbsSurface {
@@ -417,8 +429,8 @@ mod tests {
         let point = Point3::new(5003.0, 5000.0, 5001.0);
         let (foot, normal) =
             super::analytic_surface_foot(&cylinder, point).expect("the foot converges");
-        assert!(foot.distance(Point3::new(5002.0, 5000.0, 5001.0)) < 1e-9);
-        assert!((normal.x - 1.0).abs() < 1e-12);
+        assert!(foot.distance(Point3::new(5002.0, 5000.0, 5001.0)) < EPS_SAME_POINT_E9);
+        assert!((normal.x - 1.0).abs() < EPS_COORD);
     }
 
     #[test]
@@ -455,9 +467,9 @@ mod tests {
                 .unwrap()
                 .into_raw();
                 let gap = |left: Vector3, right: Vector3| (left - right).norm();
-                assert!(fast.point.distance(exact.point) < 1e-12);
-                assert!(gap(fast.du, exact.du) < 1e-12);
-                assert!(gap(fast.dv, exact.dv) < 1e-12);
+                assert!(fast.point.distance(exact.point) < EPS_SAME_POINT_E12);
+                assert!(gap(fast.du, exact.du) < EPS_DERIVATIVE);
+                assert!(gap(fast.dv, exact.dv) < EPS_DERIVATIVE);
             }
         }
     }

@@ -1906,6 +1906,25 @@ pub(crate) enum SketchCurveGeometry {
         /// End angle in radians, measured from `reference_direction`.
         end_angle: Angle,
     },
+    /// An elliptical arc or a full ellipse. Its point at the parameter `t` is
+    /// `center + major_radius cos t major_direction + minor_radius sin t
+    /// minor_direction`, from `start_parameter` to `end_parameter`.
+    Ellipse {
+        /// Ellipse center in sketch space, millimetres.
+        center: FinitePoint3,
+        /// Major axis direction; the decoder admits a norm within `1e-9` of one.
+        major_direction: UnitVector3,
+        /// Minor axis direction, perpendicular to `major_direction`.
+        minor_direction: UnitVector3,
+        /// Major radius in millimetres.
+        major_radius: PositiveLength,
+        /// Minor radius in millimetres, at most `major_radius`.
+        minor_radius: PositiveLength,
+        /// Start parameter in radians.
+        start_parameter: Angle,
+        /// End parameter in radians.
+        end_parameter: Angle,
+    },
     /// A NURBS (procedural spline) curve.
     Nurbs {
         /// Record index of the underlying carrier geometry, when the NURBS record
@@ -1917,6 +1936,14 @@ pub(crate) enum SketchCurveGeometry {
         /// Record index of the NURBS subtype record.
         subtype_record_index: u32,
         /// Admitted degree, fit tolerance, knots and poles; source scalar width is eight.
+        geometry: SketchNurbsGeometry,
+    },
+    /// A conic: a rational quadratic arc from its start through the pull of
+    /// its apex to its end.
+    Conic {
+        /// Shape ratio in `(0, 1)`.
+        rho: PositiveReal,
+        /// Degree-2 rational poles start, apex and end, in millimetres.
         geometry: SketchNurbsGeometry,
     },
 }
@@ -1957,6 +1984,23 @@ impl Clone for SketchCurveGeometry {
                 start_angle: *start_angle,
                 end_angle: *end_angle,
             },
+            Self::Ellipse {
+                center,
+                major_direction,
+                minor_direction,
+                major_radius,
+                minor_radius,
+                start_parameter,
+                end_parameter,
+            } => Self::Ellipse {
+                center: *center,
+                major_direction: *major_direction,
+                minor_direction: *minor_direction,
+                major_radius: *major_radius,
+                minor_radius: *minor_radius,
+                start_parameter: *start_parameter,
+                end_parameter: *end_parameter,
+            },
             Self::Nurbs {
                 carrier_reference,
                 subtype_class_tag,
@@ -1966,6 +2010,10 @@ impl Clone for SketchCurveGeometry {
                 carrier_reference: *carrier_reference,
                 subtype_class_tag: subtype_class_tag.clone(),
                 subtype_record_index: *subtype_record_index,
+                geometry: geometry.clone(),
+            },
+            Self::Conic { rho, geometry } => Self::Conic {
+                rho: *rho,
                 geometry: geometry.clone(),
             },
         }
@@ -2007,6 +2055,15 @@ impl Serialize for SketchCurveGeometry {
                 start_angle: f64,
                 end_angle: f64,
             },
+            Ellipse {
+                center: Point3,
+                major_direction: Vector3,
+                minor_direction: Vector3,
+                major_radius: f64,
+                minor_radius: f64,
+                start_parameter: f64,
+                end_parameter: f64,
+            },
             Nurbs {
                 #[serde(skip_serializing_if = "Option::is_none")]
                 carrier_reference: Option<u64>,
@@ -2015,6 +2072,13 @@ impl Serialize for SketchCurveGeometry {
                 degree: u32,
                 fit_tolerance: f64,
                 scalar_width: u32,
+                knots: &'a [f64],
+                weights: NurbsWeights<'a>,
+                control_points: NurbsPoints<'a>,
+            },
+            Conic {
+                rho: f64,
+                degree: u32,
                 knots: &'a [f64],
                 weights: NurbsWeights<'a>,
                 control_points: NurbsPoints<'a>,
@@ -2047,6 +2111,23 @@ impl Serialize for SketchCurveGeometry {
                 start_angle: start_angle.get(),
                 end_angle: end_angle.get(),
             },
+            Self::Ellipse {
+                center,
+                major_direction,
+                minor_direction,
+                major_radius,
+                minor_radius,
+                start_parameter,
+                end_parameter,
+            } => WireRef::Ellipse {
+                center: center.get(),
+                major_direction: *major_direction.as_raw(),
+                minor_direction: *minor_direction.as_raw(),
+                major_radius: major_radius.get(),
+                minor_radius: minor_radius.get(),
+                start_parameter: start_parameter.get(),
+                end_parameter: end_parameter.get(),
+            },
             Self::Nurbs {
                 carrier_reference,
                 subtype_class_tag,
@@ -2063,6 +2144,13 @@ impl Serialize for SketchCurveGeometry {
                 weights: NurbsWeights(&geometry.poles),
                 control_points: NurbsPoints(&geometry.poles),
             },
+            Self::Conic { rho, geometry } => WireRef::Conic {
+                rho: rho.get(),
+                degree: geometry.degree,
+                knots: &geometry.knots,
+                weights: NurbsWeights(&geometry.poles),
+                control_points: NurbsPoints(&geometry.poles),
+            },
         };
         view.serialize(serializer)
     }
@@ -2071,6 +2159,9 @@ impl Serialize for SketchCurveGeometry {
 const EPS_SKETCH_LINE_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_SWEEP: f64 = 1.0e-12;
+const EPS_SKETCH_ELLIPSE_AXES: f64 = 1.0e-9;
+const EPS_SKETCH_ELLIPSE_TURN: f64 = 1.0e-9;
+const EPS_SKETCH_ELLIPSE_SWEEP: f64 = 1.0e-12;
 
 impl SketchCurveGeometry {
     pub(crate) fn line_from_parts(
@@ -2175,6 +2266,65 @@ impl SketchCurveGeometry {
         )
     }
 
+    pub(crate) fn ellipse_from_parts(
+        center: FinitePoint3,
+        [major_direction, minor_direction]: [UnitVector3; 2],
+        [major_radius, minor_radius]: [PositiveLength; 2],
+        [start_parameter, end_parameter]: [Angle; 2],
+    ) -> Result<Self, String> {
+        if major_direction
+            .as_raw()
+            .dot(*minor_direction.as_raw())
+            .abs()
+            > EPS_SKETCH_ELLIPSE_AXES
+        {
+            return Err("ellipse axis directions are not perpendicular".into());
+        }
+        if minor_radius.get() > major_radius.get() {
+            return Err("ellipse minor radius exceeds its major radius".into());
+        }
+        if start_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
+            || end_parameter.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
+            || (end_parameter.get() - start_parameter.get()).abs() < EPS_SKETCH_ELLIPSE_SWEEP
+        {
+            return Err("ellipse parameter range is outside the source domain".into());
+        }
+        Ok(Self::Ellipse {
+            center,
+            major_direction,
+            minor_direction,
+            major_radius,
+            minor_radius,
+            start_parameter,
+            end_parameter,
+        })
+    }
+
+    pub(crate) fn ellipse(
+        center: Point3,
+        [major_direction, minor_direction]: [Vector3; 2],
+        [major_radius, minor_radius]: [f64; 2],
+        [start_parameter, end_parameter]: [f64; 2],
+    ) -> Result<Self, String> {
+        Self::ellipse_from_parts(
+            FinitePoint3::new(center).ok_or("ellipse center is not finite")?,
+            [
+                UnitVector3::new(major_direction).ok_or("ellipse major direction is not unit")?,
+                UnitVector3::new(minor_direction).ok_or("ellipse minor direction is not unit")?,
+            ],
+            [
+                PositiveLength::new(major_radius)
+                    .ok_or("ellipse major radius must be positive and finite")?,
+                PositiveLength::new(minor_radius)
+                    .ok_or("ellipse minor radius must be positive and finite")?,
+            ],
+            [
+                Angle::new(start_parameter).ok_or("ellipse start parameter is not finite")?,
+                Angle::new(end_parameter).ok_or("ellipse end parameter is not finite")?,
+            ],
+        )
+    }
+
     pub(crate) fn nurbs_from_parts(
         carrier_reference: Option<u64>,
         subtype_class_tag: DesignClassTag,
@@ -2187,6 +2337,26 @@ impl SketchCurveGeometry {
             subtype_record_index,
             geometry,
         }
+    }
+
+    /// A conic: its shape ratio and its three rational quadratic poles.
+    pub(crate) fn conic_from_parts(
+        rho: f64,
+        geometry: SketchNurbsGeometry,
+    ) -> Result<Self, String> {
+        if !(rho > 0.0 && rho < 1.0) {
+            return Err("conic rho must lie strictly between 0 and 1".into());
+        }
+        if geometry.degree != 2
+            || geometry.poles.point_count() != 3
+            || geometry.poles.weights().len() != 3
+        {
+            return Err("conic poles must be three weighted degree-2 poles".into());
+        }
+        Ok(Self::Conic {
+            rho: PositiveReal::new(rho).ok_or("conic rho is not finite")?,
+            geometry,
+        })
     }
 }
 
@@ -2306,6 +2476,23 @@ enum SketchCurveGeometryWire {
         /// End angle in radians, measured from `reference_direction`.
         end_angle: f64,
     },
+    /// An elliptical arc or a full ellipse.
+    Ellipse {
+        /// Ellipse center in sketch space, millimetres.
+        center: Point3,
+        /// Major axis direction; the decoder admits a norm within `1e-9` of one.
+        major_direction: Vector3,
+        /// Minor axis direction, perpendicular to `major_direction`.
+        minor_direction: Vector3,
+        /// Major radius in millimetres.
+        major_radius: f64,
+        /// Minor radius in millimetres, at most `major_radius`.
+        minor_radius: f64,
+        /// Start parameter in radians.
+        start_parameter: f64,
+        /// End parameter in radians.
+        end_parameter: f64,
+    },
     /// A NURBS (procedural spline) curve.
     Nurbs {
         /// Record index of the underlying carrier geometry, when the NURBS record
@@ -2328,6 +2515,19 @@ enum SketchCurveGeometryWire {
         /// Per-control-point rational weights, parallel to `control_points`.
         weights: Vec<f64>,
         /// Control points in sketch space, millimetres, parallel to `weights`.
+        control_points: Vec<Point3>,
+    },
+    /// A conic as its rational quadratic poles.
+    Conic {
+        /// Shape ratio in `(0, 1)`.
+        rho: f64,
+        /// Polynomial degree, `2`.
+        degree: u32,
+        /// Knot vector, non-decreasing, length `control_points.len() + degree + 1`.
+        knots: Vec<f64>,
+        /// Pole weights, parallel to `control_points`.
+        weights: Vec<f64>,
+        /// Start, apex and end in sketch space, millimetres.
         control_points: Vec<Point3>,
     },
 }
@@ -2357,6 +2557,20 @@ impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
                 start_angle,
                 end_angle,
             )?,
+            SketchCurveGeometryWire::Ellipse {
+                center,
+                major_direction,
+                minor_direction,
+                major_radius,
+                minor_radius,
+                start_parameter,
+                end_parameter,
+            } => Self::ellipse(
+                center,
+                [major_direction, minor_direction],
+                [major_radius, minor_radius],
+                [start_parameter, end_parameter],
+            )?,
             SketchCurveGeometryWire::Nurbs {
                 carrier_reference,
                 subtype_class_tag,
@@ -2380,6 +2594,22 @@ impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
                     SketchNurbsPoles::from_wire(control_points, weights)?,
                 )?,
             ),
+            SketchCurveGeometryWire::Conic {
+                rho,
+                degree,
+                knots,
+                weights,
+                control_points,
+            } => Self::conic_from_parts(
+                rho,
+                SketchNurbsGeometry::from_parts(
+                    degree,
+                    0.0,
+                    8,
+                    knots,
+                    SketchNurbsPoles::from_wire(control_points, weights)?,
+                )?,
+            )?,
         })
     }
 }
@@ -2414,6 +2644,23 @@ impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
                 start_angle: start_angle.get(),
                 end_angle: end_angle.get(),
             },
+            SketchCurveGeometry::Ellipse {
+                center,
+                major_direction,
+                minor_direction,
+                major_radius,
+                minor_radius,
+                start_parameter,
+                end_parameter,
+            } => Self::Ellipse {
+                center: center.get(),
+                major_direction: *major_direction.as_raw(),
+                minor_direction: *minor_direction.as_raw(),
+                major_radius: major_radius.get(),
+                minor_radius: minor_radius.get(),
+                start_parameter: start_parameter.get(),
+                end_parameter: end_parameter.get(),
+            },
             SketchCurveGeometry::Nurbs {
                 carrier_reference,
                 subtype_class_tag,
@@ -2437,6 +2684,17 @@ impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
                     degree: geometry.degree,
                     fit_tolerance: geometry.fit_tolerance.get(),
                     scalar_width: 8,
+                    knots: geometry.knots,
+                    weights,
+                    control_points,
+                }
+            }
+            SketchCurveGeometry::Conic { rho, geometry } => {
+                let control_points = geometry.poles.points().copied().collect();
+                let weights = geometry.poles.weights().collect();
+                Self::Conic {
+                    rho: rho.get(),
+                    degree: geometry.degree,
                     knots: geometry.knots,
                     weights,
                     control_points,
@@ -2911,6 +3169,7 @@ mod tests {
         for wire in [
             line,
             native_arc_wire(),
+            native_ellipse_wire(),
             native_nurbs_wire(&[]),
             native_nurbs_wire(&[1.0, 2.0]),
         ] {
@@ -2942,6 +3201,49 @@ mod tests {
             || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(|count| count.set(0)),
             || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(std::cell::Cell::get),
         );
+    }
+
+    fn native_ellipse_wire() -> serde_json::Value {
+        json!({
+            "kind": "ellipse",
+            "center": {"x": 0.0, "y": 0.0, "z": 0.0},
+            "major_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
+            "minor_direction": {"x": 0.0, "y": -1.0, "z": 0.0},
+            "major_radius": 20.0,
+            "minor_radius": 10.0,
+            "start_parameter": 0.0,
+            "end_parameter": std::f64::consts::TAU
+        })
+    }
+
+    #[test]
+    fn native_ellipse_wire_reads_back() {
+        let geometry: SketchCurveGeometry = json::from_value(native_ellipse_wire()).unwrap();
+        assert_eq!(json::to_value(&geometry).unwrap(), native_ellipse_wire());
+    }
+
+    #[test]
+    fn native_ellipse_refuses_nonperpendicular_axes() {
+        let mut wire = native_ellipse_wire();
+        wire["minor_direction"] = json!({"x": 1.0, "y": 0.0, "z": 0.0});
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
+    }
+
+    #[test]
+    fn native_ellipse_refuses_a_minor_radius_past_its_major_radius() {
+        let mut wire = native_ellipse_wire();
+        wire["minor_radius"] = json!(21.0);
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
+    }
+
+    #[test]
+    fn native_ellipse_refuses_zero_sweep_and_parameters_past_a_full_turn() {
+        let mut wire = native_ellipse_wire();
+        wire["end_parameter"] = json!(0.0);
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
+        let mut wire = native_ellipse_wire();
+        wire["end_parameter"] = json!(7.0);
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
     }
 
     #[test]
@@ -3064,5 +3366,48 @@ mod tests {
             "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
         });
         assert!(json::from_value::<SketchCurveGeometry>(geometry).is_err());
+    }
+
+    fn native_conic_wire() -> serde_json::Value {
+        json!({
+            "kind": "conic",
+            "rho": 0.6,
+            "degree": 2,
+            "knots": [0.0, 0.0, 0.0, 4.5, 4.5, 4.5],
+            "weights": [1.0, 1.5, 1.0],
+            "control_points": [
+                {"x": 0.0, "y": 0.0, "z": 0.0},
+                {"x": 20.0, "y": 20.0, "z": 0.0},
+                {"x": 40.0, "y": 0.0, "z": 0.0}
+            ]
+        })
+    }
+
+    #[test]
+    fn native_conic_wire_reads_back_and_matches_the_owned_wire() {
+        let geometry: SketchCurveGeometry = json::from_value(native_conic_wire()).unwrap();
+        assert_eq!(json::to_value(&geometry).unwrap(), native_conic_wire());
+        let owned = super::SketchCurveGeometryWire::from(geometry.clone());
+        assert_eq!(
+            json::to_vec(&geometry).unwrap(),
+            json::to_vec(&owned).unwrap()
+        );
+    }
+
+    #[test]
+    fn native_conic_refuses_a_rho_outside_the_open_unit_interval_or_a_fourth_pole() {
+        for rho in [0.0, 1.0] {
+            let mut wire = native_conic_wire();
+            wire["rho"] = json!(rho);
+            assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
+        }
+        let mut wire = native_conic_wire();
+        wire["knots"] = json!([0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0]);
+        wire["weights"] = json!([1.0, 1.5, 1.5, 1.0]);
+        wire["control_points"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"x": 60.0, "y": 0.0, "z": 0.0}));
+        assert!(json::from_value::<SketchCurveGeometry>(wire).is_err());
     }
 }

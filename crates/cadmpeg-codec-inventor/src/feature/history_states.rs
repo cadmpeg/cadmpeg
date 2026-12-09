@@ -11,7 +11,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::history::{
-    archived_active_record_count, decode_record_archive_with_preframed,
+    archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
     walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, FramedSpan, HistoryChain,
     RecordArchiveFrames,
@@ -231,7 +231,7 @@ pub(crate) fn prepare<'a>(
 ) -> Result<Prepared<'a>, CodecError> {
     let views = chain.views(bytes);
     let mut preframed = chain.preframed.borrow_mut();
-    let Some(frames) = decode_record_archive_with_preframed(
+    let Some(frames) = decode_record_archive_with_frames(
         ctx,
         &views,
         bytes,

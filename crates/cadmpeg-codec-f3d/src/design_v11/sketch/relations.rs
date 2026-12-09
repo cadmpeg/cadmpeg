@@ -8,7 +8,8 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchRelation, SketchSpace,
+    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPolygon,
+    SketchRelation, SketchSpace,
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
@@ -18,7 +19,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use super::points::{named, Named, Points};
 use crate::design::sketches::{
     SketchAxis, SketchConstraintDefinition as Kind, SketchDistanceMeasurement, SketchLocus,
-    SketchNativeOperand,
+    SketchNativeOperand, SketchOffsetPair,
 };
 use crate::design_v11::selections;
 
@@ -76,8 +77,14 @@ pub(super) fn measure(
         | Kind::HorizontalDistance { parameter, .. }
         | Kind::VerticalDistance { parameter, .. }
         | Kind::Radius { parameter, .. }
-        | Kind::Diameter { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
+        | Kind::Diameter { parameter, .. }
+        | Kind::MajorRadius { parameter, .. }
+        | Kind::MinorRadius { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
         Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
+        Kind::Offset {
+            parameter: Some(parameter),
+            ..
+        } => Measure::Parameter(&parameter.id, Quantity::LENGTH),
         Kind::Native {
             parameter: Some(parameter),
             ..
@@ -223,6 +230,8 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
         Kind::Radius { entity, .. } => ("radius", vec![(entity, None)]),
         Kind::RepeatedRadius { entities: ids, .. } => ("repeated_radius", entities(ids)),
         Kind::Diameter { entity, .. } => ("diameter", vec![(entity, None)]),
+        Kind::MajorRadius { entity, .. } => ("major_radius", vec![(entity, None)]),
+        Kind::MinorRadius { entity, .. } => ("minor_radius", vec![(entity, None)]),
         Kind::RepeatedDiameter { entities: ids, .. } => ("repeated_diameter", entities(ids)),
         Kind::Native {
             native_kind,
@@ -320,8 +329,47 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             b: at(second)?,
             about: entity(axis),
         },
+        Kind::Polygon { entities } => polygon(entities, points)?,
+        Kind::Offset {
+            pairs,
+            distance,
+            parameter: None,
+        } => offset(pairs, Dimension::Literal(*distance), false)?,
         _ => return None,
     })
+}
+
+/// The polygon on `members`: its center is the one member that no line joins
+/// to another member, and its vertices are the other members in boundary
+/// order, where the line that joins each two consecutive vertices is one edge.
+fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRelation<Planar>> {
+    let joined = |member: &SketchEntityId| {
+        members
+            .iter()
+            .any(|other| other != member && points.joining(member, other).is_some())
+    };
+    let mut centers = members.iter().filter(|member| !joined(member));
+    let (Some(center), None) = (centers.next(), centers.next()) else {
+        return None;
+    };
+    let vertices = members
+        .iter()
+        .filter(|member| *member != center)
+        .collect::<Vec<_>>();
+    if vertices.len() < 3 {
+        return None;
+    }
+    let edges = vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .map(|(a, b)| points.joining(a, b))
+        .collect::<Option<Vec<_>>>()?;
+    Some(SketchRelation::Polygon(SketchPolygon {
+        center: center.clone(),
+        edges,
+        circle: None,
+        inscribed: None,
+    }))
 }
 
 /// The dimension that states `kind` with `value`. A horizontal or a vertical
@@ -386,13 +434,53 @@ pub(super) fn dimension(
         }
         Kind::Radius { entity, .. } => radial(entity, RadialMeasure::Radius),
         Kind::Diameter { entity, .. } => radial(entity, RadialMeasure::Diameter),
+        Kind::MajorRadius { entity, .. } => radial(entity, RadialMeasure::MajorRadius),
+        Kind::MinorRadius { entity, .. } => radial(entity, RadialMeasure::MinorRadius),
         Kind::Angle { first, second, .. } => Some(SketchRelation::Angle {
             between: AngleOperands::Between([points.entity(first), points.entity(second)]),
             sector: None,
             value: value.angle()?,
         }),
+        Kind::Offset {
+            pairs,
+            parameter: Some(parameter),
+            ..
+        } => offset(pairs, value.length()?, parameter.negated),
         _ => None,
     }
+}
+
+/// The offset of `pairs` at `distance`, which is against the offset where
+/// `negated`. The neutral distance is signed along the left normal of the
+/// unreversed source, so the pairs reverse their sources alike.
+fn offset(
+    pairs: &[SketchOffsetPair],
+    distance: Dimension<Length>,
+    negated: bool,
+) -> Option<SketchRelation<Planar>> {
+    let (first, rest) = pairs.split_first()?;
+    if rest
+        .iter()
+        .any(|pair| pair.source_reversed != first.source_reversed)
+    {
+        return None;
+    }
+    let distance = if first.source_reversed == negated {
+        distance
+    } else {
+        match distance {
+            Dimension::Literal(length) => Dimension::Literal(length.negated()),
+            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
+            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        }
+    };
+    Some(SketchRelation::Offset(SketchOffset {
+        pairs: pairs
+            .iter()
+            .map(|pair| [pair.source.clone(), pair.result.clone()])
+            .collect(),
+        distance,
+    }))
 }
 
 /// The relation that states `kind` by its name, on `operands` and with
