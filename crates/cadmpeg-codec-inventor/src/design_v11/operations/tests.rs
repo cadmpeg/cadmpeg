@@ -473,26 +473,6 @@ fn unequal_two_distance_chamfer_names_its_support_face() {
     assert_eq!(value.sets[0].flip, None);
 }
 
-#[test]
-fn shell_keeps_empty_removed_faces_and_unknown_side() {
-    let (FeatureOperation::Shell(value), None) = marked(&operation::Operation::Shell {
-        removed: operands::FaceRead::Empty,
-        thickness: positive(2.0),
-    }) else {
-        panic!("shell");
-    };
-    assert!(
-        matches!(value.removed.picks, cadmpeg_ir::design::selection::Picks::Named(members) if members.as_slice().is_empty())
-    );
-    assert_eq!(
-        value.thickness,
-        Some(cadmpeg_ir::design::options::Thickness::OneSide {
-            value: Some(Dimension::Literal(positive(2.0))),
-            side: None
-        })
-    );
-}
-
 fn hole_record() -> operation::Operation {
     operation::Operation::Hole(Box::new(operands::Hole {
         head: operands::HoleHead::CounterboreDrilled {
@@ -874,58 +854,6 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         panic!("bottom")
     };
     assert_eq!(*angle, Some(Dimension::Parameter(pairs[4].1.id.clone())));
-}
-
-#[test]
-fn shell_wall_and_thicken_bind_their_thickness() {
-    use cadmpeg_ir::design::options::Thickness;
-    let id = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#thickness")
-        .expect("id");
-    let bound = |recorded: &operation::Operation, thickness_slot| {
-        let (mut stated, _, _) = recorded::stated(recorded, selections::SketchData::default());
-        bind_operands(&mut stated, recorded, &|slot| {
-            (slot == thickness_slot).then(|| id.clone())
-        });
-        stated
-    };
-    let shell = operation::Operation::Shell {
-        removed: operands::FaceRead::Empty,
-        thickness: positive(2.0),
-    };
-    let FeatureOperation::Shell(shell) = bound(&shell, 3) else {
-        panic!("shell")
-    };
-    assert!(
-        matches!(shell.thickness, Some(Thickness::OneSide { value: Some(Dimension::Parameter(ref p)), .. }) if p == &id)
-    );
-    let FeatureOperation::SheetMetal(wall) = bound(&wall_record(), 3) else {
-        panic!("wall")
-    };
-    assert!(
-        matches!(wall.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
-    );
-    let plate = operation::Operation::AttachedPlate {
-        profile: native_profile(PROFILE_NAME),
-        thickness: positive(2.0),
-        side: operands::PlateSide::Forward,
-        attachment: edges(SELECTION),
-    };
-    let FeatureOperation::SheetMetal(plate) = bound(&plate, 3) else {
-        panic!("attached plate")
-    };
-    assert!(
-        matches!(plate.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
-    );
-    let thicken = operation::Operation::Thicken {
-        faces: faces(),
-        thickness: positive(2.0),
-    };
-    let FeatureOperation::Thicken(thicken) = bound(&thicken, 6) else {
-        panic!("thicken")
-    };
-    assert!(
-        matches!(thicken.thickness, Some(Thickness::OneSide { value: Some(Dimension::Parameter(ref p)), .. }) if p == &id)
-    );
 }
 
 #[test]
@@ -1874,6 +1802,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
 
 mod pattern_pitches;
 mod review;
+mod shell;
 
 #[test]
 fn source_boolean_controls_are_stated_on_the_design_operation() {
