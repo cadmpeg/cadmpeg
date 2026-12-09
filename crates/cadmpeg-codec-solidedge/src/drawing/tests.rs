@@ -484,7 +484,10 @@ fn linear_anchor_retains_sheet_coordinates() {
         body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     let anchor = linear_anchor(&body, at).expect("finite sheet anchor");
-    assert_eq!(anchor.map(|value| value.get()), [0.375, -0.25]);
+    assert_eq!(
+        anchor.map(cadmpeg_ir::scalar::FiniteReal::get),
+        [0.375, -0.25]
+    );
     assert!(linear_anchor(&body[..at + dv::LINEAR_ANCHOR_Y + 7], at).is_none());
     body[at + dv::LINEAR_ANCHOR_X..at + dv::LINEAR_ANCHOR_X + 8]
         .copy_from_slice(&f64::INFINITY.to_le_bytes());
