@@ -714,10 +714,12 @@
           "appearance": "usd:stage:appearance#/Plant/Looks/Steel",
           "channels": {},
           "id": "usd:stage:appearance-binding#/Plant/Frame/Tube",
+          "precedence": "nearest",
+          "source_entity_id": "/Plant/Frame/Tube",
           "target": {
             "entity": {
-              "kind": "tessellation",
-              "value": "usd:stage:tessellation#/Plant/Frame/Tube"
+              "kind": "occurrence",
+              "value": "usd:stage:occurrence#/Plant/Frame/Tube"
             }
           }
         }

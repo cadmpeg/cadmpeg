@@ -164,7 +164,7 @@ impl<'a> Approximator<'a> {
         if self.failed_surfaces.contains(surface) {
             return None;
         }
-        let sampled = self.sample_surface(surface);
+        let sampled = crate::eval::with_section_memo(|| self.sample_surface(surface));
         if sampled.is_none() {
             self.failed_surfaces.insert(surface.to_owned());
         }
@@ -1438,9 +1438,19 @@ fn sample(
     if !tolerance.is_finite() || tolerance <= 0.0 {
         return None;
     }
-    let mut point = |u, v| {
+    // Points evaluated so far, by the bits of their parameters. Refinement halves patches, so
+    // the grid of each pass holds the previous grid and the probes at patch midpoints, and an
+    // axis that does not refine probes the same parameters again.
+    let mut known: HashMap<(u64, u64), Point3> = HashMap::new();
+    let mut point = |known: &mut HashMap<(u64, u64), Point3>, u: f64, v: f64| {
+        let key = (u.to_bits(), v.to_bits());
+        if let Some(&point) = known.get(&key) {
+            return Some(point);
+        }
         *samples = samples.checked_sub(1)?;
-        evaluate(u, v)
+        let point = evaluate(u, v)?;
+        known.insert(key, point);
+        Some(point)
     };
     loop {
         let patches = axes.each_ref().map(Axis::patch_count);
@@ -1460,7 +1470,7 @@ fn sample(
         for u in axes[0].samples() {
             let mut row = Vec::with_capacity(height);
             for &v in v_samples.iter().take(height) {
-                row.push(point(u, v)?);
+                row.push(point(&mut known, u, v)?);
             }
             if !curve {
                 controls(&mut row);
@@ -1492,7 +1502,11 @@ fn sample(
             for (v_index, &v_patch) in v_patches.iter().enumerate() {
                 for along_u in PROBES {
                     for &along_v in v_probes {
-                        let exact = point(u_patch.parameter(along_u), v_patch.parameter(along_v))?;
+                        let exact = point(
+                            &mut known,
+                            u_patch.parameter(along_u),
+                            v_patch.parameter(along_v),
+                        )?;
                         let fit = patch(&rows, 3 * u_index, 3 * v_index, along_u, along_v, curve)?;
                         let residual = fit.distance(exact);
                         if residual.is_finite() && residual <= tolerance {
@@ -1527,6 +1541,20 @@ fn sample(
         for (axis, grow) in axes.iter_mut().zip(&grow) {
             axis.refine(grow);
         }
+        // Keep only the points the next pass can ask for again, on its grid and its probes,
+        // so the memo stays the size of one pass.
+        let [next_u, next_v] = axes.each_ref().map(|axis| {
+            let probes = axis
+                .patches()
+                .into_iter()
+                .flat_map(|patch| PROBES.map(|along| patch.parameter(along)));
+            axis.samples()
+                .into_iter()
+                .chain(probes)
+                .map(f64::to_bits)
+                .collect::<HashSet<_>>()
+        });
+        known.retain(|(u, v), _| next_u.contains(u) && next_v.contains(v));
     }
 }
 
