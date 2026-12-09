@@ -118,7 +118,7 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
 /// tolerance.
 pub(super) fn pcurve_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
     cadmpeg_tessellate::Options {
-        pcurve_tolerance: Some(index.ir().tolerances.linear.get() / 2.0),
+        pcurve_tolerance: None,
         ..mesh_options(index, body)
     }
 }
