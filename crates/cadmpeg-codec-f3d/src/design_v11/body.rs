@@ -958,6 +958,7 @@ fn split(
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
+    sketch_normal: bool,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
@@ -972,7 +973,7 @@ fn split_tool(
         }
         return plane;
     }
-    if let Some(reason) = unresolved_split_tool(&picks) {
+    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !sketch_normal) {
         source.assume(
             F3dLossCode::FeatureSplitToolFaceUnresolved,
             format_args!("tool group {}: {reason}", group.record_index),
@@ -1045,6 +1046,16 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
     (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
+/// The projection of a tool group whose members all select Sketch curves (DR-1075).
+fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    (!picks.is_empty()
+        && picks
+            .iter()
+            .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))))
+    .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
+}
+
 /// A split of bodies stores its tool group before its target group.
 fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOperation> {
     let [tool, targets] = source.read.groups(source.scope) else {
@@ -1071,12 +1082,20 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
             ),
         );
     }
+    let picks = source.read.members(source.scope, tool);
+    let method = sketch_split_method(&picks);
+    if method.is_some() {
+        source.assume(
+            F3dLossCode::FeatureSplitSketchNormalAssumed,
+            "Sketch curve tools are projected along their Sketch normals",
+        );
+    }
     let targets = source.members(Some(targets), "the target bodies");
-    let tools = split_tool(tool, extend, &mut source_settings, source);
+    let tools = split_tool(tool, extend, method.is_some(), &mut source_settings, source);
     Some(split(
         targets,
         tools,
-        None,
+        method,
         PieceForm::Bodies,
         source_settings,
     ))
@@ -1173,7 +1192,7 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let mut source_settings = NativeOptions::new();
     let tools = match tool {
-        Some(tool) => split_tool(tool, extend, &mut source_settings, source),
+        Some(tool) => split_tool(tool, extend, false, &mut source_settings, source),
         None => SplitTool::Geometry {
             tools: source.unread("the splitting tool"),
             extend: None,

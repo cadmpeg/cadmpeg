@@ -365,3 +365,37 @@ fn a_shared_arrangement_answers_and_charges_each_lookup_as_its_own_build() {
         );
     }
 }
+
+#[test]
+fn entity_lookups_follow_the_entities_of_each_call() {
+    let (sketch, mut entities) = square_sketch();
+    assert!(entities.len() >= 4);
+    let work = super::local_profile_work();
+    let moved = entities[1].id().clone();
+    let found = |work: &ProfileGeometryWork, entities: &[SketchEntity]| {
+        work.find_entity(entities, &moved)
+            .map(|entity| std::ptr::from_ref(entity).addr())
+    };
+    assert_eq!(
+        found(&work, &entities),
+        Some(std::ptr::from_ref(&entities[1]).addr())
+    );
+    // A reordered slice at the same address, with the same length and the
+    // same first and last entities, answers from its own order.
+    entities.swap(1, 2);
+    assert_eq!(
+        found(&work, &entities),
+        Some(std::ptr::from_ref(&entities[2]).addr())
+    );
+    let shared = work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+        entities
+            .iter()
+            .map(|entity| work.entity_position(&entities, entity.id()))
+            .collect::<Vec<_>>()
+    });
+    let linear = entities
+        .iter()
+        .map(|entity| entities.iter().position(|other| other.id() == entity.id()))
+        .collect::<Vec<_>>();
+    assert_eq!(shared, linear);
+}
