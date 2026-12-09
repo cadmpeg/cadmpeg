@@ -1330,7 +1330,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** What does an attributed legacy occurrence placement path name with the elements that precede its target: a null element with discriminator `0xFFFFFFFF`, or a repeat of the target with an ordinary discriminator?
 
-**Known.** `f3d.md` §1.4 "An attributed legacy occurrence placement can store a path count greater than one" gives the element forms. The decoder reads the placement of the last element and keeps the complete frame, with its leading elements, in the source frame. Frames of this form close under the attributed grammar after the leading elements, and each stores a closing owner, a role GUID, and an identity or matrix placement.
+**Known.** `f3d.md` §1.4 "An attributed legacy occurrence placement can store a path count greater than one" gives the element forms. A null leading element stores discriminator `0xFFFFFFFF`. The decoder reads the placement of the last element and keeps the complete frame, with its leading elements, in the source frame. Frames of this form close under the attributed grammar after the leading elements, and each stores a closing owner, a role GUID, and an identity or matrix placement.
 
 **Need.** Saves of an inserted design that a second inserted design contains, and saves that move such an insert, each compared with the single-element frame of the same occurrence.
 
