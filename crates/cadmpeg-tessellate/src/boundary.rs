@@ -88,8 +88,8 @@ pub(crate) struct EdgeCache {
 }
 
 impl EdgeCache {
-    pub(crate) fn contains(&self, edge: &EdgeId) -> bool {
-        self.edges.contains_key(edge.as_str())
+    pub(crate) fn get(&self, edge: &EdgeId) -> Option<&Sampled> {
+        self.edges.get(edge.as_str())
     }
 
     pub(crate) fn insert(&mut self, edge: &EdgeId, sampled: Sampled) {
