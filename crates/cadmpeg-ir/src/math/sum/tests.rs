@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use proptest::prelude::{prop_oneof, Just, Strategy};
-use proptest::{prop_assert_eq, proptest};
+use proptest::{prop_assert, prop_assert_eq, proptest};
 
 use super::{
     bit_is_set, rounded_magnitude, scaled_finite, ExactSignedSum, LaneProductSums, LaneSum,
@@ -599,6 +599,57 @@ proptest! {
             scaled_parts(ScaledValue::product_of_nonzero(four)),
             scaled_parts(full_scan::product_of_nonzero(four))
         );
+    }
+
+    #[test]
+    fn each_lane_replays_where_product_sum_replays_its_own_terms(
+        terms in proptest::collection::vec(
+            (
+                [any_factor(), any_factor(), any_factor()],
+                [any_factor(), any_factor(), any_factor(), any_factor()],
+            ),
+            0..8,
+        ),
+    ) {
+        let finite = |value: f64| if value.is_finite() { value } else { 0.0 };
+        let terms: Vec<_> = terms
+            .into_iter()
+            .map(|(shared, lane_factors)| (shared.map(finite), lane_factors.map(finite)))
+            .collect();
+        let mut lanes = LaneProductSums::<4>::default();
+        for (shared, lane_factors) in &terms {
+            lanes.add_finite(*shared, *lane_factors);
+        }
+        for (lane, settled) in lanes.finish().into_iter().enumerate() {
+            // The f64 pass of `product_sum`: a product of the factors read so
+            // far outside the normal range, a sum outside the finite range,
+            // or a sum that cancels below one unit of its largest term.
+            let mut sum = 0.0_f64;
+            let mut largest = 0.0_f64;
+            let mut replays = false;
+            for (shared, lane_factors) in &terms {
+                let factors = [shared[0], shared[1], shared[2], lane_factors[lane]];
+                if factors.contains(&0.0) {
+                    continue;
+                }
+                let mut product = 1.0_f64;
+                for factor in factors {
+                    product *= factor;
+                    replays |= !product.is_normal();
+                }
+                sum += product;
+                largest = largest.max(product.abs());
+                replays |= !sum.is_finite();
+            }
+            replays |= largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+            match settled {
+                LaneSum::Replay => prop_assert!(replays, "lane {}", lane),
+                LaneSum::Settled(value) => {
+                    prop_assert!(!replays, "lane {}", lane);
+                    prop_assert_eq!(scaled_parts(value), scaled_parts(scaled_finite(sum)));
+                }
+            }
+        }
     }
 
     #[test]

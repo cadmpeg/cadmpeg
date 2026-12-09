@@ -219,4 +219,30 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
             .unwrap()
             .is_none()
     );
+
+    let mut grown_run = scope.clone();
+    grown_run
+        .try_edit(|draft| {
+            let stride = u64::try_from(crate::bytes::TYPED_LOCAL_REFERENCE_LEN).unwrap();
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![401, 402],
+                vec![
+                    draft.reference_count_offset + 5,
+                    draft.reference_count_offset + 5 + stride,
+                ],
+                "reference_members",
+            )
+            .unwrap();
+            draft.kind_offset += stride;
+            draft.feature_ordinal_offset += stride;
+            draft.previous_history_state_id_offset = draft
+                .previous_history_state_id_offset
+                .map(|offset| offset + stride);
+            draft.frame_length += stride;
+            draft.paired_byte_offset += stride;
+        })
+        .unwrap();
+    assert!(exact_base_feature_construction(&frame(0), &grown_run)
+        .unwrap()
+        .is_none());
 }

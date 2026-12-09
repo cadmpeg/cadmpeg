@@ -8,6 +8,7 @@ mod authored_drawing;
 mod authored_gui;
 mod authored_history;
 mod authored_operations;
+mod body_ownership;
 mod brep_counts;
 mod design_v11;
 mod distance_joints;
@@ -23,6 +24,7 @@ mod primitive_placement;
 mod revolve_direction;
 mod ring_traversal;
 mod shape_placement;
+mod sketch_arc_normal;
 mod sketch_bspline;
 mod unknown_key_sweep;
 mod unreadable_shapes;
@@ -230,7 +232,7 @@ fn compatibility_and_refusal_pipeline_keeps_states_atomic() {
                 "<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"0\"/></Document>",
             )),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -452,7 +454,7 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
         .decode(
             &mut Cursor::new(bytes.clone()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
