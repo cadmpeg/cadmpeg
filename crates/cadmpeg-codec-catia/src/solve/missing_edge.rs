@@ -639,6 +639,29 @@ struct StandardMeshAnalysis {
     cycles: Vec<Vec<Vec<u32>>>,
     occurrences: Vec<Vec<MeshEdgeRun>>,
     fixed_complete_row_spans: bool,
+    /// The states each completed gap-placement search over these rows spent
+    /// before it found no assignment, by the inputs of the search.
+    failed_face_searches: std::sync::Mutex<HashMap<FaceSearchKey, usize>>,
+}
+
+/// The port and the points at one gap corner.
+type GapCorner = (Option<u32>, Option<Vec<usize>>);
+
+/// Everything one gap-placement search of one face reads besides the
+/// analysis rows. Equal keys give equal searches.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct FaceSearchKey {
+    face: usize,
+    gaps: Vec<MeshBoundaryGap>,
+    cycle_lengths: Vec<usize>,
+    missing: Vec<usize>,
+    canonicalize_spans: bool,
+    /// The ports of each missing edge.
+    edge_ports: Option<Vec<[u32; 2]>>,
+    /// The start and end corner of each gap.
+    corners: Vec<[GapCorner; 2]>,
+    /// The unordered endpoint pairs of each missing edge, each pair sorted.
+    endpoint_pairs: Option<Vec<Vec<[usize; 2]>>>,
 }
 
 fn standard_mesh_analysis(
@@ -678,6 +701,7 @@ fn standard_mesh_analysis(
         cycles,
         occurrences,
         fixed_complete_row_spans,
+        failed_face_searches: std::sync::Mutex::default(),
     }))
 }
 
@@ -1538,7 +1562,7 @@ pub(super) fn resolve_edge_faces_from_runs(
 }
 
 /// One uncovered run in a trim-mesh boundary cycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct MeshBoundaryGap {
     /// BoundaryDraft-cycle ordinal within the face.
     cycle: usize,
@@ -2065,9 +2089,11 @@ fn standard_mesh_missing_edge_assignment_domains(
         gaps: &'input0 [MeshBoundaryGap],
         cycle_lengths: &'input1 [usize],
         missing: &'input2 [usize],
-        rows: &'input3 [EdgeRow],
-        fixed_complete_row_spans: bool,
+        analysis: &'input3 StandardMeshAnalysis,
         constraints: PlacementConstraints<'input4>,
+        /// The sorted endpoint pairs of each edge that the endpoint
+        /// constraints in `constraints` derive from.
+        endpoint_pairs: Option<&'input4 [Vec<[usize; 2]>]>,
         canonicalize_spans: bool,
         remaining_states: &'input5 mut usize,
     }
@@ -2391,9 +2417,9 @@ fn standard_mesh_missing_edge_assignment_domains(
             gaps,
             cycle_lengths,
             missing,
-            rows,
-            fixed_complete_row_spans,
+            analysis,
             constraints,
+            endpoint_pairs,
             canonicalize_spans,
             remaining_states,
         } = inputs;
@@ -2402,6 +2428,46 @@ fn standard_mesh_missing_edge_assignment_domains(
         if missing.len() > index_from_u32(u64::BITS) {
             return Ok(None);
         }
+        let key = FaceSearchKey {
+            face,
+            gaps: gaps.to_vec(),
+            cycle_lengths: cycle_lengths.to_vec(),
+            missing: missing.to_vec(),
+            canonicalize_spans,
+            edge_ports: edge_ports.map(|ports| missing.iter().map(|&edge| ports[edge]).collect()),
+            corners: gaps
+                .iter()
+                .map(|gap| {
+                    let end = (gap.start + gap.length) % cycle_lengths[gap.cycle];
+                    [gap.start, end].map(|corner| {
+                        let corner = (face, gap.cycle, corner);
+                        (
+                            corner_ports.get(&corner).copied(),
+                            corner_points
+                                .get(&corner)
+                                .map(|points| point_set(points).to_vec()),
+                        )
+                    })
+                })
+                .collect(),
+            endpoint_pairs: endpoint_constraints
+                .and(endpoint_pairs)
+                .map(|pairs| missing.iter().map(|&edge| pairs[edge].clone()).collect()),
+        };
+        let failed = analysis
+            .failed_face_searches
+            .lock()
+            .map_err(|_| CodecError::malformed("failed face search record was poisoned"))?
+            .get(&key)
+            .copied();
+        if let Some(states) = failed {
+            // The search spends its states in the same order as the recorded
+            // one, so it spends the same states, or all remaining ones when
+            // fewer remain.
+            *remaining_states = remaining_states.checked_sub(states).unwrap_or(0);
+            return Ok(None);
+        }
+        let states_before = *remaining_states;
         let (edge_points, point_transitions) = endpoint_constraints.unzip();
         let mut search = Search {
             ctx,
@@ -2409,8 +2475,8 @@ fn standard_mesh_missing_edge_assignment_domains(
             gaps,
             cycle_lengths,
             missing,
-            rows,
-            fixed_complete_row_spans,
+            rows: &analysis.edge_rows,
+            fixed_complete_row_spans: analysis.fixed_complete_row_spans,
             edge_ports,
             corner_ports,
             edge_points,
@@ -2437,7 +2503,7 @@ fn standard_mesh_missing_edge_assignment_domains(
             .first()
             .and_then(|gap| corner_points.get(&(face, gap.cycle, gap.start)))
             .map(point_set);
-        if search
+        let assignments = search
             .walk(GapSearchState {
                 gap: 0,
                 offset: 0,
@@ -2447,14 +2513,19 @@ fn standard_mesh_missing_edge_assignment_domains(
                 gap_placed_start: 0,
                 placed: &mut Vec::new(),
             })?
-            .is_none()
-        {
-            return Ok(None);
+            .filter(|()| search.assignments != 0 && search.assignments <= MAX_ASSIGNMENTS_PER_FACE)
+            .map(|()| std::mem::take(&mut search.complete));
+        // A search that reaches the end of `remaining_states` may have
+        // stopped on it, so another allowance can change its result.
+        if assignments.is_none() && *search.remaining_states != 0 {
+            let states = states_before - *search.remaining_states;
+            analysis
+                .failed_face_searches
+                .lock()
+                .map_err(|_| CodecError::malformed("failed face search record was poisoned"))?
+                .insert(key, states);
         }
-        if search.assignments == 0 || search.assignments > MAX_ASSIGNMENTS_PER_FACE {
-            return Ok(None);
-        }
-        Ok(Some(search.complete))
+        Ok(assignments)
     }
 
     fn endpoint_trail_assignments(
@@ -2737,6 +2808,20 @@ fn standard_mesh_missing_edge_assignment_domains(
     let endpoint_constraints = edge_point_domains
         .as_deref()
         .zip(edge_point_transitions.as_deref());
+    let endpoint_pairs = edge_candidates.map(|candidates| {
+        candidates
+            .iter()
+            .map(|pairs| {
+                let mut sorted = pairs
+                    .iter()
+                    .map(|&[left, right]| [left.min(right), left.max(right)])
+                    .collect::<Vec<_>>();
+                sorted.sort_unstable();
+                sorted.dedup();
+                sorted
+            })
+            .collect::<Vec<_>>()
+    });
     let coverage = &context.coverage;
     let edge_ports = &context.edge_ports;
     let complete_boundary_ports = edge_rows
@@ -2861,14 +2946,14 @@ fn standard_mesh_missing_edge_assignment_domains(
                     gaps: &face.gaps,
                     cycle_lengths,
                     missing: &face.missing_edges,
-                    rows: edge_rows,
-                    fixed_complete_row_spans: context.analysis.fixed_complete_row_spans,
+                    analysis: &context.analysis,
                     constraints: (
                         placement_ports,
                         &corner_ports,
                         endpoint_constraints,
                         &corner_points,
                     ),
+                    endpoint_pairs: endpoint_pairs.as_deref(),
                     canonicalize_spans,
                     remaining_states: &mut remaining_states,
                 },
@@ -2882,9 +2967,9 @@ fn standard_mesh_missing_edge_assignment_domains(
                     gaps: &face.gaps,
                     cycle_lengths,
                     missing: &face.missing_edges,
-                    rows: edge_rows,
-                    fixed_complete_row_spans: context.analysis.fixed_complete_row_spans,
+                    analysis: &context.analysis,
                     constraints: (None, &HashMap::new(), endpoint_constraints, &corner_points),
+                    endpoint_pairs: endpoint_pairs.as_deref(),
                     canonicalize_spans,
                     remaining_states: &mut remaining_states,
                 },
@@ -2898,9 +2983,9 @@ fn standard_mesh_missing_edge_assignment_domains(
                     gaps: &face.gaps,
                     cycle_lengths,
                     missing: &face.missing_edges,
-                    rows: edge_rows,
-                    fixed_complete_row_spans: context.analysis.fixed_complete_row_spans,
+                    analysis: &context.analysis,
                     constraints: (None, &HashMap::new(), None, &MeshCornerPoints::new()),
+                    endpoint_pairs: None,
                     canonicalize_spans,
                     remaining_states: &mut remaining_states,
                 },
@@ -4706,6 +4791,7 @@ fn mesh_edge_ports_map_local_ports_to_vertex_indices() {
             reversed: false,
         }]],
         fixed_complete_row_spans: false,
+        failed_face_searches: std::sync::Mutex::default(),
     };
 
     assert_eq!(

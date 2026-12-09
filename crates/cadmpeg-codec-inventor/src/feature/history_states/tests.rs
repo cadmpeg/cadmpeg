@@ -325,7 +325,7 @@ fn read(bytes: &[u8], width: RefWidth, limit: usize) -> Option<Reading> {
         Framing::Unread(unread) => return Some(Reading::Unread(unread.reason)),
     };
     Some(
-        match prepare(&ctx, &framed, bytes, width).expect("prepare") {
+        match prepare(&ctx, &framed, bytes, width, None).expect("prepare") {
             Prepared::Unread(reason) => Reading::Unread(reason),
             Prepared::Ready(chain) => index_chain(&chain, 44, limit),
         },

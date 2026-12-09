@@ -276,6 +276,10 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
+    /// The class-index scan of a configuration's object stream did not reach
+    /// the map count its `ResolvedFeatures` stream states, so the archive walk
+    /// of the lane did not run.
+    FeatureInputClassMapUnreconciled,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
     FeatureArchiveLayoutAssumed,
@@ -891,6 +895,7 @@ impl SldprtLossCode {
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
@@ -1251,6 +1256,7 @@ impl SldprtLossCode {
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1679,6 +1685,7 @@ impl SldprtLossCode {
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1986,6 +1993,7 @@ mod tests {
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.input-class-map-unreconciled",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.archive-layout-assumed",

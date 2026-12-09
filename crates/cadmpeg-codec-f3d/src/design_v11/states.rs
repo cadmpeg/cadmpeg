@@ -109,7 +109,7 @@ macro_rules! topology_arenas {
 
 mod steps;
 
-use steps::{Change, Source, Stepper, Steps, Target};
+use steps::{Change, Current, Source, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
 pub(crate) struct Scope {
@@ -1710,6 +1710,7 @@ impl<'r> Reader<'r, '_> {
             .keys()
             .map(EntityRef::id)
             .collect::<HashSet<_>>();
+        let records = Current::new(current.records());
         let mut out = Vec::with_capacity(histories.len());
         for (index, history) in histories.iter().enumerate() {
             let head = heads[index].map(|state| Want {
@@ -1738,7 +1739,7 @@ impl<'r> Reader<'r, '_> {
             let mut stepper = Stepper::new(
                 targets(head, wants, index, projected),
                 projected,
-                current.records(),
+                &records,
                 &names,
                 &history.space,
             );

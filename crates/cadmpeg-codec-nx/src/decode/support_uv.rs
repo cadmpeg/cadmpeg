@@ -14,7 +14,7 @@ use super::blend::{
     ContactCurveSample, SourcePcurveSample,
 };
 use super::geometry_work::{GeometryWorkBudget, LaneGeometryWork};
-use super::lanes::{complete_lanes_in_order, WaveCache};
+use super::lanes::{complete_lanes_in_order, evaluate_in_order, WaveCache};
 use super::nurbs_fit::{fit_nurbs_surface_parameter, fit_nurbs_surface_parameter_locally};
 use super::offset::{
     coarse_model_surface_parameters,
@@ -2592,6 +2592,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }
         let mut witnessed_keys = BTreeSet::new();
         let mut candidate_endpoints = BTreeMap::new();
+        let mut unwitnessed = Vec::new();
         for (key, values) in &candidates {
             if !endpoint_admissible_keys.contains(key) {
                 continue;
@@ -2599,27 +2600,31 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             let [candidate] = values.as_slice() else {
                 continue;
             };
-            let witness = endpoint_witness_for_candidate(
+            match endpoint_witness_for_candidate(
                 validated_endpoint_witnesses,
                 key,
                 &candidate.0,
                 candidate.1,
-            );
-            if witness.is_some() {
-                witnessed_keys.insert((key.0.clone(), key.1.clone()));
+            ) {
+                Some(witness) => {
+                    witnessed_keys.insert(key.clone());
+                    candidate_endpoints.insert(key.clone(), Some(witness));
+                }
+                None => unwitnessed.push((key, &candidate.0)),
             }
-            let endpoints = if witness.is_some() {
-                witness
-            } else {
+        }
+        let evaluated =
+            evaluate_in_order(geometry_budget, &unwitnessed, |(key, pcurve), budget| {
                 pcurve_surface_endpoints_with_index_and_budget(
                     &model_index,
                     &key.1,
-                    &candidate.0,
+                    pcurve,
                     None,
-                    geometry_budget,
-                )?
-            };
-            candidate_endpoints.insert((key.0.clone(), key.1.clone()), endpoints);
+                    budget,
+                )
+            })?;
+        for ((key, _), endpoints) in unwitnessed.into_iter().zip(evaluated) {
+            candidate_endpoints.insert(key.clone(), endpoints);
         }
         let mut replacements = Vec::new();
         for (coedge_id, edge_id, curve, surface, edge_tolerance, source_index) in coedge_candidates

@@ -47,7 +47,7 @@ use crate::jt_topology::Polygon;
 use crate::layout::jt_document_header as jt_hdr;
 use crate::layout::jt_toc_entry as jt_toc;
 use crate::layout::jt_tristrip_shape_node_family_data as jt_family;
-use crate::om::nonempty::NonEmpty;
+use cadmpeg_core::nonempty::NonEmpty;
 
 fn jt_tessellation_id(
     offset: u64,

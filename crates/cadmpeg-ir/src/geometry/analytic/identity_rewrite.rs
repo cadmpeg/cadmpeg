@@ -28,5 +28,5 @@ one_zero_record!(LineCurve; {origin, direction});
 one_zero_record!(ParabolaCurve; {vertex, focal_distance, frame});
 one_zero_record!(PlaneSurface; {origin, frame});
 one_zero_record!(SphereSurface; {center, radius, frame});
-one_zero_record!(TorusSurface; {center, major_radius, minor_radius, frame});
+one_zero_record!(TorusSurface; {center, major_radius, minor_radius, frame, parameter_frame_reversed});
 one_zero_record!(super::OrderedMajorRadius; {major, minor});

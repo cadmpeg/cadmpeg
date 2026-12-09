@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Procedural carriers evaluated by the IR model-surface evaluator: point and
+//! first partials at `(u, v)` in the construction's own coordinates, mapped
+//! by the body placement.
+
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FiniteVector3;
+
+use super::{Chart, Partials};
+use crate::canonical::placement::Placement;
+use crate::context::Eval;
+use crate::failure::{Measure, MeasureFailure};
+use crate::reason::UnavailableReason;
+use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
+
+/// Gauss–Newton steps refining one point inverted onto a procedural chart.
+// resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
+const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
+
+/// Grid starts, ordered by distance, that an inversion refines before it
+/// gives up.
+// resource-cap: MAX_PROCEDURAL_INVERSION_STARTS = 4
+const MAX_PROCEDURAL_INVERSION_STARTS: usize = 4;
+
+/// A procedural carrier: the IR evaluates `surface` and the chart maps the
+/// result by `placement`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProceduralChart<'ir> {
+    pub(crate) surface: &'ir SurfaceId,
+    pub(crate) placement: Placement,
+    pub(crate) periods: [Option<f64>; 2],
+    /// The parameter box the inversion grid spans, per axis.
+    pub(crate) seeds: [[f64; 2]; 2],
+    /// Grid intervals per axis; zero places one start at the lower end.
+    pub(crate) seed_counts: [u32; 2],
+    /// The parameter interval an inversion keeps a non-periodic parameter
+    /// in, per axis.
+    pub(crate) clamps: [Option<[f64; 2]>; 2],
+    /// Whether the point is affine in `v`, so each `v`-line of a bounded
+    /// face meets the boundary at its extremes.
+    pub(crate) linear_v: bool,
+}
+
+/// Whether a failure only states that the chart has no value at the
+/// parameters, so an inversion start there is skipped.
+pub(super) fn skipped(failure: &MeasureFailure) -> bool {
+    matches!(
+        failure,
+        MeasureFailure::Unavailable {
+            reason: UnavailableReason::EvaluationNoValue | UnavailableReason::EvaluationNonFinite,
+            ..
+        }
+    )
+}
+
+impl ProceduralChart<'_> {
+    /// The point and first partials at `(u, v)`.
+    pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
+        eval.charge(1)?;
+        let local = eval.work.evaluate(eval.ctx, |admission| {
+            cadmpeg_ir::eval::model_surface_partials_by_id(
+                admission,
+                eval.index,
+                self.surface,
+                u,
+                v,
+            )
+        })?;
+        Ok(Partials {
+            point: self.placement.point(local.point.get()),
+            du: self.placement.vector(local.du.get()),
+            dv: self.placement.vector(local.dv.get()),
+        })
+    }
+
+    /// `uv` with each periodic parameter taken into its seed interval and
+    /// each clamped parameter kept in its interval.
+    fn normalized(&self, uv: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            if let Some(period) = self.periods[axis] {
+                let low = self.seeds[axis][0];
+                low + (uv[axis] - low).rem_euclid(period)
+            } else if let Some([low, high]) = self.clamps[axis] {
+                uv[axis].clamp(low, high)
+            } else {
+                uv[axis]
+            }
+        })
+    }
+
+    /// The parameter resolution per axis: a fraction of the period or of the
+    /// seed interval, of one unit when the interval is empty.
+    fn resolution(&self) -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            let width = self.periods[axis].unwrap_or(self.seeds[axis][1] - self.seeds[axis][0]);
+            INVERSION_PARAMETER_RESOLUTION * if width > 0.0 { width } else { 1.0 }
+        })
+    }
+
+    /// The parameters of `point` refined from `start`, within `tolerance`.
+    fn refine(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        start: [f64; 2],
+        tolerance: f64,
+    ) -> Measure<Option<[f64; 2]>> {
+        let found = refine(
+            &Chart::Procedural(*self),
+            eval,
+            point,
+            start,
+            |uv| self.normalized(uv),
+            self.resolution(),
+        )?;
+        Ok(found
+            .and_then(|(uv, partials)| (partials.point.distance(point) <= tolerance).then_some(uv)))
+    }
+
+    /// The parameters of a model point within `tolerance`: refined from
+    /// `seed`, else from the nearest starts of the seed grid.
+    pub(crate) fn invert(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: Option<[f64; 2]>,
+        tolerance: f64,
+    ) -> Measure<Option<[f64; 2]>> {
+        if let Some(seed) = seed {
+            if let Some(uv) = self.refine(eval, point, seed, tolerance)? {
+                return Ok(Some(uv));
+            }
+        }
+        let chart = Chart::Procedural(*self);
+        let mut starts = Vec::new();
+        for i in 0..=self.seed_counts[0] {
+            for j in 0..=self.seed_counts[1] {
+                let uv = [(0, i), (1, j)].map(|(axis, index)| {
+                    let [low, high] = self.seeds[axis];
+                    let count = self.seed_counts[axis];
+                    if count == 0 {
+                        low
+                    } else {
+                        low + (high - low) * f64::from(index) / f64::from(count)
+                    }
+                });
+                match chart.partials(eval, uv[0], uv[1]) {
+                    Ok(partials) => starts.push((partials.point.distance(point), uv)),
+                    Err(failure) if skipped(&failure) => {}
+                    Err(failure) => return Err(failure),
+                }
+            }
+        }
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, start) in starts.into_iter().take(MAX_PROCEDURAL_INVERSION_STARTS) {
+            if let Some(uv) = self.refine(eval, point, start, tolerance)? {
+                return Ok(Some(uv));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Gauss–Newton steps on `chart` from `start` toward the foot point of
+/// `point`, each step's parameters passed through `normalize`, until a step
+/// moves less than `resolution` on both axes or stops reducing the
+/// distance. The parameters reached and their partials; `None` when the
+/// chart has no value at `start`.
+pub(super) fn refine(
+    chart: &Chart<'_>,
+    eval: &Eval<'_, '_>,
+    point: Point3,
+    start: [f64; 2],
+    normalize: impl Fn([f64; 2]) -> [f64; 2],
+    resolution: [f64; 2],
+) -> Measure<Option<([f64; 2], Partials)>> {
+    let mut uv = normalize(start);
+    let mut partials = match chart.partials(eval, uv[0], uv[1]) {
+        Ok(partials) => partials,
+        Err(failure) if skipped(&failure) => return Ok(None),
+        Err(failure) => return Err(failure),
+    };
+    for _ in 0..MAX_PROCEDURAL_INVERSION_STEPS {
+        let (Some(du), Some(dv)) = (
+            FiniteVector3::new(partials.du),
+            FiniteVector3::new(partials.dv),
+        ) else {
+            break;
+        };
+        let Some((step_u, step_v)) =
+            cadmpeg_ir::math::solve::least_squares_step(du, dv, point.vector_from(partials.point))
+        else {
+            break;
+        };
+        let next = normalize([uv[0] + step_u.get(), uv[1] + step_v.get()]);
+        let moved = [step_u.get().abs(), step_v.get().abs()];
+        let reached = match chart.partials(eval, next[0], next[1]) {
+            Ok(reached) => reached,
+            Err(failure) if skipped(&failure) => break,
+            Err(failure) => return Err(failure),
+        };
+        if reached.point.distance(point) > partials.point.distance(point) {
+            break;
+        }
+        uv = next;
+        partials = reached;
+        if moved[0] <= resolution[0] && moved[1] <= resolution[1] {
+            break;
+        }
+    }
+    Ok(Some((uv, partials)))
+}

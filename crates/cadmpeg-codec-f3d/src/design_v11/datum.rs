@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coordinate frames and the source construction data that defines them.
 
+use crate::design::decode::placement_construction::work_planes::ANGLE_REF_TYPE;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -172,6 +173,33 @@ fn extra_offset_zero(
     Ok(())
 }
 
+/// The Design stream of the work plane, as its type table names it.
+fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
+    crate::ids::native_stream(&source.scope.id)
+        .and_then(|stream| stream.strip_prefix("f3d:"))
+        .and_then(crate::ids::decode_identity_key_component)
+        .ok_or("its stream is not a Design stream")
+}
+
+/// The one type registration of `record` in `stream`, where the stream's type
+/// table lists it under exactly one type.
+fn sole_type<'a>(
+    source: &Source<'a>,
+    stream: &str,
+    record: u32,
+) -> Option<&'a crate::records::entity_header::SegmentTypeData> {
+    let mut types = source.read.index.design_types.iter().filter(|design_type| {
+        crate::ids::native_stream(design_type.id()).is_some_and(|scope| {
+            crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
+        }) && design_type
+            .entities
+            .values()
+            .any(|entity| *entity == u64::from(record))
+    });
+    let design_type = types.next()?;
+    types.next().is_none().then_some(&**design_type)
+}
+
 /// Placement `refType` of a plane midway between two planar faces.
 const MIDPLANE_REF_TYPE: u32 = 5;
 /// Placement `refType` of a plane that holds two edges.
@@ -259,24 +287,10 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             if named_extra.is_some_and(|named| named.is_none() || named != table_owner) {
                 return Err("its extraOffset names no ExtraOffset owner of its reference table");
             }
-            let stream = crate::ids::native_stream(&source.scope.id)
-                .and_then(|stream| stream.strip_prefix("f3d:"))
-                .and_then(crate::ids::decode_identity_key_component)
-                .ok_or("its stream is not a Design stream")?;
+            let stream = design_stream(source)?;
             let recipe = |input: u32| {
-                let mut types = source.read.index.design_types.iter().filter(|design_type| {
-                    crate::ids::native_stream(design_type.id()).is_some_and(|scope| {
-                        crate::design::decode::meta::meta_scope_matches_bulk(scope, &stream)
-                    }) && design_type
-                        .entities
-                        .values()
-                        .any(|entity| *entity == u64::from(input))
-                });
-                let design_type = types.next();
-                types.next().is_none()
-                    && design_type.is_some_and(|design_type| {
-                        crate::records::feature::path_features::pipe::is_recipe(design_type)
-                    })
+                sole_type(source, &stream, input)
+                    .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
             };
             if !(recipe(first) && recipe(second)) {
                 return Err("an input is not a recipe selection with one registered type");
@@ -318,6 +332,157 @@ fn plane_rule(
     Some(Ok((ref_type, inputs)))
 }
 
+/// The two inputs of an angle rule, each with the origin entity it selects,
+/// and its `RotateAngle` parameter.
+type AngleInputs = (
+    [(u32, crate::design::decode::meta::OriginEntity); 2],
+    cadmpeg_ir::design::ids::ParameterId,
+);
+
+/// The two inputs, each with the origin entity it selects, and the
+/// `RotateAngle` parameter of a work plane whose placement has `refType` 3:
+/// the placement in its checked solved form with plane-reference and
+/// edge-reference count zero and one value that names the `RotateAngle`
+/// owner, a scope frame with no reference record, a reference table of that
+/// owner, the placement, two distinct inputs, and one `ExtraOffset` owner, each
+/// input with one registered type, the entity-selection type, one input
+/// selecting an origin axis and the other an origin plane that holds that
+/// axis, every `ExtraOffset` parameter an evaluated zero, and a placement `extraOffset`
+/// that is absent, null, or names that owner. `None` for another `refType`
+/// or no unique placement; otherwise why the inputs are not read.
+fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static str>> {
+    use crate::design::decode::meta::OriginEntity;
+
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    if placement.fields.ref_type.value != ANGLE_REF_TYPE {
+        return None;
+    }
+    Some((|| {
+        if crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
+        {
+            return Err("its placement has no checked solved frame");
+        }
+        let fields = &placement.fields;
+        let [rotate] = fields.values.members.as_slice() else {
+            return Err("its placement names no single RotateAngle owner");
+        };
+        if fields.plane_references.count.value != 0
+            || fields
+                .edge_references
+                .as_ref()
+                .is_none_or(|edges| edges.count.value != 0)
+        {
+            return Err("its placement names references that the rule does not read");
+        }
+        if source.scope.work_plane_reference().is_some() {
+            return Err("its frame names a reference record");
+        }
+        extra_offset_zero(source, placement)?;
+        let members = source
+            .scope
+            .reference_members()
+            .values()
+            .copied()
+            .collect::<Vec<u32>>();
+        let extras = source.held("ExtraOffset");
+        let [owner, lead, first, second, extra] = members.as_slice() else {
+            return Err("its reference table is not the RotateAngle owner, the placement, two inputs, and the ExtraOffset owner");
+        };
+        if u64::from(*lead) != placement.record_index
+            || rotate.local_target() != Some(u64::from(*owner))
+            || !extras
+                .iter()
+                .any(|parameter| source.is_owned_by(parameter, *extra))
+        {
+            return Err("its reference table is not the RotateAngle owner, the placement, two inputs, and the ExtraOffset owner");
+        }
+        if fields
+            .extra_offset
+            .as_ref()
+            .filter(|named| !named.is_null())
+            .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
+        {
+            return Err("its extraOffset names no ExtraOffset owner of its reference table");
+        }
+        let angle = source
+            .owner(*owner, &ValueKind::Quantity(Quantity::ANGLE))
+            .filter(|parameter| {
+                super::pattern::has_role(parameter, "RotateAngle") && evaluated(parameter).is_some()
+            })
+            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?;
+        if first == second {
+            return Err("its two inputs are one record");
+        }
+        let stream = design_stream(source)?;
+        let selections = source
+            .scope
+            .work_plane_frame()
+            .and_then(|frame| frame.input_selections.as_deref())
+            .unwrap_or_default();
+        let kind = |input: u32| {
+            let selection_type = sole_type(source, &stream, input)
+                .is_some_and(crate::records::feature::path_features::pipe::is_persistent);
+            let mut named = selections
+                .iter()
+                .filter(|selection| selection.record_index == input);
+            let selection = named
+                .next()
+                .filter(|_| named.next().is_none() && selection_type)?;
+            source
+                .read
+                .origin_entity(source.scope, selection.primary_identity)
+        };
+        let (Some(first_entity), Some(second_entity)) = (kind(*first), kind(*second)) else {
+            return Err("an input is not an entity selection of one origin axis or plane");
+        };
+        let ((OriginEntity::Axis(axis), OriginEntity::Plane(plane))
+        | (OriginEntity::Plane(plane), OriginEntity::Axis(axis))) = (first_entity, second_entity)
+        else {
+            return Err("its inputs are not one origin axis and one origin plane");
+        };
+        // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
+        if 2_usize.checked_sub(plane) == Some(axis) {
+            return Err("its origin axis does not lie in its origin plane");
+        }
+        Ok((
+            [(*first, first_entity), (*second, second_entity)],
+            angle.id.clone(),
+        ))
+    })())
+}
+
+/// The inputs of a work plane whose placement has `refType` 3, with their
+/// roles: the origin axis is `Coincident`, and the origin plane is `Angle`
+/// with the `RotateAngle` parameter. `None` for another `refType` or no unique
+/// placement; otherwise why the roles are not stated.
+fn angle_rule(
+    source: &mut Source<'_>,
+) -> Option<Result<(u32, Vec<ConstructionInput>), &'static str>> {
+    let (inputs, angle) = match angle_rule_inputs(source)? {
+        Ok(read) => read,
+        Err(reason) => return Some(Err(reason)),
+    };
+    let inputs = inputs
+        .into_iter()
+        .map(|(record, entity)| {
+            let pick = source.read.origin_pick(source.scope, record, entity);
+            let reference = source.selection(vec![pick], "an input of the plane");
+            if matches!(entity, crate::design::decode::meta::OriginEntity::Axis(_)) {
+                body::input(reference, Some((Subject::Whole, Relation::Coincident)))
+            } else {
+                ConstructionInput {
+                    value: Some(ScalarDimension::Angle(Dimension::Parameter(angle.clone()))),
+                    ..body::input(reference, Some((Subject::Whole, Relation::Angle)))
+                }
+            }
+        })
+        .collect();
+    Some(Ok((ANGLE_REF_TYPE, inputs)))
+}
+
 /// A work plane: the three vertices that construct it, else the inputs of its
 /// placement rule with their roles, else its offset from an unread parent
 /// plane, else the record that its frame refers to, whose part in the
@@ -340,10 +505,18 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
             })
             .collect(),
         None => {
-            let reading = match plane_rule(source) {
+            let rule = match plane_rule(source) {
+                Some(rule) => Some(rule),
+                None => angle_rule(source),
+            };
+            let reading = match rule {
                 Some(Ok((ref_type, inputs))) => Ok((
                     F3dLossCode::WorkPlaneInputRolesUnchecked,
-                    format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame"),
+                    if ref_type == ANGLE_REF_TYPE {
+                        format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it resolves the inputs to an origin axis and an origin plane that holds it, but it does not check its solved frame against that axis and the RotateAngle value")
+                    } else {
+                        format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame")
+                    },
                     inputs,
                 )),
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
