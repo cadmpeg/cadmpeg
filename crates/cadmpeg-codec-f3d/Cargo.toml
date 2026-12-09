@@ -35,6 +35,7 @@ serde_json.workspace = true
 memchr.workspace = true
 
 [dev-dependencies]
+toml.workspace = true
 cadmpeg-asm = { workspace = true, features = ["test-support"] }
 
 # Test-only golden harness and round-trip helpers.

@@ -1133,6 +1133,10 @@ impl LinearSweepSurfaceConstruction {
     pub fn set_direction(&mut self, direction: DirectionAboveEpsilon) {
         self.direction = direction;
     }
+    /// Replace the directrix while preserving the sweep direction.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
 }
 
 impl TryFrom<LinearSweepSurfaceConstructionWire> for LinearSweepSurfaceConstruction {

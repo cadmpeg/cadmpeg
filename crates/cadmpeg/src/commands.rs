@@ -383,10 +383,17 @@ pub(crate) fn dump(
             }
         }
         let spool = destination.path().and_then(PayloadSpool::beside);
-        let loaded =
-            loader::load_artifact_spooled(inputs, path, &args.options(), forced, spool.as_ref())?;
+        let loaded = loader::load_artifact_spooled(
+            inputs,
+            path,
+            &args.options(),
+            forced,
+            spool.as_ref(),
+            loader::DigestReaders::Any,
+        )?;
         let encoder = build_encoder(Format::Cadir);
-        let mut input = cadmpeg_ir::codec::write::EncodeInput::new(&loaded.ir, loaded.fidelity())
+        let mut input = loaded
+            .encode_input()
             .with_limits(args.options().policy.limits);
         if let Some(spool) = &spool {
             input = input.with_spool(spool, loaded.rendering.as_ref());

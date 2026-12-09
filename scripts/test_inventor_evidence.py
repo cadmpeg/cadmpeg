@@ -343,6 +343,17 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse(document.carriers[0]["active"])
         self.assertTrue(document.carriers[1]["active"])
 
+    def test_selector_type_index_follows_the_page(self) -> None:
+        for selector, count, index in [
+            (0x105, 300, 5),
+            (0x200, 300, 256),
+            (0x20C, 300, 268),
+            (0x05, 300, 5),
+            (0x0001_0105, 300, 5),
+            (0x22C, 300, 0x2C),
+        ]:
+            self.assertEqual(evidence.selector_type_index(selector, count), index, hex(selector))
+
     def test_geometry_comparison_ignores_face_color_only(self) -> None:
         geometry = {
             "faces": [{"id": "face", "color": {"r": 1.0}}],

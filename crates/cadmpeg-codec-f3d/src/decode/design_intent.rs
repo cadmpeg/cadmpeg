@@ -591,6 +591,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_placement_constructions,
         ),
     );
+    crate::design::decode::operands::work_constructions::bind_work_plane_input_selections(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_record_headers,
+        &prereqs.design_types,
+        &design.design_placement_constructions,
+    )?;
     losses.extend(
         crate::design::decode::placement_construction::work_planes::class_pair_inferred_axis_losses(
             &design.design_parameter_scopes,
@@ -1329,6 +1336,7 @@ pub(super) fn scope_related_indices(
                     intent.component_record_index.and_then(|index| u32::try_from(index).ok()),
                     intent.source_owner_component_record_index,
                     intent.target_owner_component_record_index,
+                    intent.target_owner_collection_record_index,
                 ]
                 .into_iter()
                 .flatten()

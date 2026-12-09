@@ -1302,3 +1302,223 @@ fn the_walk_reaches_a_selection_inside_an_operation() {
     drop(into);
     ctx.finish_session().unwrap();
 }
+
+/// The fixture's timeline scope, made the scope of a root definition, and one
+/// `Embedded` component definition that scope spans and that has no scope of
+/// its own (§5.1).
+fn spanning_component(ir: &mut CadIr) -> crate::ids::ProductDefinitionId {
+    let scope = ir.design.scopes[0].definition.clone();
+    let component: crate::ids::ProductDefinitionId = id("product_definition", "component");
+    for definition in &mut ir.model.product_definitions {
+        if definition.id == scope {
+            definition.storage = crate::products::Storage::File {
+                document: crate::products::ExternalDocument::default(),
+                source: None,
+            };
+        }
+    }
+    ir.model
+        .product_definitions
+        .push(crate::products::ProductDefinition::new(
+            component.clone(),
+            crate::products::Storage::Embedded,
+        ));
+    component
+}
+
+/// A datum frame whose one pick resolves `edge`.
+fn resolved_edge_frame(edge: &str) -> Value {
+    json!({
+        "kind": "datum",
+        "value": {
+            "element": {"kind": "frame", "value": {
+                "inputs": [{
+                    "role": {"subject": "whole", "relation": {"kind": "fold"}},
+                    "reference": {"kind": "picks", "value": {
+                        "at": {"kind": "current"},
+                        "picks": {"kind": "named", "value": [{
+                            "target": {"kind": "native", "value": {}},
+                            "native": {"codec": "test", "value": {"kind": "text", "value": edge}},
+                            "resolved": [{"kind": "edge", "value": edge}]
+                        }]}
+                    }}
+                }],
+                "after": [],
+                "resolved_in": {}
+            }},
+            "native_options": {},
+            "source_settings": {}
+        }
+    })
+}
+
+/// The fixture with its first feature a component member that resolves `edge`
+/// at `Current`.
+fn component_member(edge: &str) -> CadIr {
+    let mut ir = super::fixture::document();
+    let component = spanning_component(&mut ir);
+    ir.design.features[0].component = Some(component);
+    ir.design.features[0].definition.operation = from(resolved_edge_frame(edge));
+    ir
+}
+
+#[test]
+fn a_pick_of_a_component_without_a_scope_resolves_in_the_scope_that_spans_it() {
+    let rules = |ir: &CadIr| {
+        findings(ir)
+            .iter()
+            .map(|finding| finding.rule.as_str().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let held = super::fixture::document().geometry.edges[0].id.clone();
+    assert!(
+        !rules(&component_member(held.as_str())).contains("design.resolved-without-stored-state")
+    );
+    assert!(rules(&component_member(&key("edge", "missing")))
+        .contains("design.pick-resolved-entity-not-record-anchored"));
+}
+
+#[test]
+fn a_pick_of_a_component_without_a_scope_and_no_stored_state_is_an_error() {
+    let mut ir = component_member(&key("edge", "missing"));
+    ir.design.scopes[0].current.clear();
+    ir.design.evaluations.clear();
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "stores no state at its anchor",
+    );
+}
+
+fn input_resolved_datum_operation(entity: &EntityRef) -> FeatureOperation {
+    let mut op: FeatureOperation = from(plane_datum(construction(vec![input(
+        "offset",
+        Some(named(input_anchor(), vec![principal("yz_plane")])),
+        Some(length(5.0)),
+    )])));
+    let FeatureOperation::Datum(datum) = &mut op else {
+        unreachable!();
+    };
+    let mut pick = current_pick(PickTarget::Native { within: None });
+    pick.native = Some(crate::design::names::NativeName {
+        codec: crate::design::names::CodecId::new("test").unwrap(),
+        value: crate::design::names::NativeNameValue::Text(
+            cadmpeg_core::text::NonBlankString::new(entity.id()).unwrap(),
+        ),
+    });
+    pick.resolved = Some(vec![entity.clone()]);
+    let selection = from(named(input_anchor(), vec![json::to_value(pick).unwrap()]));
+    datum.native_options.insert(
+        crate::codec_name!("test:pick"),
+        crate::design::options::NativeOption::Selection(selection),
+    );
+    op
+}
+
+#[test]
+fn an_input_pick_after_a_stateless_feature_resolves_in_the_prior_evaluation() {
+    let mut cube = crate::examples::unit_cube().unwrap();
+    let body_id = cube.geometry.bodies[0].id.clone();
+    let scope: crate::ids::ProductDefinitionId = id("product_definition", "part");
+    let extrude_a = feature(
+        "a",
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
+    );
+    let datum_b = feature(
+        "b",
+        plane_datum(construction(vec![input(
+            "coincident",
+            Some(named(input_anchor(), vec![principal("xy_plane")])),
+            None,
+        )])),
+    );
+    let mut datum_c = feature(
+        "c",
+        plane_datum(construction(vec![input(
+            "coincident",
+            Some(named(input_anchor(), vec![principal("xy_plane")])),
+            None,
+        )])),
+    );
+    datum_c.definition.operation =
+        input_resolved_datum_operation(&EntityRef::Body(body_id.clone()));
+
+    let mut ir = timeline(vec![extrude_a, datum_b, datum_c]);
+    ir.design
+        .evaluations
+        .push(crate::design::evaluation::Evaluation {
+            id: id("evaluation", "after-a"),
+            scope,
+            of: crate::design::refs::Evaluated::State(crate::design::refs::Position::After(
+                crate::design::refs::Member::Feature(id("feature", "a")),
+            )),
+            configuration: None,
+            status: EvaluationStatus::Current,
+            content: Some(crate::design::evaluation::StateContent {
+                base: crate::design::evaluation::StateBase::Empty,
+                delta: crate::design::evaluation::StateDelta {
+                    records: std::mem::take(&mut cube.geometry),
+                    ..crate::design::evaluation::StateDelta::default()
+                },
+            }),
+            native_ref: None,
+        });
+    assert_clean(&ir);
+
+    let mut wrong = ir.clone();
+    wrong.design.features[2].definition.operation =
+        input_resolved_datum_operation(&EntityRef::Body(id("body", "missing")));
+    assert_finding(
+        &wrong,
+        Check::Design,
+        Severity::Error,
+        "not a record of its anchored state",
+    );
+
+    let mut unstored = ir;
+    unstored.design.evaluations.clear();
+    assert_finding(
+        &unstored,
+        Check::Design,
+        Severity::Error,
+        "stores no state at its anchor",
+    );
+}
+
+#[test]
+fn an_input_pick_before_trailing_stateless_features_matches_current_state() {
+    let mut ir = named_cube();
+    let body_id = ir.geometry.bodies[0].id.clone();
+    ir.design.names = NameTable::default();
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude);
+    let mut datum_c = feature(
+        "c",
+        plane_datum(construction(vec![input(
+            "coincident",
+            Some(named(input_anchor(), vec![principal("xy_plane")])),
+            None,
+        )])),
+    );
+    datum_c.definition.operation = input_resolved_datum_operation(&EntityRef::Body(body_id));
+    ir.design.features.push(datum_c);
+    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+        unreachable!();
+    };
+    members.push(from(
+        json!({"kind": "feature", "value": key("feature", "c")}),
+    ));
+    ir.design.scopes[0].current[0].at =
+        from(json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "c")}}));
+    assert_clean(&ir);
+
+    ir.design.features[2].definition.operation =
+        input_resolved_datum_operation(&EntityRef::Body(id("body", "missing")));
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "not a record of its anchored state",
+    );
+}
