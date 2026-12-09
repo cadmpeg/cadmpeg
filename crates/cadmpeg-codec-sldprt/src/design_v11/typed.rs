@@ -380,14 +380,27 @@ fn stated_profiles(
 /// coincidences of one point.
 fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
     let native_entities = sketches
-        .native_entities
+        .entities
         .iter()
-        .map(|entity| entity.as_str().to_owned())
+        .filter_map(|entity| {
+            use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
+            let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+                return None;
+            };
+            let EntityForm::Native(kind) = form.as_ref() else {
+                return None;
+            };
+            Some(format!(
+                "{} ({kind}: stored geometry has no resolved planar curve)",
+                entity.id
+            ))
+        })
         .chain(sketches.spatial.iter().flat_map(|restated| {
-            restated
-                .native_entities
-                .iter()
-                .map(|entity| entity.as_str().to_owned())
+            restated.native_entities.iter().map(|entity| {
+                format!(
+                    "{entity} (line: stored endpoints have no finite nonzero spatial direction)"
+                )
+            })
         }))
         .collect::<Vec<_>>();
     let unbound = sketches

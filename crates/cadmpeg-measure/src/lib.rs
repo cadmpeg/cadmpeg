@@ -52,7 +52,6 @@ mod mesh;
 mod occurrence;
 mod orientation;
 mod owners;
-mod parallel;
 mod quadrature;
 pub mod reason;
 mod region;
@@ -72,6 +71,9 @@ pub use budget::{
     WorkProfile, MAX_MEASURE_PASS_WORK_PER_ITEM, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE,
     MEASURE_PASS_WORK_FLOOR,
 };
+
+/// Items below this count are measured on the calling thread.
+pub(crate) const MIN_PARALLEL_ITEMS: usize = 16;
 
 pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 

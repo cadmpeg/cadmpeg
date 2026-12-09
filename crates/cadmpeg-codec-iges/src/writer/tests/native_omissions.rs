@@ -298,9 +298,9 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     };
     let list = |ids: &BTreeSet<String>| ids.iter().cloned().collect::<Vec<_>>().join(", ");
     let start = cards(&["start"]);
-    let entry = cards(&["directory", "parameter"]);
-    assert_eq!(entry.len(), 3);
-    let all = start.union(&entry).cloned().collect::<BTreeSet<_>>();
+    // The entity record locates its Directory Entry and Parameter Data cards,
+    // so the arena holds no record of them.
+    assert!(cards(&["directory", "parameter"]).is_empty());
     let messages = losses
         .into_iter()
         .filter(|(code, _)| code == "export/native.records-omitted")
@@ -309,13 +309,10 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     assert_eq!(
         of_arena(&messages, "cards"),
         [format!(
-            "the IGES write omits {} native record(s) of `iges` arena `cards`: {}; that are \
-             Start section cards, whose text the semantic writer replaces with its own: {}; \
-             {WITHHELD_CURVE}: {}",
-            all.len(),
-            list(&all),
+            "the IGES write omits {} native record(s) of `iges` arena `cards` that are \
+             Start section cards, whose text the semantic writer replaces with its own: {}",
+            start.len(),
             list(&start),
-            list(&entry)
         )]
     );
 }

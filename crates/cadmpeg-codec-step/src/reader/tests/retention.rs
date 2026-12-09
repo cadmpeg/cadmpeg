@@ -39,7 +39,7 @@ fn retention_reference_index_stores_no_unrelated_record_ids() {
             ctx,
         )
         .expect("unrelated reference targets consume no storage");
-        assert!(references.is_empty());
+        assert!(references.ids().is_empty());
     });
 }
 
@@ -60,8 +60,12 @@ fn retention_reference_index_keeps_point_curve_and_surface_uses() {
         let references =
             crate::reader::referenced_record_ids(&exchange, &ir, &geometry.claims, &carriers, ctx)
                 .expect("only three relevant targets need storage");
-        assert_eq!(references.keys().copied().collect::<Vec<_>>(), [1, 2, 5]);
-        assert!(references[&1], "typed geometry uses the coordinate");
+        assert_eq!(references.ids(), [1, 2, 5]);
+        assert_eq!(
+            references.get(1),
+            Some(true),
+            "typed geometry uses the coordinate"
+        );
     });
 }
 
@@ -89,7 +93,7 @@ fn retention_reference_index_reuses_transferred_carrier_ownership() {
             ctx,
         )
         .expect("transferred coordinate needs no reference storage");
-        assert!(references.is_empty());
+        assert!(references.ids().is_empty());
     });
 }
 
