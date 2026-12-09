@@ -122,15 +122,6 @@ pub(crate) struct ProfileGeometryWork {
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<SharedArrangements>>,
-    entity_index: RefCell<Option<EntityIndexCache>>,
-}
-
-struct EntityIndexCache {
-    ptr: usize,
-    len: usize,
-    first_id: String,
-    last_id: String,
-    by_id: HashMap<String, usize>,
 }
 
 /// The arrangement that the profile lookups inside one
@@ -157,6 +148,12 @@ struct SharedArrangements {
     /// The address and length of the borrowed entity slice.
     entities: (usize, usize),
     built: HashMap<ArrangementKey, ArrangementBuild>,
+    /// The endpoint scale of the borrowed entities, once a profile loop
+    /// needs it.
+    scale: Cell<Option<f64>>,
+    /// The index of the first borrowed entity of each id, once a lookup
+    /// needs it.
+    positions: std::cell::OnceCell<HashMap<String, usize>>,
 }
 
 impl SharedArrangements {
@@ -252,53 +249,17 @@ impl ProfileGeometryWork {
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
-            entity_index: RefCell::new(None),
         }
     }
 
-    /// Look up one sketch entity by id in `entities`, caching an index for the
-    /// borrowed entity slice across repeated profile-selection calls.
+    /// The first entity of `entities` with `id`, through
+    /// [`Self::entity_position`].
     pub(crate) fn find_entity<'a>(
         &self,
         entities: &'a [crate::design::sketches::SketchEntity],
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
-        let first_id = entities.first()?.id().as_str();
-        let last_id = entities.last()?.id().as_str();
-        let ptr = entities.as_ptr().addr();
-        let len = entities.len();
-        {
-            let borrowed = self.entity_index.borrow();
-            if let Some(cache) = borrowed.as_ref() {
-                if cache.ptr == ptr
-                    && cache.len == len
-                    && cache.first_id == first_id
-                    && cache.last_id == last_id
-                {
-                    return cache
-                        .by_id
-                        .get(id.as_str())
-                        .and_then(|&index| entities.get(index));
-                }
-            }
-        }
-        let mut by_id = HashMap::with_capacity(len);
-        for (index, entity) in entities.iter().enumerate() {
-            by_id
-                .entry(entity.id().as_str().to_owned())
-                .or_insert(index);
-        }
-        let result = by_id
-            .get(id.as_str())
-            .and_then(|&index| entities.get(index));
-        *self.entity_index.borrow_mut() = Some(EntityIndexCache {
-            ptr,
-            len,
-            first_id: first_id.to_owned(),
-            last_id: last_id.to_owned(),
-            by_id,
-        });
-        result
+        entities.get(self.entity_position(entities, id)?)
     }
 
     /// A same-sketch extrude profile group did not resolve to one selection.
@@ -367,10 +328,65 @@ impl ProfileGeometryWork {
             sketches: range.start.addr()..range.end.addr(),
             entities: (entities.as_ptr().addr(), entities.len()),
             built: HashMap::new(),
+            scale: Cell::new(None),
+            positions: std::cell::OnceCell::new(),
         }));
         let result = run();
         self.shared_arrangements.replace(outer);
         result
+    }
+
+    /// The index of the first entity of `entities` with `id`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds `entities`, the
+    /// positions of the borrowed slice are indexed once for the call.
+    fn entity_position(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        id: &cadmpeg_ir::design::ids::SketchEntityId,
+    ) -> Option<usize> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return entities.iter().position(|entity| entity.id() == id);
+        };
+        shared
+            .positions
+            .get_or_init(|| {
+                let mut positions = HashMap::with_capacity(entities.len());
+                for (index, entity) in entities.iter().enumerate() {
+                    positions
+                        .entry(entity.id().as_str().to_owned())
+                        .or_insert(index);
+                }
+                positions
+            })
+            .get(id.as_str())
+            .copied()
+    }
+
+    /// The endpoint scale `compute` gives for `entities`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds `entities`, it is
+    /// computed once for the call.
+    fn entity_scale(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        compute: impl FnOnce() -> Result<f64, CodecError>,
+    ) -> Result<f64, CodecError> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return compute();
+        };
+        if let Some(scale) = shared.scale.get() {
+            return Ok(scale);
+        }
+        let scale = compute()?;
+        shared.scale.set(Some(scale));
+        Ok(scale)
     }
 
     /// The faces `build` makes for `key`. Inside a
@@ -2770,9 +2786,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     for use_ in candidate_uses {
-        let index = geometric!(entities
-            .iter()
-            .position(|entity| entity.id() == &use_.entity));
+        let index = geometric!(work.entity_position(entities, &use_.entity));
         let entity = &entities[index];
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             circles.push((use_, index, center.get(), radius));
@@ -5533,18 +5547,25 @@ impl<'a> ProfileEntities<'a> {
 
     /// The largest endpoint coordinate magnitude of the entities, and at
     /// least 1.
-    fn scale(&self, ctx: &DecodeContext<'_>) -> Result<f64, CodecError> {
+    fn scale(
+        &self,
+        work: &ProfileGeometryWork,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<f64, CodecError> {
         if let Some(scale) = self.scale.get() {
             return Ok(scale);
         }
-        let mut scale = 1.0_f64;
-        for entity in self.entities {
-            if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
-                for point in ends {
-                    scale = scale.max(point.u.abs()).max(point.v.abs());
+        let scale = work.entity_scale(self.entities, || {
+            let mut scale = 1.0_f64;
+            for entity in self.entities {
+                if let Some(ends) = sketch_entity_endpoints(entity, ctx)? {
+                    for point in ends {
+                        scale = scale.max(point.u.abs()).max(point.v.abs());
+                    }
                 }
             }
-        }
+            Ok(scale)
+        })?;
         self.scale.set(Some(scale));
         Ok(scale)
     }
@@ -5558,7 +5579,7 @@ fn certified_profile_loop(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<CertifiedProfileLoop>, CodecError> {
     let entities = sources.entities;
-    let scale = sources.scale(ctx)?;
+    let scale = sources.scale(work, ctx)?;
     // The tube need only separate the selected point and peer boundaries; it
     // is not a geometric approximation exposed by the codec.  A square-root
     // scale keeps the conservative tube practical while exact boundary tests
@@ -5567,7 +5588,7 @@ fn certified_profile_loop(
     let mut pieces = Vec::new();
     let mut previous_end = None;
     for use_ in profile {
-        let entity = geometric!(entities.iter().find(|entity| entity.id() == &use_.entity));
+        let entity = geometric!(work.find_entity(entities, &use_.entity));
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
         } else {

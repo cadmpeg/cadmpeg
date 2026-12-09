@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -342,7 +342,15 @@ fn finalize_result(
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
-    if let Some((session, root)) = root {
+    let walks_states = ctx.wants(Product::StoredStates);
+    if !walks_states {
+        projected.states_omitted |= projected.member_scopes.iter().any(|(prefix, _)| {
+            histories
+                .keys()
+                .any(|old| members.map_prefix(old).as_ref().unwrap_or(old) == prefix)
+        });
+    }
+    if let Some((session, root)) = root.filter(|_| walks_states) {
         let mut records = ir
             .native
             .namespace("f3d")
@@ -451,6 +459,9 @@ fn finalize_result(
                 }
             }
         }
+    }
+    if projected.states_omitted {
+        body.omit(Product::StoredStates);
     }
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::decode::geometry_admission::record_projected(

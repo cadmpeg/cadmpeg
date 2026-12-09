@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Holes in the v11 design layer (§6.4).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, Relation, ScalarDimension, Subject,
@@ -16,6 +18,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
@@ -27,10 +30,12 @@ use super::{read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::recipes::ConstructionRecipeKind;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
@@ -409,16 +414,7 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
-        (Some(1), None)
-            if saved
-                && hole_start_faces_only(
-                    source.scope,
-                    source.read.index.face_operands,
-                    body_follower(source),
-                ) == Some(true) =>
-        {
-            Limit::ThroughAll
-        }
+        (Some(1), None) if saved && through_all(source) => Limit::ThroughAll,
         (Some(1), _) => Limit::Native(cadmpeg_core::nonblank_literal!("f3d:hole_extent")),
         _ => {
             source.unread.push("the extent");
@@ -427,20 +423,115 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
     })
 }
 
-/// The face operand that names no face after the whole-body member of the
-/// scope's one role-0x5 group: the operand at the indexed record that
-/// immediately follows the member, with a `bounded_face` recipe without
-/// references.
-fn body_follower(source: &Source<'_>) -> Option<u32> {
-    let group = source.group(DesignOperandRole::ROLE_0X5)?;
+/// Whether the face operands of a Through All hole name at most its start
+/// face: all of them, or all but the direct operand that follows the
+/// whole-body member of the scope's role-0x5 group where that operand's lanes
+/// name no face or the faces of the whole-body member of the role-0x4 group.
+fn through_all(source: &mut Source<'_>) -> bool {
+    let faces = source.read.index.face_operands;
+    if hole_start_faces_only(source.scope, faces, None) == Some(true) {
+        return true;
+    }
+    let Some(follower) = body_follower(source) else {
+        return false;
+    };
+    if hole_start_faces_only(source.scope, faces, Some(follower.record)) != Some(true) {
+        return false;
+    }
+    if follower.names_body {
+        source.assume(
+            F3dLossCode::HoleThroughAllBodyFaceAssumed,
+            "the face operand after its role-0x5 body names a face of its role-0x4 body that its lanes do not identify, and is read as no start face and no extent face (DR-467)",
+        );
+    }
+    true
+}
+
+/// The face operand at the indexed record that immediately follows the
+/// whole-body member of the scope's one role-0x5 group.
+struct BodyFollower {
+    record: u32,
+    /// The operand names a face of the whole-body member of the scope's one
+    /// role-0x4 group, else it names no face.
+    names_body: bool,
+}
+
+/// The direct `bounded_face` operand without references, alternate selector
+/// faces or resolved faces that follows the role-0x5 body, where its face
+/// lanes and support contexts are empty, or where its two candidate lanes hold
+/// exactly the two or more preceding faces of the role-0x4 body and its
+/// preceding and changed lanes and support contexts hold only those faces.
+fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
+    let body = sole_body(source, DesignOperandRole::ROLE_0X5)?;
+    let follower = source.read.face(source.scope, body.next_record_index())?;
+    if follower.group_record_index().is_some()
+        || follower.recipe_kind != ConstructionRecipeKind::BoundedFace
+        || !follower.recipe_references.is_empty()
+        || !follower.alternate_selector_candidate_faces.is_empty()
+        || !follower.resolved_face_slots.is_empty()
+        || follower.resolved_active_face.is_some()
+        || !follower.first_reference_support_contexts.is_empty()
+    {
+        return None;
+    }
+    let record = follower.record_index();
+    let lanes = [
+        &follower.candidate_faces,
+        &follower.unreferenced_candidate_faces,
+        &follower.preceding_candidate_faces,
+        &follower.changed_candidate_faces,
+    ];
+    if lanes.iter().all(|lane| lane.is_empty()) && follower.historical_support_contexts.is_empty() {
+        return Some(BodyFollower {
+            record,
+            names_body: false,
+        });
+    }
+    let references = sole_body(source, DesignOperandRole::BODIES_A)?.references();
+    if references
+        .iter()
+        .any(|reference| reference.preceding_candidate_faces.is_empty())
+    {
+        return None;
+    }
+    let faces = references
+        .iter()
+        .flat_map(|reference| &reference.preceding_candidate_faces)
+        .collect::<BTreeSet<_>>();
+    let slots = faces
+        .iter()
+        .map(|face| stable_ref(face.as_str()))
+        .collect::<Option<BTreeSet<_>>>()?;
+    let named = |lane: &[FaceId]| lane.iter().collect::<BTreeSet<_>>() == faces;
+    let within = |lane: &[FaceId]| lane.iter().all(|face| faces.contains(face));
+    (faces.len() > 1
+        && named(&follower.candidate_faces)
+        && named(&follower.unreferenced_candidate_faces)
+        && named(&follower.preceding_candidate_faces)
+        && within(&follower.changed_candidate_faces)
+        && follower.historical_support_contexts.iter().all(|context| {
+            std::iter::once(&context.active_face_slot)
+                .chain(&context.preceding_face_slots)
+                .chain(&context.changed_preceding_face_slots)
+                .all(|slot| slots.contains(slot))
+        }))
+    .then_some(BodyFollower {
+        record,
+        names_body: true,
+    })
+}
+
+/// The whole-body recipe operand that is the sole member of the scope's one
+/// group of `role`.
+fn sole_body<'a>(
+    source: &Source<'a>,
+    role: DesignOperandRole,
+) -> Option<&'a DesignBodyRecipeOperand> {
+    let group = source.group(role)?;
     let [member] = group.members() else {
         return None;
     };
-    let body = source.read.body_recipe(source.scope, member.value)?;
-    let follower = source.read.face(source.scope, body.next_record_index())?;
-    (follower.recipe_kind == ConstructionRecipeKind::BoundedFace
-        && follower.recipe_references.is_empty())
-    .then_some(follower.record_index())
+    source.read.body_recipe(source.scope, member.value)
 }
 
 #[cfg(test)]

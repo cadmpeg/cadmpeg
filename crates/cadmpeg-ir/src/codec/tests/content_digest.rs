@@ -41,7 +41,7 @@ fn decode(
         &mut Cursor::new(input),
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     )
     .unwrap();
     let result = codec

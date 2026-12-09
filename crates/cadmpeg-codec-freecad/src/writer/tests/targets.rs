@@ -770,7 +770,7 @@ fn decode_at(depth: DecodeDepth) -> cadmpeg_ir::DecodeResult {
         .decode(
             &mut Cursor::new(CORE_DESIGN_PRODUCT),
             &DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             },
         )

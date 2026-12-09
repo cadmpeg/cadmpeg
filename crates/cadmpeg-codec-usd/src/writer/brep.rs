@@ -54,8 +54,8 @@ fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3))
     }
 }
 
-/// The tessellation limits of a body: a chord of a fixed share of its
-/// vertex-and-carrier box diagonal, and pcurves to half the model tolerance.
+/// The display tessellation limits of a body: a chord of a fixed share of
+/// its vertex-and-carrier box diagonal, with no derived pcurves.
 pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
     let query = StandardIndex;
     let mut low = [f64::INFINITY; 3];
@@ -108,8 +108,18 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
     cadmpeg_tessellate::Options {
         chord,
         angle: MESH_ANGLE,
-        pcurve_tolerance: Some(tolerance / 2.0),
+        pcurve_tolerance: None,
         max_vertices: MESH_MAX_VERTICES,
+    }
+}
+
+/// The tessellation limits of a body whose B-rep is exported: the display
+/// limits of [`mesh_options`], and pcurves derived to half the model
+/// tolerance.
+pub(super) fn pcurve_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
+    cadmpeg_tessellate::Options {
+        pcurve_tolerance: Some(index.ir().tolerances.linear.get() / 2.0),
+        ..mesh_options(index, body)
     }
 }
 

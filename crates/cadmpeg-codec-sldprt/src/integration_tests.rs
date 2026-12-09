@@ -9,6 +9,7 @@ mod sheet_metal;
 mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
+mod extrusion_block_74;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;
@@ -763,7 +764,7 @@ fn metadata_fallback_transfers_display_meshes_without_geometry() {
         .decode(
             &mut Cursor::new(container_source),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

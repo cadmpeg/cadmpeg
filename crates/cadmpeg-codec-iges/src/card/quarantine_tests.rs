@@ -139,7 +139,7 @@ fn strict_decode_refuses_recovered_framing_that_salvage_admits() {
             .decode(
                 &mut Cursor::new(bytes.clone()),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )
