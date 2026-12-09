@@ -7791,6 +7791,25 @@ macro_rules! define_catia_arenas {
                     )*
                 }
             }
+
+            /// The number of records in every arena.
+            fn record_count(&self) -> usize {
+                0 $($(
+                    + define_catia_arenas!(@len self, $field, $stored)
+                )?)* $($(
+                    + define_catia_arenas!(@len self, $field, $owner)
+                )?)*
+            }
+
+            /// Keep only the records whose identity `keep` accepts.
+            fn retain_identities(&mut self, keep: impl Fn(&str) -> bool) {
+                $($(
+                    define_catia_arenas!(@retain self, $field, $stored, keep);
+                )?)*
+                $($(
+                    define_catia_arenas!(@retain self, $field, $owner, keep);
+                )?)*
+            }
         }
 
         type CatiaFamilyRow =
@@ -7821,6 +7840,10 @@ macro_rules! define_catia_arenas {
                 }
             }
         }
+    };
+    (@len $projection:ident, $field:ident, $kind:ident) => { $projection.$field.len() };
+    (@retain $projection:ident, $field:ident, $kind:ident, $keep:ident) => {
+        $projection.$field.retain(|record| $keep(record.id.as_str()))
     };
     (@native_type consolidated_edge_nodes, $kind:ident, $record:ty) => { Vec<CatiaConsolidatedEdgeNodeWire> };
     (@native_type $field:ident, $kind:ident, $record:ty) => { Vec<$record> };
@@ -9481,6 +9504,21 @@ impl CatiaNative {
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         let projection = CatiaArenaProjection::from_owned(self);
         store_projection(ctx, &projection, namespace)
+    }
+
+    /// Store only the records whose identity `referenced` holds, and return
+    /// the number stored and the number of records this namespace holds.
+    pub(crate) fn store_referenced(
+        self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+        referenced: &std::collections::HashSet<String>,
+    ) -> Result<(usize, usize), cadmpeg_ir::NativeConvertError> {
+        let mut projection = CatiaArenaProjection::from_owned(self);
+        let held = projection.record_count();
+        projection.retain_identities(|id| referenced.contains(id));
+        store_projection(ctx, &projection, namespace)?;
+        Ok((projection.record_count(), held))
     }
 }
 
