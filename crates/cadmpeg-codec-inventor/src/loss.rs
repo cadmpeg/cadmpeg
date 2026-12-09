@@ -212,6 +212,8 @@ pub(crate) enum InventorLossCode {
     FeatureNativeClassUnrecognized,
     /// A feature's family is assumed from its feature-label class's record form and default label; the note names the feature and the class.
     FeatureClassFamilyAssumed,
+    /// Solid Bend Part operands have no admitted layout.
+    FeatureBendPartOperandsNative,
     /// A sheet-metal style record has a segment version without a field layout; plates that need the style stay native.
     FeatureSheetMetalStyleVersionUnread,
     /// Revolve operands differ from the admitted construction forms.
@@ -518,6 +520,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalFaceRefused => "feature.sheet-metal-face-refused",
             Self::FeatureSheetMetalNativeUnexplained => "feature.sheet-metal-native-unexplained",
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
+            Self::FeatureBendPartOperandsNative => "feature.bend-part-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureClassFamilyAssumed => "feature.class-family-assumed",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
@@ -696,6 +699,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalFaceRefused
             | Self::FeatureSheetMetalNativeUnexplained
             | Self::FeatureEdgeInventoryUnavailable
+            | Self::FeatureBendPartOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureClassFamilyAssumed
             | Self::FeatureSheetMetalStyleVersionUnread
@@ -923,6 +927,7 @@ mod tests {
                 "feature.edge-inventory-unavailable",
                 "feature.native-class-unrecognized",
                 "feature.class-family-assumed",
+                "feature.bend-part-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
