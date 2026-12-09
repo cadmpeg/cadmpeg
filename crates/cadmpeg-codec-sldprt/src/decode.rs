@@ -1862,6 +1862,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .append(&mut source.stats.surface_solver_capped);
     target.stats.source_entity_records += source.stats.source_entity_records;
     target.stats.unresolved_face_colors += source.stats.unresolved_face_colors;
+    target.stats.unresolved_topology_faces += source.stats.unresolved_topology_faces;
     target.stats.unresolved_topology_points += source.stats.unresolved_topology_points;
     target.stats.unresolved_topology_loops += source.stats.unresolved_topology_loops;
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
@@ -3667,6 +3668,11 @@ fn append_topology_record_losses(
         )));
     }
     for (count, code, family) in [
+        (
+            stats.unresolved_topology_faces,
+            SldprtLossCode::TopologyFaceRecordAmbiguous,
+            "FACE",
+        ),
         (
             stats.unresolved_topology_points,
             SldprtLossCode::GeometryPointRecordAmbiguous,
