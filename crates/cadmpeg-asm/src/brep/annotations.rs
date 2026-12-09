@@ -313,6 +313,146 @@ pub(super) fn charge_annotation_records(
     Ok(())
 }
 
+/// Charges what [`emit_annotation_records`] charges, in as many charges, and
+/// keeps, in the order it builds them, only its annotation records whose id
+/// names an unknown record of `out`.
+pub(super) fn emit_unknown_annotation_records(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    out: &mut AsmBrep,
+    records: &[Record],
+    by_index: &HashMap<i64, &Record>,
+    carriers: &Carriers,
+    stream: &str,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let sourced = annotation_count(out, records, by_index, carriers, format)
+        .zip(unknown_sources(out, by_index, carriers, format));
+    let Some((count, sources)) = sourced else {
+        let built = out.annotation_records.len();
+        emit_annotation_records(ctx, out, records, by_index, carriers, stream, format)?;
+        let unknowns = out
+            .unknowns
+            .iter()
+            .map(|unknown| unknown.id().as_str())
+            .collect::<HashSet<_>>();
+        let mut position = 0;
+        out.annotation_records.retain(|annotation| {
+            position += 1;
+            position <= built || unknowns.contains(annotation.id.as_str())
+        });
+        return Ok(());
+    };
+    let bytes = cadmpeg_core::decode::u64_from_index(stream.len());
+    for _ in 0..count {
+        ctx.retain_bytes(bytes, "ASM annotation stream")?;
+    }
+    for record in records {
+        let Ok(index) = i64::try_from(record.index) else {
+            continue;
+        };
+        if !sources.contains(&index) {
+            continue;
+        }
+        out.annotation_records.push(AnnotationRecord {
+            id: unknown_record_id(record, format)?.into(),
+            stream: stream.to_owned(),
+            offset: cadmpeg_core::decode::u64_from_index(record.offset),
+            tag: AnnotationTag::Record(record.name.clone()),
+            derived_fields: Vec::new(),
+        });
+    }
+    Ok(())
+}
+
+/// The indices of the records whose unknown-record id names an unknown record
+/// of `out`. `None` where an unknown record's id could equal the id of
+/// another annotation that [`emit_annotation_records`] builds, or where the
+/// id of a matched record does not read back.
+fn unknown_sources(
+    out: &AsmBrep,
+    by_index: &HashMap<i64, &Record>,
+    carriers: &Carriers,
+    format: IdFormat,
+) -> Option<HashSet<i64>> {
+    let prefixes = [
+        IdPrefix::of(id(format, 0).as_str())?,
+        IdPrefix::of(brep_id!(format, AttributeId, "attribute", 0_i64).as_str())?,
+        IdPrefix::of(
+            Identity::from(brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_surface",
+                0_i64
+            ))
+            .as_str(),
+        )?,
+        IdPrefix::of(
+            Identity::from(brep_id!(
+                format,
+                ProceduralCurveId,
+                "procedural_curve",
+                0_i64
+            ))
+            .as_str(),
+        )?,
+    ];
+    let unknowns = out
+        .unknowns
+        .iter()
+        .map(|unknown| unknown.id().as_str())
+        .collect::<HashSet<_>>();
+    let synthetic = carriers
+        .procedural_support_sources
+        .iter()
+        .map(|(_, id)| id.as_ref())
+        .chain(
+            carriers
+                .procedural_curve_child_sources
+                .iter()
+                .map(|(_, id)| id.as_ref()),
+        );
+    for id in synthetic {
+        if unknowns.contains(id.as_str()) {
+            return None;
+        }
+    }
+    let namespace = format!("{format}:brep:");
+    let mut sources = HashSet::new();
+    for &unknown in &unknowns {
+        if prefixes
+            .iter()
+            .any(|prefix| prefix.index(unknown).is_some())
+        {
+            return None;
+        }
+        let Some((kind, key)) = unknown
+            .strip_prefix(namespace.as_str())
+            .and_then(|rest| rest.rsplit_once('#'))
+        else {
+            continue;
+        };
+        let Some(index) = canonical_index(key) else {
+            continue;
+        };
+        let Some(record) = by_index.get(&index) else {
+            continue;
+        };
+        let head = if record.head().is_empty() {
+            "untyped-record"
+        } else {
+            record.head()
+        };
+        if head != kind {
+            continue;
+        }
+        if unknown_record_id(record, format).ok()?.as_str() != unknown {
+            return None;
+        }
+        sources.insert(index);
+    }
+    Some(sources)
+}
+
 /// The number of records [`emit_annotation_records`] builds, read from the
 /// ids `out` holds. `None` where that decode can fail before it builds them
 /// all: a record head that is no identity component, a synthetic entity

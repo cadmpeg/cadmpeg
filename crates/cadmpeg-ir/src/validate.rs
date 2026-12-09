@@ -321,10 +321,14 @@ fn run_passes_on(
     let taken = std::sync::atomic::AtomicUsize::new(0);
     let mut results: Vec<Option<Detached>> =
         std::iter::repeat_with(|| None).take(rest.len()).collect();
+    #[cfg(test)]
+    let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
     std::thread::scope(|threads| {
         let workers: Vec<_> = (0..schedule.workers.min(shared.len()))
             .map(|_| {
                 threads.spawn(|| {
+                    #[cfg(test)]
+                    crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(cap));
                     let mut ran = Vec::new();
                     loop {
                         let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

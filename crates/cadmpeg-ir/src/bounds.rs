@@ -209,8 +209,21 @@ fn expression_noted() -> bool {
     EXPRESSION_PAST.with(Cell::get)
 }
 
+/// Whole JSON text that a writer states before it writes it, so that
+/// [`Measure`] passes it through without reading it.
+#[derive(Debug, Clone, Copy)]
+enum Balanced {
+    /// One value, a stored native record's text, that nests `depth`
+    /// containers.
+    Value { depth: usize },
+    /// `count` whole records of the arena being written, separated as the
+    /// pretty writer separates them, none of which nests more than `depth`
+    /// containers.
+    Records { depth: usize, count: usize },
+}
+
 thread_local! {
-    static BALANCED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static BALANCED: Cell<Option<(usize, Balanced)>> = const { Cell::new(None) };
 }
 
 /// States that the next write of `len` bytes is one whole JSON value, a
@@ -218,7 +231,16 @@ thread_local! {
 /// [`Measure`] passes it through without reading it. The writer clears the
 /// statement with [`clear_balanced`] once the value is written.
 pub(crate) fn note_balanced(len: usize, depth: usize) {
-    BALANCED.with(|balanced| balanced.set(Some((len, depth))));
+    BALANCED.with(|balanced| balanced.set(Some((len, Balanced::Value { depth }))));
+}
+
+/// States that the next write of `len` bytes is `count` whole records of
+/// the arena being written, none of which nests more than `depth`
+/// containers. [`Measure`] passes them through without reading them where
+/// it would find nothing in them. The writer clears the statement with
+/// [`clear_balanced`] once the records are written.
+pub(crate) fn note_records(len: usize, depth: usize, count: usize) {
+    BALANCED.with(|balanced| balanced.set(Some((len, Balanced::Records { depth, count }))));
 }
 
 pub(crate) fn clear_balanced() {
@@ -230,12 +252,13 @@ fn balanced_noted() -> bool {
     BALANCED.with(|balanced| balanced.get().is_some())
 }
 
-/// The depth [`note_balanced`] stated for a write of `len` bytes.
-fn take_balanced(len: usize) -> Option<usize> {
+/// What [`note_balanced`] or [`note_records`] stated for a write of `len`
+/// bytes.
+fn take_balanced(len: usize) -> Option<Balanced> {
     BALANCED.with(|balanced| match balanced.get() {
-        Some((noted, depth)) if noted == len => {
+        Some((noted, stated)) if noted == len => {
             balanced.set(None);
-            Some(depth)
+            Some(stated)
         }
         _ => None,
     })
@@ -782,6 +805,24 @@ impl<S: Sink> Measure<S> {
 }
 
 impl<S: Sink> Measure<S> {
+    /// Whether `count` records that nest at most `depth` containers, written
+    /// next as the elements of the record arena open here, show nothing the
+    /// measure finds. If so, the arena's position moves past all but the
+    /// last of them, as a read of their separators moves it.
+    fn passes_records(&mut self, depth: usize, count: usize) -> bool {
+        let level = self.scan.depth;
+        let at_arena = self.record_level() == Some(level)
+            && self.places.levels.len() == level
+            && self.places.levels.last().is_some_and(|arena| arena.array);
+        if !at_arena || count == 0 || level + depth > MAX_DOCUMENT_DEPTH || expression_noted() {
+            return false;
+        }
+        if let Some(arena) = self.places.levels.last_mut() {
+            arena.index += count - 1;
+        }
+        true
+    }
+
     /// Takes a write that is large, or that a note precedes.
     #[inline(never)]
     fn take(&mut self, buf: &[u8]) {
@@ -793,18 +834,26 @@ impl<S: Sink> Measure<S> {
             self.pass_pending();
             note_expression_past();
         }
-        if let Some(depth) = take_balanced(buf.len()) {
+        if let Some(stated) = take_balanced(buf.len()) {
             self.pass_pending();
             if let Line::Indent(spaces) = self.line {
                 self.line = Line::Read;
                 self.scan.depth = spaces / 2;
             }
-            if matches!(self.line, Line::Read) && !self.scan.string && self.scan.depth >= FOLLOWED {
-                self.inner.take(buf);
-                if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
-                    self.mark(Bound::Document);
+            let read = matches!(self.line, Line::Read) && !self.scan.string;
+            match stated {
+                Balanced::Value { depth } if read && self.scan.depth >= FOLLOWED => {
+                    self.inner.take(buf);
+                    if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
+                        self.mark(Bound::Document);
+                    }
+                    return;
                 }
-                return;
+                Balanced::Records { depth, count } if read && self.passes_records(depth, count) => {
+                    self.inner.take(buf);
+                    return;
+                }
+                Balanced::Value { .. } | Balanced::Records { .. } => {}
             }
         }
         if buf.len() >= PENDING_BYTES {

@@ -678,6 +678,7 @@ fn plan_encode_set<E: EncoderBackend>(
                             fidelity,
                             spool: None,
                             rendering: None,
+                            unedited: false,
                             ..input
                         },
                     )?;
@@ -1100,6 +1101,10 @@ pub struct EncodeInput<'a> {
     /// ([`crate::DecodeResult::rendering`]), which the CADIR writer writes
     /// where it writes that document unchanged. Ignored without a spool.
     pub rendering: Option<&'a Rendering>,
+    /// The caller states that [`Self::ir`] is the document that its decode
+    /// returned with [`Self::fidelity`], unchanged. [`Self::edited`] is then
+    /// false without computing the document's digest.
+    pub unedited: bool,
 }
 
 /// The form a writer gives features whose states the target needs and the
@@ -1132,6 +1137,7 @@ impl<'a> EncodeInput<'a> {
             validation: None,
             spool: None,
             rendering: None,
+            unedited: false,
         }
     }
 
@@ -1203,6 +1209,29 @@ impl<'a> EncodeInput<'a> {
         self.spool = Some(spool);
         self.rendering = rendering;
         self
+    }
+
+    /// States that the document is the one its decode returned with the
+    /// fidelity, unchanged ([`Self::unedited`]).
+    #[must_use]
+    pub const fn unedited(mut self) -> Self {
+        self.unedited = true;
+        self
+    }
+
+    /// Whether the document differs from the one its decode returned
+    /// (§3.1, Rule B): false where the caller states it unedited, true
+    /// without fidelity, and otherwise [`SourceFidelity::edited`].
+    ///
+    /// # Errors
+    ///
+    /// A session ceiling of `ctx` ran out.
+    pub fn edited(&self, ctx: &DecodeContext<'_>) -> Result<bool, CodecError> {
+        if self.unedited {
+            return Ok(false);
+        }
+        self.fidelity
+            .map_or(Ok(true), |fidelity| fidelity.edited(ctx, self.ir))
     }
 }
 
@@ -1477,6 +1506,12 @@ impl ExportPlan {
     #[must_use]
     pub fn annotations(&self) -> Option<&crate::annotations::Annotations> {
         self.annotations.as_ref()
+    }
+
+    /// Moves the annotations of the root output's written document out of
+    /// the plan ([`Self::annotations`]).
+    pub fn take_annotations(&mut self) -> Option<crate::annotations::Annotations> {
+        self.annotations.take()
     }
 
     /// The error findings of `report` that name something this payload may carry.

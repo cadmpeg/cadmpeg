@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_ir::index::FastBuildHasher;
+
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -30,7 +32,7 @@ pub(in crate::reader) fn carry_context_uncertainties(
     topology: &TopologyData,
     losses: &mut Vec<LossNote>,
 ) {
-    let mut body_bounds = HashMap::<BodyId, PositiveLength>::new();
+    let mut body_bounds = Bounds::<BodyId>::default();
     for (&id, record) in exchange.records() {
         if !is_representation_record(record) {
             continue;
@@ -64,11 +66,11 @@ pub(in crate::reader) fn carry_context_uncertainties(
     }
 }
 
-fn raise<K: std::hash::Hash + Eq>(
-    bounds: &mut HashMap<K, PositiveLength>,
-    key: K,
-    value: PositiveLength,
-) {
+/// The largest bound reaching each entity. Keyed by identity only: no pass
+/// reads the entries in table order.
+type Bounds<K> = HashMap<K, PositiveLength, FastBuildHasher>;
+
+fn raise<K: std::hash::Hash + Eq>(bounds: &mut Bounds<K>, key: K, value: PositiveLength) {
     let bound = bounds.entry(key).or_insert(value);
     if value.get() > bound.get() {
         *bound = value;
@@ -78,17 +80,17 @@ fn raise<K: std::hash::Hash + Eq>(
 /// Carry each body's bound down its regions, shells, faces, loops, edges,
 /// and vertices, then write the bounds that differ from the document
 /// tolerance.
-fn apply_body_bounds(ir: &mut CadIr, body_bounds: &HashMap<BodyId, PositiveLength>) {
+fn apply_body_bounds(ir: &mut CadIr, body_bounds: &Bounds<BodyId>) {
     let geometry = &ir.geometry;
-    let mut regions = HashMap::<&RegionId, PositiveLength>::new();
+    let mut regions = Bounds::<&RegionId>::default();
     for region in &geometry.regions {
         if let Some(&bound) = body_bounds.get(&region.body) {
             raise(&mut regions, &region.id, bound);
         }
     }
-    let mut shells = HashMap::<&ShellId, PositiveLength>::new();
-    let mut edges = HashMap::<EdgeId, PositiveLength>::new();
-    let mut vertices = HashMap::<VertexId, PositiveLength>::new();
+    let mut shells = Bounds::<&ShellId>::default();
+    let mut edges = Bounds::<&EdgeId>::default();
+    let mut vertices = Bounds::<&VertexId>::default();
     for shell in &geometry.shells {
         let Some(&bound) = regions.get(&shell.region) else {
             continue;
@@ -96,31 +98,31 @@ fn apply_body_bounds(ir: &mut CadIr, body_bounds: &HashMap<BodyId, PositiveLengt
         raise(&mut shells, &shell.id, bound);
         for member in &shell.members {
             match member {
-                ShellMember::WireEdge { id } => raise(&mut edges, id.clone(), bound),
-                ShellMember::FreeVertex { id } => raise(&mut vertices, id.clone(), bound),
+                ShellMember::WireEdge { id } => raise(&mut edges, id, bound),
+                ShellMember::FreeVertex { id } => raise(&mut vertices, id, bound),
                 ShellMember::Subd { .. } => {}
             }
         }
     }
-    let mut faces = HashMap::<FaceId, PositiveLength>::new();
+    let mut faces = Bounds::<&FaceId>::default();
     for face in &geometry.faces {
         if let Some(&bound) = shells.get(&face.shell) {
-            raise(&mut faces, face.id.clone(), bound);
+            raise(&mut faces, &face.id, bound);
         }
     }
-    let mut loops = HashMap::<&LoopId, PositiveLength>::new();
+    let mut loops = Bounds::<&LoopId>::default();
     for loop_ in &geometry.loops {
         let Some(&bound) = faces.get(&loop_.face) else {
             continue;
         };
         raise(&mut loops, &loop_.id, bound);
         for vertex in loop_.vertices() {
-            raise(&mut vertices, vertex.clone(), bound);
+            raise(&mut vertices, vertex, bound);
         }
     }
     for coedge in &geometry.coedges {
         if let Some(&bound) = loops.get(&coedge.owner_loop) {
-            raise(&mut edges, coedge.edge.clone(), bound);
+            raise(&mut edges, &coedge.edge, bound);
         }
     }
     for edge in &geometry.edges {
@@ -128,29 +130,45 @@ fn apply_body_bounds(ir: &mut CadIr, body_bounds: &HashMap<BodyId, PositiveLengt
             continue;
         };
         for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
-            raise(&mut vertices, vertex.clone(), bound);
+            raise(&mut vertices, vertex, bound);
         }
     }
+    // The bounds in arena order, so the mutable pass below reads no identity.
+    let faces = geometry
+        .faces
+        .iter()
+        .map(|face| faces.get(&face.id).copied())
+        .collect::<Vec<_>>();
+    let edges = geometry
+        .edges
+        .iter()
+        .map(|edge| edges.get(&edge.id).copied())
+        .collect::<Vec<_>>();
+    let vertices = geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertices.get(&vertex.id).copied())
+        .collect::<Vec<_>>();
 
     let document = ir.tolerances.linear;
     let geometry = &mut ir.geometry;
-    for face in &mut geometry.faces {
-        widen(&mut face.tolerance, faces.get(&face.id), document);
+    for (face, bound) in geometry.faces.iter_mut().zip(faces) {
+        widen(&mut face.tolerance, bound, document);
     }
-    for edge in &mut geometry.edges {
-        widen(&mut edge.tolerance, edges.get(&edge.id), document);
+    for (edge, bound) in geometry.edges.iter_mut().zip(edges) {
+        widen(&mut edge.tolerance, bound, document);
     }
-    for vertex in &mut geometry.vertices {
-        widen(&mut vertex.tolerance, vertices.get(&vertex.id), document);
+    for (vertex, bound) in geometry.vertices.iter_mut().zip(vertices) {
+        widen(&mut vertex.tolerance, bound, document);
     }
 }
 
 fn widen(
     tolerance: &mut Option<PositiveLength>,
-    bound: Option<&PositiveLength>,
+    bound: Option<PositiveLength>,
     document: PositiveLength,
 ) {
-    let Some(&bound) = bound else {
+    let Some(bound) = bound else {
         return;
     };
     if bound == document || tolerance.is_some_and(|stated| stated.get() >= bound.get()) {
