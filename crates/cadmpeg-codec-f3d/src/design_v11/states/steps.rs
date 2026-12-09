@@ -4,6 +4,7 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::evaluation::StateDelta;
@@ -500,6 +501,29 @@ fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
     }
 }
 
+/// The positions `candidates` of `arena`, together with the position of
+/// each record of `arena` whose slot is in `changed`, in order.
+fn revised<'p, R: ArenaRecord>(
+    arena: &[R],
+    candidates: &'p [usize],
+    changed: &HashSet<i64>,
+) -> Cow<'p, [usize]> {
+    if changed.is_empty() {
+        return Cow::Borrowed(candidates);
+    }
+    let mut positions = candidates.to_vec();
+    positions.extend(
+        arena
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| RevisionDiff::contains(changed, record.record_identity()))
+            .map(|(at, _)| at),
+    );
+    positions.sort_unstable();
+    positions.dedup();
+    Cow::Owned(positions)
+}
+
 /// The candidate positions of the states stepped from and into.
 fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
     if after_here {
@@ -513,8 +537,8 @@ fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
 /// of one blob: each record of `after` that `before` does not hold as it is,
 /// and the removal of each record of `before` that `after` does not hold. A
 /// record that the blob's head holds as it is takes the current geometry's
-/// version. Where `dirty` names the records that may differ, only those are
-/// compared. The error names a procedural construction of the change whose
+/// version. Where `dirty` names the records that may differ, only those and
+/// the records of the slots whose revision changed are compared. The error names a procedural construction of the change whose
 /// owner `after` does not state.
 pub(super) fn step_with_revisions(
     before: &Topology,
@@ -526,22 +550,20 @@ pub(super) fn step_with_revisions(
     delta: &mut StateDelta,
 ) -> Result<(), String> {
     let Geometry { head, current } = geometry;
-    let dirty = if revisions.changed.is_empty() {
-        dirty
-    } else {
-        None
-    };
     macro_rules! diff {
         ($($field:ident $arm:ident),*) => {$({
             let (from, into) = match dirty {
                 Some(dirty) => {
                     let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
-                    (Some(from), Some(into))
+                    (
+                        Some(revised(&before.$field, from, &revisions.changed)),
+                        Some(revised(&after.$field, into, &revisions.changed)),
+                    )
                 }
                 None => (None, None),
             };
-            let before_records = at(&before.$field, from);
-            let after_records = at(&after.$field, into);
+            let before_records = at(&before.$field, from.as_deref());
+            let after_records = at(&after.$field, into.as_deref());
             let earlier = before_records.iter()
                 .map(|record| (record.record_identity(), *record))
                 .collect::<HashMap<_, _>>();

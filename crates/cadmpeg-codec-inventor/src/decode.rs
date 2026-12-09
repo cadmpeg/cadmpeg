@@ -1244,6 +1244,36 @@ fn decode_container<'a>(
                 "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
             )));
         }
+        let (past_table, unpaged) = container
+            .rse
+            .segments
+            .iter()
+            .filter_map(|segment| match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => Some(table),
+                    crate::rse::RecordFrameState::Unavailable(_) => None,
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => None,
+            })
+            .flat_map(|table| table.records.iter().chain(&table.unread))
+            .filter(|record| record.selector_assumed)
+            .fold((0_usize, 0_usize), |(past, unpaged), record| {
+                if crate::records::paged_index(record.selector).is_some() {
+                    (past + 1, unpaged)
+                } else {
+                    (past, unpaged + 1)
+                }
+            });
+        if unpaged != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {unpaged} RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."
+            )));
+        }
+        if past_table != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {past_table} RSe record(s) from the selector low byte: the paged index is past the type table."
+            )));
+        }
         if unparsed_derived_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
                 "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."
