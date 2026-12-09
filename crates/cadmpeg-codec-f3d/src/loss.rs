@@ -3621,6 +3621,7 @@ mod tests {
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
+                "feature.extrude-termination-changed-support-assumed",
                 "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
