@@ -785,7 +785,9 @@ where
                     .or_else(|| {
                         let candidate = bounded_axis_line(raw, carrier)?;
                         bound_origin_alternative = candidate.2.is_some();
-                        if matches!(compact_line_control(self.bytes, &records[0])?, 0x0d | 0x0e) {
+                        let mut at = 0;
+                        compact_int(raw, &mut at)?;
+                        if matches!(raw.get(at), Some(0x0d | 0x0e)) {
                             inferred_interval = Some(candidate.1);
                         }
                         Some(candidate)
@@ -1366,7 +1368,8 @@ where
                 |trim: &Trim| compact_line_control(self.bytes, &self.records[trim.source]);
             if trims.iter().any(|trim| controls(trim) == Some(0x1d)) {
                 let [_, axial] = carrier.bounds()?;
-                restore_cylinder_lower_trim(&mut trims, axial, controls)?;
+                // discarded-value: Restoration is optional; ring fitting decides whether the retained trims close.
+                let _ = restore_cylinder_lower_trim(&mut trims, axial, controls);
             }
         }
         if rolling {
