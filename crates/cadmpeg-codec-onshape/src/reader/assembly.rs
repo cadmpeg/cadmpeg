@@ -462,7 +462,7 @@ impl Rehome {
                 let (format, rest) = text.split_once(':').unwrap_or((text, ""));
                 format!("{format}:{key}@{rest}")
             }
-            _ => id.with_key_tail(&self.tail).into_string(),
+            _ => id.with_key_tail(&self.tail).as_str().to_owned(),
         }
     }
 }
