@@ -172,6 +172,9 @@ enum Work<'p> {
     Shared(SharedPassFn<'p>),
     /// On the calling thread only.
     Local(PassFn<'p>),
+    /// On the calling thread, after the passes before it, with their
+    /// findings in the vector it appends to.
+    After(PassFn<'p>),
 }
 
 /// One validation pass and the rule families of the findings it reports
@@ -214,10 +217,21 @@ impl<'p> Pass<'p> {
         }
     }
 
+    /// A pass that reads the findings of the passes before it.
+    fn after(
+        families: &'static [&'static str],
+        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p,
+    ) -> Self {
+        Self {
+            families,
+            work: Work::After(Box::new(run)),
+        }
+    }
+
     fn run(&self, ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>) -> Result<(), CodecError> {
         match &self.work {
             Work::Shared(run) => run(ctx, findings),
-            Work::Local(run) => run(ctx, findings),
+            Work::Local(run) | Work::After(run) => run(ctx, findings),
         }
     }
 }
@@ -263,9 +277,10 @@ fn run_detached(
 /// Passes start on `ctx` in order. Once the first have run for the serial
 /// span of [`Schedule`](cadmpeg_core::parallelism::Schedule), the rest run
 /// at once on worker threads, each on a context resumed from one checkpoint,
-/// and `ctx` accepts their charges in pass order. From the first pass that
-/// failed or whose charges `ctx` refuses, the passes run again on `ctx` in
-/// order, which reproduces the serial refusal.
+/// and `ctx` accepts their charges in pass order. A pass made with
+/// [`Pass::after`] runs on `ctx` at its place in that order. From the first
+/// pass that failed or whose charges `ctx` refuses, the passes run again on
+/// `ctx` in order, which reproduces the serial refusal.
 fn run_passes(
     ctx: &DecodeContext<'_>,
     scope: Scope<'_>,
@@ -312,7 +327,7 @@ fn run_passes_on(
         .enumerate()
         .filter_map(|(at, pass)| match &pass.work {
             Work::Shared(run) => Some((at, run)),
-            Work::Local(_) => None,
+            Work::Local(_) | Work::After(_) => None,
         })
         .collect();
     // The first pass whose own findings decide `scope`: later passes not yet
@@ -369,6 +384,12 @@ fn run_passes_on(
         }
     });
     for (at, result) in results.into_iter().enumerate() {
+        if let Work::After(_) = rest[at].work {
+            if run_serial(ctx, scope, &rest[at], findings)? {
+                return Ok(());
+            }
+            continue;
+        }
         match result {
             Some((Ok(()), mut ran, trace)) if ctx.accept_trace(&trace) => {
                 check_families(&rest[at], &ran);
@@ -488,7 +509,7 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["drawings"], |findings| {
             drawings::check_drawings(ir, ids, findings);
         }),
-        Pass::new(&["referential_integrity"], |ctx, findings| {
+        Pass::after(&["referential_integrity"], |ctx, findings| {
             referential_integrity::check_typed_references_with(ctx, ir, ids, states, findings)
         }),
         Pass::local(&["products"], |ctx, findings| {
@@ -813,12 +834,14 @@ mod pass_tests {
     const PASSES: u64 = 12;
 
     /// Passes that each charge ten entities and report one finding; pass 3
-    /// reports an Error and pass 5 runs on the calling thread.
+    /// reports an Error, pass 5 runs on the calling thread, and pass 8
+    /// reports the count of the findings before it.
     fn passes() -> Vec<Pass<'static>> {
         (0..PASSES)
             .map(|at| {
                 let run = move |ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>| {
                     ctx.charge_entities(10, "test validation pass")?;
+                    let before = (at == 8).then_some(findings.len());
                     super::record_finding(
                         findings,
                         Check::ReferentialIntegrity,
@@ -828,14 +851,14 @@ mod pass_tests {
                             Severity::Info
                         },
                         Some(&format!("test:model:point#{at}")),
-                        crate::rule!("test.pass", "pass {at}"),
+                        crate::rule!("test.pass", "pass {at} after {before:?}"),
                     );
                     Ok(())
                 };
-                if at == 5 {
-                    Pass::local(&["test"], run)
-                } else {
-                    Pass::new(&["test"], run)
+                match at {
+                    5 => Pass::local(&["test"], run),
+                    8 => Pass::after(&["test"], run),
+                    _ => Pass::new(&["test"], run),
                 }
             })
             .collect()
