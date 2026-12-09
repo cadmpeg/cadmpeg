@@ -830,6 +830,88 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
     }
 }
 
+#[test]
+fn referenced_solved_surface_keeps_a_typed_face_carrier() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut cache = vec![
+        Token::SubtypeOpen,
+        Token::Ident("spl_sur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Long(2),
+    ];
+    for _ in 0..2 {
+        cache.extend([
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+    }
+    for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
+        cache.extend(point.map(Token::Double));
+    }
+    cache.extend([Token::Double(0.025), Token::SubtypeClose]);
+    for named in [false, true] {
+        let mut reference = vec![Token::SubtypeOpen];
+        if named {
+            reference.push(Token::Ident("ref".into()));
+        }
+        reference.extend([Token::Long(0), Token::SubtypeClose]);
+        let mut definition = ref_record(0, "spline", &[]);
+        definition.tokens = cache.clone().into();
+        let mut surface = ref_record(1, "spline", &[]);
+        surface.tokens = reference.into();
+        let records = [
+            definition,
+            surface,
+            ref_record(2, "face", &[-1, -1, -1, -1, -1, 3, -1, 1]),
+        ];
+        let by_index = records
+            .iter()
+            .map(|record| (i64::try_from(record.index).expect("record index"), record))
+            .collect();
+        let table = nurbs::toks::SubtypeTable::from_records(&records);
+        let mut out = AsmBrep::default();
+        let mut carriers = Carriers::default();
+        let mut reach = Reachable::default();
+        keep_faces_and_carriers(
+            TopologyContext {
+                ctx: &ctx,
+                by_index: &by_index,
+                token_table: &table,
+                purpose: DecodePurpose::Model,
+                format: crate::asm_format!("f3d"),
+            },
+            &mut out,
+            &records,
+            &mut carriers,
+            &mut reach,
+        )
+        .unwrap();
+        assert!(matches!(
+            carriers.surface_geo.get(&1),
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
+        ));
+        assert!(reach.surfaces.contains(&1));
+        assert!(reach.unknown_surface_records.is_empty());
+        assert_eq!(out.stats.nurbs_surfaces, 1);
+        assert!(reach.cached_unknown_procedural_surfaces.contains_key(&1));
+    }
+}
+
 fn token_record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
     Record {
         index,
