@@ -494,11 +494,13 @@ fn brep_scope(
         .iter()
         .map(|face| face.surface.as_str())
         .collect::<BTreeSet<_>>();
-    let radial = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), &coedge.radial_next))
-        .collect::<std::collections::HashMap<_, _>>();
+    let radial = |id: &str| {
+        index
+            .coedges_by_id
+            .get(id)
+            .and_then(|positions| positions.last())
+            .map(|position| &geometry.coedges[*position].radial_next)
+    };
 
     let mut scoped = CadIr::empty();
     scoped.tolerances = ir.tolerances;
@@ -523,7 +525,7 @@ fn brep_scope(
         .map(|coedge| {
             let mut next = &coedge.radial_next;
             for _ in 0..geometry.coedges.len() {
-                match radial.get(next.as_str()) {
+                match radial(next.as_str()) {
                     Some(following) if !coedges.contains(next.as_str()) => next = following,
                     _ => break,
                 }
