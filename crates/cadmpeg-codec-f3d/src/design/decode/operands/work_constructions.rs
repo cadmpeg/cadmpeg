@@ -7,17 +7,21 @@ use super::entity_selections::{
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
 use crate::design::decode::placement_construction::work_planes::{
-    ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    has_operand, solved_frame, unique_placement, ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    THREE_POINT_REF_TYPE,
 };
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{
+    DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
+};
 use crate::records::feature::work_geometry::{
     DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointPlaneSelection,
     DesignWorkPointRule, DesignWorkPointSketchPointSelection,
 };
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
@@ -593,7 +597,64 @@ pub(super) fn resolve_sketch_point_selection(
     .map_err(CodecError::Malformed)
 }
 
-/// Bind the exact three-vertex construction carried by a `WorkPlane` scope.
+/// The construction reference of a `WorkPlane` whose frame comes from its
+/// placement construction: the local `extraOffset` target of the one placement
+/// construction that the scope names, when that placement is the scope's first
+/// reference, has the three-point `refType`, and names no plane, edge, or value
+/// reference.
+pub(crate) fn placement_reference(
+    scope: &DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) -> Option<u32> {
+    let placement = unique_placement(scope, placements)?;
+    let first = scope.reference_members().values().next()?;
+    let fields = &placement.fields;
+    if placement.record_index != u64::from(*first)
+        || fields.ref_type.value != THREE_POINT_REF_TYPE
+        || fields.plane_references.count.value != 0
+        || fields
+            .edge_references
+            .as_ref()
+            .is_some_and(|edges| edges.count.value != 0)
+        || fields.values.count.value != 0
+    {
+        return None;
+    }
+    placement
+        .fields
+        .extra_offset
+        .as_ref()
+        .and_then(PlacementReference::local_target)
+        .and_then(|target| u32::try_from(target).ok())
+}
+
+/// Give `scope`, whose frame comes from its placement construction, that
+/// solved frame with `construction`; else the loss of the withheld
+/// construction.
+pub(crate) fn bind_placement_three_point(
+    scope: &mut DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+    construction: DesignWorkPlaneConstruction,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let Some(frame) = solved_frame(scope, placements) else {
+        return Some(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+            "WorkPlane {} withholds the three-point construction of its placement because no unique checked solved frame binds its placement.",
+            scope.id
+        )));
+    };
+    if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
+        *slot = Some(DesignWorkPlaneTransform {
+            work_plane_construction: Some(construction),
+            ..frame
+        });
+    }
+    None
+}
+
+/// Bind the exact three-vertex construction carried by a `WorkPlane` scope. A
+/// scope whose frame comes from its placement construction takes that solved
+/// frame with the construction. Returns the losses of the constructions that
+/// no solved frame takes.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -601,7 +662,9 @@ pub(crate) fn bind_work_plane_constructions(
     recipes: &[ConstructionRecipe],
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
-) -> Result<(), CodecError> {
+    placements: &[DesignPlacementConstruction],
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -631,8 +694,13 @@ pub(crate) fn bind_work_plane_constructions(
         else {
             continue;
         };
-        if scope.work_plane_frame().is_none() || scope.work_plane_reference() != Some(*extra_offset)
-        {
+        let typed = has_operand(scope, placements);
+        let reference = if typed {
+            placement_reference(scope, placements)
+        } else {
+            scope.work_plane_reference()
+        };
+        if (!typed && scope.work_plane_frame().is_none()) || reference != Some(*extra_offset) {
             continue;
         }
         let Some(owner) = owners.iter().find(|owner| {
@@ -666,13 +734,14 @@ pub(crate) fn bind_work_plane_constructions(
             continue;
         };
         let inputs = [first_input, second_input, third_input];
-        let placement_record_index = *placement_record_index;
-        if let Some(frame) = scope.work_plane_frame_mut() {
-            frame.work_plane_construction = Some(
-                DesignWorkPlaneConstruction::try_new(placement_record_index, Box::new(inputs))
-                    .map_err(CodecError::malformed)?,
-            );
+        let construction =
+            DesignWorkPlaneConstruction::try_new(*placement_record_index, Box::new(inputs))
+                .map_err(CodecError::malformed)?;
+        if typed {
+            losses.extend(bind_placement_three_point(scope, placements, construction));
+        } else if let Some(frame) = scope.work_plane_frame_mut() {
+            frame.work_plane_construction = Some(construction);
         }
     }
-    Ok(())
+    Ok(losses)
 }

@@ -21,6 +21,9 @@
 //! diameter presentation for its bound parameter. Other diameter and radius
 //! presentations stay in the parameter's `display`.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
@@ -106,7 +109,10 @@ pub(crate) fn owner_places(
 /// those with a blank name, which the design omits. A parameter of a feature
 /// takes the local ordinal of its owner record as its position,
 /// where the owner records of all the feature's parameters belong to one
-/// parameter scope and state distinct local ordinals.
+/// parameter scope and state distinct local ordinals. A parameter whose owner
+/// is a Thread with no timeline item, where that Thread is the one that names
+/// a Hole of the timeline and every Thread of its stream is decoded, belongs
+/// to that Hole and takes no position.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -131,10 +137,17 @@ pub(crate) fn project(
             let owner = match &parameter.owner {
                 Owner::Document => None,
                 Owner::Feature(owner) if features.contains(owner.as_str()) => Some(owner),
-                Owner::Feature(_) => {
-                    outside.push(id);
-                    return None;
-                }
+                Owner::Feature(_) => match parameter
+                    .hole
+                    .as_ref()
+                    .filter(|hole| features.contains(hole.as_str()))
+                {
+                    Some(hole) => Some(hole),
+                    None => {
+                        outside.push(id);
+                        return None;
+                    }
+                },
                 Owner::Unresolved(_) => {
                     unresolved.push(id);
                     return None;
@@ -188,9 +201,15 @@ pub(crate) fn project(
         .iter()
         .map(|(parameter, ..)| (&parameter.id, parameter.name.as_str()))
         .collect::<HashMap<_, _>>();
+    let moved = |parameter: &Parameter| {
+        parameter
+            .owner
+            .feature()
+            .is_some_and(|owner| !features.contains(owner.as_str()))
+    };
     let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
     for (parameter, scope, owner, _) in &scoped {
-        if let Some(owner) = owner {
+        if let Some(owner) = owner.as_ref().filter(|_| !moved(parameter)) {
             lists
                 .entry((*scope, *owner))
                 .or_default()
@@ -216,7 +235,7 @@ pub(crate) fn project(
         .map(|(parameter, scope, owner, name)| {
             let mut record = record(parameter, (*scope).clone(), *owner, name.clone(), &names);
             record.position = owner
-                .filter(|owner| listed.contains(&(*scope, *owner)))
+                .filter(|owner| !moved(parameter) && listed.contains(&(*scope, *owner)))
                 .and_then(|_| places.get(&parameter.record))
                 .map(|place| place.ordinal);
             record

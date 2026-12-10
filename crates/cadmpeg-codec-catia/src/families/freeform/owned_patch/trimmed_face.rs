@@ -2792,6 +2792,7 @@ fn fit_ring(
         })
     };
     let mut paired_vertices = BTreeSet::new();
+    let mut tensor_station_vertices = BTreeSet::new();
     let mut extended_join_used = false;
     let joints = if trims.len() == 2 {
         two_edge_joints(
@@ -2840,6 +2841,7 @@ fn fit_ring(
                         if pair.is_some() {
                             let vertex = trims[i].vertices[usize::from(topological[i])];
                             paired_vertices.insert(vertex);
+                            tensor_station_vertices.insert(vertex);
                         }
                         pair
                     })
@@ -3174,6 +3176,15 @@ fn fit_ring(
     if flip {
         sides.reverse();
     }
+    let paired_station_vertex = (tensor_station_vertices.len() == 1)
+        .then(|| tensor_station_vertices.first().copied())
+        .flatten()
+        .and_then(|vertex| {
+            sides
+                .iter()
+                .flat_map(|side| side.vertices)
+                .find_map(|(id, point)| (id == vertex).then_some((id, point)))
+        });
     let untransferred_plane_bounds =
         carrier
             .untransferred_plane_bounds()
@@ -3205,6 +3216,7 @@ fn fit_ring(
         recovery: super::SheetBoundaryRecovery {
             untransferred_plane_bounds,
             rolling_extension_mm,
+            paired_station_vertex,
             ..super::SheetBoundaryRecovery::default()
         },
     })

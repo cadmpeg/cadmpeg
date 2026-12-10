@@ -4,6 +4,7 @@
 mod endpoint_sites;
 mod witnesses;
 
+use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -291,6 +292,14 @@ struct Allocations {
     limit: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ReferenceReading {
+    record: usize,
+    value: u32,
+    start: Option<usize>,
+    end: Option<usize>,
+}
+
 struct GroupFaces {
     faces: Vec<(usize, usize, bool)>,
     containers: BTreeMap<usize, (usize, usize)>,
@@ -360,6 +369,73 @@ impl Allocations {
     ) -> Option<usize> {
         self.resolve(index, reference, end_anchored)
             .or_else(|| (!end_anchored).then(|| self.resolve(index, reference, true))?)
+    }
+
+    fn supports_precede_group(
+        &self,
+        bytes: &[u8],
+        group: &ConsolidatedRecord,
+        members: &[(usize, usize, bool)],
+    ) -> bool {
+        !members.is_empty()
+            && members.iter().all(|&(_, face, _)| {
+                let support = (|| {
+                    let bytes = payload(bytes, self.records.get(face)?)?;
+                    let mut at = match bytes.first().copied()? {
+                        0x08 => 2,
+                        0x82..=0xff => 1,
+                        _ => return None,
+                    };
+                    let reference = allocation_reference(bytes, &mut at)?;
+                    let target = self.resolve_or_end(face, reference, false)?;
+                    self.records.get(target)
+                })();
+                support
+                    .is_some_and(|record| record.source_range().start < group.source_range().start)
+            })
+    }
+
+    fn resolve_geometry(
+        &self,
+        index: usize,
+        reference: AllocationReference,
+        end_anchored: bool,
+        prefer_ends: bool,
+        readings: &RefCell<BTreeSet<ReferenceReading>>,
+    ) -> Option<usize> {
+        if !prefer_ends {
+            return self.resolve_or_end(index, reference, end_anchored);
+        }
+        let start = self.resolve(index, reference, false);
+        let end = self.resolve(index, reference, true);
+        let selected = end.or(start)?;
+        if start != end {
+            readings.borrow_mut().insert(ReferenceReading {
+                record: index,
+                value: reference.value,
+                start,
+                end,
+            });
+        }
+        Some(selected)
+    }
+
+    fn report_readings(
+        &self,
+        source: usize,
+        readings: &RefCell<BTreeSet<ReferenceReading>>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) {
+        for reading in readings.borrow().iter() {
+            let offset = |index: usize| self.records[index].byte_offset();
+            refusal.push_allocation_reference_reading(
+                source,
+                offset(reading.record),
+                reading.value,
+                reading.start.map(offset),
+                reading.end.map(offset),
+            );
+        }
     }
 
     fn backward_target(&self, index: usize, distance: usize) -> Option<usize> {
@@ -1009,8 +1085,15 @@ pub(super) fn patches(
             continue;
         };
         selected_face_count += members.len();
+        let prefer_ends = !end_anchored
+            && governing.is_some()
+            && alloc.supports_precede_group(bytes, group, &members);
+        let readings = RefCell::new(BTreeSet::new());
+        let resolve_geometry = |index, reference| {
+            alloc.resolve_geometry(index, reference, end_anchored, prefer_ends, &readings)
+        };
         let resolve = |index, reference, family, class| {
-            let target = alloc.resolve_or_end(index, reference, end_anchored)?;
+            let target = resolve_geometry(index, reference)?;
             let frame = alloc.records.get(target)?;
             (frame.family() == family && frame.class() == class).then_some(target)
         };
@@ -1083,7 +1166,7 @@ pub(super) fn patches(
         let trim_source = Source {
             bytes,
             records: &alloc.records,
-            resolve: |index, reference| alloc.resolve_or_end(index, reference, end_anchored),
+            resolve: resolve_geometry,
             physical,
             tensors: &tensors,
         };
@@ -1204,7 +1287,31 @@ pub(super) fn patches(
         }
         let mut disputed = witnesses::disputed(&output[start..]);
         primary.corroborate(&mut disputed);
-        if !disputed.is_empty() {
+        let mut paired_stations = BTreeMap::<_, Option<Point3>>::new();
+        for patch in &output[start..] {
+            let Some((vertex, point)) = patch.recovery.paired_station_vertex else {
+                continue;
+            };
+            paired_stations
+                .entry((patch.body, vertex))
+                .and_modify(|prior| {
+                    if prior.is_some_and(|prior| prior.distance(point) > super::GAP_MM) {
+                        *prior = None;
+                    }
+                })
+                .or_insert(Some(point));
+        }
+        for ((body, vertex), point) in paired_stations {
+            if let Some(point) = point {
+                disputed
+                    .entry(body)
+                    .or_default()
+                    .entry(vertex)
+                    .or_insert(point);
+            }
+        }
+        let plane_sites = endpoints.plane_refit_sites(&output[start..]);
+        if !disputed.is_empty() || !plane_sites.is_empty() {
             let mut edges = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
             for patch in &output[start..] {
                 let by_edge = edges.entry(patch.body).or_default();
@@ -1217,8 +1324,20 @@ pub(super) fn patches(
             }
             let mut replacements = Vec::new();
             for (index, patch) in output[start..].iter().enumerate() {
-                let Some(sites) = disputed.get(&patch.body) else {
-                    continue;
+                let common_sites = disputed.get(&patch.body);
+                let plane_sites = plane_sites.get(&patch.face);
+                let combined;
+                let sites = match (common_sites, plane_sites) {
+                    (Some(common), Some(plane)) => {
+                        combined = common
+                            .iter()
+                            .chain(plane.iter())
+                            .map(|(&v, &p)| (v, p))
+                            .collect();
+                        &combined
+                    }
+                    (Some(sites), None) | (None, Some(sites)) => sites,
+                    (None, None) => continue,
                 };
                 if !witnesses::disagrees(patch, sites) {
                     continue;
@@ -1255,7 +1374,75 @@ pub(super) fn patches(
                 .iter()
                 .filter_map(|face| face.recover_rolling_boundary(ir, None)),
         );
+        if !pending.is_empty() {
+            let sites = witnesses::retry_sites(&output[start..]);
+            pending.retain(|face| {
+                let Some(vertices) = sites.get(&face.member.body) else {
+                    return true;
+                };
+                let Some(mut patch) = face.patch(ir, Some(vertices)) else {
+                    return true;
+                };
+                patch.priority = VERTEX_RETRY_PRIORITY;
+                output.push(patch);
+                false
+            });
+        }
         endpoints.resolve(&mut output[start..]);
+        let mut edge_uses = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
+        for patch in &output[start..] {
+            for side in &patch.sides {
+                edge_uses
+                    .entry(patch.body)
+                    .or_default()
+                    .entry(side.edge)
+                    .or_default()
+                    .push((patch.face, side));
+            }
+        }
+        let refits = output[start..]
+            .iter()
+            .filter_map(|patch| {
+                if !matches!(
+                    patch.surface_fit,
+                    Some(super::SheetSurfaceFit::RollingBall { .. })
+                ) {
+                    return None;
+                }
+                let by_edge = edge_uses.get(&patch.body)?;
+                let mut peers = BTreeMap::new();
+                let mut conflict = false;
+                for side in &patch.sides {
+                    let mut uses = by_edge
+                        .get(&side.edge)?
+                        .iter()
+                        .filter(|(face, _)| *face != patch.face);
+                    let (_, peer) = *uses.next()?;
+                    if uses.next().is_some() {
+                        return None;
+                    }
+                    conflict |= side.vertices.iter().any(|(id, point)| {
+                        peer.vertices.iter().any(|(other, anchor)| {
+                            id == other
+                                && point.distance(*anchor)
+                                    > super::transfer::MAX_CORROBORATED_VERTEX_GAP_MM
+                        })
+                    });
+                    peers.insert(side.edge, peer);
+                }
+                if !conflict {
+                    return None;
+                }
+                let (face, member) = *native_faces.get(&patch.face)?;
+                let mut refit = trim_source
+                    .decode(ir, face, member, carriers, refusal)?
+                    .recover_from_shell_edges(&peers)?;
+                refit.priority = ROLLING_BOUNDARY_RETRY_PRIORITY;
+                Some(refit)
+            })
+            .collect::<Vec<_>>();
+        output.extend(refits);
+        alloc.report_readings(source, &readings, refusal);
     }
     let scope_tensor_refusals = selected.as_ref().is_some_and(|s| !s.all_hidden);
     for (pos, notes) in tensor_refusals {
@@ -1537,6 +1724,26 @@ mod tests {
     }
 
     #[test]
+    fn governing_forward_roster_resolves_support_before_the_group() {
+        let mut bytes = vec![0xb2, 3, 0x27, 0, 5, 0xb2, 0x13, 0x5b, 0, 5];
+        let group_end = bytes.len();
+        bytes.extend([0xb2, 3, 0x61, 5, 5, 0x81, 3, 0, 0x13, 3]);
+        bytes.extend([0xb2, 3, 0x5f, 4, 5, 0x82, 0x0d, 3, 5]);
+        let local = Allocations::read(&bytes, group_end, Some(bytes.len()));
+        let full = Allocations::read(&bytes, 0, Some(bytes.len()));
+        let members = local.faces(&bytes, &[0], true).expect("governing roster");
+        assert_eq!(members, [(0, 1, true)]);
+        let face_start = local.records[members[0].1].source_range().start;
+        assert_eq!(full.records[3].source_range().start, face_start);
+        let reference = AllocationReference {
+            value: 3,
+            encoding: AllocationReferenceEncoding::BackwardDistance,
+        };
+        assert_eq!(full.resolve(3, reference, true), Some(0));
+        assert_eq!(local.resolve(1, reference, true), None);
+    }
+
+    #[test]
     fn sheet_group_uses_per_roster_bits_and_exact_allocation_starts() {
         let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x82, 3, 0x06, 5, 9, 1];
         bytes.extend([0; 24]);
@@ -1571,6 +1778,13 @@ mod tests {
             encoding: AllocationReferenceEncoding::WidthCoded,
         };
         assert_eq!(alloc.resolve(3, backward, false), Some(1));
+        bytes.extend(face);
+        let alloc = Allocations::read(&bytes, start, None);
+        assert!(alloc.faces(&bytes, &slots, false).is_none());
+        assert_eq!(
+            alloc.faces(&bytes, &slots, true),
+            Some(vec![(0, 1, false), (0, 3, true), (4, 5, true)])
+        );
         bytes[start + 11] = 0x0b;
         assert!(alloc.faces(&bytes, &slots, false).is_none());
     }

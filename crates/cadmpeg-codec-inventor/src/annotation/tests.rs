@@ -27,6 +27,8 @@ use super::{
 };
 use crate::loss::InventorLossCode;
 
+mod thread_notes;
+
 const VALUE_TOLERANCE: f64 = 1.0e-12;
 const FACE: &str = "inventor:brep:entity#10";
 const OTHER_FACE: &str = "inventor:brep:entity#11";
@@ -718,6 +720,7 @@ fn tolerance_forms_scale_internal_centimetres() {
         shaft_fit: String::new(),
         nominal_parameter: 0,
         hole_parameters_assumed: false,
+        thread_diameter: None,
     };
     let bounds = |tolerance: Option<&DimensionTolerance>| match tolerance {
         Some(
@@ -1296,6 +1299,13 @@ fn every_loss_variant_has_its_note() {
                 ..Outcome::default()
             },
             InventorLossCode::PmiHoleParametersAssumed,
+        ),
+        (
+            Outcome {
+                thread_diameters_assumed: 1,
+                ..Outcome::default()
+            },
+            InventorLossCode::PmiThreadDiameterAssumed,
         ),
         (
             Outcome {

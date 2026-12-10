@@ -244,7 +244,7 @@ fn split_controls_and_extension() {
         ("inactiveTrim", json!(false), true, "inactiveTrim"),
         ("activeTrim", json!(true), false, "activeTrim"),
         ("keepTools", json!(false), false, "consuming"),
-        ("splitType", json!("FACE"), false, "only body"),
+        ("splitType", json!("FACE"), false, "projectionType"),
         ("extendToCompletion", json!(true), true, ""),
     ] {
         let mut parameters = json!([query("targets", "target"), query("tool", "cutter"), {"parameterId":"splitType","value":"PART"}, {"parameterId":"keepTools","value":true}]);
@@ -408,6 +408,210 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
                     layout["angular"]["spacing"]["value"]["pitch"]["kind"],
                     "parameter"
                 );
+            }
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
+fn split_part_one_side_charges_the_assumed_front_side() {
+    for stated in [false, true] {
+        let mut parameters = json!([
+            query("targets", "target"), query("tool", "cutter"),
+            {"parameterId":"splitType","value":"PART"},
+            {"parameterId":"keepTools","value":true},
+            {"parameterId":"keepBothSides","value":false}
+        ]);
+        if stated {
+            parameters
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"parameterId":"keepFront","value":false}));
+        }
+        let result = review::decode(&bundle("splitPart", &parameters));
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "split");
+        assert_eq!(
+            op["value"]["mode"]["kept"]["value"]["side"],
+            json!({"kind":"literal","value":true})
+        );
+        let assumed = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| crate::loss::OnshapeLossCode::SplitSideAssumed.matches(loss));
+        assert!(assumed);
+        review::validate(result);
+    }
+    let result = review::decode(&bundle(
+        "splitPart",
+        &json!([
+            query("targets", "target"), query("tool", "cutter"),
+            {"parameterId":"splitType","value":"PART"},
+            {"parameterId":"keepTools","value":true}
+        ]),
+    ));
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::SplitSideAssumed.matches(loss)));
+    review::validate(result);
+}
+
+#[test]
+fn split_part_side_and_non_solid_tools() {
+    for front in [true, false] {
+        for body_type in ["SHEET", "WIRE"] {
+            let mut tool = query("tool", "cutter");
+            tool["queries"][0]["bodyType"] = json!(body_type);
+            let result = review::decode(&bundle(
+                "splitPart",
+                &json!([
+                    query("targets", "target"), tool,
+                    {"parameterId":"splitType","value":"PART"},
+                    {"parameterId":"keepBothSides","value":false},
+                    {"parameterId":"keepFront","value":front}
+                ]),
+            ));
+            let op = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(op["kind"], "split");
+            assert_eq!(
+                op["value"]["mode"]["kept"]["value"]["side"],
+                json!({"kind":"literal","value":!front})
+            );
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
+fn split_face_projection_and_refusals() {
+    for projection in ["NORMAL_TO_TARGET", "DIRECTION"] {
+        let parameters = json!([
+            query("faceTargets", "target"), query("faceTools", "cutter"),
+            query("directionQuery", "upright"),
+            {"parameterId":"splitType","value":"FACE"},
+            {"parameterId":"projectionType","value":projection}
+        ]);
+        let result = review::decode(&bundle("splitPart", &parameters));
+        assert_eq!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "split"
+        );
+        review::validate(result);
+        for key in ["useTrimmed", "keepToolSurfaces"] {
+            let mut active = parameters.clone();
+            set(&mut active, key, &json!(true));
+            let result = review::decode(&bundle("splitPart", &active));
+            assert_eq!(
+                review::design_operation(result.ir(), "Corner round")["kind"],
+                "unresolved"
+            );
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(key)));
+        }
+    }
+    let result = review::decode(&bundle(
+        "splitPart",
+        &json!([
+            query("targets", "target"), query("tool", "cutter"),
+            {"parameterId":"splitType","value":"PART"}
+        ]),
+    ));
+    assert_eq!(
+        review::design_operation(result.ir(), "Corner round")["kind"],
+        "unresolved"
+    );
+}
+
+#[test]
+fn split_non_solid_omitted_retention_keeps_all_pieces() {
+    for (field, kind) in [
+        ("bodyType", "SHEET"),
+        ("entityType", "PLANE"),
+        ("entityType", "SKETCH"),
+    ] {
+        let mut tool = query("tool", "cutter");
+        tool["queries"][0][field] = json!(kind);
+        let result = review::decode(&bundle(
+            "splitPart",
+            &json!([
+                query("targets", "target"), tool, {"parameterId":"splitType","value":"PART"}
+            ]),
+        ));
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "split");
+        assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
+        review::validate(result);
+    }
+}
+
+#[test]
+fn split_sketch_tool_named_only_by_its_feature_id_keeps_all_pieces() {
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            let sketch = value["features"][0]["featureId"].clone();
+            assert_eq!(value["features"][0]["btType"], "BTMSketch-151");
+            value["features"][2]["featureType"] = json!("splitPart");
+            value["features"][2]["parameters"] = json!([
+                query("targets", "target"),
+                {"parameterId":"tool","queries":[{"btType":"BTMIndividualQuery-138","deterministicIds":[sketch]}]},
+                {"parameterId":"splitType","value":"PART"}
+            ]);
+        }
+    });
+    let result = review::decode(&bytes);
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["kind"], "split");
+    assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
+    review::validate(result);
+}
+
+#[test]
+fn split_tool_consumption_reports_retained_bodies() {
+    for (field, kind, body) in [
+        ("bodyType", "SHEET", true),
+        ("bodyType", "WIRE", true),
+        ("entityType", "PLANE", false),
+        ("entityType", "SKETCH", false),
+        ("entityType", "FACE", false),
+        ("entityType", "EDGE", false),
+    ] {
+        for keep in [None, Some(false), Some(true)] {
+            let mut tool = query("tool", "cutter");
+            tool["queries"][0][field] = json!(kind);
+            let mut parameters = json!([
+                query("targets", "target"), tool,
+                {"parameterId":"splitType","value":"PART"}
+            ]);
+            if let Some(keep) = keep {
+                set(&mut parameters, "keepTools", &json!(keep));
+            }
+            let result = review::decode(&bundle("splitPart", &parameters));
+            assert_eq!(
+                review::design_operation(result.ir(), "Corner round")["kind"],
+                "split"
+            );
+            let losses: Vec<_> = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.to_string() == "onshape/split.consumed-tool-retained")
+                .collect();
+            assert_eq!(
+                losses.len(),
+                usize::from(body && keep != Some(true)),
+                "{kind} {keep:?}"
+            );
+            for loss in losses {
+                assert!(loss.message.contains("cutter"));
             }
             review::validate(result);
         }

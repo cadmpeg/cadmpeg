@@ -912,7 +912,13 @@ fn helper<const N: usize>(record: &NurbsCurveRecord<N>) -> Option<super::nurbs::
 
 /// The point at `t` of a NURBS curve record.
 pub(crate) fn evaluate<const N: usize>(curve: &NurbsCurveRecord<N>, t: f64) -> Option<[f64; N]> {
-    helper(curve)?.point_at(t)
+    super::nurbs::point_at(
+        curve.order.checked_sub(1)?,
+        &curve.knots,
+        &curve.points,
+        &curve.weights,
+        t,
+    )
 }
 
 /// The part of a NURBS curve record on `[start, end]`.
@@ -966,17 +972,26 @@ fn bezier_tangent(points: &[[f64; 2]; 4], s: f64) -> [f64; 2] {
 }
 
 /// Appends the Hermite spans of `image` on `[a, b]` to `out`, bisected until
-/// each is within `tolerance` of the image.
+/// each is within `tolerance` of the image. `known` holds images already
+/// evaluated, by parameter.
 fn trace_span(
     image: &dyn Fn(f64) -> Option<[f64; 2]>,
     derivative: &dyn Fn(f64, f64) -> Option<[f64; 2]>,
     (a, b): (f64, f64),
+    known: &[(f64, [f64; 2])],
     tolerance: f64,
     depth: usize,
     out: &mut Vec<Span>,
 ) -> Option<()> {
+    let image_at = |t: f64| {
+        known
+            .iter()
+            .find(|(at, _)| at.to_bits() == t.to_bits())
+            .map(|(_, value)| *value)
+            .or_else(|| image(t))
+    };
     let width = b - a;
-    let (pa, pb) = (image(a)?, image(b)?);
+    let (pa, pb) = (image_at(a)?, image_at(b)?);
     let (da, db) = (derivative(a, width)?, derivative(b, width)?);
     let points = [
         pa,
@@ -984,9 +999,18 @@ fn trace_span(
         [pb[0] - db[0] * width / 3.0, pb[1] - db[1] * width / 3.0],
         pb,
     ];
+    let mut checked = [
+        (a, pa),
+        (b, pb),
+        (0.0, [0.0; 2]),
+        (0.0, [0.0; 2]),
+        (0.0, [0.0; 2]),
+    ];
     let mut deviation: f64 = 0.0;
-    for fraction in CHECK_FRACTIONS {
-        let exact = image(a + width * fraction)?;
+    for (slot, fraction) in CHECK_FRACTIONS.into_iter().enumerate() {
+        let at = a + width * fraction;
+        let exact = image_at(at)?;
+        checked[slot + 2] = (at, exact);
         let fitted = bezier(&points, fraction);
         let tangent = bezier_tangent(&points, fraction);
         let offset = [exact[0] - fitted[0], exact[1] - fitted[1]];
@@ -1001,8 +1025,24 @@ fn trace_span(
     }
     if depth < MAX_TRACE_DEPTH && deviation > tolerance {
         let middle = a + width / 2.0;
-        trace_span(image, derivative, (a, middle), tolerance, depth + 1, out)?;
-        trace_span(image, derivative, (middle, b), tolerance, depth + 1, out)
+        trace_span(
+            image,
+            derivative,
+            (a, middle),
+            &checked,
+            tolerance,
+            depth + 1,
+            out,
+        )?;
+        trace_span(
+            image,
+            derivative,
+            (middle, b),
+            &checked,
+            tolerance,
+            depth + 1,
+            out,
+        )
     } else {
         out.push(([a, b], points));
         Some(())
@@ -1035,6 +1075,7 @@ fn traced(
             image,
             &derivative,
             (at(index), at(index + 1)),
+            &[],
             tolerance,
             0,
             &mut spans,
@@ -1254,9 +1295,47 @@ fn projected_pcurve(
     traced(&image, 0.0, 1.0, tolerance)
 }
 
+/// Basis orders whose working values [`basis`] holds on the stack.
+const STACK_ORDER: usize = 16;
+
+/// Working values of one [`basis`] call: on the stack up to
+/// [`STACK_ORDER`], on the heap above it.
+struct BasisBuffer {
+    stack: [f64; 3 * STACK_ORDER],
+    heap: Vec<f64>,
+}
+
+impl BasisBuffer {
+    const fn new() -> Self {
+        Self {
+            stack: [0.0; 3 * STACK_ORDER],
+            heap: Vec::new(),
+        }
+    }
+
+    /// `len` zeroed values.
+    fn zeroed(&mut self, len: usize) -> &mut [f64] {
+        if len <= self.stack.len() {
+            let values = &mut self.stack[..len];
+            values.fill(0.0);
+            values
+        } else {
+            self.heap.clear();
+            self.heap.resize(len, 0.0);
+            &mut self.heap
+        }
+    }
+}
+
 /// The span index and the nonzero basis functions of degree `degree` at
 /// `t` on `knots`, for `count` control points.
-fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, Vec<f64>)> {
+fn basis<'b>(
+    knots: &[f64],
+    degree: usize,
+    count: usize,
+    t: f64,
+    buffer: &'b mut BasisBuffer,
+) -> Option<(usize, &'b [f64])> {
     let low = *knots.get(degree)?;
     let high = *knots.get(count)?;
     let t = t.clamp(low, high);
@@ -1265,7 +1344,7 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         .find(|index| knots[*index] <= t && knots[*index] < knots[*index + 1])
         .unwrap_or(degree);
     let order = knots.get(..=degree)?.len();
-    let mut buffer: Vec<f64> = std::iter::repeat_n(0.0, 3 * order).collect();
+    let buffer = buffer.zeroed(3 * order);
     let (values, sides) = buffer.split_at_mut(order);
     let (left, right) = sides.split_at_mut(order);
     values[0] = 1.0;
@@ -1285,8 +1364,7 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         }
         values[level] = saved;
     }
-    buffer.truncate(order);
-    Some((span, buffer))
+    Some((span, &buffer[..order]))
 }
 
 /// The homogeneous point `(w·x, w·y, w·z, w)` at `(u, v)` of a NURBS
@@ -1299,8 +1377,9 @@ pub(crate) fn surface_homogeneous(
         surface.u_order.checked_sub(1)?,
         surface.v_order.checked_sub(1)?,
     );
-    let (u_span, u_basis) = basis(&surface.u_knots, p, surface.u_count, u)?;
-    let (v_span, v_basis) = basis(&surface.v_knots, q, surface.v_count, v)?;
+    let (mut u_buffer, mut v_buffer) = (BasisBuffer::new(), BasisBuffer::new());
+    let (u_span, u_basis) = basis(&surface.u_knots, p, surface.u_count, u, &mut u_buffer)?;
+    let (v_span, v_basis) = basis(&surface.v_knots, q, surface.v_count, v, &mut v_buffer)?;
     let mut sum = [0.0; 4];
     for (a, nu) in u_basis.iter().enumerate() {
         for (b, nv) in v_basis.iter().enumerate() {
@@ -1414,19 +1493,16 @@ fn on_edge(
         else {
             return false;
         };
-        seeds
-            .nearest(point)
-            .and_then(|t| edge.point_at(t))
-            .is_some_and(|nearest| {
-                let gap = sub(nearest, point);
-                dot(gap, gap).sqrt() <= tolerance
-            })
+        seeds.distance(point).is_some_and(|gap| gap <= tolerance)
     })
 }
 
 /// The pcurve of an oriented edge on a NURBS surface: the projection of
 /// its edge curve, from the points of the pcurve `guide`, traced within
-/// `tolerance`.
+/// `tolerance`. In a direction where the surface is closed or periodic, a
+/// guide that lies outside the domain, farther than a seam guide, is moved
+/// by the whole periods that put its middle in the domain, where that shift
+/// leaves more of it in the domain.
 fn projected_nurbs_pcurve(
     surface: &NurbsSurfaceRecord,
     guide: &NurbsCurveRecord<2>,
@@ -1439,6 +1515,35 @@ fn projected_nurbs_pcurve(
         *guide.knots.get(guide.order - 1)?,
         *guide.knots.get(guide.points.len())?,
     ];
+    let domain = surface_domain(surface)?;
+    let forms = [surface.u_form, surface.v_form];
+    let shift: [f64; 2] = std::array::from_fn(|axis| {
+        let [low, high] = domain[axis];
+        let (least, most) = guide.points.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(least, most), point| (least.min(point[axis]), most.max(point[axis])),
+        );
+        if forms[axis] == Form::Open || high <= low {
+            return 0.0;
+        }
+        let period = high - low;
+        let shift = -((f64::midpoint(least, most) - low) / period).floor() * period;
+        let overlap = |shift: f64| (most + shift).min(high) - (least + shift).max(low);
+        if overlap(0.0) < -BOX_MARGIN * period && overlap(shift) > overlap(0.0) {
+            shift
+        } else {
+            0.0
+        }
+    });
+    let in_domain = |uv: [f64; 2]| -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            if shift[axis] == 0.0 {
+                uv[axis]
+            } else {
+                uv[axis] + shift[axis]
+            }
+        })
+    };
     let image = |fraction: f64| {
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
@@ -1446,7 +1551,11 @@ fn projected_nurbs_pcurve(
             range[1] - (range[1] - range[0]) * fraction
         };
         let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
-        project(surface, evaluate(curve, t)?, evaluate(guide, along)?)
+        project(
+            surface,
+            evaluate(curve, t)?,
+            in_domain(evaluate(guide, along)?),
+        )
     };
     traced(&image, 0.0, 1.0, tolerance)
 }
@@ -1792,21 +1901,37 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     }
     let pcurve =
         |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
-    let Ordered { serial, parallel } = Schedule::default().ordered(
+    // The pcurves of one body are a small batch, so they start on the
+    // workers at once.
+    let Ordered { serial, parallel } = Schedule {
+        serial_span: std::time::Duration::ZERO,
+        ..Schedule::default()
+    }
+    .ordered(
         owners.len(),
         &pcurve,
         || Some(()),
         |(), index| pcurve(index),
     );
-    for mapped in serial.into_iter().chain(parallel) {
+    let mut untrimmed = None;
+    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
         match mapped {
             Some(curve) => pcurves.push(curve),
-            None => trimmed = false,
+            None => {
+                trimmed = false;
+                untrimmed.get_or_insert(oriented);
+            }
         }
     }
     // A degenerate edge reads back as a pole only with its trim curve.
-    if let (false, Some(index)) = (trimmed, degenerate.first()) {
-        return Err(format!("edge {index} has no curve"));
+    if let (Some(oriented), Some(index)) = (untrimmed, degenerate.first()) {
+        let edge = brep
+            .oriented_edges
+            .get(oriented)
+            .map_or(oriented, |use_| use_.edge);
+        return Err(format!(
+            "oriented edge {oriented} of edge {edge} has no trim curve, so the degenerate edge {index} has no pole"
+        ));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();

@@ -6,6 +6,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::plane::{cross, dot, sub};
 use crate::{FaceMesh, Options, Tessellator};
 
+mod degenerate_edges;
+
 /// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;
 
@@ -473,6 +475,24 @@ fn a_long_cylinder_keeps_its_triangles_long_along_the_rulings() {
         "area {} against {exact}",
         area(&mesh)
     );
+}
+
+/// A face that does not derive its pcurves meshes as under options with no
+/// pcurve tolerance.
+#[test]
+fn a_face_that_does_not_derive_meshes_under_the_display_options() {
+    let (ir, face) = long_quarter_cylinder();
+    let display = Options::default();
+    let deriving = Options {
+        pcurve_tolerance: Some(1e-9),
+        ..display
+    };
+    let traced = Tessellator::new(&ir, display).face(&face).unwrap();
+    let kept = Tessellator::new(&ir, deriving)
+        .faces_deriving(&[&face], |_| false)
+        .remove(0)
+        .unwrap();
+    assert_eq!(kept, traced);
 }
 
 const LUNE_RADIUS: f64 = 2.0;

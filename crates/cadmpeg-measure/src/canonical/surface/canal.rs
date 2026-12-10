@@ -16,7 +16,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::procedural::{refine, skipped, ProceduralChart};
 use super::{
-    Chart, ConeChart, CylinderChart, NurbsChart, Partials, PlaneChart, SphereChart, TorusChart,
+    Chart, ConeChart, CylinderChart, NurbsChart, Partials, PlaneChart, SecondPartials, SphereChart,
+    TorusChart,
 };
 use crate::canonical::curve::CurveChart;
 use crate::canonical::placement::Placement;
@@ -147,6 +148,13 @@ struct Rates {
 }
 
 impl Rates {
+    fn is_finite(&self) -> bool {
+        self.centre.is_finite()
+            && self.start.is_finite()
+            && self.axis.is_finite()
+            && self.beta.is_finite()
+    }
+
     /// The second-order difference of the sections at `t`, `t + step` and
     /// `t + 2·step`, or of the sections at `t ± step` when `central`.
     fn of(frames: [&Frame; 3], step: f64, central: bool) -> Self {
@@ -209,6 +217,23 @@ impl CanalColumn {
     }
 }
 
+/// A canal at one spine parameter before its rates are read: the column
+/// an item slice kept, or the section with the work its solve charged.
+#[derive(Clone, Copy)]
+enum Section {
+    Column(CanalColumn),
+    Centre { frame: Frame, units: Option<usize> },
+}
+
+impl Section {
+    const fn frame(&self) -> &Frame {
+        match self {
+            Self::Column(column) => &column.centre,
+            Self::Centre { frame, .. } => frame,
+        }
+    }
+}
+
 impl Frame {
     fn direction(&self, s: f64) -> Vector3 {
         let (sine, cosine) = (s * self.beta).sin_cos();
@@ -250,6 +275,46 @@ fn solve3(rows: [Vector3; 3], a_cross_b: Vector3, rhs: [f64; 3]) -> Option<Vecto
     ])
     .scale(1.0 / det);
     solution.is_finite().then_some(solution)
+}
+
+/// The components of `vector`.
+fn components(vector: Vector3) -> [f64; 3] {
+    [vector.x, vector.y, vector.z]
+}
+
+/// The unit vector along coordinate axis `index`.
+fn axis_unit(index: usize) -> Vector3 {
+    let mut unit = [0.0; 3];
+    unit[index] = 1.0;
+    Vector3::new(unit[0], unit[1], unit[2])
+}
+
+/// The rows of `Σ factor·a·bᵀ`.
+fn outer(terms: &[(f64, Vector3, Vector3)]) -> [Vector3; 3] {
+    std::array::from_fn(|row| {
+        terms
+            .iter()
+            .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (factor, a, b)| {
+                sum + b.scale(factor * components(*a)[row])
+            })
+    })
+}
+
+/// The map with rows `rows` applied to `vector`.
+fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
+    Vector3::new(
+        rows[0].dot(vector),
+        rows[1].dot(vector),
+        rows[2].dot(vector),
+    )
+}
+
+/// `result` with a failure that only states no value taken as no value.
+fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
+    match result {
+        Err(failure) if skipped(&failure) => Ok(None),
+        other => other,
+    }
 }
 
 /// The parameter of the point of `curve` nearest to `point`: Gauss–Newton
@@ -391,6 +456,73 @@ impl<'ir> CanalChart<'ir> {
         }
     }
 
+    /// `foot`, the foot point of support `index` from `centre`, moved by one
+    /// Newton step on the foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
+    /// where the step lowers their residual. A refinement that stops where
+    /// the distance stops falling leaves a curved support's foot where the
+    /// distance is flat to rounding, near the square root of the rounding
+    /// from the true foot along the support; the contact direction, and so
+    /// the canal point, follows that error to first order.
+    fn polished(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        centre: Point3,
+        foot: Foot,
+    ) -> Measure<Foot> {
+        let CanalSupport::Surface(chart) = &self.supports[index] else {
+            return Ok(foot);
+        };
+        let chart = (**chart).chart();
+        if matches!(
+            chart,
+            Chart::Plane(_) | Chart::Cylinder(_) | Chart::Sphere(_) | Chart::Torus(_)
+        ) {
+            return Ok(foot);
+        }
+        let conditions = |first: &Partials| {
+            let reach = first.point.vector_from(centre);
+            [reach.dot(first.du), reach.dot(first.dv)]
+        };
+        let size = |[a, b]: [f64; 2]| a.abs().max(b.abs());
+        let Some(SecondPartials {
+            first,
+            second: [uu, uv, vv],
+        }) = unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
+        else {
+            return Ok(foot);
+        };
+        let residual = conditions(&first);
+        let reach = first.point.vector_from(centre);
+        let (su, sv) = (first.du, first.dv);
+        let j = [
+            su.dot(su) + reach.dot(uu),
+            su.dot(sv) + reach.dot(uv),
+            sv.dot(sv) + reach.dot(vv),
+        ];
+        let det = j[0] * j[2] - j[1] * j[1];
+        if size(residual) == 0.0 || !det.is_finite() || det <= 0.0 {
+            return Ok(foot);
+        }
+        let seed = [
+            foot.seed[0] - (j[2] * residual[0] - j[1] * residual[1]) / det,
+            foot.seed[1] - (j[0] * residual[1] - j[1] * residual[0]) / det,
+        ];
+        let next = match chart.partials(eval, seed[0], seed[1]) {
+            Ok(next) => next,
+            Err(failure) if skipped(&failure) => return Ok(foot),
+            Err(failure) => return Err(failure),
+        };
+        Ok(if size(conditions(&next)) < size(residual) {
+            Foot {
+                point: next.point,
+                seed,
+            }
+        } else {
+            foot
+        })
+    }
+
     /// The section circle at `t`, with the support feet seeded by `seeds`.
     fn frame(&self, eval: &Eval<'_, '_>, t: f64, seeds: [Option<[f64; 2]>; 2]) -> Measure<Frame> {
         let spine = self.spine()?;
@@ -460,6 +592,11 @@ impl<'ir> CanalChart<'ir> {
         }
         let (feet, centre) =
             converged.ok_or_else(|| no_value("the ball centre does not converge"))?;
+        let feet = [
+            self.polished(eval, 0, centre, feet[0])?,
+            self.polished(eval, 1, centre, feet[1])?,
+        ];
+        let seeds = feet.map(|foot| Some(foot.seed));
         let contact = feet.map(|foot| foot.point.vector_from(centre).unit());
         let [Some(e0), Some(e1)] = contact else {
             return Err(no_value("a contact direction vanishes"));
@@ -514,20 +651,97 @@ impl<'ir> CanalChart<'ir> {
         Ok(self.column(eval, t)?.partials(self, s))
     }
 
-    /// The sections that the partials at spine parameter `t` read: `B_s` is
-    /// exact; `B_t` is a second-order difference over sections that do not
-    /// cross a spine knot or a domain end.
+    /// The point and first partials at `(t, s)`, unless `rejected` rejects
+    /// the point there; the section's rates are then not computed.
+    pub(crate) fn partials_unless(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        s: f64,
+        rejected: impl FnOnce(Point3) -> bool,
+    ) -> Measure<Option<Partials>> {
+        let section = self.section(eval, t)?;
+        if rejected(self.point(section.frame(), s)) {
+            return Ok(None);
+        }
+        Ok(Some(self.completed(eval, t, section)?.partials(self, s)))
+    }
+
+    /// The section at spine parameter `t` and its rates, which the partials
+    /// there read ([`Self::column_of`]). A column the item slice kept is
+    /// returned again and charges the work it charged.
     pub(crate) fn column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
-        eval.work
-            .canal_column(eval.ctx, (self.blend, self.placement), t, || {
-                self.computed_column(eval, t)
-            })
+        let section = self.section(eval, t)?;
+        self.completed(eval, t, section)
+    }
+
+    /// The column at `t` the item slice kept, else the section at `t`.
+    fn section(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Section> {
+        if let Some(column) =
+            eval.work
+                .known_canal_column(eval.ctx, (self.blend, self.placement), t)
+        {
+            return Ok(Section::Column(column));
+        }
+        let (frame, units) = eval
+            .work
+            .charged(eval.ctx, || self.frame(eval, t, [None, None]));
+        Ok(Section::Centre {
+            frame: frame?,
+            units,
+        })
+    }
+
+    /// The column of `section`, the section at `t`, kept by the item slice
+    /// with the work its section and rates charged.
+    fn completed(&self, eval: &Eval<'_, '_>, t: f64, section: Section) -> Measure<CanalColumn> {
+        let (frame, units) = match section {
+            Section::Column(column) => return Ok(column),
+            Section::Centre { frame, units } => (frame, units),
+        };
+        let (column, rates) = eval
+            .work
+            .charged(eval.ctx, || self.column_of(eval, t, frame));
+        if let (Ok(column), Some(units)) = (
+            &column,
+            units.zip(rates).and_then(|(a, b)| a.checked_add(b)),
+        ) {
+            eval.work
+                .keep_canal_column((self.blend, self.placement), t, *column, units);
+        }
+        column
     }
 
     /// [`Self::column`] computed afresh, never reused.
+    #[cfg(test)]
     pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
-        let spine = self.spine()?;
         let centre = self.frame(eval, t, [None, None])?;
+        self.column_of(eval, t, centre)
+    }
+
+    /// The column at `t` whose section is `centre`: its rates differentiated
+    /// exactly where both supports have second partials at their feet, else
+    /// differenced.
+    fn column_of(&self, eval: &Eval<'_, '_>, t: f64, centre: Frame) -> Measure<CanalColumn> {
+        let rates = match self.exact_rates(eval, t, &centre)? {
+            Some(rates) => rates,
+            None => self.difference_rates(eval, t, &centre)?,
+        };
+        let across_rate = combine(&[
+            (1.0, rates.axis.cross(centre.start)),
+            (1.0, centre.axis.cross(rates.start)),
+        ]);
+        Ok(CanalColumn {
+            centre,
+            rates,
+            across_rate,
+        })
+    }
+
+    /// The rates of the section `centre` at `t` as a second-order difference
+    /// over sections that do not cross a spine knot or a domain end.
+    fn difference_rates(&self, eval: &Eval<'_, '_>, t: f64, centre: &Frame) -> Measure<Rates> {
+        let spine = self.spine()?;
         let h = CANAL_DIFFERENCE_RELATIVE_STEP * Self::span(&spine);
         let breaks = spine.breaks();
         let period = spine.period();
@@ -539,21 +753,151 @@ impl<'ir> CanalChart<'ir> {
                     && domain.is_some_and(|[start, end]| low < start || high > end))
         };
         let at = |t: f64| self.frame(eval, t, centre.seeds);
-        let rates = if blocked(t - h, t + h) {
+        Ok(if blocked(t - h, t + h) {
             let step = if blocked(t, t + 2.0 * h) { -h } else { h };
-            Rates::of([&centre, &at(t + step)?, &at(t + 2.0 * step)?], step, false)
+            Rates::of([centre, &at(t + step)?, &at(t + 2.0 * step)?], step, false)
         } else {
-            Rates::of([&centre, &at(t + h)?, &at(t - h)?], h, true)
-        };
-        let across_rate = combine(&[
-            (1.0, rates.axis.cross(centre.start)),
-            (1.0, centre.axis.cross(rates.start)),
-        ]);
-        Ok(CanalColumn {
-            centre,
-            rates,
-            across_rate,
+            Rates::of([centre, &at(t + h)?, &at(t - h)?], h, true)
         })
+    }
+
+    /// The rates of the section `frame` at `t`, by implicit differentiation
+    /// of the equations that fix the ball centre `C`: `d_i(C) = r` for the
+    /// distance `d_i` to each support, and `(C − A(t))·T(C) = 0` for the
+    /// spine point `A` and the section axis `T`. The gradient of `d_i` is
+    /// the unit normal `g_i = (C − P_i)/d_i` from the foot point `P_i`, and
+    /// its Hessian is `(I − dP_i/dC − g_i g_iᵀ)/d_i`, where `dP_i/dC` reads
+    /// the support's second partials at the foot. `None` where a support
+    /// has no exact second partials there or the equations are singular.
+    fn exact_rates(&self, eval: &Eval<'_, '_>, t: f64, frame: &Frame) -> Measure<Option<Rates>> {
+        let zero = Vector3::new(0.0, 0.0, 0.0);
+        let spine = self.spine()?;
+        let (anchor, anchor_rate) = spine.point_and_tangent(eval, t)?;
+        let centre = frame.centre;
+        let mut normals = [zero; 2];
+        let mut hessians = [[zero; 3]; 2];
+        for index in 0..2 {
+            let Some(seed) = frame.seeds[index] else {
+                return Ok(None);
+            };
+            let Some((foot, follow)) = self.follow(eval, index, centre, seed)? else {
+                return Ok(None);
+            };
+            let away = centre.vector_from(foot);
+            let distance = away.norm();
+            if !distance.is_finite() || distance <= 0.0 {
+                return Ok(None);
+            }
+            let normal = away.scale(1.0 / distance);
+            let along = components(normal);
+            hessians[index] = std::array::from_fn(|row| {
+                combine(&[
+                    (1.0, axis_unit(row)),
+                    (-1.0, follow[row]),
+                    (-along[row], normal),
+                ])
+                .scale(1.0 / distance)
+            });
+            normals[index] = normal;
+        }
+        let [g0, g1] = normals;
+        let cross = g0.cross(g1);
+        let length = cross.norm();
+        if !length.is_finite() || length <= 0.0 {
+            return Ok(None);
+        }
+        let axis = frame.axis;
+        let sign = if cross.dot(axis) < 0.0 { -1.0 } else { 1.0 };
+        // `(C − A)·dT/dC·δ = lever·dN·δ` for `N = g0 × g1`, `T = sign·N/|N|`.
+        let offset = centre.vector_from(anchor);
+        let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(sign / length);
+        let plane_row = combine(&[
+            (1.0, axis),
+            (1.0, apply(&hessians[0], g1.cross(lever))),
+            (1.0, apply(&hessians[1], lever.cross(g0))),
+        ]);
+        let Some(centre_rate) = solve3(
+            [g0, g1, plane_row],
+            cross,
+            [0.0, 0.0, anchor_rate.dot(axis)],
+        ) else {
+            return Ok(None);
+        };
+        let turns = [
+            apply(&hessians[0], centre_rate),
+            apply(&hessians[1], centre_rate),
+        ];
+        let cross_rate = combine(&[(1.0, turns[0].cross(g1)), (1.0, g0.cross(turns[1]))]);
+        let axis_rate =
+            combine(&[(1.0, cross_rate), (-cross_rate.dot(axis), axis)]).scale(sign / length);
+        // `β = atan2(y, x)` with `y = N·T`, `x = g0·g1`; `N·dT/dt = 0`.
+        let (x, y) = (g0.dot(g1), sign * length);
+        let x_rate = turns[0].dot(g1) + g0.dot(turns[1]);
+        let y_rate = cross_rate.dot(axis);
+        let rates = Rates {
+            centre: centre_rate,
+            start: turns[0].scale(-1.0),
+            axis: axis_rate,
+            beta: (x * y_rate - y * x_rate) / (x * x + y * y),
+        };
+        Ok(rates.is_finite().then_some(rates))
+    }
+
+    /// The foot point of support `index` with parameters `seed`, and the
+    /// rows of `dP/dC`, the rate at which the foot point follows the ball
+    /// centre `centre`; `None` without exact second partials there.
+    fn follow(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        centre: Point3,
+        seed: [f64; 2],
+    ) -> Measure<Option<(Point3, [Vector3; 3])>> {
+        match &self.supports[index] {
+            CanalSupport::Edge(curve) => {
+                let curve = CurveChart::new(curve, self.placement)?;
+                let (point, tangent) = curve.point_and_tangent(eval, seed[0])?;
+                let Some(bend) = unless_skipped(curve.second_derivative(eval, seed[0]))? else {
+                    return Ok(None);
+                };
+                // The foot condition `(Q(τ) − C)·Q'(τ) = 0` differentiated.
+                let stiffness = tangent.dot(tangent) + point.vector_from(centre).dot(bend);
+                if !stiffness.is_finite() || stiffness <= 0.0 {
+                    return Ok(None);
+                }
+                Ok(Some((point, outer(&[(1.0 / stiffness, tangent, tangent)]))))
+            }
+            CanalSupport::Surface(chart) => {
+                let chart = (**chart).chart();
+                let Some(SecondPartials {
+                    first,
+                    second: [uu, uv, vv],
+                }) = unless_skipped(chart.second_partials(eval, seed[0], seed[1]))?
+                else {
+                    return Ok(None);
+                };
+                // The foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
+                // differentiated: `J·d(u, v) = [S_u, S_v]ᵀ·dC`.
+                let reach = first.point.vector_from(centre);
+                let (su, sv) = (first.du, first.dv);
+                let j = [
+                    su.dot(su) + reach.dot(uu),
+                    su.dot(sv) + reach.dot(uv),
+                    sv.dot(sv) + reach.dot(vv),
+                ];
+                let det = j[0] * j[2] - j[1] * j[1];
+                if !det.is_finite() || det <= 0.0 {
+                    return Ok(None);
+                }
+                let rows = outer(&[
+                    (j[2] / det, su, su),
+                    (-j[1] / det, su, sv),
+                    (-j[1] / det, sv, su),
+                    (j[0] / det, sv, sv),
+                ]);
+                Ok(Some((first.point, rows)))
+            }
+        }
     }
 
     /// The parameters of a model point within `tolerance`: refined from
