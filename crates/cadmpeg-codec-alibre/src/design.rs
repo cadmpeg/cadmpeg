@@ -391,9 +391,13 @@ impl Projection<'_> {
         at: usize,
         feature: &HistoryFeature,
     ) -> Result<FeatureOperation, CodecError> {
+        // A state that does not read may have made a body, so only a feature
+        // whose earlier states all read can be a new body.
+        let all_read = self.history.first_unread.is_none_or(|first| first > at);
+        let new_body = all_read && initial_solid(&self.history.features[..at]);
         let output = || SolidOutput {
             body: None,
-            boolean: initial_solid(&self.history.features[..at]).then_some(Boolean::NewBody),
+            boolean: new_body.then_some(Boolean::NewBody),
         };
         Ok(match &feature.operation {
             Operation::Origin(position) => {

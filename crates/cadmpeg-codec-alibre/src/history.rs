@@ -269,6 +269,10 @@ pub(crate) struct History {
     /// of the list, which is the state number the face records of
     /// `AUTOGRAPH_DATA` give.
     pub(crate) indexed: BTreeMap<u32, usize>,
+    /// The number of features read before the first state that does not
+    /// read, if one does not; the features from that position on may follow
+    /// an operation the history does not hold.
+    pub(crate) first_unread: Option<usize>,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -985,6 +989,10 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
                 // An unreadable state holds no index to check, and takes no
                 // position among the indexed states it may have held.
                 unread.push(format!("record #{id} at position {at}: {reason}"));
+                reader
+                    .history
+                    .first_unread
+                    .get_or_insert(reader.history.features.len());
             }
             Err(error) => return Err(error),
         }
@@ -1615,6 +1623,7 @@ mod tests {
         let history = read_states(&[("A", 0), ("B", 0), ("C", 0)], Some(1));
         let names: Vec<_> = history.features.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["A", "C"]);
+        assert_eq!(history.first_unread, Some(1));
         let notes = charged_as(&history, AlibreLossCode::HistoryStateUnread);
         let [note] = notes.as_slice() else {
             panic!("one loss");

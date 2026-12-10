@@ -1051,6 +1051,29 @@ mod synthetic {
     }
 
     #[test]
+    fn an_extrusion_after_an_unread_state_states_no_boolean() {
+        let mut h = history();
+        h.features.truncate(2);
+        // A state between the sketch and the extrusion did not read: it may
+        // have made the body that the extrusion joins or cuts.
+        h.first_unread = Some(2);
+        h.features.push(feature(
+            30,
+            "E",
+            Operation::Extrude {
+                sketch: 1,
+                end: End::Blind(0),
+                reversed: false,
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+            panic!("extrusion");
+        };
+        assert_eq!(extrude.output.boolean, None);
+    }
+
+    #[test]
     fn the_initial_revolution_creates_a_new_body() {
         let mut h = history();
         h.features.truncate(2);
