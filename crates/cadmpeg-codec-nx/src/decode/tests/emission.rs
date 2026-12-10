@@ -375,6 +375,39 @@ fn closed_edges_keep_no_range_outside_the_full_turn_rule() {
 }
 
 #[test]
+fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
+    let mut stream = circle_topology_partition_stream();
+    let edge = stream
+        .windows(4)
+        .position(|window| window == [0, 16, 0, 8])
+        .expect("edge record");
+    put_ref(&mut stream, edge + 24, 13);
+    let mut trim = record(133, 85);
+    put_ref(&mut trim, 2, 13);
+    trim[18] = b'+';
+    put_ref(&mut trim, 19, 12);
+    put_f64(&mut trim, 69, std::f64::consts::FRAC_PI_2);
+    put_f64(
+        &mut trim,
+        77,
+        std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU,
+    );
+    stream.extend(trim);
+    let ir = decode_with_null_vertex_fin(stream);
+    let edge = ir.geometry.edges.first().expect("closed edge");
+    assert!(edge
+        .start()
+        .is_some_and(|start| start.as_str().contains("closed-edge")));
+    assert_ne!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, std::f64::consts::TAU])
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
 fn decode_keeps_a_closed_edge_whose_partner_fin_has_no_links() {
     let mut stream = topology_partition_stream();
     let fin = stream

@@ -657,6 +657,7 @@ pub(super) fn emit_topology(
             .or_else(|| carrier_candidates.first().copied());
         let mut curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let mut param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
+        let stored_trim = param_range.is_some();
         if curve.is_none() {
             let lifted = (|| -> Result<Option<_>, CodecError> {
                 let Some(xmt) = curve_xmt else {
@@ -904,7 +905,7 @@ pub(super) fn emit_topology(
                 }
             }
         }
-        if param_range.is_none() && synthesized_start {
+        if param_range.is_none() && synthesized_start && !stored_trim {
             param_range = curve
                 .as_ref()
                 .and_then(|carrier| curve_indices.get(carrier).copied())
