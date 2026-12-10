@@ -341,6 +341,190 @@ fn point_display_symbol_valid(
     }
 }
 
+type CurveEnds = ([f64; 3], [f64; 3]);
+
+fn parameter_point(
+    record: &ParameterRecord,
+    first: usize,
+    planar: Option<f64>,
+) -> Option<[f64; 3]> {
+    let point = [
+        record.number(first)?,
+        record.number(first + 1)?,
+        planar.map_or_else(|| record.number(first + 2), Some)?,
+    ];
+    point.iter().all(|value| value.is_finite()).then_some(point)
+}
+
+fn parameter_index(record: &ParameterRecord, index: usize) -> Option<usize> {
+    usize::try_from(record.integer(index)?).ok()
+}
+
+fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
+    let upper = parameter_index(record, 1)?;
+    let degree = parameter_index(record, 2)?;
+    let knots = 7_usize;
+    let knot_count = upper.checked_add(degree)?.checked_add(2)?;
+    let first_knot = record.number(knots)?;
+    let last_knot = record.number(knots.checked_add(knot_count)?.checked_sub(1)?)?;
+    for offset in 0..=degree {
+        if record.number(knots + offset)? != first_knot
+            || record.number(knots + knot_count - 1 - offset)? != last_knot
+        {
+            return None;
+        }
+    }
+    let poles = knots
+        .checked_add(knot_count)?
+        .checked_add(upper.checked_add(1)?)?;
+    let last = poles.checked_add(upper.checked_mul(3)?)?;
+    Some((
+        parameter_point(record, poles, None)?,
+        parameter_point(record, last, None)?,
+    ))
+}
+
+/// The start and end points of a curve entity in its own definition space.
+/// `None` where the entity is no curve of a kind that this reads, or where a
+/// value needed is not a finite number.
+fn curve_ends(
+    sequence: u32,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    nested: bool,
+    depth: usize,
+) -> Option<CurveEnds> {
+    let entry = entries.get(&sequence)?;
+    let record = records.get(&sequence)?;
+    if depth > MAX_TRANSFORM_DEPTH || (nested && entry.transform != 0) {
+        return None;
+    }
+    match (entry.entity_type, entry.form) {
+        (100, 0) => {
+            let z = record.number(1)?;
+            Some((
+                parameter_point(record, 4, Some(z))?,
+                parameter_point(record, 6, Some(z))?,
+            ))
+        }
+        (104, 0..=3) => {
+            let z = record.number(7)?;
+            Some((
+                parameter_point(record, 8, Some(z))?,
+                parameter_point(record, 10, Some(z))?,
+            ))
+        }
+        (110, 0) => Some((
+            parameter_point(record, 1, None)?,
+            parameter_point(record, 4, None)?,
+        )),
+        (116, 0) => {
+            let point = parameter_point(record, 1, None)?;
+            Some((point, point))
+        }
+        (106, 11 | 12 | 63) => {
+            let planar = entry.form != 12;
+            if record.integer(1)? != if planar { 1 } else { 2 } {
+                return None;
+            }
+            let count = parameter_index(record, 2).filter(|count| *count > 0)?;
+            let point = |index: usize| {
+                if planar {
+                    parameter_point(record, 4 + 2 * index, Some(record.number(3)?))
+                } else {
+                    parameter_point(record, 3 + 3 * index, None)
+                }
+            };
+            Some((point(0)?, point(count - 1)?))
+        }
+        (112, 0) => {
+            let segments = parameter_index(record, 4).filter(|count| *count > 0)?;
+            let coefficients = 6_usize.checked_add(segments)?;
+            let terminal = coefficients.checked_add(segments.checked_mul(12)?)?;
+            let start = [
+                record.number(coefficients)?,
+                record.number(coefficients + 4)?,
+                record.number(coefficients + 8)?,
+            ];
+            let end = [
+                record.number(terminal)?,
+                record.number(terminal + 4)?,
+                record.number(terminal + 8)?,
+            ];
+            start
+                .iter()
+                .chain(&end)
+                .all(|value| value.is_finite())
+                .then_some((start, end))
+        }
+        (126, 0..=5) => clamped_spline_ends(record),
+        (102, 0) => {
+            let count = parameter_index(record, 1).filter(|count| *count > 0)?;
+            let member = |index: usize| {
+                let pointer = u32::try_from(record.integer(index)?).ok()?;
+                (pointer % 2 == 1)
+                    .then(|| curve_ends(pointer, entries, records, true, depth + 1))
+                    .flatten()
+            };
+            Some((member(2)?.0, member(count.checked_add(1)?)?.1))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a Type 125 Form 0 defining pointer names a live Directory entry
+/// that defines a closed area in the definition plane, under IGES 5.3 §4.22.
+///
+/// The closed curves are an arc or conic with equal start and end, a
+/// composite curve, linear path (Type 106 Forms 11, 12, 63), parametric
+/// spline or B-spline whose first and last points coincide, and a B-spline
+/// whose `PROP2` is 1. Coincidence is the Global minimum resolution.
+fn flash_form0_target_valid(
+    record: &ParameterRecord,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    length_factor_mm: f64,
+    minimum_resolution_mm: f64,
+) -> bool {
+    let Some(sequence) = record
+        .integer(6)
+        .and_then(|pointer| u32::try_from(pointer).ok())
+        .filter(|pointer| pointer % 2 == 1)
+    else {
+        return false;
+    };
+    let Some(target) = entries.get(&sequence) else {
+        return false;
+    };
+    let Some(target_record) = records.get(&sequence) else {
+        return false;
+    };
+    match (target.entity_type, target.form) {
+        (126, 0..=5) if target_record.integer(4) == Some(1) => return true,
+        (104, 0) => {
+            let [Some(a), Some(b), Some(c)] = [1, 2, 3].map(|index| target_record.number(index))
+            else {
+                return false;
+            };
+            if b * b - 4.0 * a * c >= 0.0 {
+                return false;
+            }
+        }
+        (104, 1) | (100 | 102 | 112 | 126, 0..=5) | (106, 11 | 12 | 63) => {}
+        _ => return false,
+    }
+    curve_ends(sequence, entries, records, false, 0).is_some_and(|(start, end)| {
+        let distance = start
+            .iter()
+            .zip(&end)
+            .map(|(first, second)| (first - second) * (first - second))
+            .sum::<f64>()
+            .sqrt()
+            * length_factor_mm;
+        spline_endpoints_coincide(distance, minimum_resolution_mm)
+    })
+}
+
 fn base_geometry_table_entry(entity_type: i64, form: i64) -> bool {
     match entity_type {
         106 => matches!(form, 1..=3 | 11..=13 | 63),
@@ -2077,17 +2261,19 @@ pub(crate) fn project_geometry(
             );
         }
         if entry.form == 0
-            && !record.integer(6).is_some_and(|pointer| {
-                u32::try_from(pointer)
-                    .ok()
-                    .is_some_and(|pointer| pointer % 2 == 1 && entries.contains_key(&pointer))
-            })
+            && !flash_form0_target_valid(
+                record,
+                &entries,
+                &records,
+                factor,
+                global.minimum_resolution_mm(),
+            )
         {
             super::push_attributed_loss(
                 &mut losses,
                 entry,
                 IgesLossCode::DisplayDataNotProjected,
-                format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry"),
+                format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry that defines a closed area; the flash keeps its reference point and its shape stays native"),
             );
         }
         let transform = match resolve_transform(

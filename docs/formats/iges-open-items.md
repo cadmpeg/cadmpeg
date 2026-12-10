@@ -170,3 +170,11 @@ from a conformant file.
 **Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:81-90`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
+
+### FLS-01. Flash target plane
+
+**Question.** Which placement of a Type 125 Form 0 target counts as lying in the flash definition plane?
+
+**Known.** IGES 5.3 §4.22 states that the defining entity is a closed area in the definition space of the flash. `iges.md` states the closure test per target type. The decoder does not compare the target's Z values or its Directory transformation with the `ZT=0` plane of the reference point.
+
+**Need.** A statement of the plane test, with the tolerance, must establish whether a closed target outside `ZT=0` charges `iges/presentation.display-data-not-projected`.
