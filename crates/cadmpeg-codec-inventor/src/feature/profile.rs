@@ -1084,7 +1084,7 @@ fn nest_marked(rings: &[Vec<LoopCurve>], inner: &[bool]) -> Option<Vec<(usize, V
         })
         .collect::<Vec<_>>();
     for ring in (0..count).filter(|ring| inner[*ring]) {
-        if !parent[ring].is_some_and(|outer| !inner[outer]) {
+        if parent[ring].is_none_or(|outer| inner[outer]) {
             return None;
         }
     }
