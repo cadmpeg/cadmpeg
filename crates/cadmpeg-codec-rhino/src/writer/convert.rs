@@ -1045,8 +1045,10 @@ fn spline_ends(spline: &Spline) -> [[f64; 2]; 2] {
 /// the surface parameters as stated, where they meet once each spline whose
 /// uses state no interval runs from the coedge's start vertex, and each
 /// spline after the first moves by whole periods to start where the one
-/// before it ends. `None` where the loop meets as stated, where a coedge has
-/// no stated spline, or where the loop does not close.
+/// before it ends. `None` where the loop has fewer than two trims or meets as
+/// stated, where a coedge has no stated spline, where the direction of a
+/// spline whose uses state no interval is not decided, or where the loop
+/// does not close.
 fn close_loop_by_periods(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -1064,7 +1066,7 @@ fn close_loop_by_periods(
         };
         splines.push(spline.clone());
     }
-    if splines.is_empty() || loop_meets(&splines, periods) {
+    if splines.len() < 2 || loop_meets(&splines, periods) {
         return Ok(None);
     }
     let image = |[u, v]: [f64; 2]| {
@@ -1074,26 +1076,28 @@ fn close_loop_by_periods(
             u,
             v,
         ))
-        .map(|point| point.map(|point| point.get()))
+        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
     };
     for (coedge, spline) in trims.coedges.iter().zip(&mut splines) {
         let free = face_uses(coedge, trims.surface, trims.records)
             .iter()
             .all(|(use_, _)| use_.parameter_range.is_none());
-        let Some(edge) = trims.edges.get(coedge.edge.as_str()) else {
-            continue;
-        };
         if !free {
             continue;
         }
+        let Some(edge) = trims.edges.get(coedge.edge.as_str()) else {
+            return Ok(None);
+        };
         let against = match edge.ends.as_ref() {
             Some(ends) if ends.start != ends.end => {
                 runs_against_vertices(spline, coedge.sense, ends, trims.vertices, &image)?
             }
             _ => runs_against_closed_edge(ctx, spline, coedge.sense, edge, trims.curves, &image)?,
         };
-        if against == Some(true) {
-            *spline = spline.reversed();
+        match against {
+            Some(true) => *spline = spline.reversed(),
+            Some(false) => {}
+            None => return Ok(None),
         }
     }
     for index in 1..splines.len() {
@@ -1111,6 +1115,72 @@ fn close_loop_by_periods(
         }
     }
     Ok(loop_meets(&splines, periods).then_some(splines))
+}
+
+/// The bounds of the control points of `splines` in each surface parameter.
+fn parameter_bounds<'a>(splines: impl IntoIterator<Item = &'a Spline>) -> Option<[[f64; 2]; 2]> {
+    let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
+    for point in splines.into_iter().flat_map(Spline::points) {
+        for (axis, value) in [point.x, point.y].into_iter().enumerate() {
+            bounds[axis] = [bounds[axis][0].min(value), bounds[axis][1].max(value)];
+        }
+    }
+    bounds.iter().all(|[lo, hi]| lo <= hi).then_some(bounds)
+}
+
+/// The loops of a face that [`close_loop_by_periods`] closed, each moved as
+/// a whole by whole periods so that the middle of its bounds lies nearest the
+/// middle of the bounds of the face's other stated trims and of the loops
+/// placed before it. `None` where the face's trims then span more than one
+/// period in a periodic direction.
+fn place_closed_loops(
+    pcurves: &[(String, Option<CoedgePcurve>)],
+    closed: Vec<(std::ops::Range<usize>, Vec<Spline>)>,
+    periods: [Option<f64>; 2],
+) -> Option<Vec<(std::ops::Range<usize>, Vec<Spline>)>> {
+    if closed.is_empty() {
+        return None;
+    }
+    let mut placed_splines = pcurves
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !closed.iter().any(|(range, _)| range.contains(index)))
+        .filter_map(|(_, (_, pcurve))| match pcurve.as_ref()?.form {
+            PcurveForm::Stated(ref spline) => Some(spline.clone()),
+            PcurveForm::AsIs | PcurveForm::Patch(_) => None,
+        })
+        .collect::<Vec<_>>();
+    let mut placed = Vec::with_capacity(closed.len());
+    for (range, splines) in closed {
+        let mut shift = [0.0; 2];
+        if let (Some(reference), Some(bounds)) = (
+            parameter_bounds(&placed_splines),
+            parameter_bounds(&splines),
+        ) {
+            for axis in 0..2 {
+                if let Some(period) = periods[axis] {
+                    let gap = reference[axis][0].midpoint(reference[axis][1])
+                        - bounds[axis][0].midpoint(bounds[axis][1]);
+                    shift[axis] = (gap / period).round() * period;
+                }
+            }
+        }
+        let splines = if shift == [0.0; 2] {
+            splines
+        } else {
+            splines.iter().map(|spline| spline.shifted(shift)).collect()
+        };
+        placed_splines.extend(splines.iter().cloned());
+        placed.push((range, splines));
+    }
+    let bounds = parameter_bounds(&placed_splines)?;
+    (0..2)
+        .all(|axis| {
+            periods[axis].is_none_or(|period| {
+                bounds[axis][1] - bounds[axis][0] <= period + loop_join_tolerance(Some(period))
+            })
+        })
+        .then_some(placed)
 }
 
 /// Whether `spline` runs from the coedge's end vertex to its start vertex
@@ -2080,41 +2150,38 @@ pub(super) fn convert_scope(
             let periods = solved_surface(&surface.geometry).map_or([None, None], surface_periods);
             if rule == PcurveRule::Rebuilt
                 && periods != [None, None]
-               
+                && !projected.hulls.contains_key(face.id.as_str())
             {
+                let mut closed = Vec::new();
                 for range in &loop_ranges {
-                    let closed = close_loop_by_periods(
-                        ctx,
-                        &surface.geometry,
-                        periods,
-                        &LoopTrims {
-                            coedges: &face_coedges[range.clone()],
-                            pcurves: &face_pcurves[range.clone()],
-                            surface: origin,
-                            records: &pcurves,
-                            edges: &edges,
-                            vertices: &vertex_points,
-                            curves: &curves,
-                        },
-                    );
-                    match closed {
-                        Ok(Some(splines)) => {
-                            for ((_, pcurve), spline) in
-                                face_pcurves[range.clone()].iter_mut().zip(splines)
-                            {
-                                if let Some(CoedgePcurve {
-                                    form: PcurveForm::Stated(stated),
-                                    ..
-                                }) = pcurve
-                                {
-                                    *stated = spline;
-                                }
-                            }
-                        }
+                    let trims = LoopTrims {
+                        coedges: &face_coedges[range.clone()],
+                        pcurves: &face_pcurves[range.clone()],
+                        surface: origin,
+                        records: &pcurves,
+                        edges: &edges,
+                        vertices: &vertex_points,
+                        curves: &curves,
+                    };
+                    match close_loop_by_periods(ctx, &surface.geometry, periods, &trims) {
+                        Ok(Some(splines)) => closed.push((range.clone(), splines)),
                         Ok(None) => {}
                         Err(refusal) => {
                             limit = Some(refusal);
                             return Err(String::new());
+                        }
+                    }
+                }
+                for (range, splines) in
+                    place_closed_loops(&face_pcurves, closed, periods).unwrap_or_default()
+                {
+                    for ((_, pcurve), spline) in face_pcurves[range].iter_mut().zip(splines) {
+                        if let Some(CoedgePcurve {
+                            form: PcurveForm::Stated(stated),
+                            ..
+                        }) = pcurve
+                        {
+                            *stated = spline;
                         }
                     }
                 }

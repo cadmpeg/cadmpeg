@@ -85,8 +85,12 @@ fn trim_ends(ir: &CadIr, coedge: &cadmpeg_ir::topology::Coedge) -> [Point2; 2] {
         .expect("the trim's pcurve");
     let [start, end] = use_
         .parameter_range
-        .map(|range| range.endpoints())
-        .or_else(|| pcurve.parameter_range().map(|range| range.get()))
+        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+        .or_else(|| {
+            pcurve
+                .parameter_range()
+                .map(cadmpeg_ir::units::FiniteVector::get)
+        })
         .expect("a written trim interval");
     [start, end].map(|parameter| {
         cadmpeg_ir::eval::decode::pcurve_uv(

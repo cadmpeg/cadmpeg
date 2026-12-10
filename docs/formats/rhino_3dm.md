@@ -3983,18 +3983,25 @@ invalid; CADIR retains its raw enumeration only when the remaining typed
 references and ring invariants are admissible.
 
 The semantic writer writes the trims of a face on a cylinder, cone, sphere,
-torus, or NURBS surface periodic in a direction in that surface's
-parameters. Where the trims of a loop do not meet there as their pcurves
-state them, the writer runs each pcurve whose uses state no interval from
-its coedge's start: on an edge with two vertices, in the direction whose end
-images lie nearer the coedge's start and end vertices; on a closed edge, in
-the direction whose image an eighth of the pcurve's domain from its start
-lies nearer the edge curve an eighth of the edge's range from the end that
-the coedge leaves. Each pcurve after the first then moves by whole periods to
-start where the one before it ends. The writer keeps these trims where each
-then ends within `1e-6` times the larger of the period and 1 of the start of
-the next, and the last ends so at the start of the first; it writes the
-pcurves as stated otherwise.
+torus, or NURBS surface periodic in a direction, also under a placement, in
+that surface's parameters. The period of an angle is 2π, and that of a NURBS
+direction is its knot domain. This applies to a loop of two or more trims
+where each coedge's pcurve is rebuilt from its own uses, on a face whose
+trims include no pcurve projected from its edge, and where the trims do not
+meet in those parameters as the pcurves state them. The writer runs each
+pcurve whose uses state no interval from its coedge's start: on an edge with
+two vertices, in the direction whose end images lie nearer the coedge's
+start and end vertices; on a closed edge, in the direction whose image an
+eighth of the pcurve's domain from its start lies nearer the edge curve an
+eighth of the edge's range from the end that the coedge leaves. Each pcurve
+after the first then moves by whole periods to start where the one before
+it ends. Each loop closed so moves as a whole by whole periods toward the
+face's other trims. Trims meet where they differ by at most `1e-6` times the
+larger of the period and 1 in a periodic parameter, and by at most `1e-6` in
+another. The writer keeps these trims where each loop then closes and the
+face's trims span at most one period. It writes the pcurves as stated where
+a direction is not decided, where a loop does not close, or where the trims
+span more.
 
 ### 15.4 Loop and face
 

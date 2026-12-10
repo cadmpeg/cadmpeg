@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Each conic curve's NURBS form equals the conic at sample parameters.
+//! Each conic curve's NURBS form equals the conic at sample parameters, and
+//! the closed trim loops of a face lie within one period of its other trims.
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point_solved, nurbs_curve_point_at};
@@ -64,4 +65,80 @@ fn conic_curves_equal_their_nurbs_forms() {
         ParabolaCurve::try_new(center, axis, major, 0.75).expect("parabola fixture"),
     );
     assert_nurbs_equals(&parabola, [-2.0, 3.0], |value| value);
+}
+
+/// A stated spline from `from` to `to` in the surface parameters.
+fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::math::Point2;
+    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    let line = PcurveGeometry::Line(
+        LinePcurve::try_new(
+            Point2::new(from[0], from[1]),
+            Point2::new((to[0] - from[0]) / length, (to[1] - from[1]) / length),
+        )
+        .expect("a line pcurve"),
+    );
+    let spline = super::super::exact::pcurve_spline(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &line,
+        [0.0, length],
+    )
+    .expect("a line spline");
+    super::CoedgePcurve {
+        id: format!("test:model:pcurve#{from:?}-{to:?}"),
+        form: super::PcurveForm::Stated(spline),
+    }
+}
+
+fn splines(trims: &[([f64; 2], [f64; 2])]) -> Vec<super::Spline> {
+    trims
+        .iter()
+        .map(|&(from, to)| match segment(from, to).form {
+            super::PcurveForm::Stated(spline) => spline,
+            super::PcurveForm::AsIs | super::PcurveForm::Patch(_) => unreachable!(),
+        })
+        .collect()
+}
+
+/// A full-turn loop closed over `[-2π, 0]` moves one period up to hold an
+/// inner loop over `[1, 1.5]`, and stays out where the inner loop over
+/// `[-1, 1.5]` leaves no period that holds both.
+#[test]
+fn closed_loops_move_by_whole_periods_into_the_face() {
+    use std::f64::consts::TAU;
+    let periods = [Some(TAU), None];
+    let closed = || {
+        splines(&[
+            ([0.0, 0.0], [0.0, 30.0]),
+            ([0.0, 30.0], [-TAU, 30.0]),
+            ([-TAU, 30.0], [-TAU, 0.0]),
+            ([-TAU, 0.0], [0.0, 0.0]),
+        ])
+    };
+    for (inner, held) in [(1.0, true), (-1.0, false)] {
+        let mut pcurves = (0..4)
+            .map(|index| (format!("outer-{index}"), None))
+            .collect::<Vec<_>>();
+        for (index, (from, to)) in [
+            ([inner, 10.0], [inner, 20.0]),
+            ([inner, 20.0], [1.5, 20.0]),
+            ([1.5, 20.0], [1.5, 10.0]),
+            ([1.5, 10.0], [inner, 10.0]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            pcurves.push((format!("inner-{index}"), Some(segment(from, to))));
+        }
+        let placed = super::place_closed_loops(&pcurves, vec![(0..4, closed())], periods);
+        assert_eq!(placed.is_some(), held, "inner loop from u = {inner}");
+        if let Some(placed) = placed {
+            let bounds = super::parameter_bounds(&placed[0].1).expect("bounds");
+            assert!(
+                (bounds[0][0] - 0.0).abs() <= 1e-12 && (bounds[0][1] - TAU).abs() <= 1e-12,
+                "{bounds:?}"
+            );
+        }
+    }
 }
