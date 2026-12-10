@@ -1079,6 +1079,105 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
 }
 
 #[test]
+fn a_hole_thread_length_is_its_thread_depth_parameter() {
+    use cadmpeg_ir::design::ops::dressup::ThreadLength;
+    let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+        json::from_value(cadmpeg_core::json!({
+            "form": "standard_extended", "designation_offset": 100,
+            "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+            "profile": "ISO Metric profile", "major_diameter": 0.41095,
+            "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
+            "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+            "extended": {"class": "6H", "external": false, "right_handed": true}
+        }))
+        .unwrap();
+    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+        std::num::NonZeroU32::new(SCOPE).unwrap(),
+    ));
+    let listed = |depth: Option<f64>, list: u32, role: &str| {
+        let mut document = document(DesignHoleExtent {
+            leading_word: Some(located(2)),
+            ..extent()
+        });
+        document
+            .records
+            .design_parameter_scopes
+            .push(crate::design_v11::body::tests::referring(
+                scope_at(
+                    crate::records::feature::scope::DesignScopePayload::Thread(Some(
+                        thread.clone(),
+                    )),
+                    40,
+                ),
+                &[41],
+            ));
+        document.records.design_parameter_owners.push(
+            crate::records::parameters::DesignParameterOwner::try_from(
+                crate::records::parameters::DesignParameterOwnerWire {
+                    id: format!("{STREAM}:design-parameter-owner#41"),
+                    byte_offset: 120,
+                    frame_length: 104,
+                    class_tag: "292".to_owned().try_into().unwrap(),
+                    record_index: 41,
+                    scope_record_index: 40,
+                    local_ordinal: 1,
+                    evaluated_value: 0.4,
+                    evaluated_value_offset: 160,
+                    parameter_record_index: 40,
+                    owned_ordinal: 0,
+                    variant: Some(0),
+                    companion_record_index: 42,
+                },
+            )
+            .unwrap(),
+        );
+        if let Some(depth) = depth {
+            document = document.parameter(role, LENGTH, number(depth));
+            let native = format!("{STREAM}:design-parameter#40");
+            document.parameters[3].native_ref =
+                cadmpeg_ir::native::native_record_id(native.clone());
+            document.places.insert(
+                native,
+                crate::design_v11::parameters::OwnerPlace {
+                    list: (STREAM.to_owned(), list),
+                    ordinal: 1,
+                    owner_index: 41,
+                    evaluated: FiniteReal::new(depth / 10.0).unwrap(),
+                },
+            );
+        }
+        let stated = document.stated();
+        let length = hole(&stated)
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.length.clone());
+        (
+            length,
+            stated.noted(F3dLossCode::HoleParametersIndependentAssumed),
+        )
+    };
+    let length = |depth: Option<f64>, list: u32| listed(depth, list, "ThreadDepth");
+    let literal = Some(ThreadLength::Blind(Dimension::Literal(
+        cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
+    )));
+    assert_eq!(
+        length(Some(4.0), 40),
+        (
+            Some(ThreadLength::Blind(Dimension::Parameter(
+                ParameterId::mint("f3d:model:parameter#3").unwrap()
+            ))),
+            false
+        )
+    );
+    assert_eq!(length(None, 40), (literal.clone(), false));
+    assert_eq!(length(Some(6.0), 40).0, literal);
+    assert_eq!(length(Some(-4.0), 40).0, literal);
+    assert_eq!(length(Some(4.0), SCOPE), (literal.clone(), true));
+    assert!(!listed(Some(4.0), 40, "ThreadOffset").1);
+    assert!(listed(Some(4.0), 40, "ThreadPitch").1);
+}
+
+#[test]
 fn a_hole_notes_what_its_sizes_are_read_from() {
     let standard = || DesignHoleStandard {
         offset: 0,

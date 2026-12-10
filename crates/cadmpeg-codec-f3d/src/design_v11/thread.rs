@@ -68,10 +68,16 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         return;
     };
     detail(stored, scope, source);
-    let length = length_owner(scope, source.read)
-        .and_then(|record| source.read.scalar_owner(scope, record))
-        .and_then(|owner| PositiveLength::new(owner.evaluated_value().get() * MM_PER_CM))
-        .map(Dimension::Literal);
+    let length = length_owner(scope, source.read).and_then(|record| {
+        let value = source
+            .read
+            .scalar_owner(scope, record)?
+            .evaluated_value()
+            .get()
+            * MM_PER_CM;
+        let literal = PositiveLength::new(value)?;
+        Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
+    });
     let thread = spec_with_geometric_hand(
         stored,
         extent(stored, scope, source.read, length),
