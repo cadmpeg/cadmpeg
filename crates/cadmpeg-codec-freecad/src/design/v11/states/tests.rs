@@ -472,7 +472,7 @@ fn current_and_drained_states_close_over_a_shared_point() {
     }));
     geometry.bodies.extend(member.bodies);
     geometry.vertices.extend(member.vertices);
-    let carriers = super::carrier_index(&geometry);
+    let carriers = super::Carriers::of(&geometry);
     let mut drained = super::drain(&mut geometry, &std::collections::HashSet::from([key]));
     super::close_carriers(&ctx, &mut geometry, &carriers).unwrap();
     for records in drained.values_mut() {
@@ -524,7 +524,7 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::close_carriers(&ctx, &mut member, &super::carrier_index(&ir.geometry)).unwrap();
+    super::close_carriers(&ctx, &mut member, &super::Carriers::of(&ir.geometry)).unwrap();
     let snapshot = snapshot(member, base.resolved);
     assert_eq!(snapshot.records.points.len(), 1);
     for vertex in &snapshot.records.vertices {

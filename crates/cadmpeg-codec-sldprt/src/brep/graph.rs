@@ -60,12 +60,14 @@ use super::typed::RegionKind;
 use super::{CurveCarrier, LEN_TO_MM};
 use crate::parasolid::StreamHeader;
 
+mod fin_link;
 mod grouping;
 mod prune;
 mod sampled_minima;
 mod seams;
 mod wrapper_range;
 
+use fin_link::{ring_forward_linked, ring_forward_reciprocal, tolerant_fin_curve};
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
     note_body_precision, region_of, shell_face_components, state_unbuilt_records, stated_face_ids,
@@ -572,6 +574,9 @@ pub(crate) struct Stats {
     /// contradicts the ring order or an unwalked boundary-dummy canonical
     /// lacks partner corroboration.
     pub(crate) withheld_fin_partners: usize,
+    /// Emitted loops in which a FIN forward link names no reciprocal
+    /// same-loop backward link. Their rings follow the closed backward links.
+    pub(crate) unpaired_fin_link_loops: usize,
     /// Edges on a bounded-curve wrapper whose range ends match the edge
     /// vertices in neither order, ranged on the part of the curve between
     /// their vertices that the wrapper range holds.
@@ -823,6 +828,9 @@ struct WalkedFace {
     unresolved_fins: Vec<u32>,
     /// Walked loops that are not forward linked.
     unlinked_loops: HashSet<u32>,
+    /// Walked loops in which a FIN forward link names no reciprocal
+    /// same-loop backward link.
+    unpaired_link_loops: HashSet<u32>,
     /// The loop records of the face whose FIN ring does not close, by cause,
     /// in sibling order.
     lost_loops: Vec<(u32, RingLoss)>,
@@ -1465,6 +1473,7 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
     let mut unresolved_loop = None;
     let mut unresolved_fins = Vec::new();
     let mut unlinked_loops = HashSet::new();
+    let mut unpaired_link_loops = HashSet::new();
     let mut lost_loops = Vec::new();
     let mut chain_cut = None;
     let mut loop_guard = HashSet::new();
@@ -1520,7 +1529,10 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
                 break;
             }
         }
-        if ring_closed && ring_forward_reciprocal(&ring, loop_ref, t) {
+        if ring_closed {
+            if !ring_forward_reciprocal(&ring, loop_ref, t) {
+                unpaired_link_loops.insert(loop_ref);
+            }
             if ring_forward_linked(&ring, t) {
                 if let Some(rest) = ring.get_mut(1..) {
                     rest.reverse();
@@ -1529,8 +1541,6 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
                 unlinked_loops.insert(loop_ref);
             }
             loops.push((loop_ref, ring));
-        } else if ring_closed {
-            lost_loops.push((loop_ref, RingLoss::NonReciprocal));
         } else if ambiguous_fin {
             lost_loops.push((loop_ref, RingLoss::AmbiguousFin));
         } else {
@@ -1547,15 +1557,10 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
         unresolved_loop,
         unresolved_fins,
         unlinked_loops,
+        unpaired_link_loops,
         lost_loops,
         chain_cut,
     }
-}
-
-/// Whether every FIN of a ring carries a forward link.
-fn ring_forward_linked(ring: &[u32], t: &topology::Tables) -> bool {
-    ring.iter()
-        .all(|ce_attr| t.coedges().get(ce_attr).is_some_and(|ce| ce.refs[2] > 1))
 }
 
 fn closed_edge_start(
@@ -1859,25 +1864,6 @@ pub(super) fn chart_edge_range(
     })
 }
 
-/// Whether every walked FIN's forward link is reciprocal when present.
-///
-/// A null forward link carries no claim. A present one must name a FIN of
-/// the same loop whose backward link returns. A contradiction drops the ring
-/// on the existing unclosed-ring path.
-fn ring_forward_reciprocal(ring: &[u32], loop_ref: u32, t: &topology::Tables) -> bool {
-    ring.iter().all(|ce_attr| {
-        let Some(forward) = t.coedges().get(ce_attr).map(|ce| ce.refs[2]) else {
-            return false;
-        };
-        if forward <= 1 {
-            return true;
-        }
-        t.coedges()
-            .get(&forward)
-            .is_some_and(|next| next.refs[1] == loop_ref && next.refs[3] == *ce_attr)
-    })
-}
-
 fn edge_parameter_range(
     ctx: &DecodeContext<'_>,
     carrier: &CurveCarrier,
@@ -1953,42 +1939,6 @@ fn edge_parameter_range(
         (false, true) => Ok(Some((range, true))),
         (false, false) => Ok(None),
     }
-}
-
-/// The fin curve (`refs[7]`) a tolerant edge reads its geometry from (spec
-/// §7.6): the canonical fin's, else its partner's, a `decoded` one first.
-fn tolerant_edge_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    decoded: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    let fin = coedges.get(&canonical)?;
-    let partner = coedges
-        .get(&fin.refs[5])
-        .filter(|partner| partner.refs[6] == fin.refs[6]);
-    let curves = [Some(fin), partner]
-        .into_iter()
-        .flatten()
-        .map(|fin| fin.refs[7])
-        .filter(|curve| *curve > 1)
-        .collect::<Vec<_>>();
-    curves
-        .iter()
-        .copied()
-        .find(|curve| decoded(*curve))
-        .or_else(|| curves.first().copied())
-}
-
-/// [`tolerant_edge_curve`], taking a curve on a surface carrier first.
-fn tolerant_fin_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    stated: impl Fn(u32) -> bool,
-    decodes: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    tolerant_edge_curve(canonical, coedges, &stated)
-        .filter(|curve| stated(*curve))
-        .or_else(|| tolerant_edge_curve(canonical, coedges, decodes))
 }
 
 /// Bare `SP_CURVE`s named by edge curve slots and admitted by their vertices
@@ -3768,7 +3718,7 @@ fn decode_graph_inner(
     let duplicates = carriers.duplicate_identity_count();
     if duplicates > 0 {
         out.losses.push(crate::loss::SldprtLossCode::GeometryCarrierDuplicateAssumed.note(format!(
-            "{duplicates} curve or surface identity(ies) have records of differing geometry in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
+            "{duplicates} curve or surface identity(ies) have records of differing geometry or sense in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
         )));
     }
     let mut annotations = AnnotationBuilder::new();
@@ -4637,6 +4587,11 @@ fn decode_graph_inner(
     }
     kept_loops.retain(|loop_attr| !broken_rings.contains(loop_attr));
     let loop_set = kept_loops;
+    out.stats.unpaired_fin_link_loops = faces
+        .iter()
+        .flat_map(|face| face.unpaired_link_loops.iter())
+        .filter(|loop_attr| loop_set.contains(loop_attr))
+        .count();
     let kept_coedges: HashSet<u32> = faces
         .iter()
         .flat_map(|f| f.loops.iter())
@@ -10030,38 +9985,9 @@ mod tests {
         );
     }
 
-    /// The FIN slot proof: `refs[2]` is the forward link and `refs[4]` the
-    /// coedge's end. Every FIN carries both links. The plane faces +z and the
-    /// bridge is forward, so the ring runs counter-clockwise and each edge
-    /// ends at its own vertex-use. A slot swap reverses the ring or shifts
-    /// every edge by one.
-    fn doubly_linked_triangle_body() -> Vec<u8> {
-        let mut body = crate::test_support::parasolid::triangle_body();
-        for (attr, forward, backward, end) in [
-            (30u16, 31u16, 32u16, 51u16),
-            (31, 32, 30, 52),
-            (32, 30, 31, 50),
-        ] {
-            let id = attr.to_be_bytes();
-            let at = body
-                .windows(4)
-                .position(|window| {
-                    window[0] == 0x00
-                        && window[1] == 0x11
-                        && window[2] == id[0]
-                        && window[3] == id[1]
-                })
-                .expect("synthetic triangle FIN");
-            body[at + 8..at + 10].copy_from_slice(&forward.to_be_bytes());
-            body[at + 10..at + 12].copy_from_slice(&backward.to_be_bytes());
-            body[at + 12..at + 14].copy_from_slice(&end.to_be_bytes());
-        }
-        body
-    }
-
     #[test]
     fn forward_fin_chain_walks_the_face_on_left_ring() {
-        let body = doubly_linked_triangle_body();
+        let body = crate::test_support::parasolid::doubly_linked_triangle_body();
         with_test_context(|ctx| {
             let decoded = super::decode_body(
                 ctx,
@@ -10181,17 +10107,17 @@ mod tests {
         });
     }
 
-    /// FIN 30 names FIN 31 as its forward link, and FIN 31 does not name it
-    /// back, so the only loop of the face is given up and the face keeps a
+    /// FIN 32 has a null backward link, so the ring of the only loop of the
+    /// face does not close. The loop is given up and the face keeps a
     /// partial loop list.
     #[test]
     fn a_face_whose_only_loop_is_given_up_keeps_a_partial_loop_list() {
         let mut body = crate::test_support::parasolid::triangle_body();
         let at = body
             .windows(4)
-            .position(|window| window == [0x00, 0x11, 0x00, 30])
+            .position(|window| window == [0x00, 0x11, 0x00, 32])
             .expect("synthetic triangle FIN");
-        body[at + 8..at + 10].copy_from_slice(&31u16.to_be_bytes());
+        body[at + 10..at + 12].copy_from_slice(&0u16.to_be_bytes());
         with_test_context(|ctx| {
             let decoded = super::decode_body(
                 ctx,
@@ -11171,3 +11097,6 @@ mod spherical_meridian_tests;
 
 #[cfg(test)]
 mod ring_admission_tests;
+
+#[cfg(test)]
+mod fin_link_tests;

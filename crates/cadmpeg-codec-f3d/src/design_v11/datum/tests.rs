@@ -1077,9 +1077,31 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     /// Each input's relation, the record its pick names, and whether it
     /// carries the angle.
     type Roles = &'static [(Relation, i64, bool)];
+    /// The roles, and a part of the unchecked note where the plane does not
+    /// prove them from its solved frame; or why the roles are not stated.
     enum Expect {
-        Roles(Roles),
+        Roles(Roles, Option<&'static str>),
         Reason(&'static str),
+    }
+    /// The solved frame that a case's placement stores.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Stored {
+        /// The origin plane turned by the signed `RotateAngle` about the axis.
+        Turned,
+        /// That plane turned by the negated value.
+        Negated,
+        /// The turned plane with the opposite normal.
+        Reversed,
+        /// The turned plane moved off the design origin along its normal.
+        Moved,
+        /// The origin plane turned by the value plus this many radians.
+        Tilted(f64),
+        /// The turned plane turned again by this many radians about the
+        /// origin plane's normal, so that it meets the origin plane at the
+        /// value but does not hold the axis.
+        Swung(f64),
+        /// The fixture placement's frame.
+        Fixture,
     }
     /// The one stored fact a case changes from the rule's form.
     #[derive(Clone, Copy, PartialEq)]
@@ -1108,6 +1130,8 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         values: bool,
         table_extra: bool,
         alter: Alter,
+        stored: Stored,
+        angular: Option<f64>,
         expect: Expect,
     }
 
@@ -1136,6 +1160,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     const TABLE: &str = "its reference table is not the RotateAngle owner";
     const REFERENCES: &str = "its placement names references that the rule does not read";
     const NOT_IN_PLANE: &str = "its origin axis does not lie in its origin plane";
+    const FRAME: Option<&str> =
+        Some("but its solved frame does not hold its origin axis at the RotateAngle value");
+    const CHECKED: Option<&str> = None;
+    const OTHER_PAIR: Option<&str> =
+        Some("the sign of the turn for its origin axis and plane is open");
+    const UNSIGNED: Option<&str> = Some("its normal is not the turn of the origin plane's normal");
 
     let base = |expect: Expect| Case {
         selections: Some([Y_AXIS, XY_PLANE]),
@@ -1145,6 +1175,8 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         values: true,
         table_extra: true,
         alter: Alter::Nothing,
+        stored: Stored::Turned,
+        angular: None,
         expect,
     };
     let altered = |alter: Alter, expect: Expect| Case {
@@ -1158,14 +1190,14 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         PlacementReference::new(0, bytes).unwrap()
     };
     let cases = [
-        base(Expect::Roles(AXIS_FIRST)),
+        base(Expect::Roles(AXIS_FIRST, CHECKED)),
         Case {
             rotate: Some(-40.0_f64.to_radians()),
-            ..base(Expect::Roles(AXIS_FIRST))
+            ..base(Expect::Roles(AXIS_FIRST, CHECKED))
         },
         Case {
             selections: Some([XY_PLANE, Y_AXIS]),
-            ..base(Expect::Roles(PLANE_FIRST))
+            ..base(Expect::Roles(PLANE_FIRST, CHECKED))
         },
         Case {
             selections: Some([Y_AXIS, Z_AXIS]),
@@ -1209,11 +1241,74 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         },
         Case {
             selections: Some([Z_AXIS, XZ_PLANE]),
-            ..base(Expect::Roles(AXIS_FIRST))
+            ..base(Expect::Roles(AXIS_FIRST, CHECKED))
         },
         Case {
             selections: Some([YZ_PLANE, Z_AXIS]),
-            ..base(Expect::Roles(PLANE_FIRST))
+            ..base(Expect::Roles(PLANE_FIRST, OTHER_PAIR))
+        },
+        Case {
+            selections: Some([X_AXIS, XZ_PLANE]),
+            ..base(Expect::Roles(AXIS_FIRST, OTHER_PAIR))
+        },
+        Case {
+            selections: Some([X_AXIS, XZ_PLANE]),
+            stored: Stored::Fixture,
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
+        },
+        Case {
+            selections: Some([X_AXIS, XZ_PLANE]),
+            stored: Stored::Moved,
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
+        },
+        Case {
+            rotate: Some(1.0e-8),
+            ..base(Expect::Roles(AXIS_FIRST, CHECKED))
+        },
+        Case {
+            selections: Some([X_AXIS, XY_PLANE]),
+            rotate: Some(40.0_f64.to_radians()),
+            ..base(Expect::Roles(AXIS_FIRST, CHECKED))
+        },
+        Case {
+            selections: Some([YZ_PLANE, Y_AXIS]),
+            rotate: Some(120.0_f64.to_radians()),
+            ..base(Expect::Roles(PLANE_FIRST, CHECKED))
+        },
+        Case {
+            stored: Stored::Negated,
+            ..base(Expect::Roles(AXIS_FIRST, UNSIGNED))
+        },
+        Case {
+            stored: Stored::Reversed,
+            ..base(Expect::Roles(AXIS_FIRST, UNSIGNED))
+        },
+        Case {
+            stored: Stored::Tilted(1.0e-12),
+            ..base(Expect::Roles(AXIS_FIRST, CHECKED))
+        },
+        Case {
+            stored: Stored::Tilted(1.0e-6),
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
+        },
+        Case {
+            stored: Stored::Tilted(1.0e-6),
+            angular: Some(1.0e-5),
+            ..base(Expect::Roles(AXIS_FIRST, CHECKED))
+        },
+        Case {
+            stored: Stored::Moved,
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
+        },
+        Case {
+            selections: Some([Y_AXIS, XY_PLANE]),
+            rotate: Some(40.0_f64.to_radians()),
+            stored: Stored::Swung(1.0e-3),
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
+        },
+        Case {
+            stored: Stored::Fixture,
+            ..base(Expect::Roles(AXIS_FIRST, FRAME))
         },
         Case {
             selections: Some([Z_AXIS, XY_PLANE]),
@@ -1233,7 +1328,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                 "its inputs are not one origin axis and one origin plane",
             ))
         },
-        altered(Alter::ExtraOffsetNamed, Expect::Roles(AXIS_FIRST)),
+        altered(Alter::ExtraOffsetNamed, Expect::Roles(AXIS_FIRST, CHECKED)),
         altered(Alter::PlaneReferences, Expect::Reason(REFERENCES)),
         altered(Alter::EdgeReferences, Expect::Reason(REFERENCES)),
         altered(
@@ -1304,6 +1399,69 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         if case.table_extra {
             members.push(u64::from(EXTRA));
         }
+        if let (Some([first, second]), Some(rotate), false) =
+            (case.selections, case.rotate, case.stored == Stored::Fixture)
+        {
+            use cadmpeg_ir::math::portable::Portable;
+            use cadmpeg_ir::math::Vector3;
+            let ordinals = [first, second].map(|identity| identity.checked_sub(ORIGIN));
+            let pair = match ordinals {
+                [Some(axis @ 0..=2), Some(plane @ 3..=5)]
+                | [Some(plane @ 3..=5), Some(axis @ 0..=2)] => Some((axis, plane)),
+                _ => None,
+            };
+            if let Some((axis, plane)) = pair.filter(|(axis, plane)| *axis != 5 - plane) {
+                let unit = |ordinal: u64| match ordinal {
+                    0 => Vector3::new(1.0, 0.0, 0.0),
+                    1 => Vector3::new(0.0, 1.0, 0.0),
+                    _ => Vector3::new(0.0, 0.0, 1.0),
+                };
+                let (turn, canonical) = (unit(axis), unit(5 - plane));
+                let angle = match case.stored {
+                    Stored::Negated => -rotate,
+                    Stored::Tilted(delta) => rotate + delta,
+                    _ => rotate,
+                };
+                let (sin, cos) = angle.portable_sin_cos();
+                let turned = canonical.scale(cos) + turn.cross(canonical).scale(sin);
+                let normal = if case.stored == Stored::Reversed {
+                    turned.scale(-1.0)
+                } else {
+                    turned
+                };
+                let (turn, normal) = match case.stored {
+                    Stored::Swung(swing) => {
+                        let (sin, cos) = swing.portable_sin_cos();
+                        let about = |vector: Vector3| {
+                            vector.scale(cos)
+                                + canonical.cross(vector).scale(sin)
+                                + canonical.scale(canonical.dot(vector) * (1.0 - cos))
+                        };
+                        (about(turn), about(normal))
+                    }
+                    _ => (turn, normal),
+                };
+                let y = normal.cross(turn);
+                let origin = if case.stored == Stored::Moved {
+                    normal
+                } else {
+                    Vector3::new(0.0, 0.0, 0.0)
+                };
+                placement
+                    .fields
+                    .matrix
+                    .as_mut()
+                    .expect("the fixture placement stores a matrix")
+                    .value = [
+                    [turn.x, y.x, normal.x, origin.x],
+                    [turn.y, y.y, normal.y, origin.y],
+                    [turn.z, y.z, normal.z, origin.z],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+                .try_into()
+                .unwrap();
+            }
+        }
         let mut scopes = vec![crate::test_support::work_plane::scope_referencing(&members)];
         assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
         if case.alter == Alter::FrameReference {
@@ -1343,6 +1501,11 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             scopes[0].record_index,
         );
         let mut document = Document::new(scopes);
+        if let Some(angular) = case.angular {
+            document.ir.tolerances =
+                cadmpeg_ir::units::Tolerances::new(document.ir.tolerances.linear.get(), angular)
+                    .unwrap();
+        }
         document
             .records
             .design_placement_constructions
@@ -1471,7 +1634,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         let unchecked = note(F3dLossCode::WorkPlaneInputRolesUnchecked);
         let unread = note(F3dLossCode::WorkPlaneConstructionUnread);
         match case.expect {
-            Expect::Roles(roles) => {
+            Expect::Roles(roles, checked) => {
                 use cadmpeg_ir::design::selection::PrincipalEntity;
                 let principal = |identity: u64| match identity - ORIGIN {
                     0 => PrincipalEntity::XAxis,
@@ -1545,12 +1708,16 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(stated_roles, expected);
-                assert!(
-                    unchecked.is_some_and(|text| {
-                        text.contains("refType 3")
-                            && text.contains("does not check its solved frame")
-                    }) && unread.is_none()
-                );
+                assert!(unread.is_none());
+                match checked {
+                    None => assert!(unchecked.is_none(), "{unchecked:?}"),
+                    Some(part) => assert!(
+                        unchecked.as_ref().is_some_and(|text| {
+                            text.contains("refType 3") && text.contains(part)
+                        }),
+                        "{unchecked:?}"
+                    ),
+                }
             }
             Expect::Reason(reason) => {
                 let [input] = plane.inputs.as_slice() else {

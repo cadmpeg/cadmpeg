@@ -6926,6 +6926,39 @@ fn parameter_frame_owner(
     }
 }
 
+/// The section-location frame a compact signed rotation states, as the two
+/// in-plane directions, the plane normal, and the origin.
+///
+/// The compact rotation body (spec §3.4) decodes to the first and second
+/// support directions and the origin; the normal is their cross product.
+fn compact_section_location_frame(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+    let supports = scalar::decode_compact_plane_rotation(body, cache)?
+        .ok()?
+        .get();
+    let u_axis = [supports[0], supports[1], supports[2]];
+    let v_axis = [supports[6], supports[7], supports[8]];
+    let normal = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
+    );
+    cadmpeg_ir::units::FiniteVector::new([
+        u_axis[0],
+        u_axis[1],
+        u_axis[2],
+        v_axis[0],
+        v_axis[1],
+        v_axis[2],
+        normal[0],
+        normal[1],
+        normal[2],
+        supports[9],
+        supports[10],
+        supports[11],
+    ])
+}
+
 fn definitions_in_ranges(
     payload: &[u8],
     starts: &[DefinitionStart],
@@ -6997,7 +7030,12 @@ fn definitions_in_ranges(
                         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
                     ])
                 } else {
-                    scalar::decode_feature_local_system_slots(&body, &cache)
+                    scalar::decode_feature_local_system_slots(&body, &cache).or_else(|| {
+                        (kind == FeatureParameterFrameKind::LocalSystem
+                            && owner == FeatureParameterFrameOwner::SectionLocation)
+                            .then(|| compact_section_location_frame(&body, &cache))
+                            .flatten()
+                    })
                 };
                 parameter_frames.push(FeatureParameterFrame {
                     kind,

@@ -547,6 +547,7 @@ pub(crate) fn project_with_states(
                 inserted: inserted.as_ref(),
             },
         );
+        read.tolerances = ir.tolerances;
         if let Some(walk) = walk {
             read.bind_model_faces(&ir.geometry.faces, walk.scope_histories);
         }
