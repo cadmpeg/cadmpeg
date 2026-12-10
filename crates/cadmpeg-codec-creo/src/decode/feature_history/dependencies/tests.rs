@@ -259,6 +259,7 @@ fn generated_edge_dependencies_follow_the_producer_feature() {
     let chamfer = Operation::Chamfer(Chamfer {
         edges,
         distance: None,
+        distance_from_dimension: false,
     });
     assert_eq!(chamfer.producers(), vec![&producer]);
 }

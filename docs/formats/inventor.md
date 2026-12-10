@@ -154,7 +154,7 @@ The external-reference table contains counted UTF-16LE paths and names, state gr
 
 The embedded-reference table follows the external-reference table. It starts with a u32 record count. Each record contains a u32 value, u64 FILETIME, u32 value, an additional u32 value when section-version entry 15 is 7 or later, another u32 value, counted UTF-16LE path, i32 library identifier, counted UTF-16LE library name, u16 state, counted UTF-16LE display name, and eight state bytes. Section-version entry 15 values of 6 or later add a zero-byte table terminator.
 
-The occurrence table follows the embedded-reference table. It starts with a u32 count and a reserved u32. The reserved u32 is 0 for saves before 2026 and 0 or 1 for saves from 2026 onward. The records follow. Each record starts with:
+The occurrence table follows the embedded-reference table. It starts with a u32 count and a reserved u32. The reserved u32 is 0 for saves before 2026 and 0 or 1 for saves from 2026 onward. The records follow. A record that does not match the known layout ends the table read, the occurrences before it are kept, the unparsed tail starts at that record, and the decoder reports the loss `assembly.occurrence-record-unread`. Each record starts with:
 
 ```text
 reference_id u32
@@ -1779,7 +1779,7 @@ A retained tail follows. `measure` equals the measure of the owner type. The nom
 
 An uppercase fit text is a hole class and a lowercase fit text is a shaft class; its letters are the fundamental deviation and its digits the grade. `display` 1 marks a basic (theoretical) dimension and 2 a reference (auxiliary) dimension. A limits tolerance whose lower limit exceeds its upper limit transfers without its tolerance. A basic dimension whose tolerance does not transfer is not stated as basic, and keeps its `display`. One whose tolerance transfers is marked theoretically exact beside it.
 
-A hole value record has the value-record grammar with `tolerance_form` 0. Its four hole parameters are the first four consecutive parameter references after the reference parameter. A plain hole note continues with:
+A hole value record has the value-record grammar with `tolerance_form` 0. Its four hole parameters are consecutive parameter references after the reference parameter. Other bytes can stand between the reference parameter and the hole parameters; open item DE-15 gives the reading rule. A plain hole note continues with:
 
 ```text
 hole flags word_a u32 = 1
@@ -1912,7 +1912,7 @@ Exactly one body key is live in `state_after` and in no body record live in `sta
 
 ### 13.13 Solid Bend Part
 
-Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature. Its type-2 property vector has ten slots:
+Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature. In segment major version 14 and later, its type-2 property vector has ten slots:
 
 | Slot | Operand | Record type |
 | ---: | --- | --- |
@@ -1928,6 +1928,8 @@ Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend
 The size-mode selector is the null pattern of slots 2 and 3: angle mode has only slot 2; arc-length mode has only slot 3. Slots 4 and 6 store false, and slot 7 stores true. Their control semantics are open in DR-1244.
 
 Length parameters store centimetres; angle parameters store radians. The boundary patch uses the profile-selection grammar of section 13. The body selection uses the ordered wrapper references of section 13.
+
+These roles do not hold for segment major versions 10 and 13, where slot 3 is null and slot 8 selects a body-reference record. A vector with another marker, another slot count, or an earlier segment major version keeps no slot role; the decoder retains the feature natively without option records.
 
 ## 14. Document kind
 

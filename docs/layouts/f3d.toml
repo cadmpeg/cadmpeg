@@ -48785,6 +48785,52 @@ source = "spec"
 anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
 
 [[record]]
+name = "edge_flange_reference_side_v7"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+size = 33
+note = "Offsets are relative to the reference-side discriminator."
+
+[[record.field]]
+name = "reference_side"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+value = 4
+
+[[record.field]]
+name = "side_zero"
+offset = 4
+type = "bytes[11]"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_control"
+offset = 15
+type = "f64"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_zero"
+offset = 27
+type = "bytes[6]"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_control_code"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+value = 2
+
+[[record]]
 name = "edge_flange_reference_groups_short"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs"
 kind = "byte"

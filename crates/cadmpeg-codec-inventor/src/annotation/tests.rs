@@ -717,6 +717,7 @@ fn tolerance_forms_scale_internal_centimetres() {
         hole_fit: hole_fit.to_owned(),
         shaft_fit: String::new(),
         nominal_parameter: 0,
+        hole_parameters_assumed: false,
     };
     let bounds = |tolerance: Option<&DimensionTolerance>| match tolerance {
         Some(
@@ -1115,7 +1116,14 @@ fn frame_row_reference_is_unqualified() {
 }
 
 fn hole_value(flags: [u32; 4], text: &str) -> Vec<u8> {
+    hole_value_after(&[], flags, text)
+}
+
+/// A hole value record that stores `between` after the reference parameter
+/// and before its hole parameters.
+fn hole_value_after(between: &[u8], flags: [u32; 4], text: &str) -> Vec<u8> {
     let mut bytes = value_record(1, 0, 0, 0.0, 0.0);
+    bytes.extend(between);
     for _ in 0..4 {
         push_u32(&mut bytes, qref(REFERENCE_AT));
     }
@@ -1173,6 +1181,66 @@ fn plain_hole_note_transfers_its_diameter_deviations() {
 }
 
 #[test]
+fn hole_parameters_are_the_references_before_the_plain_flags() {
+    // A float 0.533 and four floats -1.0: read from the last byte of the
+    // first float, the u32 values are qualified references to records 62 and
+    // 190.
+    let mut between = Vec::new();
+    between.extend(0x3f08_8ce7_u32.to_le_bytes());
+    for _ in 0..4 {
+        between.extend((-1.0_f32).to_le_bytes());
+    }
+    between.extend([0; 16]);
+    let mut fixture = hole_fixture(PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU");
+    fixture
+        .put(62, PARAMETER, Vec::new())
+        .put(190, PARAMETER, Vec::new())
+        .put(
+            VALUE_AT,
+            HOLE_VALUE,
+            hole_value_after(&between, PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU"),
+        );
+    let (annotations, outcome) = run(&fixture, OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    let Some(DimensionTolerance::Deviations(Deviations { lower, upper })) =
+        dimension.tolerance.as_ref()
+    else {
+        panic!("deviation tolerance");
+    };
+    assert!(close(lower.get(), -0.2) && close(upper.get(), 0.0));
+    assert_eq!(losses(&outcome).len(), 1);
+    assert!(has_note(
+        &outcome,
+        InventorLossCode::PmiHoleParametersAssumed
+    ));
+}
+
+#[test]
+fn hole_parameters_after_an_aligned_parameter_run_stay_native() {
+    let mut quartet = Vec::new();
+    for word in [qref(REFERENCE_AT); 4].into_iter().chain([1, 0, 0, 0]) {
+        push_u32(&mut quartet, word);
+    }
+    let mut fifth = Vec::new();
+    push_u32(&mut fifth, qref(REFERENCE_AT));
+    for between in [quartet, fifth] {
+        let mut fixture = hole_fixture(PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU");
+        fixture.put(
+            VALUE_AT,
+            HOLE_VALUE,
+            hole_value_after(&between, PLAIN_FLAGS, "\\F2;n\\F1;<HDIA> THRU"),
+        );
+        let (annotations, outcome) = run(&fixture, OWNER_AT);
+        assert!(annotations.is_empty());
+        assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+        assert!(!has_note(
+            &outcome,
+            InventorLossCode::PmiHoleParametersAssumed
+        ));
+    }
+}
+
+#[test]
 fn hole_note_outside_the_plain_form_stays_native() {
     let fixture = hole_fixture([1, 0, 0, 0], "\\F2;n\\F1;<HDIA> THRU");
     let (annotations, outcome) = run(&fixture, OWNER_AT);
@@ -1221,6 +1289,13 @@ fn every_loss_variant_has_its_note() {
                 ..Outcome::default()
             },
             InventorLossCode::PmiDatumSystemUnresolved,
+        ),
+        (
+            Outcome {
+                hole_parameters_assumed: 1,
+                ..Outcome::default()
+            },
+            InventorLossCode::PmiHoleParametersAssumed,
         ),
         (
             Outcome {

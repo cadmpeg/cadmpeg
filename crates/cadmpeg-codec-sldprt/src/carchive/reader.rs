@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
+use crate::layout::stream_end_trailer;
+
 /// Why a read stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -992,6 +994,14 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         let at = self.p - 2;
+        if w == 0xffff && self.at_stream_trailer(at) {
+            // The eight bytes that end the stream are no object: the pointer is null and the stream is read.
+            // Their owner is open item EV-24, so the reading is reported as an assumption.
+            self.layout_assumptions
+                .push("stream: assume the eight-byte end trailer".into());
+            self.p = self.b.len();
+            return Ok(Ptr::Null);
+        }
         self.last_tag = Some((at, w));
         let class: Arc<str> = if w == 0xffff {
             self.u16()?;
@@ -1143,6 +1153,15 @@ impl<'b> Reader<'b> {
     }
 
     // --- Peeking at absolute offsets, with slice semantics. ---
+
+    /// Whether the eight bytes that end a stream start at `at` and are the stream's last bytes.
+    fn at_stream_trailer(&self, at: usize) -> bool {
+        at.checked_add(stream_end_trailer::LEN) == Some(self.b.len())
+            && self.eq(
+                at + stream_end_trailer::MARKER,
+                &stream_end_trailer::MARKER_VALUE,
+            )
+    }
 
     /// Whether the bytes at `at` equal `bytes`.
     pub(crate) fn eq(&self, at: usize, bytes: &[u8]) -> bool {

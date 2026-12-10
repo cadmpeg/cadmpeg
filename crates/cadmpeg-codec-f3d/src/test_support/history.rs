@@ -128,7 +128,7 @@ pub(crate) fn edit(
         .map(|state| {
             (
                 state.clone(),
-                target.topology(state).cloned(),
+                target.topology(state).as_deref().cloned(),
                 target.entity_versions(state),
             )
         })

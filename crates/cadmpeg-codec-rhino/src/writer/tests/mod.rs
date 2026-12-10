@@ -22,6 +22,7 @@ mod exact_forms;
 mod free_geometry;
 mod model;
 mod nurbs;
+mod open_edge_ranges;
 mod partial;
 mod planar;
 mod reported_writes;
