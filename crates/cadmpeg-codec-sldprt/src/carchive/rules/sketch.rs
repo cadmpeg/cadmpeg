@@ -1694,7 +1694,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         y_value.extend_from_slice(&[0, 0]);
         reader.expect_bytes(&y_value, "silhouette vertex -1")?;
         let bk = reader.ptr(None)?;
-        let nm = entname(reader)?;
+        let nm = entname(reader, &bk)?;
         return Ok(V::List(vec![
             V::from(entry),
             V::List(first),
@@ -1815,7 +1815,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             reader.expect_bytes(&x_value, "vertex context tail")?;
         }
         let bk = reader.ptr(None)?;
-        let nm = entname(reader)?;
+        let nm = entname(reader, &bk)?;
         return Ok(V::List(vec![V::from(entry), V::from(bk), nm]));
     }
     // `blk = r.b[q+6:q+64]`: its offsets below are `blk + i`.
@@ -1873,14 +1873,17 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             58
         });
         let bk = reader.ptr(None)?;
-        let nm = entname(reader)?;
+        let nm = entname(reader, &bk)?;
         return Ok(V::List(vec![V::from(entry), V::from(bk), nm]));
     }
     Ok(V::from(entry))
 }
 
 /// `entname`: an entity's optional name after its backed-up geometry.
-fn entname(r: &mut Reader<'_>) -> Res<V> {
+fn entname(r: &mut Reader<'_>, preceding: &Ptr) -> Res<V> {
+    if preceding.class() == Some("moSkIntersectInfo_c") && r.eq(r.p, &CSTRING_MARK) {
+        return Ok(V::Str(r.cstring()?));
+    }
     if r.zeros(r.p, 6) && r.eq(r.p + 6, &[0xff, 0xfe, 0xff]) {
         r.skip(6);
         return Ok(V::Str(r.cstring()?));
@@ -1960,7 +1963,7 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         }
     }
     let p = r.ptr(None)?;
-    let nm = entname(r)?;
+    let nm = entname(r, &p)?;
     Ok(V::List(vec![V::from(p), nm]))
 }
 

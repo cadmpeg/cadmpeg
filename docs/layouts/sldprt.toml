@@ -20112,3 +20112,50 @@ offset = 24
 type = "bytes[8]"
 source = "spec"
 anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+
+[[record]]
+name = "circular_identity_short_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/idrep.rs"
+kind = "byte"
+section = "2"
+anchor = "six-byte instance tail"
+size = 6
+endianness = "little"
+
+[[record.field]]
+name = "instance"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "little-endian u32 instance number and u16 zero"
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u16"
+value = 0
+source = "spec"
+anchor = "little-endian u32 instance number and u16 zero"
+
+[[record]]
+name = "referenced_sketch_chain_words"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2"
+anchor = "two equal little-endian u32 words"
+size = 8
+endianness = "little"
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "two equal little-endian u32 words"
+
+[[record.field]]
+name = "second"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "two equal little-endian u32 words"

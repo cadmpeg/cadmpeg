@@ -116,8 +116,16 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     if let Some(k) = wrap(&c) {
         let kid = r.ptr(None)?;
         let mut tail = Vec::new();
-        for _ in 0..k {
-            tail.push(V::from(r.u32()?));
+        for field in 0..k {
+            let compact = field == 1
+                && matches!(&*c, "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c")
+                && r.eq(r.p, &[0, 0])
+                && super::feature::objat(r, r.p + std::mem::size_of::<u16>());
+            tail.push(if compact {
+                V::from(u32::from(r.u16()?))
+            } else {
+                V::from(r.u32()?)
+            });
         }
         return Ok(V::map([
             ("fr", V::from(f)),

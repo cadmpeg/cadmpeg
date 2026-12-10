@@ -246,7 +246,12 @@ fn type_scalars_from_archive(
         ));
     };
     let map = match crate::archive::class_index_scan(config, count, resolved, ctx)? {
-        Ok(map) => map,
+        Ok(map) => {
+            for assumption in map.assumptions {
+                losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+            }
+            map.classes
+        }
         Err(reached) => {
             losses.push(
                 SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(

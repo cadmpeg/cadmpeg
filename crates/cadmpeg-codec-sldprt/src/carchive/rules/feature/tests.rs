@@ -16,6 +16,50 @@ use std::sync::Arc;
 
 const LIST: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 
+fn chooser_with_unheld_reference() -> Vec<u8> {
+    use crate::layout::identity_reference_header as header;
+    let mut body = vec![0; header::LEN];
+    body[header::FORM..header::FORM + 4].copy_from_slice(&header::FORM_VALUE.to_le_bytes());
+    body[header::MARKER..header::MARKER + header::MARKER_VALUE.len()]
+        .copy_from_slice(&header::MARKER_VALUE);
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend((0x8000_u16 | 0x012c).to_le_bytes());
+    bytes.extend(body);
+    bytes.extend([0; 8]);
+    bytes.extend([0, 0, 1, 0]);
+    bytes
+}
+
+#[test]
+fn a_chooser_identifies_an_unheld_face_reference_from_its_header() {
+    let bytes = chooser_with_unheld_reference();
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
+    let value = super::perbody(&mut reader).unwrap();
+    assert!(matches!(value, V::List(ref entries) if entries.len() == 1));
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.known.get(&300).map(AsRef::as_ref),
+        Some("moFaceRef_c")
+    );
+    assert_eq!(reader.layout_assumptions.len(), 1);
+}
+
+#[test]
+fn a_chooser_keeps_an_unheld_tag_unknown_without_the_identity_header() {
+    let mut bytes = chooser_with_unheld_reference();
+    bytes[4 + crate::layout::identity_reference_header::MARKER] = 0;
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 20, Some(15000));
+    assert!(super::perbody(&mut reader).is_err());
+    assert!(!reader.known.contains_key(&300));
+    assert!(reader.layout_assumptions.is_empty());
+}
+
 /// `zeros` zero bytes, the turn block with `reverse` at +2 and `word` at +5,
 /// and a declared `suObList`.
 fn revolve_mark(zeros: usize, reverse: u8, word: u32) -> Vec<u8> {
@@ -108,6 +152,46 @@ fn a_version_15000_axis_tail_holds_seven_f64_after_twenty_zero_bytes() {
         DecodeContext::from_root_bytes(&other, &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, &other, start, HashMap::new(), 0, None);
     assert!(axistail(&mut reader).is_err());
+}
+
+#[test]
+fn an_axis_tail_ends_at_the_next_object_after_its_handle_block() {
+    let values = [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut bytes = vec![0; 20];
+    let start = bytes.len();
+    for value in values {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0);
+    let end = bytes.len();
+    bytes.extend(LIST);
+    bytes.extend([0; 2]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
+    assert_eq!(
+        axistail(&mut reader).unwrap(),
+        V::List(values.map(V::from).to_vec())
+    );
+    assert_eq!(reader.p, end);
+}
+
+#[test]
+fn an_object_after_an_axis_tail_does_not_validate_an_invalid_direction() {
+    let mut bytes = vec![0; 20];
+    let start = bytes.len();
+    for value in [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0);
+    bytes.extend(LIST);
+    bytes.extend([0; 2]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
+    assert!(!super::framed_axis_tail(&reader));
 }
 
 #[test]
@@ -1908,4 +1992,64 @@ fn an_extrusion_block_can_follow_four_zero_bytes() {
     plain.drain(..4);
     plain.extend([0; 8]);
     assert!(!with_reader(&plain, block_after_zero_word));
+}
+
+fn counted_profile_chains(count: u32, actual: usize) -> Vec<u8> {
+    let mut bytes = count.to_le_bytes().to_vec();
+    bytes.extend(count.to_le_bytes());
+    for index in 0..actual {
+        if index == 0 {
+            bytes.extend(declaration("moSketchChain_c"));
+        } else {
+            bytes.extend(0x8000_u16.to_le_bytes());
+        }
+        bytes.extend([0; 2 + 2 + 6 * 4]);
+        bytes.extend([0xff, 0xfe, 0xff, 0]);
+        bytes.extend([0; 2 + 4 + 20]);
+    }
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend([0; 4 + 2 + 4]);
+    bytes.extend(100_000_u32.to_le_bytes());
+    bytes.extend([0; 2 + 2 + 2]);
+    bytes
+}
+
+#[test]
+fn a_referenced_profile_can_count_its_chains_before_the_sketch_tail() {
+    let bytes = counted_profile_chains(3, 3);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15000));
+    assert!(super::counted_profile_tail(&mut reader).unwrap());
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(reader.layout_assumptions.len(), 1);
+}
+
+#[test]
+fn a_profile_count_trial_restores_the_reader_when_the_tail_does_not_fit() {
+    for (count, actual) in [(3, 2), (2, 3)] {
+        let bytes = counted_profile_chains(count, actual);
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15000));
+        assert!(!super::counted_profile_tail(&mut reader).unwrap());
+        assert_eq!(reader.p, 0);
+        assert!(reader.known.is_empty());
+        assert!(reader.layout_assumptions.is_empty());
+    }
+}
+
+#[test]
+fn equal_words_without_a_following_chain_do_not_start_a_profile_trial() {
+    let bytes = [3_u32.to_le_bytes(); 2].concat();
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15000));
+    assert!(!super::counted_profile_tail(&mut reader).unwrap());
+    assert_eq!(reader.p, 0);
+    assert!(reader.known.is_empty());
 }

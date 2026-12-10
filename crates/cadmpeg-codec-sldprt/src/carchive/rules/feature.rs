@@ -736,7 +736,7 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
 
 /// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
-    if r.p >= tail_prefix::LEN
+    if (r.p >= tail_prefix::LEN
         && r.pu32(r.p - tail_prefix::LEN + tail_prefix::VERSION)
             .is_ok_and(|version| version == tail_prefix::VERSION_VALUE)
         && r.eq(
@@ -744,7 +744,8 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
             &tail_prefix::ZEROS_VALUE,
         )
         && unit_direction_at(r, r.p + record_tail::DIRECTION)
-        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE)
+        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE))
+        || framed_axis_tail(r)
     {
         let mut ax = Vec::new();
         for _ in 0..7 {
@@ -788,6 +789,20 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     }
     r.expect_bytes(&[0], "axis u8 0")?;
     Ok(V::List(ax))
+}
+
+fn framed_axis_tail(r: &Reader<'_>) -> bool {
+    let zeros = tail_prefix::ZEROS_VALUE.len();
+    r.p.checked_sub(zeros).is_some_and(|at| r.zeros(at, zeros))
+        && r.pf64(r.p + record_tail::SCALAR)
+            .is_ok_and(|value| value.is_finite() && value > 0.0)
+        && (0..3).all(|index| {
+            r.pf64(r.p + record_tail::POINT + 8 * index)
+                .is_ok_and(f64::is_finite)
+        })
+        && unit_direction_at(r, r.p + record_tail::DIRECTION)
+        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE)
+        && objat(r, r.p + record_tail::LEN)
 }
 
 /// Whether the three f64 at `at` are a unit direction.
@@ -1715,8 +1730,52 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
             r.ptr(None)?;
         }
         sketch::sktail(r)?;
+    } else if sk.is_ref() {
+        counted_profile_tail(r)?;
     }
     Ok(n)
+}
+
+fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
+    let Ok(count) = r.pu32(r.p) else {
+        return Ok(false);
+    };
+    if !(2..=4096).contains(&count)
+        || r.pu32(r.p + std::mem::size_of::<u32>()).ok() != Some(count)
+        || !isclass(r, r.p + 2 * std::mem::size_of::<u32>(), &["moSketchChain_c"])
+            .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    let snapshot = r.snapshot();
+    let result = (|| -> Res<()> {
+        r.u32()?;
+        r.u32()?;
+        for _ in 0..count {
+            if !r.ptr(Some(&["moSketchChain_c"]))?.is_obj() {
+                return Err(bad("profile chain object"));
+            }
+        }
+        if isclass(r, r.p, &["moSketchChain_c"])? {
+            return Err(bad("profile chain count"));
+        }
+        sketch::sktail(r)?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            r.layout_assumptions.push(
+                "referenced sketch: assume the equal leading words count the following sketch chains"
+                    .to_owned(),
+            );
+            Ok(true)
+        }
+        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(_) => {
+            r.restore(snapshot);
+            Ok(false)
+        }
+    }
 }
 
 /// The most bytes from the four strings of a placement block to the first string of its short form.
@@ -2294,6 +2353,19 @@ pub(crate) fn perbody(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let mut refs = Vec::new();
     for _ in 0..n {
+        let word = r.pu16(r.p)?;
+        let index = u32::from(word & 0x7fff);
+        if word & 0x8000 != 0
+            && word != 0xffff
+            && !r.known.contains_key(&index)
+            && super::refs::identity_reference_at(r, r.p + 2)
+        {
+            r.known.insert(index, "moFaceRef_c".into());
+            r.layout_assumptions.push(
+                "per-body chooser: assume moFaceRef_c for an unheld class tag from the face-reference field and identity-reference header"
+                    .to_owned(),
+            );
+        }
         refs.push(r.ptr(None)?);
     }
     r.expect_bytes(&[0, 0, 1, 0], "body chooser 0 1")?;
@@ -3546,12 +3618,17 @@ fn placement(r: &mut Reader<'_>) -> Res<()> {
     for _ in 0..4 {
         r.cstring()?;
     }
-    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) && ver_or(r, 99999) < 11000 {
-        // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
-        // (EV-53).
+    if !r.eq(r.p + 234, &FFFEFF) && !r.eq(r.p + 262, &FFFEFF) {
         let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
             return Err(bad("feature dim placement: no short block"));
         };
+        let end = cstring_end(r, at)
+            .and_then(|first| cstring_end(r, first))
+            .and_then(|second| second.checked_add(12))
+            .and_then(|tail| cstring_end(r, tail));
+        if end.is_none_or(|end| end > r.len()) {
+            return Err(bad("feature dim placement: short block strings"));
+        }
         r.p = at;
         r.cstring()?;
         r.cstring()?;

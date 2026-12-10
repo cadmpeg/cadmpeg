@@ -6028,6 +6028,30 @@ Parsed by:
 | 20 | 4 | `flag` | `u32` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes · value `1` |
 | 24 | 8 | `trailing_zeros` | `bytes[8]` | little | spec | 20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes |
 
+## `circular_identity_short_tail`
+
+Spec §2 · layout: byte offsets · size: 6 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/idrep.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `instance` | `u32` | little | spec | little-endian u32 instance number and u16 zero |
+| 4 | 2 | `zero` | `u16` | little | spec | little-endian u32 instance number and u16 zero · value `0` |
+
+## `referenced_sketch_chain_words`
+
+Spec §2 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first` | `u32` | little | spec | two equal little-endian u32 words |
+| 4 | 4 | `second` | `u32` | little | spec | two equal little-endian u32 words |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
