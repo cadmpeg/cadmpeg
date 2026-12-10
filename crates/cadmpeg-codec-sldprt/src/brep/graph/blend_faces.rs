@@ -22,8 +22,7 @@ use crate::brep::blend_surface::{self, BlendCache};
 use crate::brep::index::{BlendMemo, CarrierIndex, MAX_FIT_WORKERS};
 use crate::brep::replay_solves::ReplaySolves;
 
-/// What the blend faces of one graph read. The face walk fixes all of it
-/// before the first face emits.
+/// What the blend faces of one graph read.
 #[derive(Clone, Copy)]
 pub(super) struct BlendFaces<'a> {
     pub(super) t: &'a topology::Tables,
