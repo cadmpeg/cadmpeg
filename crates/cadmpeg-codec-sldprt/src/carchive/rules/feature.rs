@@ -2671,8 +2671,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     {
         drafted_block(reader)?;
     } else if block_after_zero_word(reader) {
-        // In files of `swVersion` 20000 four zero bytes follow the favourite handle. The
-        // 76-byte block is then read as in the branch below, which is only a skip.
+        // Four zero bytes precede the 76-byte block in `swVersion` 20000.
         reader.skip(4);
         reader.skip(76);
     } else if !is76(reader, reader.p) {
