@@ -130,6 +130,7 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut entities,
             cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+            &mut Vec::new(),
         )
         .expect("the claims are stated");
         let [entity] = entities;
@@ -176,6 +177,7 @@ fn control_points_beyond_the_finite_range_define_no_plane() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut entities,
         cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+        &mut Vec::new(),
     )
     .expect("the claims are stated");
     let [entity] = entities;
@@ -210,7 +212,8 @@ fn an_unstated_spline_claim_is_refused() {
                 crate::writer::state_spline_claims(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
                     &mut entities,
-                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE
+                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+                    &mut Vec::new(),
                 ),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ),

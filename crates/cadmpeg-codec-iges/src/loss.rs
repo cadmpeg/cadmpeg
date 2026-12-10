@@ -168,6 +168,10 @@ cadmpeg_ir::loss_codes! {
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
+    /// A Type 128 closure flag that the boundary controls do not decide was
+    /// stated from three boundary samples, or stated open where a sample has
+    /// no finite point.
+    WriterSplineClaimAssumed => "writer.spline-claim-assumed",
     /// A vertex tolerance was raised to its distance from an edge's curve.
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
     /// The decoded document holds an error-severity validation finding.
@@ -240,6 +244,7 @@ impl IgesLossCode {
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
             | Self::WriterLoopClassificationOmitted
+            | Self::WriterSplineClaimAssumed
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
@@ -309,9 +314,9 @@ impl IgesLossCode {
                 LossTaxonomy::SourceDialectUnverified
             }
             Self::ProceduralReduced => LossTaxonomy::ProceduralReduced,
-            Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
-                LossTaxonomy::GeometryAgreementSampled
-            }
+            Self::EdgePcurveAgreementSampled
+            | Self::EdgePcurveSampledToBspline
+            | Self::WriterSplineClaimAssumed => LossTaxonomy::GeometryAgreementSampled,
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
