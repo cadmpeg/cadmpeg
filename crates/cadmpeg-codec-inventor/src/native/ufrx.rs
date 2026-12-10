@@ -904,6 +904,14 @@ pub(crate) struct UfrxOccurrenceRecordWire {
     pub(crate) record_sha256: String,
 }
 
+impl UfrxOccurrenceRecord {
+    /// The entry that stands for the document that stores the table: its
+    /// `reference_id` is 0 and it stores no prototype document identifier.
+    pub(crate) fn is_document_entry(&self) -> bool {
+        self.reference_id == 0 && self.prototype_document_id.is_none()
+    }
+}
+
 /// Resolves the external reference that an occurrence instantiates.
 ///
 /// The occurrence's `reference_id` selects the external reference with the
@@ -1193,6 +1201,13 @@ mod tests {
         let references = [reference(1, 0xa1), reference(2, 0xb2)];
         let found = resolve_occurrence_reference(&occurrence(0, Some(0xb2)), &references);
         assert_eq!(found.map(|found| found.reference_id), Some(2));
+    }
+
+    #[test]
+    fn the_document_entry_has_reference_id_0_and_no_document_identifier() {
+        assert!(occurrence(0, None).is_document_entry());
+        assert!(!occurrence(0, Some(0xa1)).is_document_entry());
+        assert!(!occurrence(1, None).is_document_entry());
     }
 
     #[test]

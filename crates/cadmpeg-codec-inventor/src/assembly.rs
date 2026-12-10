@@ -324,6 +324,9 @@ pub(crate) fn project_occurrences(
     let mut unbuilt_placements = Vec::new();
 
     for source in ufrx_occurrences {
+        if source.is_document_entry() {
+            continue;
+        }
         let Some(reference) =
             crate::native::ufrx::resolve_occurrence_reference(source, external_references)
         else {
