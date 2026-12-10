@@ -54,9 +54,10 @@ pub(super) type BlendMemo<'a, 'ctx> =
 /// Blends a rolling-ball support may nest within one another.
 // resource-cap: MAX_BLEND_NESTING = 4
 const MAX_BLEND_NESTING: usize = 3;
-/// Worker threads that refine the intersection charts of one carrier index.
-// resource-cap: MAX_CHART_WORKERS = N
-const MAX_CHART_WORKERS: usize = 8;
+/// Worker threads that refine the intersection charts, or fit the blend
+/// faces, of one carrier index.
+// resource-cap: MAX_FIT_WORKERS = N
+pub(super) const MAX_FIT_WORKERS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct CarrierIndex {
@@ -74,7 +75,8 @@ pub(super) struct CarrierIndex {
     /// one orientation marker (spec §7.2).
     marker_conflicts: HashSet<u32>,
     /// Curve and surface identities whose records in one stream hold
-    /// differing geometry (open item GC-08).
+    /// differing geometry, or surface records differing in a sense field
+    /// (open item GC-08).
     duplicate_identities: HashSet<u32>,
     /// Blend-boundary records naming one side of a rolling-ball construction.
     blend_bounds: HashMap<u32, blend::BlendBoundCarrier>,
@@ -117,7 +119,11 @@ impl CarrierIndex {
             }
             Carrier::Surface(carrier) => {
                 if let Some(known) = self.surfaces.get(&carrier.attr) {
-                    if known.geometry != carrier.geometry && known.offset != carrier.offset {
+                    if known.offset != carrier.offset
+                        && (known.geometry != carrier.geometry
+                            || known.orientation_reversed != carrier.orientation_reversed
+                            || known.marker_reversed != carrier.marker_reversed)
+                    {
                         self.duplicate_identities.insert(carrier.attr);
                     }
                 }
@@ -380,7 +386,7 @@ impl CarrierIndex {
                         .map(|refined| (attr, refined)),
                 )
             };
-            let workers = cadmpeg_core::parallelism().min(MAX_CHART_WORKERS);
+            let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
             let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
             let committed = forked.len();
             refined_curves.extend(forked.into_iter().flatten());
@@ -1204,6 +1210,66 @@ mod tests {
             index.curve(170).expect("B-spline").carrier().offset,
             first.len()
         );
+    }
+
+    #[test]
+    fn plane_records_differing_in_geometry_or_marker_keep_the_later_surface_and_count_a_duplicate()
+    {
+        use crate::test_support::parasolid::plane_carrier;
+
+        let plane = |height: f64, marker: u8| {
+            let mut bytes = plane_carrier(7, [0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            bytes[18] = marker;
+            bytes
+        };
+        let scan = |records: &[Vec<u8>]| {
+            super::scan_carriers(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &records.concat(),
+            )
+            .expect("carrier scan")
+        };
+        let first = plane(0.0, 0x2b);
+        for second in [plane(0.5, 0x2b), plane(0.0, 0x2d)] {
+            let index = scan(&[first.clone(), second]);
+            assert_eq!(index.duplicate_identity_count(), 1);
+            assert_eq!(index.surface(7).expect("plane").offset, first.len());
+        }
+        assert_eq!(
+            scan(&[plane(0.0, 0x2b), plane(0.0, 0x2b)]).duplicate_identity_count(),
+            0
+        );
+    }
+
+    #[test]
+    fn b_surface_records_differing_in_poles_or_sign_keep_the_later_surface_and_count_a_duplicate() {
+        use crate::test_support::parasolid::nurbs_surface_carrier;
+
+        let scan = |records: &[Vec<u8>]| {
+            super::scan_carriers(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &records.concat(),
+            )
+            .expect("carrier scan")
+        };
+        let first = nurbs_surface_carrier(180, 181, 10);
+        let mut moved = nurbs_surface_carrier(180, 191, 20);
+        let half = 0.5f64.to_be_bytes();
+        let at = moved
+            .windows(8)
+            .position(|window| window == half)
+            .expect("pole coordinate");
+        moved[at..at + 8].copy_from_slice(&0.25f64.to_be_bytes());
+        let mut reversed = nurbs_surface_carrier(180, 191, 20);
+        assert_eq!(reversed[18], b'+');
+        reversed[18] = b'-';
+        for second in [moved, reversed] {
+            let index = scan(&[first.clone(), second]);
+            assert_eq!(index.duplicate_identity_count(), 1);
+            assert!(index.surface(180).expect("B-surface").offset >= first.len());
+        }
+        let same = scan(&[first, nurbs_surface_carrier(180, 191, 20)]);
+        assert_eq!(same.duplicate_identity_count(), 0);
     }
 
     #[test]

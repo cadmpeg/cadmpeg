@@ -139,11 +139,18 @@ pub(crate) struct Tail<'a> {
 /// The scope tails of the timeline items, keyed by stream and record index.
 pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
+#[derive(Default)]
+pub(crate) struct Projection {
+    pub(crate) carried: Vec<UnknownRecord>,
+    pub(crate) projected_ends: usize,
+    pub(crate) marks: Vec<super::exactness::Mark>,
+}
+
 /// Pushes to `ir` the evaluations of the stored states of `scope`, read from
 /// `records` and `walk`, and to `losses` a note for each state it does not
-/// state. Returns the native
-/// records that the evaluations reference and the document does not hold,
-/// and the number of line endpoints projected in their stored snapshots.
+/// state. Returns the native records that the evaluations reference and the
+/// document does not hold, the number of line endpoints projected in their
+/// stored snapshots, and the exactness of the input faces it resolves.
 /// The walk runs as a task of `ctx`: where it fails, or its charges reach a
 /// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
 /// scope.
@@ -155,7 +162,7 @@ pub(crate) fn project(
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<(Vec<UnknownRecord>, usize), CodecError> {
+) -> Result<Projection, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
@@ -188,14 +195,20 @@ pub(crate) fn project(
         Ok(()) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            Ok((carried, projected_ends))
+            let mut marks = Vec::new();
+            super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
+            Ok(Projection {
+                carried,
+                projected_ends,
+                marks,
+            })
         }
         Err(reason) => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the states after its timeline items are not stated: {reason}.",
                 scope.definition
             )));
-            Ok((Vec::new(), 0))
+            Ok(Projection::default())
         }
     }
 }

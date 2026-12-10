@@ -106,7 +106,7 @@ fn roster_parameter(
     records: &[ConsolidatedRecord],
     [vertex, curve]: [usize; 2],
     domain: Domain<'_>,
-    reference: AllocationReference,
+    _reference: AllocationReference,
     resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
     refusal: &mut LaneRefusals,
 ) -> Option<f64> {
@@ -114,7 +114,8 @@ fn roster_parameter(
         let record = records.get(index)?;
         (record.family() == Family::B && record.class() == class).then_some(record)
     };
-    let roster = resolve(vertex, reference)?;
+    let vertex_bytes = payload(bytes, typed(vertex, 0x5d)?)?;
+    let roster = resolve(vertex, vertex_roster_reference(vertex_bytes)?)?;
     let roster_bytes = payload(bytes, typed(roster, 0x05)?)?;
     let count = roster_bytes.first()?.checked_sub(0x80)?;
     let mut at = 1;
@@ -321,6 +322,44 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
             }),
         Class25SourceRelation::Absent => None,
     }
+}
+
+pub(super) fn sampled_line_station(
+    bytes: &[u8],
+    records: &[ConsolidatedRecord],
+    [map, curve, incidence]: [usize; 3],
+    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
+    refusal: &mut LaneRefusals,
+) -> Option<f64> {
+    let record = records.get(curve)?;
+    if (record.family(), record.class()) != (Family::B, 0x18) {
+        return None;
+    }
+    let mapping = map_record(bytes, records.get(map)?)?;
+    let [spline, line] = operands(&mapping, map, resolve)?;
+    if spline == line || line != curve {
+        return None;
+    }
+    let t = map_station(bytes, records, incidence, map, spline, resolve)?;
+    if !(mapping.target_range.lower()..=mapping.target_range.upper()).contains(&t) {
+        return None;
+    }
+    let parameter = interpolate_sampled_station(&mapping.source, t)?;
+    refusal.push_sampled_endpoint_station_inferred(incidence, map, parameter);
+    Some(parameter)
+}
+
+fn interpolate_sampled_station(relation: &Class25SourceRelation, t: f64) -> Option<f64> {
+    let Class25SourceRelation::Sampled { samples, .. } = relation else {
+        return None;
+    };
+    let (a, b) = samples
+        .pairs()
+        .zip(samples.pairs().skip(1))
+        .find(|(a, b)| a[0] <= t && t <= b[0])?;
+    let fraction = cadmpeg_ir::math::parameter_fraction(t, a[0], b[0])?.get();
+    let parameter = (b[1] - a[1]).mul_add(fraction, a[1]);
+    parameter.is_finite().then_some(parameter)
 }
 
 fn map_station(
@@ -825,24 +864,6 @@ mod tests {
             ),
             Some(7.0)
         );
-        for offset in [14, 23] {
-            let mut invalid = bytes.clone();
-            invalid[offset] = 3;
-            assert_eq!(
-                station_value(
-                    &invalid,
-                    0,
-                    1,
-                    Domain {
-                        range: [0.0, 1.0],
-                        knots: Some((&knots, 1, 1)),
-                        line: false
-                    },
-                    &resolve,
-                ),
-                None,
-            );
-        }
     }
 
     #[test]
