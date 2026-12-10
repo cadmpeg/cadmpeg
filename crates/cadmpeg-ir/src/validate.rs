@@ -230,9 +230,9 @@ impl<'p> Pass<'p> {
         }
     }
 
-    /// This pass, which workers start before the passes ahead of it: it
-    /// takes longest, so the run ends soonest when it starts first. Its
-    /// findings keep their place in pass order.
+    /// This pass, which workers start before the passes ahead of it outside
+    /// a verdict scope: it takes longest, so the run ends soonest when it
+    /// starts first. Its findings keep their place in pass order.
     fn first(self) -> Self {
         Self {
             first: true,
@@ -387,7 +387,11 @@ fn run_passes_on(
             Work::Local(_) => None,
         })
         .collect();
-    shared.sort_by_key(|&(at, _, _)| !rest[at].first);
+    // A verdict run skips the passes not yet started once one decides it,
+    // so there the workers start passes in order.
+    if !matches!(scope, Scope::Verdict(_)) {
+        shared.sort_by_key(|&(at, _, _)| !rest[at].first);
+    }
     // The first pass whose own findings decide `scope`: later passes not yet
     // started need not run.
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
@@ -913,8 +917,9 @@ mod pass_tests {
     const PASSES: u64 = 12;
 
     /// Passes that each charge ten entities and report one finding; pass 3
-    /// reports an Error, pass 5 runs on the calling thread, and passes 5 and
-    /// 8 report how many findings came before theirs.
+    /// reports an Error, pass 5 runs on the calling thread, passes 5 and 8
+    /// report how many findings came before theirs, and workers start passes
+    /// 8 and 10 first.
     fn passes() -> Vec<Pass<'static>> {
         (0..PASSES)
             .map(|at| {
@@ -944,8 +949,13 @@ mod pass_tests {
                 } else {
                     Pass::new(&["test"], run)
                 };
-                if reads {
+                let pass = if reads {
                     pass.reading(|finding| finding.check == Check::ReferentialIntegrity)
+                } else {
+                    pass
+                };
+                if at == 8 || at == 10 {
+                    pass.first()
                 } else {
                     pass
                 }
