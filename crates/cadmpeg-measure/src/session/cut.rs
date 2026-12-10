@@ -80,7 +80,7 @@ pub(super) fn measured_until<'i, I: Sync, T: Send, C: Cut<I, T> + Clone + Send +
     {
         let used = AtomicUsize::new(0);
         let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
-        let ahead = Ahead::new(items.len(), cut.clone());
+        let ahead = Ahead::new(items, cut.clone());
         let positioned: Vec<(usize, &'i I)> = items.iter().enumerate().collect();
         let marker = &cut;
         let forks = ctx.fork_each(workers, &positioned, |ctx, &(position, item)| {
@@ -133,11 +133,11 @@ struct AheadState<C, M> {
 }
 
 impl<C, M: Copy> Ahead<C, M> {
-    fn new(items: usize, cut: C) -> Self {
+    fn new<I>(items: &[I], cut: C) -> Self {
         Self {
             last: AtomicUsize::new(usize::MAX),
             state: Mutex::new(AheadState {
-                marks: vec![None; items],
+                marks: vec![None; items.len()],
                 read: 0,
                 cut,
             }),
