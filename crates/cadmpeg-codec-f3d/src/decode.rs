@@ -4550,6 +4550,11 @@ fn populate_annotations(
             if let Some(projected) = entities_by_native.get(entity.id.as_str()) {
                 note_projected!(*projected, &entity.id, "sketch_entity");
             }
+            if constraints_by_native.contains_key(entity.id.as_str()) {
+                let constraint =
+                    crate::ids::neutral_sketch_constraint_id(&entity.id, entity.record_index);
+                note_projected!(&constraint, &entity.id, "sketch_constraint");
+            }
         }
         for entity in &native.sketch_curve_identities {
             note!(&entity.id, "sketch_curve");
