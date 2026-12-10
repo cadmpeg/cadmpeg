@@ -399,3 +399,51 @@ fn entity_lookups_follow_the_entities_of_each_call() {
         .collect::<Vec<_>>();
     assert_eq!(shared, linear);
 }
+
+/// Two selections over one sketch inside one `sharing_arrangements` call,
+/// each testing whether `point` lies in a profile region.
+fn shared_region_selections(
+    nurbs_weights: Option<Vec<f64>>,
+    rational: bool,
+    point: Point3,
+) -> (Vec<Option<SketchProfileRegion>>, Vec<String>) {
+    let (sketch, entities) = spline_triangle_sketch(nurbs_weights, rational);
+    let work = super::local_profile_work();
+    let regions = crate::test_support::with_decode_context(|decode_ctx| {
+        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+            (0..2)
+                .map(|_| {
+                    let region = super::region_containing_points(
+                        &sketch,
+                        &entities,
+                        &[point],
+                        EPS_DENSIFICATION_REGION,
+                        &work,
+                        decode_ctx,
+                    )
+                    .unwrap();
+                    work.finish_selection();
+                    region
+                })
+                .collect()
+        })
+    });
+    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
+    (regions, losses)
+}
+
+#[test]
+fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
+    let (regions, losses) = shared_region_selections(None, false, Point3::new(3.0, 1.0, 0.0));
+    let region = Some(SketchProfileRegion::loops(0, Vec::new()).unwrap());
+    assert_eq!(regions, vec![region.clone(), region]);
+    assert!(losses.is_empty());
+
+    let (regions, losses) = shared_region_selections(
+        Some(vec![1.0, 1.0e-9, 1.0]),
+        true,
+        Point3::new(1.0, 0.5, 0.0),
+    );
+    assert_eq!(regions, vec![None, None]);
+    assert_eq!(losses, vec![densification_loss_message(2)]);
+}

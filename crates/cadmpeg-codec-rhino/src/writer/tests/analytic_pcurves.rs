@@ -324,12 +324,18 @@ fn assert_round_trip(label: &str, ir: &CadIr) {
     );
 }
 
-fn assert_kept_out(label: &str, ir: &CadIr) {
+/// The reason a face whose parameter lines and patch pcurves do not cover
+/// its boundary is not written.
+const UNCOVERED: &str = "its pcurves span no parameter area of its surface";
+
+/// The start of the loss of the face `test:band:face#band` that is not
+/// written for `reason`.
+const KEPT_OUT: &str = "test:band:face#band is not written, with the records only it uses: ";
+
+fn assert_kept_out(label: &str, ir: &CadIr, reason: &str) {
     let (_, losses) = written(ir);
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("span no parameter area")),
+        losses.iter().any(|loss| loss.contains(reason)),
         "{label}: {losses:#?}"
     );
 }
@@ -405,7 +411,11 @@ fn a_full_cylinder_without_pcurves_is_written() {
 fn a_face_with_a_chord_keeps_its_loss() {
     let mut loop_ = outer([0.0, PI]);
     loop_.chord = true;
-    assert_kept_out("chord", &face(Support::CYLINDER, Sense::Forward, &[loop_]));
+    assert_kept_out(
+        "chord",
+        &face(Support::CYLINDER, Sense::Forward, &[loop_]),
+        UNCOVERED,
+    );
 }
 
 /// On an elliptic cone a circle is no parameter line, so the face keeps its
@@ -419,7 +429,7 @@ fn a_face_on_an_elliptic_cone_keeps_its_loss() {
     let mut ir = sheet(elliptic, Sense::Forward);
     add_rectangle(&mut ir, Support::cone(), &outer([0.0, PI]));
     ir.finalize();
-    assert_kept_out("elliptic cone", &ir);
+    assert_kept_out("elliptic cone", &ir, UNCOVERED);
 }
 
 /// A cone tip bounded by one closed circle and a seam to the apex has no
@@ -466,7 +476,7 @@ fn a_cone_tip_keeps_its_loss() {
     });
     ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "tip")]);
     ir.finalize();
-    assert_kept_out("cone tip", &ir);
+    assert_kept_out("cone tip", &ir, UNCOVERED);
 }
 
 /// A bore through a block, as a STEP file states it: a reversed cylinder
@@ -669,7 +679,11 @@ fn a_half_cylinder_under_a_tilted_cut_is_written() {
 /// has no pcurve on it, so the face keeps its loss.
 #[test]
 fn a_nurbs_edge_off_the_cylinder_keeps_its_loss() {
-    assert_kept_out("edge off the cylinder", &half_cylinder_under_a_cut(1.01));
+    assert_kept_out(
+        "edge off the cylinder",
+        &half_cylinder_under_a_cut(1.01),
+        &format!("{KEPT_OUT}edge test:band:edge#high: the projected pcurve misses its edge by "),
+    );
 }
 
 /// A whole cylinder side between its base circle and a tilted cut that runs
@@ -875,4 +889,125 @@ fn a_fillet_whose_nurbs_edge_bounds_its_height_is_written() {
         "{losses:#?}"
     );
     assert_round_trip("fillet", &ir);
+}
+
+/// A face whose patch pcurve would take the identity of a pcurve record
+/// that another face uses is not written.
+#[test]
+fn a_taken_patch_pcurve_identity_keeps_the_face_out() {
+    let mut ir = half_cylinder_under_a_cut(1.0);
+    let taken = id::<cadmpeg_ir::ids::PcurveId>("pcurve", "high.analytic");
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: taken.clone(),
+            geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+                nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    1,
+                    vec![0.0, 0.0, PI, PI],
+                    vec![
+                        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                        cadmpeg_ir::math::Point2::new(PI, 0.0),
+                    ],
+                    None,
+                    false,
+                )
+                .expect("a pcurve"),
+            },
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
+        });
+    let mut other = ir.geometry.faces[0].clone();
+    other.id = id("face", "other");
+    other.sense = Sense::Reversed;
+    other.loops = FaceLoops::unspecified(vec![id("loop", "other")]);
+    ir.geometry.faces.push(other);
+    ir.geometry.coedges.push(Coedge {
+        id: id("coedge", "other"),
+        owner_loop: id("loop", "other"),
+        edge: id::<EdgeId>("edge", "low"),
+        radial_next: id::<CoedgeId>("coedge", "other"),
+        sense: Sense::Reversed,
+        pcurves: vec![cadmpeg_ir::topology::PcurveUse {
+            pcurve: taken,
+            isoparametric: Some(true),
+            parameter_range: None,
+        }],
+        use_curve: None,
+    });
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "other"),
+        face: id("face", "other"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(vec![id::<CoedgeId>("coedge", "other")], Vec::new()).expect("a ring"),
+        ),
+    });
+    ir.finalize();
+    assert_kept_out(
+        "taken identity",
+        &ir,
+        &format!(
+            "{KEPT_OUT}edge test:band:edge#high: the identity test:band:pcurve#high.analytic of its patch pcurve is taken"
+        ),
+    );
+}
+
+/// A straight NURBS edge between the two top corners of the half cylinder
+/// crosses the axis, so it has no patch pcurve and the face names it.
+#[test]
+fn a_nurbs_chord_through_the_axis_keeps_the_face_out() {
+    let (height, tilt) = CUT;
+    let top = |angle: f64| height + tilt * RADIUS * angle.cos();
+    let chord = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, PI, PI],
+            vec![
+                Support::CYLINDER.at(0.0, top(0.0)),
+                Support::CYLINDER.at(PI, top(PI)),
+            ],
+            None,
+            false,
+        )
+        .expect("a NURBS curve"),
+    );
+    assert_kept_out(
+        "chord through the axis",
+        &cylinder_under(PI, chord, [0.0, PI], [top(0.0), top(PI)]),
+        &format!(
+            "{KEPT_OUT}edge test:band:edge#high: the edge has a piece that keeps a control polygon about or through the axis"
+        ),
+    );
+}
+
+/// A loop whose refused NURBS edge comes before a chord that no parameter
+/// line holds is not covered, and the face keeps the message of an
+/// uncovered boundary.
+#[test]
+fn an_uncovered_loop_outweighs_a_refused_edge() {
+    let mut loop_ = outer([0.0, PI]);
+    loop_.chord = true;
+    let mut ir = face(Support::CYLINDER, Sense::Forward, &[loop_]);
+    let edge = ir
+        .geometry
+        .edges
+        .iter()
+        .position(|edge| edge.id.as_str().ends_with("outer.high"))
+        .expect("the high arc");
+    let curve = ir.geometry.edges[edge].curve().cloned().expect("a curve");
+    let carrier = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|record| record.id == curve)
+        .expect("the carrier");
+    carrier.geometry = CurveGeometry::Solved(tilted_cut(1.01, HEIGHT, 0.0, 2, [0.0, PI]));
+    let ring = ir.geometry.loops[0].coedges().to_vec();
+    let high = ring
+        .iter()
+        .position(|coedge| coedge.as_str().ends_with("outer.high"))
+        .expect("the high coedge");
+    let rotated = ring[high..].iter().chain(&ring[..high]).cloned().collect();
+    ir.geometry.loops[0].boundary =
+        LoopBoundary::Ring(LoopRing::new(rotated, Vec::new()).expect("a ring"));
+    assert_kept_out("uncovered and refused", &ir, UNCOVERED);
 }

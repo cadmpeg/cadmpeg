@@ -222,12 +222,16 @@ A declaration has this layout:
 | 0 | 16-byte class GUID |
 | 16 | `u32` declaration index, from `0` through `N` − 1 |
 | 20 | `u16` `1` |
-| 22 | `u16` `0xFFFF` |
+| 22 | `u16` relation word |
 | 24 | `u32` metadata word |
 | 28 | `u16` class-name byte count `n` |
 | 30 | ASCII class name of `n` bytes, ending with one zero byte |
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
+
+The relation word is `0xFFFF` or a finite code. It has the same suffix
+boundaries in both forms. The meaning of a finite code is open (DR-1258);
+the decoder reads the declaration and charges `feature.type-relation-unread`.
 
 The next declaration starts at offset 32 + `n` + `m`. The second section
 starts after the last declaration. It holds `K` compact records of 26 bytes,

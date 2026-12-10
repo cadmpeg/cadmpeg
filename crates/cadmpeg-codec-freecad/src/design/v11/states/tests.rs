@@ -408,6 +408,57 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
 }
 
 #[test]
+fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/freecad_fcstd/fixtures/named_constraint_0.21.2_P12a.FCStd"),
+    )
+    .unwrap();
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    let listed = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| &definition.bodies)
+        .collect::<std::collections::HashSet<_>>();
+    assert!(!listed.is_empty());
+    assert!(ir
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| listed.contains(&body.id)));
+    // The appearance state of the shapes left out is reported, not bound.
+    let code = crate::loss::FreecadLossCode::AppearanceStateNotTransferred
+        .note("")
+        .code;
+    assert!(decoded.report().losses.iter().any(|loss| loss.code == code
+        && loss
+            .message
+            .contains("are not transferred below the design depth")));
+    let records = super::record_ids(&ir.geometry)
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    for binding in &ir.model.appearance_bindings {
+        let value = json::to_value(&binding.target.entity).unwrap();
+        if let Some(id) = value["value"].as_str() {
+            if id.starts_with("fcstd:model:") && !id.contains(":product_definition#") {
+                assert!(records.contains(id), "{id}");
+            }
+        }
+    }
+}
+
+#[test]
 fn current_and_drained_states_close_over_a_shared_point() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();

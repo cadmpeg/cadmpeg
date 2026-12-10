@@ -318,8 +318,8 @@ pub(crate) enum SldprtLossCode {
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
     FeatureLoftGuidesUnresolved,
-    /// Extrusion keeps the travel its solid shows against the reversal flag its
-    /// record states.
+    /// Extrusion keeps the travel its solid shows against the reversal its
+    /// record states, by its flag or by the travel its depth dimension stores.
     FeatureExtrudeReversalContradicted,
     /// Extrusion travels against its profile normal on the reversal flag its
     /// record states alone: no solid that the decoder tests holds or contradicts that
@@ -370,6 +370,10 @@ pub(crate) enum SldprtLossCode {
     /// Compact curve records of one attribute disagree on orientation, so an
     /// edge on that curve has no range.
     GeometryCurveMarkerConflict,
+    /// Edges on a bounded-curve wrapper whose range ends match the edge
+    /// vertices in neither order take the range and direction of the part of
+    /// the curve between their vertices that the wrapper range holds.
+    GeometryWrapperRangeContainedAssumed,
     /// A derived pcurve parameter has multiple geometric candidates.
     GeometryPcurveAmbiguous,
     /// A NURBS surface solver exhausted its local work cap; the derived pcurve is skipped.
@@ -435,6 +439,8 @@ pub(crate) enum SldprtLossCode {
     TopologyFinLinkUnpairedAssumed,
     /// Referenced LOOP records have conflicting complete frames.
     TopologyLoopRecordAmbiguous,
+    /// FACE records of one identity have conflicting complete frames.
+    TopologyFaceRecordAmbiguous,
     /// Referenced VERTEX records lack a complete owner-verified frame or IR-supported tolerance.
     TopologyVertexRecordUnresolved,
     /// A NURBS edge's vertex range is off its bound surface; no pcurve is derived.
@@ -936,6 +942,9 @@ impl SldprtLossCode {
             Self::GeometryTolerantEdgeCurveUnread => "geometry.tolerant-edge-curve-unread",
             Self::GeometryPointRecordAmbiguous => "geometry.point-record-ambiguous",
             Self::GeometryCurveMarkerConflict => "geometry.curve-marker-conflict",
+            Self::GeometryWrapperRangeContainedAssumed => {
+                "geometry.wrapper-range-contained-assumed"
+            }
             Self::GeometryPcurveAmbiguous => "geometry.pcurve-ambiguous",
             Self::GeometrySurfaceSolverWorkCapped => "geometry.surface-solver-work-capped",
             Self::GeometrySplineLanesUnpaired => "geometry.spline-lanes-unpaired",
@@ -965,6 +974,7 @@ impl SldprtLossCode {
             Self::TopologyFinPartnerUnresolved => "topology.fin-partner-unresolved",
             Self::TopologyFinLinkUnpairedAssumed => "topology.fin-link-unpaired-assumed",
             Self::TopologyLoopRecordAmbiguous => "topology.loop-record-ambiguous",
+            Self::TopologyFaceRecordAmbiguous => "topology.face-record-ambiguous",
             Self::TopologyVertexRecordUnresolved => "topology.vertex-record-unresolved",
             Self::TopologyPcurveCarrierOffSurface => "topology.pcurve-carrier-off-surface",
             Self::GeometryParasolidNotTransferred => "geometry.parasolid-not-transferred",
@@ -1323,6 +1333,7 @@ impl SldprtLossCode {
             | Self::TopologyFinPartnerUnresolved
             | Self::TopologyFinLinkUnpairedAssumed
             | Self::TopologyLoopRecordAmbiguous
+            | Self::TopologyFaceRecordAmbiguous
             | Self::TopologyVertexRecordUnresolved
             | Self::TopologyPcurveCarrierOffSurface
             | Self::MaterialMetadataNotTransferred
@@ -1394,6 +1405,7 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
+            | Self::GeometryWrapperRangeContainedAssumed
             | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1559,6 +1571,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
+            | Self::GeometryWrapperRangeContainedAssumed
             | Self::GeometryCarrierDuplicateAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1574,6 +1587,7 @@ impl SldprtLossCode {
             | Self::TopologyFinRecordAmbiguous
             | Self::TopologyFinPartnerUnresolved
             | Self::TopologyLoopRecordAmbiguous
+            | Self::TopologyFaceRecordAmbiguous
             | Self::TopologyVertexRecordUnresolved => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyPcurveCarrierOffSurface => LossTaxonomy::PcurveOmitted,
             Self::GeometryCarrierApproximated | Self::GeometryIntersectionTerminatorAbsent => {
@@ -2042,6 +2056,7 @@ mod tests {
                 "geometry.tolerant-edge-curve-unread",
                 "geometry.point-record-ambiguous",
                 "geometry.curve-marker-conflict",
+                "geometry.wrapper-range-contained-assumed",
                 "geometry.pcurve-ambiguous",
                 "geometry.surface-solver-work-capped",
                 "geometry.spline-lanes-unpaired",
@@ -2069,6 +2084,7 @@ mod tests {
                 "topology.fin-partner-unresolved",
                 "topology.fin-link-unpaired-assumed",
                 "topology.loop-record-ambiguous",
+                "topology.face-record-ambiguous",
                 "topology.vertex-record-unresolved",
                 "topology.pcurve-carrier-off-surface",
                 "geometry.parasolid-not-transferred",
