@@ -341,27 +341,18 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
     }
 }
 
-/// Measure the faces the witness pass reads to settle `witnessed`, faces in
-/// `faces` that await a witness, so that it settles them as over every
-/// face. A tangent-edge or shared-sphere witness of a face reads its edge
-/// neighbours and, through those that await a witness too, theirs; a shell
-/// sign reads every face of a shell that the faces measured do not show
-/// open.
-#[allow(clippy::too_many_arguments)]
+/// Measure with `measure` the faces the witness pass reads to settle
+/// `witnessed`, faces in `faces` that await a witness, so that it settles
+/// them as over every face. A tangent-edge or shared-sphere witness of a
+/// face reads its edge neighbours and, through those that await a witness
+/// too, theirs; a shell sign reads every face of a shell that the faces
+/// measured do not show open.
 pub(super) fn measure_witness_neighbourhood<'ir>(
-    ctx: &DecodeContext<'_>,
-    pass: &PassAllowance,
-    workers: usize,
     owners: &Owners<'ir>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     witnessed: &[&'ir str],
     faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
-    measure: impl Fn(
-            &DecodeContext<'_>,
-            &ItemBudget<'_>,
-            &(&'ir str, &'ir Face),
-        ) -> Result<FaceResult<'ir>, ResourceLimit>
-        + Sync,
+    mut measure: impl FnMut(&[(&'ir str, &'ir Face)]) -> Result<Vec<FaceResult<'ir>>, ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
     let mut seen: BTreeSet<&'ir str> = witnessed.iter().copied().collect();
     // The shells whose openness the faces measured settle, once checked.
@@ -394,16 +385,7 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
             .filter(|id| !faces.contains_key(*id))
             .filter_map(|id| owners.face(id).map(|face| (*id, face)))
             .collect();
-        let measured = measured_until(
-            ctx,
-            pass,
-            ItemKind::Face,
-            workers,
-            &missing,
-            &measure,
-            Every,
-        )?;
-        for (&(id, _), (result, _)) in missing.iter().zip(measured) {
+        for (&(id, _), result) in missing.iter().zip(measure(&missing)?) {
             faces.insert(id, result);
         }
         frontier = next

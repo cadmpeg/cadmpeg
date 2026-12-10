@@ -669,14 +669,22 @@ impl<'ir> Measurer<'ir> {
             }
             if read < body_faces.len() && !cut.witnessed().is_empty() {
                 measure_witness_neighbourhood(
-                    ctx,
-                    &pass,
-                    workers,
                     owners,
                     &edges,
                     cut.witnessed(),
                     &mut faces,
-                    measure_face,
+                    |missing| {
+                        let measured = measured_until(
+                            ctx,
+                            &pass,
+                            ItemKind::Face,
+                            workers,
+                            missing,
+                            measure_face,
+                            Every,
+                        )?;
+                        Ok(measured.into_iter().map(|(result, _)| result).collect())
+                    },
                 )?;
             }
         }
