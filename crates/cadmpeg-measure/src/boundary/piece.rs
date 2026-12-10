@@ -112,11 +112,36 @@ pub(crate) struct Piece<'ir> {
     /// Per end, the parameter where the piece enters the allowance of a
     /// singular point and the lifted `u` it keeps from there to that end.
     held: [Option<(f64, f64)>; 2],
-    /// The parameters where the piece crosses an interior `v` knot.
-    knot_crossings: OnceCell<Vec<f64>>,
+    /// Per axis, the parameters where the piece crosses a knot line.
+    knot_crossings: [OnceCell<Vec<f64>>; 2],
     /// Cached unshifted samples keyed by `t.to_bits()` for inverted NURBS /
     /// extrusion curve pieces shared across area and flux quadratures.
     sample_cache: RefCell<FastMap<u64, Sample>>,
+}
+
+/// The knot values strictly between the coordinates `a` and `b`. On a
+/// periodic axis a knot counts at its first whole-period translate above
+/// the lower coordinate; a pair whose coordinates span more than a period
+/// may hide further crossings, which only leaves their kinks to the
+/// quadrature's subdivision.
+fn bracketed(values: &[f64], period: Option<f64>, a: f64, b: f64) -> Vec<f64> {
+    let low = if a < b { a } else { b };
+    values
+        .iter()
+        .filter_map(|&value| {
+            let value = match period {
+                Some(period) if period > 0.0 => {
+                    let mut shifted = value + ((low - value) / period).ceil() * period;
+                    if shifted <= low {
+                        shifted += period;
+                    }
+                    shifted
+                }
+                _ => value,
+            };
+            ((a < value && value < b) || (b < value && value < a)).then_some(value)
+        })
+        .collect()
 }
 
 impl<'ir> Piece<'ir> {
@@ -139,7 +164,7 @@ impl<'ir> Piece<'ir> {
             periods: [None, None],
             alpha: 0.0,
             held: [None, None],
-            knot_crossings: OnceCell::new(),
+            knot_crossings: [OnceCell::new(), OnceCell::new()],
             sample_cache: RefCell::new(fast_map()),
         }
     }
@@ -166,7 +191,7 @@ impl<'ir> Piece<'ir> {
             periods: chart.periods(),
             alpha: use_.alpha,
             held: [None, None],
-            knot_crossings: OnceCell::new(),
+            knot_crossings: [OnceCell::new(), OnceCell::new()],
             sample_cache: RefCell::new(fast_map()),
         }
     }
@@ -345,7 +370,7 @@ impl<'ir> Piece<'ir> {
             periods,
             alpha,
             held,
-            knot_crossings: OnceCell::new(),
+            knot_crossings: [OnceCell::new(), OnceCell::new()],
             sample_cache: RefCell::new(fast_map()),
         })))
     }
@@ -450,10 +475,11 @@ impl<'ir> Piece<'ir> {
                 duv: [to[0] - from[0], to[1] - from[1]],
             }),
             Source::Pcurve { span, .. } => {
-                let uv = self.pcurve_uv(span.uv(eval, t)?, t);
+                let (uv, duv) = span.uv_duv(eval, t)?;
+                let uv = self.pcurve_uv(uv, t);
                 Ok(Sample {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
-                    duv: span.duv(eval, t)?,
+                    duv,
                 })
             }
             Source::Curve(curve) => {
@@ -553,25 +579,33 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// The parameters where the piece's `v` crosses an interior `v` knot of
-    /// a NURBS chart, computed once per piece.
-    pub(crate) fn v_knot_crossings(
+    /// The parameters where the piece's `axis` coordinate crosses a knot
+    /// line of a NURBS chart, computed once per piece and axis. The interior
+    /// knots count on an open axis; on a periodic axis every knot of one
+    /// period counts at each of its whole-period translates.
+    pub(crate) fn knot_crossings(
         &self,
         eval: &Eval<'_, '_>,
         chart: &Chart<'_>,
+        axis: usize,
     ) -> Measure<Vec<f64>> {
-        if let Some(crossings) = self.knot_crossings.get() {
+        if let Some(crossings) = self.knot_crossings[axis].get() {
             return Ok(crossings.clone());
         }
         let Chart::Nurbs(nurbs) = chart else {
             return Ok(Vec::new());
         };
-        let [v0, v1] = nurbs.domain[1];
-        let mut knots = nurbs.v_breaks();
-        knots.retain(|knot| v0 < *knot && *knot < v1);
+        let [low, high] = nurbs.domain[axis];
+        let period = nurbs.periods[axis];
+        let mut knots = if axis == 0 {
+            nurbs.u_breaks()
+        } else {
+            nurbs.v_breaks()
+        };
+        knots.retain(|knot| (low < *knot || (period.is_some() && low == *knot)) && *knot < high);
         knots.dedup();
-        let crossings = self.crossings(eval, chart, 1, &knots)?;
-        Ok(self.knot_crossings.get_or_init(|| crossings).clone())
+        let crossings = self.crossings(eval, chart, axis, &knots, period)?;
+        Ok(self.knot_crossings[axis].get_or_init(|| crossings).clone())
     }
 
     /// The parameters where the piece's `axis` coordinate crosses one of
@@ -584,6 +618,7 @@ impl<'ir> Piece<'ir> {
         chart: &Chart<'_>,
         axis: usize,
         values: &[f64],
+        period: Option<f64>,
     ) -> Measure<Vec<f64>> {
         let (low, high) = (self.t0.min(self.t1), self.t0.max(self.t1));
         let resolution = KNOT_CROSSING_RESOLUTION * (high - low);
@@ -611,10 +646,7 @@ impl<'ir> Piece<'ir> {
         let mut crossings = Vec::new();
         for pair in samples.windows(2) {
             let [(ta, a), (tb, b)] = [pair[0], pair[1]];
-            for &value in values {
-                if !((a < value && value < b) || (b < value && value < a)) {
-                    continue;
-                }
+            for value in bracketed(values, period, a, b) {
                 let (mut t_old, mut f_old) = (ta, a - value);
                 let (mut t_new, mut f_new) = (tb, b - value);
                 for _ in 0..MAX_KNOT_CROSSING_STEPS {

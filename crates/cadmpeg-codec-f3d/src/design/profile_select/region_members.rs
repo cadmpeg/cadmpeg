@@ -122,6 +122,32 @@ fn resolve_with_bridge(
     Ok(profile)
 }
 
+pub(super) fn resolve_assumed_boundary(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(Option<PlanarProfileRef>, bool), CodecError> {
+    let bridged = resolve_arc_bridges(stream, profile, sketch, curves, entities, resolution)?;
+    if bridged.is_some() {
+        resolution.profile_work.finish_selection();
+        losses.push(
+            crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
+                .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
+        );
+        return Ok((bridged, true));
+    }
+    let selected =
+        resolve_later_curve_boundary(stream, profile, sketch, curves, entities, resolution)?;
+    if selected.is_some() {
+        resolution.profile_work.finish_selection();
+    }
+    Ok((selected, false))
+}
+
 /// The face that every curve of a member list bounds when curves that the
 /// list does not name also bound it, as a last fallback after `resolve`
 /// found no walk. Only a caller that accepts this assumption calls it.
@@ -273,9 +299,9 @@ pub(super) fn resolve_certified(
     for region in regions {
         for member in &region.members {
             let has_identity = curves.iter().any(|curve| {
-                crate::ids::native_stream(&curve.id) == Some(stream)
-                    && curve.owner_reference == Some(owner)
+                curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                    && crate::ids::native_stream(&curve.id) == Some(stream)
             });
             if !has_identity {
                 return Ok(None);
@@ -327,9 +353,9 @@ pub(super) fn resolve_stale(
         let mut members = Vec::new();
         for member in &region.members {
             let has_identity = curves.iter().any(|curve| {
-                crate::ids::native_stream(&curve.id) == Some(stream)
-                    && curve.owner_reference == Some(owner)
+                curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
+                    && crate::ids::native_stream(&curve.id) == Some(stream)
             });
             if has_identity {
                 let Some(entity) = sketch_profile_member_entity(

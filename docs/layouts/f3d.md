@@ -1693,6 +1693,17 @@ Spec §3.1 · layout: byte offsets · size: 95 B
 | 80 | 4 | `group_count` | `u32` | little | spec | Offset 80 stores u32 one · value `1` |
 | 84 | 11 | `group_reference` | `bytes[11]` | little | spec | offset 84 stores the marked body-group reference |
 
+## `scale_axis_owner_modern_head`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A modern owner-backed per-axis Scale stores zero bytes at offsets 11 through 19 |
+| 11 | 9 | `leading_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 11 through 19, u32 factor kind `1` at offset 20 |
+| 20 | 4 | `factor_kind` | `u32` | little | spec | u32 factor kind `1` at offset 20 · value `1` |
+| 24 | 9 | `trailing_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 24 through 32 |
+
 ## `scale_legacy_uniform_tail`
 
 Spec §3.1 · layout: byte offsets · size: 78 B
@@ -14238,6 +14249,23 @@ Parsed by:
 | 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 | 23 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 
+## `edge_flange_reference_side_v7`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets are relative to the reference-side discriminator.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reference_side` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `4` |
+| 4 | 11 | `side_zero` | `bytes[11]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 23 | 4 | `radius_control_code` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `2` |
+| 27 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+
 ## `edge_flange_reference_groups_short`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -17410,6 +17438,23 @@ Unstated regions:
 
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
 - `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
+
+## `joint_origin_direct_carrier_421`
+
+Spec §3.1 · layout: byte offsets · size: 421 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 410 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
+- `197..410` (213 B): Carrier fields outside the solved-frame prefix and backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 

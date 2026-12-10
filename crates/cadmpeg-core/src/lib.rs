@@ -15,6 +15,8 @@ pub mod convert;
 pub mod decode;
 pub mod dialect;
 #[doc(hidden)]
+pub mod digest_stream;
+#[doc(hidden)]
 pub mod distinct_keys;
 pub mod error;
 #[doc(hidden)]

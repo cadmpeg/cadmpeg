@@ -706,3 +706,19 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
         report.losses()
     );
 }
+
+#[test]
+fn derived_reference_uses_nested_bundle_with_external_entry_present() {
+    let bytes = changed(&fixture("derived"), |name, value| {
+        if name == "manifest.json" {
+            value["external_format"] = json!(1);
+            value["external"] = json!([{"documentId":"111111111111111111111111","elementId":"444444444444444444444444","versionId":"222222222222222222222222","fetched":"external/0"}]);
+        }
+    });
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(
+        design_kinds(&model),
+        ["sketch", "extrude", "stored", "combine"]
+    );
+    assert!(!has_unsupported(&report));
+}

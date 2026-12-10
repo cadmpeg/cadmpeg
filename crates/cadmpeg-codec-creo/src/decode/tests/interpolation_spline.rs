@@ -1732,6 +1732,7 @@ fn only_body_evidence_or_a_new_body_sweep_establishes_prior_material() {
     let mut chamfer = feature(Operation::Chamfer(Chamfer {
         edges: Operand::Unread,
         distance: None,
+        distance_from_dimension: false,
     }));
     assert!(!preceding_features_establish_body(std::slice::from_ref(
         &chamfer

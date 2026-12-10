@@ -6,7 +6,7 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -293,6 +293,22 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
+    let mut member_scope_histories = std::collections::HashMap::new();
+    for (prefix, (_, member)) in &histories {
+        let Some(key) = prefix.strip_suffix('@') else {
+            continue;
+        };
+        let map = |id: &str| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            members.map(&scoped).unwrap_or(scoped)
+        };
+        member_scope_histories.extend(
+            member
+                .scope_histories
+                .iter()
+                .map(|(id, history)| (map(id), map(history))),
+        );
+    }
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
@@ -312,6 +328,7 @@ fn finalize_result(
                         document: None,
                         walk,
                         retain_member_scopes: true,
+                        member_scope_histories: Some(&member_scope_histories),
                     },
                     losses,
                 )?;
@@ -342,7 +359,15 @@ fn finalize_result(
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
-    if let Some((session, root)) = root {
+    let walks_states = ctx.wants(Product::StoredStates);
+    if !walks_states {
+        projected.states_omitted |= projected.member_scopes.iter().any(|(prefix, _)| {
+            histories
+                .keys()
+                .any(|old| members.map_prefix(old).as_ref().unwrap_or(old) == prefix)
+        });
+    }
+    if let Some((session, root)) = root.filter(|_| walks_states) {
         let mut records = ir
             .native
             .namespace("f3d")
@@ -429,9 +454,19 @@ fn finalize_result(
                         )
                     });
                 match result {
-                    Ok((carried, projected_ends)) => {
-                        projected.carried.extend(carried);
-                        projected.line_endpoints += projected_ends;
+                    Ok(projection) => {
+                        projected.carried.extend(projection.carried);
+                        projected.line_endpoints += projection.projected_ends;
+                        projected.marks.extend(projection.marks);
+                        crate::design_v11::state_picks::resolve(
+                            &mut ir,
+                            &records,
+                            &scope.definition,
+                            &scopes,
+                            &projected.bound_move_faces,
+                            &mut projected.marks,
+                            &mut body.losses,
+                        )?;
                     }
                     Err(error) => body
                         .losses
@@ -442,6 +477,9 @@ fn finalize_result(
                 }
             }
         }
+    }
+    if projected.states_omitted {
+        body.omit(Product::StoredStates);
     }
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::decode::geometry_admission::record_projected(

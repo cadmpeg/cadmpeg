@@ -11,11 +11,9 @@
 //! section from where the accepted prefix ends, so the records, diagnostics,
 //! charges and any refusal are those of a serial parse.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
 
-use super::{ParseDiagnostic, Parser, RawRecord};
+use super::{DataRecords, ParseDiagnostic, Parser, RawRecord};
 use crate::lex::{Token, TokenKind};
 
 /// Sections shorter than this are parsed on the calling thread alone.
@@ -52,11 +50,7 @@ impl Parser<'_, '_, '_> {
     /// on several threads and leaves the parser after it, as the serial loop
     /// would. Leaves the parser where it is when the section is short, the
     /// host runs one thread, or the first range cannot be used.
-    pub(super) fn parse_data_ranges(
-        &mut self,
-        records: &mut BTreeMap<u64, RawRecord>,
-        stated: &mut BTreeSet<u64>,
-    ) {
+    pub(super) fn parse_data_ranges(&mut self, records: &mut DataRecords) {
         if !self.parallel_data
             || !matches!(
                 self.current.as_ref().map(|token| &token.kind),
@@ -103,7 +97,7 @@ impl Parser<'_, '_, '_> {
                 parse.current.as_ref().map(|token| &token.kind),
                 Some(TokenKind::Name(name)) if name == "ENDSEC"
             );
-            let new_names = disjoint_from_set(&parse.names, stated)
+            let new_names = parse.names.iter().all(|&name| !records.is_stated(name))
                 && accepted_names
                     .iter()
                     .all(|names| disjoint(&parse.names, names));
@@ -123,18 +117,8 @@ impl Parser<'_, '_, '_> {
                 .map_or(input.len(), |token| token.span.start);
             resume = Some((parse.current, parse.last_end, parse.lexer_at));
         }
-        let mut parsed = Vec::with_capacity(accepted.iter().map(Vec::len).sum());
         for range in accepted {
-            parsed.extend(range);
-        }
-        if stated.is_empty() {
-            *stated = parsed.iter().map(|(id, _)| *id).collect();
-            *records = parsed.into_iter().collect();
-        } else {
-            for (id, record) in parsed {
-                stated.insert(id);
-                records.insert(id, record);
-            }
+            records.extend(range);
         }
         if let Some((current, last_end, lexer_at)) = resume {
             self.lexer.seek(lexer_at);
@@ -180,15 +164,6 @@ fn parse_range(
         current: parser.current,
         trace,
     })
-}
-
-/// Whether no name of the ascending `names` is in `set`.
-fn disjoint_from_set(names: &[u64], set: &BTreeSet<u64>) -> bool {
-    let (Some(&lowest), Some(&highest)) = (names.first(), names.last()) else {
-        return true;
-    };
-    set.range(lowest..=highest)
-        .all(|name| names.binary_search(name).is_err())
 }
 
 /// Whether the ascending `left` and `right` share no name.

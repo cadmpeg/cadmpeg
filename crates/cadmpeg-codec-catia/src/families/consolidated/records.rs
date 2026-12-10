@@ -1683,6 +1683,7 @@ fn resolve_consolidated_edge_blocks(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_consolidated_edge_blocks_from_records(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1699,123 +1700,244 @@ pub(crate) fn resolve_selected_consolidated_edge_blocks(
     include: impl Fn(&ConsolidatedEdgeBlock) -> bool,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<ResolvedConsolidatedEdgeBlock>, cadmpeg_core::CodecError> {
-    let blocks = consolidated_edge_blocks_from_records(data, records)
-        .into_iter()
-        .filter(include)
-        .collect::<Vec<_>>();
-    if blocks.is_empty() {
-        return Ok(Vec::new());
+    let resolved = ResolvedEdgeBlocks::resolve(ctx, data, records, include)?;
+    resolved.push_surface_refusals(&resolved.blocks, refusal);
+    Ok(resolved.blocks)
+}
+
+/// The consolidated edge blocks of one record list with their carrier
+/// bindings, and the refusal notes of each `a5 03 34` surface record.
+struct ResolvedEdgeBlocks {
+    blocks: Vec<ResolvedConsolidatedEdgeBlock>,
+    surface_refusals: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+impl ResolvedEdgeBlocks {
+    /// The blocks that `include` accepts. Pushes to `refusal` the notes that
+    /// a resolution of only those blocks pushes: the refusal notes of each
+    /// surface record that one of them binds, in surface record order.
+    fn selected(
+        &self,
+        include: impl Fn(&ConsolidatedEdgeBlock) -> bool,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Vec<ResolvedConsolidatedEdgeBlock> {
+        let selected = self
+            .blocks
+            .iter()
+            .filter(|resolved| include(&resolved.block))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.push_surface_refusals(&selected, refusal);
+        selected
     }
-    let mut surfaces = Vec::new();
-    let mut surface_refusals = BTreeMap::new();
-    for record in records.iter().filter(|record| {
-        record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
-    }) {
-        let mut local = crate::nurbs::LaneRefusals::new();
-        let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
-        let notes = local.take_notes();
-        if !notes.is_empty() {
-            surface_refusals
-                .entry(record.byte_offset())
-                .or_insert_with(Vec::new)
-                .extend(notes);
-        }
-        surfaces.extend(decoded);
-    }
-    let points = object_stream_vertices_from_records(data, records);
-    let standalone = (b2_cylinders_from_records(data, records)).collect::<Vec<_>>();
-    let circles = (b2_circles_from_records(data, records)).collect::<Vec<_>>();
-    let cones = (b2_cones_from_records(data, records)).collect::<Vec<_>>();
-    let spheres = (b2_spheres_from_records(data, records)).collect::<Vec<_>>();
-    let tori = (b2_tori_from_records(data, records)).collect::<Vec<_>>();
-    let planes = b2_plane_carriers_from_records(data, records);
-    let mut point_grid = PointGrid3::new(2e-3);
-    for (index, point) in points.iter().enumerate() {
-        point_grid.insert(point.get(), index);
-    }
-    let carriers = ConsolidatedCarriers::new(
-        &standalone,
-        &circles,
-        &cones,
-        &spheres,
-        &tori,
-        &planes,
-        &surfaces,
-    );
-    let mut resolved = Vec::new();
-    let mut used_nurbs_positions = std::collections::BTreeSet::new();
-    for block in blocks {
-        let mut supports = [None, None];
-        for side in [0, 1] {
-            supports[side] =
-                resolve_side_support(ctx, &block.pcurves[side], &point_grid, &carriers)?;
-        }
-        for anchor_side in [0, 1] {
-            let partner = 1 - anchor_side;
-            if supports[partner].is_some() {
-                continue;
+
+    fn push_surface_refusals(
+        &self,
+        blocks: &[ResolvedConsolidatedEdgeBlock],
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) {
+        let used = blocks
+            .iter()
+            .flat_map(|resolved| resolved.supports.iter().flatten())
+            .filter_map(|binding| match *binding {
+                ConsolidatedSupportBinding::NurbsCarrier { pos, .. } => Some(pos),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for pos in used {
+            if let Some(notes) = self.surface_refusals.get(&pos) {
+                refusal.extend(notes.iter().cloned());
             }
-            let Some(binding) = supports[anchor_side].as_ref() else {
-                continue;
-            };
-            let Some(anchor_points) =
-                support_points(ctx, binding, &block.pcurves[anchor_side], &carriers)?
-            else {
-                continue;
-            };
-            let partner_points = block.pcurves[partner]
-                .sites
-                .iter()
-                .map(|site| site.point.get())
-                .collect::<Vec<_>>();
-            let mut winners = Vec::new();
-            for surface in &surfaces {
-                if let Some(offset) = nurbs_carrier_offset_surface(
-                    ctx,
-                    &surface.geometry,
-                    &partner_points,
-                    &anchor_points,
-                )? {
-                    winners.push(ConsolidatedSupportBinding::NurbsCarrier {
-                        pos: surface.pos,
-                        offset,
-                    });
-                    if winners.len() > 1 {
-                        break;
+        }
+    }
+
+    fn resolve(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        data: &[u8],
+        records: &[ConsolidatedRecord],
+        include: impl Fn(&ConsolidatedEdgeBlock) -> bool,
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        let blocks = consolidated_edge_blocks_from_records(data, records)
+            .into_iter()
+            .filter(include)
+            .collect::<Vec<_>>();
+        if blocks.is_empty() {
+            return Ok(Self {
+                blocks: Vec::new(),
+                surface_refusals: BTreeMap::new(),
+            });
+        }
+        let mut surfaces = Vec::new();
+        let mut surface_refusals = BTreeMap::new();
+        for record in records.iter().filter(|record| {
+            record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
+        }) {
+            let mut local = crate::nurbs::LaneRefusals::new();
+            let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
+            let notes = local.take_notes();
+            if !notes.is_empty() {
+                surface_refusals
+                    .entry(record.byte_offset())
+                    .or_insert_with(Vec::new)
+                    .extend(notes);
+            }
+            surfaces.extend(decoded);
+        }
+        let points = object_stream_vertices_from_records(data, records);
+        let standalone = (b2_cylinders_from_records(data, records)).collect::<Vec<_>>();
+        let circles = (b2_circles_from_records(data, records)).collect::<Vec<_>>();
+        let cones = (b2_cones_from_records(data, records)).collect::<Vec<_>>();
+        let spheres = (b2_spheres_from_records(data, records)).collect::<Vec<_>>();
+        let tori = (b2_tori_from_records(data, records)).collect::<Vec<_>>();
+        let planes = b2_plane_carriers_from_records(data, records);
+        let mut point_grid = PointGrid3::new(2e-3);
+        for (index, point) in points.iter().enumerate() {
+            point_grid.insert(point.get(), index);
+        }
+        let carriers = ConsolidatedCarriers::new(
+            &standalone,
+            &circles,
+            &cones,
+            &spheres,
+            &tori,
+            &planes,
+            &surfaces,
+        );
+        let mut resolved = Vec::new();
+        for block in blocks {
+            let mut supports = [None, None];
+            for side in [0, 1] {
+                supports[side] =
+                    resolve_side_support(ctx, &block.pcurves[side], &point_grid, &carriers)?;
+            }
+            for anchor_side in [0, 1] {
+                let partner = 1 - anchor_side;
+                if supports[partner].is_some() {
+                    continue;
+                }
+                let Some(binding) = supports[anchor_side].as_ref() else {
+                    continue;
+                };
+                let Some(anchor_points) =
+                    support_points(ctx, binding, &block.pcurves[anchor_side], &carriers)?
+                else {
+                    continue;
+                };
+                let partner_points = block.pcurves[partner]
+                    .sites
+                    .iter()
+                    .map(|site| site.point.get())
+                    .collect::<Vec<_>>();
+                let mut winners = Vec::new();
+                for surface in &surfaces {
+                    if let Some(offset) = nurbs_carrier_offset_surface(
+                        ctx,
+                        &surface.geometry,
+                        &partner_points,
+                        &anchor_points,
+                    )? {
+                        winners.push(ConsolidatedSupportBinding::NurbsCarrier {
+                            pos: surface.pos,
+                            offset,
+                        });
+                        if winners.len() > 1 {
+                            break;
+                        }
                     }
                 }
+                if let [winner] = winners.as_slice() {
+                    supports[partner] = Some(*winner);
+                }
             }
-            if let [winner] = winners.as_slice() {
-                supports[partner] = Some(*winner);
+            if supports.iter().all(Option::is_none) {
+                if let Some(winner) = unique_agreeing_nurbs_pair(ctx, &block, &surfaces, &carriers)?
+                {
+                    supports = winner.map(Some);
+                }
             }
+            let shared_loci = resolved_support_loci(ctx, &block, &supports, &carriers)?;
+            let endpoint_loci = shared_loci
+                .as_ref()
+                .and_then(|points| Some([*points.first()?, *points.last()?]));
+            resolved.push(ResolvedConsolidatedEdgeBlock {
+                block,
+                supports,
+                shared_loci,
+                endpoint_loci,
+            });
         }
-        if supports.iter().all(Option::is_none) {
-            if let Some(winner) = unique_agreeing_nurbs_pair(ctx, &block, &surfaces, &carriers)? {
-                supports = winner.map(Some);
-            }
-        }
-        let shared_loci = resolved_support_loci(ctx, &block, &supports, &carriers)?;
-        let endpoint_loci = shared_loci
-            .as_ref()
-            .and_then(|points| Some([*points.first()?, *points.last()?]));
-        for binding in supports.iter().flatten() {
-            if let ConsolidatedSupportBinding::NurbsCarrier { pos, .. } = *binding {
-                used_nurbs_positions.insert(pos);
-            }
-        }
-        resolved.push(ResolvedConsolidatedEdgeBlock {
-            block,
-            supports,
-            shared_loci,
-            endpoint_loci,
-        });
+        Ok(ResolvedEdgeBlocks {
+            blocks: resolved,
+            surface_refusals,
+        })
     }
-    for pos in used_nurbs_positions {
-        if let Some(notes) = surface_refusals.remove(&pos) {
-            refusal.extend(notes);
+}
+
+/// One decode's resolution of every edge block of its consolidated records,
+/// shared by the decode routes and the native records. It answers only for
+/// the image and record list that it resolved.
+#[derive(Default)]
+pub(crate) struct EdgeBlockCache(std::sync::OnceLock<CachedEdgeBlocks>);
+
+struct CachedEdgeBlocks {
+    /// Address and length of the resolved image.
+    image: (usize, usize),
+    records: Vec<ConsolidatedRecord>,
+    resolved: ResolvedEdgeBlocks,
+}
+
+impl EdgeBlockCache {
+    /// Every edge block of `records` in `data`, with the notes that its
+    /// resolution pushes to `refusal`. The first call keeps its resolution.
+    pub(crate) fn resolve_all(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        data: &[u8],
+        records: &[ConsolidatedRecord],
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Result<Vec<ResolvedConsolidatedEdgeBlock>, cadmpeg_core::CodecError> {
+        if let Some(resolved) = self.get(data, records) {
+            return Ok(resolved.selected(|_| true, refusal));
+        }
+        let resolved = ResolvedEdgeBlocks::resolve(ctx, data, records, |_| true)?;
+        let blocks = resolved.selected(|_| true, refusal);
+        if self.0.get().is_none() {
+            self.0.get_or_init(|| CachedEdgeBlocks {
+                image: image_key(data),
+                records: records.to_vec(),
+                resolved,
+            });
+        }
+        Ok(blocks)
+    }
+
+    /// The edge blocks that `include` accepts, as
+    /// [`resolve_selected_consolidated_edge_blocks`] resolves them. Reads the
+    /// kept resolution when it covers the same image and records.
+    pub(crate) fn resolve_selected(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        data: &[u8],
+        records: &[ConsolidatedRecord],
+        include: impl Fn(&ConsolidatedEdgeBlock) -> bool,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Result<Vec<ResolvedConsolidatedEdgeBlock>, cadmpeg_core::CodecError> {
+        match self.get(data, records) {
+            Some(resolved) => Ok(resolved.selected(include, refusal)),
+            None => resolve_selected_consolidated_edge_blocks(ctx, data, records, include, refusal),
         }
     }
-    Ok(resolved)
+
+    fn get(&self, data: &[u8], records: &[ConsolidatedRecord]) -> Option<&ResolvedEdgeBlocks> {
+        self.0
+            .get()
+            .filter(|cached| cached.image == image_key(data) && cached.records == records)
+            .map(|cached| &cached.resolved)
+    }
+}
+
+fn image_key(data: &[u8]) -> (usize, usize) {
+    (data.as_ptr().addr(), data.len())
 }
 
 fn resolve_side_support(

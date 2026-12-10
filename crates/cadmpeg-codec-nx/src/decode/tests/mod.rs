@@ -6,7 +6,7 @@ use cadmpeg_ir::codec::DecodeOptions;
 
 fn options_at(depth: DecodeDepth) -> DecodeOptions {
     DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..DecodeOptions::default()
     }
 }

@@ -93,6 +93,14 @@ mod surface_derivative_context;
 mod surface_parameter_bounds;
 mod variable_blend;
 
+thread_local! {
+    /// While set, an evaluation pays no work in one charge: an inversion
+    /// reuses no kept local surface evaluation, and each sum, span and basis
+    /// charges each step as it goes.
+    pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
 /// A contact track through `point` whose track tangent is `tangent`: the

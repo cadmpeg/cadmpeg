@@ -23,7 +23,9 @@ use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use super::{FastMap, FastSet};
 
 use super::{id, AsmBrep};
 const EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9: f64 = 1.0e-9;
@@ -1052,7 +1054,7 @@ fn point_sum_difference(first: Point3, second: Point3, subtract: Point3) -> Poin
 pub(super) fn clamp_edge_ranges_to_carrier_domains(
     out: &mut AsmBrep,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let domains: HashMap<&str, [f64; 2]> = out
+    let domains: FastMap<&str, [f64; 2]> = out
         .curves
         .iter()
         .filter_map(|curve| match &curve.geometry {
@@ -1063,7 +1065,7 @@ pub(super) fn clamp_edge_ranges_to_carrier_domains(
             }
             _ => None,
         })
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     for edge in &mut out.edges {
         let Some([mut start, mut end]) = edge.param_range().map(FiniteVector::get) else {
             continue;
@@ -1097,7 +1099,7 @@ pub fn faced_body_kind<'a>(
     uses: impl IntoIterator<Item = (&'a EdgeId, Sense)>,
     collapsed: impl Fn(&EdgeId) -> bool,
 ) -> BodyKind {
-    let mut balance = HashMap::<&EdgeId, (usize, usize)>::new();
+    let mut balance = FastMap::<&EdgeId, (usize, usize)>::default();
     for (edge, sense) in uses {
         if collapsed(edge) {
             continue;
@@ -1127,10 +1129,10 @@ pub fn faced_body_kind<'a>(
 pub(super) fn collapsed_edges(
     records: &[Record],
     by_index: &HashMap<i64, &Record>,
-    kept_edges: &HashSet<i64>,
+    kept_edges: &FastSet<i64>,
     format: IdFormat,
-) -> Result<HashSet<EdgeId>, cadmpeg_core::CodecError> {
-    let mut collapsed = HashSet::new();
+) -> Result<FastSet<EdgeId>, cadmpeg_core::CodecError> {
+    let mut collapsed = FastSet::default();
     for record in records {
         if !is_edge_record(record) {
             continue;
@@ -1175,7 +1177,7 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
             let index = i64::try_from(record.index).ok()?;
             Some((EdgeId::from(id(format, index)), (index, record.index)))
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     if point_edges.is_empty() {
         return;
     }
@@ -1183,12 +1185,12 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         .points
         .iter()
         .map(|point| (&point.id, point.position()))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let vertex_positions = out
         .vertices
         .iter()
         .filter_map(|vertex| Some((&vertex.id, *positions.get(&vertex.point)?)))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut out.edges {
         let Some(&(index, record)) = point_edges.get(&edge.id) else {
@@ -1223,16 +1225,16 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
     }
 }
 
-pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &HashSet<EdgeId>) {
-    let mut shell_bodies = HashMap::new();
+pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {
+    let mut shell_bodies = FastMap::default();
     for region in &out.regions {
         for shell in region.stated_shells() {
             shell_bodies.insert(shell, &region.body);
         }
     }
-    let mut body_has_faces = HashSet::new();
-    let mut body_has_wires = HashSet::new();
-    let mut face_bodies = HashMap::new();
+    let mut body_has_faces = FastSet::default();
+    let mut body_has_wires = FastSet::default();
+    let mut face_bodies = FastMap::default();
     for shell in &out.shells {
         let Some(body) = shell_bodies.get(&shell.id).copied() else {
             continue;
@@ -1259,9 +1261,9 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &HashSet<EdgeId>
         .iter()
         .filter(|sidedness| sidedness.containment.is_some())
         .map(|sidedness| &sidedness.face)
-        .collect::<HashSet<_>>();
-    let mut body_has_bounded_faces = HashSet::new();
-    let mut loop_bodies = HashMap::new();
+        .collect::<FastSet<_>>();
+    let mut body_has_bounded_faces = FastSet::default();
+    let mut loop_bodies = FastMap::default();
     for face in &out.faces {
         let Some(body) = face_bodies.get(&face.id).copied() else {
             continue;
@@ -1274,7 +1276,7 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &HashSet<EdgeId>
             loop_bodies.insert(loop_id, body);
         }
     }
-    let mut coedge_bodies = HashMap::new();
+    let mut coedge_bodies = FastMap::default();
     for loop_ in &out.loops {
         let Some(body) = loop_bodies.get(&loop_.id).copied() else {
             continue;
@@ -1283,7 +1285,7 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &HashSet<EdgeId>
             coedge_bodies.insert(coedge, body);
         }
     }
-    let mut body_uses = HashMap::<_, Vec<(&EdgeId, Sense)>>::new();
+    let mut body_uses = FastMap::<_, Vec<(&EdgeId, Sense)>>::default();
     for coedge in &out.coedges {
         if let Some(body) = coedge_bodies.get(&coedge.id).copied() {
             body_uses

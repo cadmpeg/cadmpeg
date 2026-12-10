@@ -13,6 +13,7 @@ mod brep_counts;
 mod design_v11;
 mod distance_joints;
 mod free_vertex_incidence;
+mod geometry_depth;
 mod geometry_topology;
 mod gui_expand;
 mod measured_geometry;
@@ -232,7 +233,7 @@ fn compatibility_and_refusal_pipeline_keeps_states_atomic() {
                 "<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"0\"/></Document>",
             )),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -454,7 +455,7 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
         .decode(
             &mut Cursor::new(bytes.clone()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

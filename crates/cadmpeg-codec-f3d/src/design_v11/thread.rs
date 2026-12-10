@@ -88,7 +88,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    hole.native_options.extend(options(stored));
+    if stored.external() != Some(false) {
+        hole.native_options.extend(options(stored));
+    }
 }
 
 /// Note what the operation does not state of the thread of `scope`.

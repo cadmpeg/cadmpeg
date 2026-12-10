@@ -5,6 +5,7 @@ use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::num::NonZeroU32;
 
+use super::claims::Claims;
 use super::reference::{first_matching, references};
 use super::{named_parameter, record_values, RecordExt, ValueExt};
 use cadmpeg_core::decode::DecodeContext;
@@ -84,7 +85,7 @@ pub(super) fn decode(
     if !exchange.has_entity_matching(is_pmi_entity_name) {
         return Ok(StageOutcome {
             value: Outcome::default(),
-            claims: HashSet::new(),
+            claims: Claims::default(),
             losses: Vec::new(),
             notes: Vec::new(),
         });
@@ -874,7 +875,7 @@ pub(super) fn decode(
     });
     Ok(StageOutcome {
         value: presentations,
-        claims: typed,
+        claims: typed.into(),
         losses,
         notes: Vec::new(),
     })

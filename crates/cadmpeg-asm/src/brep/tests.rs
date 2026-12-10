@@ -13,7 +13,7 @@ use super::geometry::{
 use super::records::{self, BodyNativeKey};
 use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
 use super::{
-    decode_with_purpose, id, inherited_attribute_target, AsmBrep, DecodePurpose, Reachable,
+    decode_with_purpose, id, inherited_attribute_target, AsmBrep, DecodePurpose, FastSet, Reachable,
 };
 use crate::ids::IdFormat;
 use crate::kernel_header::RefWidth;
@@ -509,7 +509,7 @@ fn saved_top_level_edge_projects_as_a_wire_body() {
     assert_eq!(brep.shells.len(), 1);
     assert_eq!(
         brep.shells[0].wire_edges().cloned().collect::<Vec<_>>(),
-        vec![EdgeId::mint(id(FORMAT, 1).into_string()).expect("identity grammar")]
+        vec![EdgeId::mint(id(FORMAT, 1).as_str()).expect("identity grammar")]
     );
     assert_eq!(brep.edges.len(), 1);
     assert_eq!(brep.vertices.len(), 2);
@@ -594,7 +594,7 @@ End-of-ASM-data \n";
 }
 
 fn edge_by_record(brep: &AsmBrep, index: i64) -> &cadmpeg_ir::topology::Edge {
-    let edge = EdgeId::mint(id(FORMAT, index).into_string()).expect("identity grammar");
+    let edge = EdgeId::mint(id(FORMAT, index).as_str()).expect("identity grammar");
     brep.edges
         .iter()
         .find(|candidate| candidate.id == edge)
@@ -967,11 +967,11 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
     let face_id = FaceId::mint("test:model:face#0").expect("identity grammar");
     let mut brep = AsmBrep {
         shells: vec![Shell::new(
-            ShellId::mint(id(FORMAT, 3).into_string()).expect("identity grammar"),
+            ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar"),
             RegionId::mint("test:model:region#0").expect("identity grammar"),
         )],
         loops: vec![Loop {
-            id: LoopId::mint(id(FORMAT, 4).into_string()).expect("identity grammar"),
+            id: LoopId::mint(id(FORMAT, 4).as_str()).expect("identity grammar"),
             face: face_id,
             boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
                 cadmpeg_ir::topology::LoopRing::new(
@@ -989,7 +989,7 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
     let reach = Reachable {
-        loops: HashSet::from([4]),
+        loops: FastSet::from_iter([4]),
         ..Reachable::default()
     };
 
@@ -1003,14 +1003,14 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         .iter()
         .any(|attribute| attribute.target.entity
             == AttributeTarget::Shell(
-                ShellId::mint(id(FORMAT, 3).into_string()).expect("identity grammar")
+                ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar")
             )));
     assert!(brep
         .attributes
         .iter()
         .any(|attribute| attribute.target.entity
             == AttributeTarget::Loop(
-                LoopId::mint(id(FORMAT, 4).into_string()).expect("identity grammar")
+                LoopId::mint(id(FORMAT, 4).as_str()).expect("identity grammar")
             )));
 }
 
@@ -1063,7 +1063,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
-    let body_id = BodyId::mint(id(FORMAT, 1).into_string()).expect("identity grammar");
+    let body_id = BodyId::mint(id(FORMAT, 1).as_str()).expect("identity grammar");
     let mut brep = AsmBrep {
         bodies: vec![Body {
             id: body_id.clone(),
@@ -1075,7 +1075,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             unstated: None,
         }],
         regions: vec![Region::new(
-            RegionId::mint(id(FORMAT, 2).into_string()).expect("identity grammar"),
+            RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar"),
             body_id.clone(),
             Vec::new(),
         )],
@@ -1150,7 +1150,7 @@ fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect::<HashMap<_, _>>();
-    let kept = [4, 5].into_iter().collect::<HashSet<_>>();
+    let kept = [4, 5].into_iter().collect::<FastSet<_>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
 
     assert_eq!(
@@ -1265,8 +1265,8 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
         .collect::<HashMap<_, _>>();
     let mut brep = AsmBrep::default();
     let reach = Reachable {
-        edges: HashSet::from([1]),
-        vertices: HashSet::from([2, 3]),
+        edges: FastSet::from_iter([1]),
+        vertices: FastSet::from_iter([2, 3]),
         ..Reachable::default()
     };
 
@@ -1329,8 +1329,8 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
             .map(|record| (i64::try_from(record.index).expect("index fits"), record))
             .collect::<HashMap<_, _>>();
         let reach = Reachable {
-            edges: HashSet::from([1]),
-            vertices: HashSet::from([2, 3]),
+            edges: FastSet::from_iter([1]),
+            vertices: FastSet::from_iter([2, 3]),
             ..Reachable::default()
         };
         let mut brep = AsmBrep::default();
@@ -1576,12 +1576,17 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
 
-    let collapsed = collapsed_edges(&records, &by_index, &HashSet::from([1, 2, 3, 4]), FORMAT)
-        .expect("edge indices fit");
+    let collapsed = collapsed_edges(
+        &records,
+        &by_index,
+        &FastSet::from_iter([1, 2, 3, 4]),
+        FORMAT,
+    )
+    .expect("edge indices fit");
 
     assert_eq!(
         collapsed,
-        HashSet::from([EdgeId::from(id(FORMAT, 1)), EdgeId::from(id(FORMAT, 2))])
+        FastSet::from_iter([EdgeId::from(id(FORMAT, 1)), EdgeId::from(id(FORMAT, 2))])
     );
 }
 
@@ -1592,10 +1597,10 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     use cadmpeg_ir::ids::{BodyId, SurfaceId};
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense};
 
-    let body_id = BodyId::mint(id(FORMAT, 1).into_string()).expect("identity grammar");
-    let region_id = RegionId::mint(id(FORMAT, 2).into_string()).expect("identity grammar");
-    let shell_id = ShellId::mint(id(FORMAT, 3).into_string()).expect("identity grammar");
-    let face_id = FaceId::mint(id(FORMAT, 4).into_string()).expect("identity grammar");
+    let body_id = BodyId::mint(id(FORMAT, 1).as_str()).expect("identity grammar");
+    let region_id = RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar");
+    let shell_id = ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar");
+    let face_id = FaceId::mint(id(FORMAT, 4).as_str()).expect("identity grammar");
     // One full torus face: no loops, so no edges to count.
     let mut brep = AsmBrep {
         bodies: vec![Body {
@@ -1616,7 +1621,7 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         faces: vec![Face {
             id: face_id.clone(),
             shell: shell_id,
-            surface: SurfaceId::mint(id(FORMAT, 5).into_string()).expect("identity grammar"),
+            surface: SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),
             sense: Sense::Forward,
             loops: FaceLoops::unspecified(Vec::new()),
             name: None,
@@ -1625,7 +1630,7 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         }],
         ..AsmBrep::default()
     };
-    classify_body_kinds(&mut brep, &HashSet::new());
+    classify_body_kinds(&mut brep, &FastSet::default());
     assert_eq!(brep.bodies[0].kind, BodyKind::Solid);
 
     // The same face stored double-sided is a sheet.
@@ -1637,6 +1642,6 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         carrier_flipped: false,
         containment: Some(records::FaceContainment::Out),
     });
-    classify_body_kinds(&mut brep, &HashSet::new());
+    classify_body_kinds(&mut brep, &FastSet::default());
     assert_eq!(brep.bodies[0].kind, BodyKind::Sheet);
 }
