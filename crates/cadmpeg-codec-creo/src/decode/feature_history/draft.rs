@@ -587,10 +587,18 @@ pub(in super::super) fn schema_operation(
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
+        let measured = chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+            .and_then(PositiveLength::new);
+        let stated = if measured.is_none() {
+            crate::feature::dimensions::chamfer_distance(&scan.features.dimensions, feature_id)
+                .and_then(|distance| PositiveLength::new(distance.get()))
+        } else {
+            None
+        };
         return Ok(Operation::Chamfer(Chamfer {
             edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
-            distance: chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
-                .and_then(PositiveLength::new),
+            distance_from_dimension: stated.is_some(),
+            distance: measured.or(stated),
         }));
     }
     if schema_class == Some(SchemaClass::Draft) {

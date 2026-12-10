@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use super::annotations::IdPrefix;
 use super::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
@@ -104,6 +105,9 @@ pub(super) fn list_withheld(
 ) -> Result<(), CodecError> {
     let bytes = source.map(|(bytes, _)| bytes);
     let keep = source.is_some_and(|(_, keep)| keep);
+    // The graph's ids, read as the record indices they name.
+    let entity = IdPrefix::of(id(format, 0).as_str())
+        .ok_or_else(|| CodecError::malformed("an ASM id names no record index"))?;
     let emitted = out
         .faces
         .iter()
@@ -116,17 +120,17 @@ pub(super) fn list_withheld(
         .chain(out.curves.iter().map(|record| record.id.as_str()))
         .chain(out.pcurves.iter().map(|record| record.id.as_str()))
         .chain(out.regions.iter().map(|record| record.id.as_str()))
+        .filter_map(|emitted| entity.index(emitted))
         .collect::<FastSet<_>>();
     let mut withheld = Vec::new();
     for r in records {
         let i = i64::try_from(r.index)
             .map_err(|_| CodecError::malformed("ASM record index exceeds the i64 range"))?;
-        let own = id(format, i);
-        if emitted.contains(own.as_str()) {
+        if emitted.contains(&i) {
             continue;
         }
         if let Some((kind, cause, reason)) = withheld_cause(r, i, by_index, reach) {
-            withheld.push((r, kind, cause, reason, own));
+            withheld.push((r, kind, cause, reason, id(format, i)));
         }
     }
     let mut named = FastSet::default();
@@ -156,12 +160,12 @@ pub(super) fn list_withheld(
         let mut dropped = vec![own];
         if kind == "face" {
             for (index, child) in face_children(r, by_index) {
-                let child_id = id(format, index);
-                if emitted.contains(child_id.as_str())
+                if emitted.contains(&index)
                     || retained.contains(unknown_record_id(child, format)?.as_str())
                 {
                     continue;
                 }
+                let child_id = id(format, index);
                 if named.insert(child_id.as_str().to_owned()) {
                     dropped.push(child_id);
                 }
