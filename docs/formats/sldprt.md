@@ -2376,7 +2376,7 @@ A `moFlatPattern_c` derives a flat state. Its CADIR operation is `SheetMetal::Fl
 
 The Keywords feature-type tokens `Attribute`, `Sketch Picture`, `Annotations`, `Weldment`, `Coincident`, and `Surface-Imported` accompany feature attributes and child content. Class-specific records carry the corresponding parameters (open items EV-95 through EV-100).
 
-The `moConfigTableFolder_c` class identifies the Tables tree container. Its children carry the configuration tables.
+The `moConfigTableFolder_c` class identifies the Tables tree container. Its children carry the configuration tables. A configuration table is a feature of class `moConfigTableFeature_c` or `moNativeConfigurationTableFeature_c`, with no parameter. A table holds no body operation: the decoder gives the feature the tree-node role `Tables`, so that it is no timeline member.
 
 A group of mate references is three history nodes that hold no class, parameter, property, or text. The node of type `MateReferences` opens the group. The next node in order is a folder of type `Folder` whose name is the opening node's name and `___EndTag___`. The entry is the node written just before the opening node. Its type token is the name of a configuration or the node's own name, and its name is either that token or the configuration name, a hyphen, and a decimal instance number in angle brackets. A file that declares `moMateReferenceGroupFolder_c` binds that class to the opening node. None of the three nodes states a body operation. The decoder gives each the tree-node role `MateReferences`: the node is no timeline member and carries no design feature. What the entry holds is open item EV-250.
 

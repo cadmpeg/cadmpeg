@@ -300,9 +300,10 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
         }
-        "moTableFolder_c" | "moConfigTableFolder_c" => {
-            NativeClassKind::TreeNode(TreeNodeRole::Tables)
-        }
+        "moTableFolder_c"
+        | "moConfigTableFolder_c"
+        | "moConfigTableFeature_c"
+        | "moNativeConfigurationTableFeature_c" => NativeClassKind::TreeNode(TreeNodeRole::Tables),
         "moAmbientLight_c" => NativeClassKind::TreeNode(TreeNodeRole::AmbientLight),
         "moDirectionLight_c" => NativeClassKind::TreeNode(TreeNodeRole::DirectionalLight),
         "moPointLight_c" => NativeClassKind::TreeNode(TreeNodeRole::PointLight),
@@ -806,6 +807,8 @@ mod tests {
             ("moSpotLight_c", TreeNodeRole::SpotLight),
             ("moTableFolder_c", TreeNodeRole::Tables),
             ("moConfigTableFolder_c", TreeNodeRole::Tables),
+            ("moConfigTableFeature_c", TreeNodeRole::Tables),
+            ("moNativeConfigurationTableFeature_c", TreeNodeRole::Tables),
             ("moMateReferenceGroupFolder_c", TreeNodeRole::MateReferences),
         ] {
             let folder = native_object_class(class);
