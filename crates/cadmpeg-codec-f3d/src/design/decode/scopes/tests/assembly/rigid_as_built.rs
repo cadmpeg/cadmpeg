@@ -1485,9 +1485,9 @@ fn five_member_rigid_group_zero_tag_reaches_scope_reader() {
 fn ordinary_rigid_group_tail_retains_suppression_state() {
     use crate::design::assembly::OrdinaryRigidGroupTail;
     use crate::layout::ordinary_rigid_group_tail_76 as short;
+    use crate::layout::ordinary_rigid_group_tail_88 as long;
     let mut tail = Vec::new();
     push_ordinary_tail(&mut tail, true, true);
-    use crate::layout::ordinary_rigid_group_tail_88 as long;
     assert_eq!(tail.len(), long::LEN);
     for (offset, target) in [
         (long::FIRST_REFERENCE, 80),
