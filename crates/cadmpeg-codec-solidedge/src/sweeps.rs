@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Swept protrusions (`docs/formats/solidedge.md` §5.3): a
-//! `JMMultiSweepProtrusionFunction` feature names its path profile and its
-//! section profile, stated as a sweep of the section along the path.
+//! `JMMultiSweepProtrusionFunction` feature names the trace curves and the
+//! section profile, stated as a sweep of the section along the first trace
+//! curve. Each further trace curve is a guide of the sweep.
 //!
 //! A feature whose profiles are not stated sketches stays unresolved and adds
 //! `feature.extent-unread`.
@@ -9,32 +10,16 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
-use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepSection};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepGuide, SweepSection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{output, profile_selection, slot, PART_CLASS};
+use crate::extents::{output, profile_selection, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{stated_sketch, PROFILE_AFTER_NAME, SWEEP_SECTION_AFTER_NAME};
-
-/// The function of a swept protrusion.
-const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
-
-/// The sketch the profile `after` bytes past the function name ending at
-/// `end` names, where the feature `owner` owns it.
-fn sketch_at(
-    ir: &CadIr,
-    owner: &FeatureId,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<SketchId, String> {
-    stated_sketch(ir, owner, slot(object, end, after)?, what)
-}
+use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_FUNCTION};
 
 fn sweep(
     ir: &CadIr,
@@ -42,8 +27,26 @@ fn sweep(
     object: &Object<'_>,
     end: usize,
 ) -> Result<FeatureOperation, String> {
-    let path = sketch_at(ir, owner, object, end, PROFILE_AFTER_NAME, "path")?;
-    let section = sketch_at(ir, owner, object, end, SWEEP_SECTION_AFTER_NAME, "section")?;
+    let lists = sweep_profiles(object, end)
+        .ok_or_else(|| "the feature block has no profile lists".to_owned())?;
+    let (path, guides) = lists
+        .traces
+        .split_first()
+        .ok_or_else(|| "the sweep stores no path profile".to_owned())?;
+    let path = stated_sketch(ir, owner, *path, "path")?;
+    let section = lists
+        .sections
+        .first()
+        .ok_or_else(|| "the sweep stores no section profile".to_owned())?;
+    let section = stated_sketch(ir, owner, *section, "section")?;
+    let mut guide_curves = Vec::new();
+    for guide in guides {
+        let guide = stated_sketch(ir, owner, *guide, "guide")?;
+        guide_curves.push(SweepGuide {
+            path: profile_selection(&guide)?,
+            extent: None,
+        });
+    }
     Ok(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(profile_selection(&section)?),
         path: profile_selection(&path)?,
@@ -52,7 +55,7 @@ fn sweep(
             twist: None,
             scaling: None,
         },
-        guides: Vec::new(),
+        guides: guide_curves,
         extent: None,
         placement: None,
         limits: SpineLimits {
@@ -66,8 +69,8 @@ fn sweep(
     })))
 }
 
-/// State the sweep of each swept protrusion whose path and section are
-/// stated sketches. A feature that does not read keeps its unresolved
+/// State the sweep of each swept protrusion whose path, guides and section
+/// are stated sketches. A feature that does not read keeps its unresolved
 /// operation and adds `feature.extent-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
