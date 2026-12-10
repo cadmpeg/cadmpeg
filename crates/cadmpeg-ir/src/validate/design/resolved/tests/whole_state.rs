@@ -102,7 +102,7 @@ fn resolve_base<'a>(
             match current {
                 Some(current) => resolver
                     .geometry_extent(&current.bodies)
-                    .map(|extent| Some(extent.records)),
+                    .map(|extent| Some(extent.records.into_iter().collect())),
                 None => Ok(None),
             }
         }

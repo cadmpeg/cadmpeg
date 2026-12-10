@@ -680,6 +680,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &prereqs.design_types,
         &design.design_placement_constructions,
+        &prereqs.construction_recipes,
     )?;
     losses.extend(
         crate::design::decode::placement_construction::work_planes::class_pair_inferred_axis_losses(
@@ -2156,7 +2157,7 @@ fn extend_related_design_records(
                 recipes: &prereqs.construction_recipes,
                 stream_lengths: &stream_lengths,
             },
-        )?;
+        );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
             scan,

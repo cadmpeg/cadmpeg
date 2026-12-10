@@ -237,6 +237,8 @@ pub(crate) enum CreoLossCode {
     FeatureConstructionIncomplete,
     /// Recognized non-sweep history features retain incomplete required operands.
     FeatureRecognizedIncomplete,
+    /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
+    FeatureChamferDistanceAssumed,
     /// History feature definitions retain only source-native semantics.
     FeatureNativeSemantics,
     /// Same-ID operation candidates disagree and have no current-state selector.
@@ -440,6 +442,7 @@ impl CreoLossCode {
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
+            Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
@@ -589,6 +592,7 @@ impl CreoLossCode {
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
+            | Self::FeatureChamferDistanceAssumed
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureConstructionUnresolved
@@ -739,6 +743,7 @@ impl CreoLossCode {
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
+            | Self::FeatureChamferDistanceAssumed
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureConstructionUnresolved
@@ -943,6 +948,7 @@ mod tests {
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
+                "feature.chamfer-distance-assumed",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.construction-unresolved",

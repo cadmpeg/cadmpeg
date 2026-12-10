@@ -137,7 +137,7 @@ fn links_to_a_prim_left_out_are_cut() {
                 rel b = </Rig/Hinge> (\n            doc = \"b\"\n        )\n        \
                 float c.connect = </Rig/Arm.outputs:x>\n        \
                 string d = \"</Rig/Arm>\"\n    }\n}\n";
-    let cut = cut_links(text, &["/Rig/Arm".to_owned()]);
+    let cut = cut_links(text.to_owned(), &["/Rig/Arm".to_owned()]);
     assert_eq!(
         cut.text,
         "def Xform \"Rig\"\n{\n    def Mesh \"Base\"\n    {\n    }\n    \
@@ -167,7 +167,7 @@ fn a_prim_composing_a_prim_left_out_is_left_out() {
                 def Xform \"Inheritor\" (\n    inherits = </Occurrence>\n)\n{\n}\n\
                 def Xform \"Other\" (\n    prepend references = </Prototypes/Kept>\n)\n{\n}\n\
                 def Xform \"Binder\"\n{\n    rel material:binding = </Occurrence/Child>\n}\n";
-    let cut = cut_links(text, &["/Prototypes/Gone".to_owned()]);
+    let cut = cut_links(text.to_owned(), &["/Prototypes/Gone".to_owned()]);
     assert_eq!(
         cut.text,
         "def Scope \"Prototypes\"\n{\n    def Mesh \"Kept\"\n    {\n    }\n}\n\
@@ -176,4 +176,16 @@ fn a_prim_composing_a_prim_left_out_is_left_out() {
     );
     assert_eq!(cut.needing, ["/Occurrence", "/Inheritor"]);
     assert_eq!(cut.links, ["/Binder.material:binding </Occurrence/Child>"]);
+}
+
+/// With no prim left out, every link, joint and composition arc stays.
+#[test]
+fn with_no_prim_left_out_the_text_stays() {
+    let text = "def Xform \"Rig\"\n{\n    def PhysicsRevoluteJoint \"Hinge\"\n    {\n        \
+                rel physics:body0 = </Rig/Base>\n    }\n}\n\
+                def Xform \"Occurrence\" (\n    prepend references = </Rig>\n)\n{\n}\n";
+    let cut = cut_links(text.to_owned(), &[]);
+    assert_eq!(cut.text, text);
+    assert!(cut.needing.is_empty());
+    assert!(cut.links.is_empty());
 }

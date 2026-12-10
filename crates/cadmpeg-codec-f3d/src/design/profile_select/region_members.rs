@@ -122,6 +122,32 @@ fn resolve_with_bridge(
     Ok(profile)
 }
 
+pub(super) fn resolve_assumed_boundary(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(Option<PlanarProfileRef>, bool), CodecError> {
+    let bridged = resolve_arc_bridges(stream, profile, sketch, curves, entities, resolution)?;
+    if bridged.is_some() {
+        resolution.profile_work.finish_selection();
+        losses.push(
+            crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
+                .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
+        );
+        return Ok((bridged, true));
+    }
+    let selected =
+        resolve_later_curve_boundary(stream, profile, sketch, curves, entities, resolution)?;
+    if selected.is_some() {
+        resolution.profile_work.finish_selection();
+    }
+    Ok((selected, false))
+}
+
 /// The face that every curve of a member list bounds when curves that the
 /// list does not name also bound it, as a last fallback after `resolve`
 /// found no walk. Only a caller that accepts this assumption calls it.

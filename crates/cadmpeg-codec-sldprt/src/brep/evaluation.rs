@@ -65,9 +65,9 @@ pub(crate) fn nurbs_surface_parameter_near_point(
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
     let key = super::inverse_cache::key(&(
-        surface,
         [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
         seed.map(|p| [p.u.to_bits(), p.v.to_bits()]),
+        surface,
     ));
     super::inverse_cache::surface(key, || {
         Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
@@ -259,6 +259,12 @@ pub(super) const ROUNDING_RELATIVE: f64 = 16.0 * f64::EPSILON;
 /// normal there: the surface's own parameter inverse refined by Gauss-Newton
 /// steps on the squared distance, or `None` where the surface has no
 /// inverse or the steps do not converge.
+///
+/// A surface whose parameters are large, such as a plane or cylinder whose
+/// origin lies far from the model, places its points no finer than the
+/// rounding of those parameters. Steps there stop shrinking above the fixed
+/// tolerance, so once the steps run out, a final step within that rounding
+/// still converges.
 pub(super) fn analytic_surface_foot(
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
     point: cadmpeg_ir::math::Point3,
@@ -269,9 +275,11 @@ pub(super) fn analytic_surface_foot(
     let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
     let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
     let [mut u, mut v] = [parameters.get().u, parameters.get().v];
+    let mut last = None;
     for _ in 0..MAX_FOOT_STEPS {
         let partials = analytic_first_partials(solved, u, v)?;
         let (at, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
+        let (u_before, v_before) = (u, v);
         let residual = point.vector_from(at);
         let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
         let determinant = uu * vv - uv * uv;
@@ -288,18 +296,22 @@ pub(super) fn analytic_surface_foot(
         let moved = (du.x * step_u + dv.x * step_v)
             .hypot(du.y * step_u + dv.y * step_v)
             .hypot(du.z * step_u + dv.z * step_v);
+        let foot = (
+            at,
+            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length),
+        );
         if moved <= tolerance {
-            return Some((
-                at,
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-            ));
+            return Some(foot);
         }
+        let parameter_rounding =
+            ROUNDING_RELATIVE * (u_before.abs() * max_norm(du)).max(v_before.abs() * max_norm(dv));
+        last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
     }
-    None
+    last
+}
+
+fn max_norm(vector: cadmpeg_ir::math::Vector3) -> f64 {
+    vector.x.abs().max(vector.y.abs()).max(vector.z.abs())
 }
 
 /// The rounding of a plain floating-point step near `point`.
@@ -431,6 +443,34 @@ mod tests {
             super::analytic_surface_foot(&cylinder, point).expect("the foot converges");
         assert!(foot.distance(Point3::new(5002.0, 5000.0, 5001.0)) < EPS_SAME_POINT_E9);
         assert!((normal.x - 1.0).abs() < EPS_COORD);
+    }
+
+    #[test]
+    fn a_surface_foot_converges_with_large_parameters() {
+        use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Vector3;
+        // Supports whose origins lie far along their own extent reach a
+        // point near the model origin through parameters near 6e5.
+        let length = 14.0_f64.sqrt();
+        let axis = Vector3::new(1.0 / length, 2.0 / length, 3.0 / length);
+        let reference = Vector3::new(2.0 / 5.0_f64.sqrt(), -1.0 / 5.0_f64.sqrt(), 0.0);
+        let far = 612_345.678_9;
+        let origin = Point3::new(0.4 - far * axis.x, 0.1 - far * axis.y, -0.2 - far * axis.z);
+        let point = Point3::new(2.0, 1.0, -1.5);
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(origin, axis, reference, 1.27).unwrap(),
+        ));
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, axis.cross(reference), reference).unwrap(),
+        ));
+        for surface in [&cylinder, &plane] {
+            let (foot, normal) =
+                super::analytic_surface_foot(surface, point).expect("the foot converges");
+            let offset = point.vector_from(foot);
+            let along = offset.cross(normal).norm();
+            assert!(along < EPS_SAME_POINT_E9, "{along}");
+        }
     }
 
     #[test]

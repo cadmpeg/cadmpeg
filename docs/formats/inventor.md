@@ -154,7 +154,7 @@ The external-reference table contains counted UTF-16LE paths and names, state gr
 
 The embedded-reference table follows the external-reference table. It starts with a u32 record count. Each record contains a u32 value, u64 FILETIME, u32 value, an additional u32 value when section-version entry 15 is 7 or later, another u32 value, counted UTF-16LE path, i32 library identifier, counted UTF-16LE library name, u16 state, counted UTF-16LE display name, and eight state bytes. Section-version entry 15 values of 6 or later add a zero-byte table terminator.
 
-The occurrence table follows the embedded-reference table. It starts with a u32 count and a reserved u32. The reserved u32 is 0 for saves before 2026 and 0 or 1 for saves from 2026 onward. The records follow. Each record starts with:
+The occurrence table follows the embedded-reference table. It starts with a u32 count and a reserved u32. The reserved u32 is 0 for saves before 2026 and 0 or 1 for saves from 2026 onward. The records follow. A record that does not match the known layout ends the table read, the occurrences before it are kept, the unparsed tail starts at that record, and the decoder reports the loss `assembly.occurrence-record-unread`. Each record starts with:
 
 ```text
 reference_id u32
@@ -972,7 +972,7 @@ In chamfer forms 1 and 2, slot 1 selects the support-face collection. Slot 2 is 
 
 A form-2 chamfer has a support side when its slot-2 and slot-3 lengths differ, its slot-0 collection holds one edge item with one edge selector that selects an edge revision with one matched owner, its slot-1 collection holds one face item with one face selector of one or two generators that selects face revisions with no repeated matching attribute and no generated-name family that shares no generator, and its slot-5, slot-6, and slot-9 controls have the forms defined above. The edge revision has two faces. Exactly one matched owner of the face selector is one of those two faces. That owner is the support face. The slot-2 distance is measured from the edge on the support face. The slot-3 distance is measured from the edge on the other face of the edge. The input state of the chamfer holds the support face as the only face that uses the edge.
 
-A revolve has 20 property slots; section 12 states the 13-slot segment-major-10 form. A one-sided closed-profile solid revolve has these slot roles and control values:
+A revolve has 20 property slots; section 12 states the 13-slot segment-major-10 form. A closed-profile solid revolve has these slot roles and control values:
 
 | Slot | Property or value |
 | --- | --- |
@@ -991,9 +991,7 @@ A revolve has 20 property slots; section 12 states the 13-slot segment-major-10 
 | 16 | Boolean control of type `284d8790d011f8d10008cabc0663dc09`, with value 0 or 1 |
 | 17 | Result object collection |
 
-The feature label's sole participant identifies the owning planar sketch. The boundary patch selects its profile as for an extrusion. Slot 1 selects the stored profile when slot 11 is null. A non-null slot 11 repeats the same boundary-patch record, including every member of a multi-member patch. It supplies no additional profile selection. Extent value 1 is a fixed angular travel given by slot 4. With slot-5 value 0, the travel is positive rotation about the work-axis span. The angle is greater than zero. Extent value 3 is a full revolution. Its stored slot-4 angle is inactive. The profile lies on one side of the work axis; profile points on the axis belong to neither side. The slot-5 enumeration uses the versioned content header, followed by `type_value:i16` and `value:u16`, and ends there. A full revolution has slot-5 value 0 or 1. Both values specify a full turn. A fixed-angle extent whose slot-4 angle is one full turn also has slot-5 value 0 or 1, and both values specify the same full turn.
-
-In segment major version 16, slot-5 value 1 with a fixed-angle extent less than a full turn reverses the work-axis span. The travel is positive about that reversed axis. A full turn keeps the stored axis direction.
+The feature label's sole participant identifies the owning planar sketch. The boundary patch selects its profile as for an extrusion. Slot 1 selects the stored profile when slot 11 is null. A non-null slot 11 repeats the same boundary-patch record, including every member of a multi-member patch. It supplies no additional profile selection. Extent value 1 is a fixed angular travel given by slot 4. With slot-5 value 0, the travel is positive rotation about the work-axis span. With value 1, the most likely reading is that the work-axis span reverses and the travel is positive about the reversed span. At segment major version 16 this reading is settled. At other segment major versions the decoder applies it and charges `feature.revolve-direction-assumed`. With value 2, the most likely reading is that the travel is symmetric about the profile plane: slot 4 gives the total angle, with half on each side. The decoder applies this reading and charges `feature.revolve-direction-assumed`. A full turn charges no code. The angle is greater than zero. Extent value 3 is a full revolution. Its stored slot-4 angle is inactive. The profile lies on one side of the work axis; profile points on the axis belong to neither side. The slot-5 enumeration uses the versioned content header, followed by `type_value:i16` and `value:u16`, and ends there. A full revolution has slot-5 value 0 or 1. Both values specify a full turn. Slot-5 value 2 occurs only with extent value 1. A fixed-angle extent whose slot-4 angle is one full turn has slot-5 value 0, 1 or 2, and each value specifies the same full turn: values 0 and 1 a full turn about the work-axis span, value 2 a full turn split equally about the profile plane.
 
 Type `b1377779d2116794a00049803603c8c9` is a feature parameter dimension. It starts with `header_value:u32`, `header_id:u16`, and a type-2 annotation list. The annotation list prefix contains `marker:u32 = 0x30000002` and `item_count:u32`. A nonzero count adds two u32 metadata words and annotation data bytes. A zero count has no metadata or data. The annotation data fills the record up to the nine-byte terminal tail. Its tail contains five annotation bytes and a parameter reference. The terminal parameter reference identifies the parameter that the dimension annotates. The dimension header has no content-header stamps or flags extension.
 
@@ -1056,7 +1054,20 @@ In segment major versions 19 and 25, the following control tuple defines an in-p
 
 Slot 0 contains one selection wrapper. Its face collection contains one or more distinct face-item references. Each face item has a marker-2 integer list, metadata words `(1, 0x10000000)`, and one nonzero index. The indices are distinct within the collection. The wrapper's parameter reference identifies the parameter of the sole dimension in slot 9. That positive length parameter supplies the full displacement along the oriented input-face normal, in internal centimetres. Slot 15 contains one surface-body wrapper and identifies the offset result of the existing body.
 
-Feature-label class identifier `12963cb8d1118a2860008bb801f31bb0` identifies a Shell operation. Slot 1 identifies the removed-face collection. An empty collection removes no face. Collection members are non-null and distinct by record index. Slot 2 identifies a selection list. Slot 3 identifies the wall-thickness length parameter, with units as defined in section 11. Slot 4 stores a reference. Slot 9 identifies the result object collection, whose members identify the output bodies.
+Feature-label class identifier `12963cb8d1118a2860008bb801f31bb0` identifies a Shell operation. Its property vector has these roles:
+
+| Slot | Property |
+| --- | --- |
+| 0 | Shell direction enumeration |
+| 1 | Removed-face collection |
+| 2 | Unequal-thickness selection list |
+| 3 | Wall-thickness length parameter, with units and parameter ownership as defined in section 11 |
+| 4 | Reference |
+| 9 | Result object collection |
+
+Shell direction uses enumeration type 2. The most likely reading is that value 0 selects inside, value 1 selects outside, and value 2 selects both sides with a wall thickness that is total for both sides, so that each side receives half of this thickness. The decoder applies this reading and reports `feature.shell-direction-assumed`. Slot 2 contains one selection wrapper per unequal-thickness face set. Each wrapper contains a face-collection reference and a length-parameter reference in that order, with the selection grammar used by Thicken. Each override uses the default Shell side. The active selection list defines the overrides. The wall parameter and each override parameter use the expression bindings in section 11.
+
+An empty removed-face collection removes no face. Collection members are non-null and distinct by record index. The removed-face operands use the face-selection join defined above. The result object collection identifies the output bodies.
 
 A result object collection contains one or more distinct surface-body references in the same PmDc segment. This ordered surface-body list is the feature's native result-body identity.
 
@@ -1768,7 +1779,7 @@ A retained tail follows. `measure` equals the measure of the owner type. The nom
 
 An uppercase fit text is a hole class and a lowercase fit text is a shaft class; its letters are the fundamental deviation and its digits the grade. `display` 1 marks a basic (theoretical) dimension and 2 a reference (auxiliary) dimension. A limits tolerance whose lower limit exceeds its upper limit transfers without its tolerance. A basic dimension whose tolerance does not transfer is not stated as basic, and keeps its `display`. One whose tolerance transfers is marked theoretically exact beside it.
 
-A hole value record has the value-record grammar with `tolerance_form` 0. Its four hole parameters are the first four consecutive parameter references after the reference parameter. A plain hole note continues with:
+A hole value record has the value-record grammar with `tolerance_form` 0. Its four hole parameters are consecutive parameter references after the reference parameter. Other bytes can stand between the reference parameter and the hole parameters; open item DE-15 gives the reading rule. A plain hole note continues with:
 
 ```text
 hole flags word_a u32 = 1
@@ -1898,6 +1909,27 @@ Feature-label class `608ba39ed6117473279943ad7fbe0b63` identifies a Stitch Surfa
 The operand collection is nonempty, and its members are distinct surface-body wrappers. The outline value of the record is 4 or 2.
 
 Exactly one body key is live in `state_after` and in no body record live in `state_before` (section 13.10), and no body key is live in `state_before` and in no body record live in `state_after`.
+
+### 13.13 Solid Bend Part
+
+Feature-label class `07bf96d3344d4745cb00a48531198cd7` identifies the solid Bend Part feature. In segment major version 14 and later, its type-2 property vector has ten slots:
+
+| Slot | Operand | Record type |
+| ---: | --- | --- |
+| 0 | Bend-line boundary patch | `91739422d11107cf000835bd0663dc09` |
+| 1 | Radius length parameter | `264d8790d011f8d10008cabc0663dc09` |
+| 2 | Angle parameter; null in arc-length mode | `264d8790d011f8d10008cabc0663dc09` |
+| 3 | Arc-length parameter; null in angle mode | `264d8790d011f8d10008cabc0663dc09` |
+| 4, 6, 7 | Boolean controls | `284d8790d011f8d10008cabc0663dc09` |
+| 5 | Side: false positive, true negative | `284d8790d011f8d10008cabc0663dc09` |
+| 8 | Ordered body selection | `83aadad54f4375dacd1003b260a8a422` |
+| 9 | Feature dimensions | `71f23ed8d2115094a00049803603c8c9` |
+
+The size-mode selector is the null pattern of slots 2 and 3: angle mode has only slot 2; arc-length mode has only slot 3. Slots 4 and 6 store false, and slot 7 stores true. Their control semantics are open in DR-1244.
+
+Length parameters store centimetres; angle parameters store radians. The boundary patch uses the profile-selection grammar of section 13. The body selection uses the ordered wrapper references of section 13.
+
+These roles do not hold for segment major versions 10 and 13, where slot 3 is null and slot 8 selects a body-reference record. A vector with another marker, another slot count, or an earlier segment major version keeps no slot role; the decoder retains the feature natively without option records.
 
 ## 14. Document kind
 

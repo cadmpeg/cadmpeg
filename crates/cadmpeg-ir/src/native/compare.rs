@@ -77,10 +77,11 @@ fn matches_erased(
         cadmpeg_core::serde_erase::SerAdapter<'_>,
     ) -> Result<(), cadmpeg_core::serde_erase::SerError>,
 ) -> Result<bool, NativeConvertError> {
+    let actual = actual.full_text();
     cadmpeg_core::serde_erase::serialize_with(
         Matcher {
             ctx,
-            actual: Some(&actual.json),
+            actual: Some(&actual),
             remaining: MAX_NATIVE_NESTING_DEPTH + 1,
         },
         write,

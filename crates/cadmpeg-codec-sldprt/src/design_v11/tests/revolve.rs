@@ -178,6 +178,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
             <Feature Name="Right" id="4"/>
+            <Feature Name="Axis1" id="5"/>
             <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
             {before}
             {revolve_records}
@@ -189,6 +190,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         ("moRefPlane_c", "Front", 2),
         ("moRefPlane_c", "Top", 3),
         ("moRefPlane_c", "Right", 4),
+        ("moRefAxis_c", "Axis1", 5),
         ("moOriginProfileFeature_c", "Origin", 106),
     ];
     if sketch_first {
@@ -681,6 +683,29 @@ fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
     assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
     let second = partly_read(&part, "Revolve2", "how the result combines with the bodies");
     assert_eq!(second.output.boolean, None);
+}
+
+#[test]
+fn a_revolve_after_only_planes_an_axis_an_origin_and_a_sketch_is_a_new_body() {
+    // The one revolve is the part's only member that can hold a body, so the
+    // design states it as a new body whatever its stored operation form, and
+    // names nothing unread.
+    for sketch_first in [true, false] {
+        let unstated = Turn {
+            op: None,
+            ..about_y()
+        };
+        let part = part_in_order(FULL, &with_centreline(), vec![unstated], sketch_first);
+        let (timeline, _, typed) = part.timeline();
+        timeline_feature(&timeline, "Axis1");
+        let revolve = timeline_feature(&timeline, "Revolve1");
+        let FeatureOperation::Revolve(read) = &revolve.definition.operation else {
+            panic!("expected revolve")
+        };
+        assert_eq!(read.output.boolean, Some(Boolean::NewBody));
+        assert_eq!(revolve.unstated, None);
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+    }
 }
 
 #[test]

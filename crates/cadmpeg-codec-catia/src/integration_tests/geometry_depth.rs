@@ -42,7 +42,7 @@ fn decode(depth: DecodeDepth) -> EditableDecodeResult {
             .decode(
                 &mut Cursor::new(colored_part()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

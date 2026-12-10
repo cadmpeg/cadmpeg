@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::document::CadIr;
+use crate::index::FastBuildHasher;
 use crate::native::view::NativeView;
 use crate::report::check::Finding;
 use crate::schema::{ArenaRecord, EntityKind};
@@ -19,13 +20,13 @@ pub(crate) enum EntityLocation<'ir> {
 
 /// Document locations of the identities a set of findings names.
 pub(crate) struct FindingLocator<'ir, 'r> {
-    locations: HashMap<&'r str, Vec<EntityLocation<'ir>>>,
+    locations: HashMap<&'r str, Vec<EntityLocation<'ir>>, FastBuildHasher>,
 }
 
 impl<'ir, 'r> FindingLocator<'ir, 'r> {
     /// Indexes the identities named by `findings` in one pass over `ir`.
     pub(crate) fn new(ir: &'ir CadIr, findings: impl IntoIterator<Item = &'r Finding>) -> Self {
-        let wanted: HashSet<&'r str> = findings
+        let wanted: HashSet<&'r str, FastBuildHasher> = findings
             .into_iter()
             .flat_map(|finding| {
                 finding
@@ -35,7 +36,8 @@ impl<'ir, 'r> FindingLocator<'ir, 'r> {
                     .chain(finding.related.iter().map(String::as_str))
             })
             .collect();
-        let mut locations: HashMap<&'r str, Vec<EntityLocation<'ir>>> = HashMap::new();
+        let mut locations: HashMap<&'r str, Vec<EntityLocation<'ir>>, FastBuildHasher> =
+            HashMap::default();
         let mut record = |identity: &str, location| {
             if let Some(&identity) = wanted.get(identity) {
                 let entries = locations.entry(identity).or_default();

@@ -29,8 +29,8 @@ use crate::report::{
 };
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{
-    Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, LimitScope, ResourceLimit,
-    ResourceLimits, Spool,
+    Companions, DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, LimitScope,
+    Omitted, ResourceLimit, ResourceLimits, Spool,
 };
 use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
@@ -90,10 +90,10 @@ pub trait EncoderBackend {
     /// write omits".
     const NAME: &'static str;
 
-    /// The decode depth this backend plans from, a hint for the caller.
-    /// [`Encoder::plan`] refuses no document for its scope; a shallower one
-    /// is planned with a note.
-    const REQUEST: DecodeDepth;
+    /// What this backend plans from, the decode the caller requests for it.
+    /// [`Encoder::plan`] refuses no document for its scope; a shallower one,
+    /// or one that omits a product the demand reads, is planned with a note.
+    const DEMAND: DecodeDemand;
 
     /// Whether the writer has a patch or replay path (§3.4, Paths). For such
     /// a writer [`ExportReport::synthesis_cause`] records why a file of a
@@ -155,8 +155,8 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// namespace only.
     fn targets(&self) -> TargetCatalog;
 
-    /// The decode depth this encoder plans from, [`EncoderBackend::REQUEST`].
-    fn request(&self) -> DecodeDepth;
+    /// What this encoder plans from, [`EncoderBackend::DEMAND`].
+    fn demand(&self) -> DecodeDemand;
 
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
@@ -170,7 +170,7 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// Refuses with [`EncodeError::OutputUnnamed`] before planning where
     /// [`EncodeInput::outputs`] names no output the writer produces. Never
     /// refuses on scope. A document that records less depth than
-    /// [`Self::request`] is planned from what it holds, and the report notes
+    /// [`Self::demand`] is planned from what it holds, and the report notes
     /// the shortfall. Charges `export:record.invalid` for each Error of
     /// [`EncodeInput::validation`] that the output carries, then refuses with
     /// [`EncodeError::StrictRejected`] where [`EncodeInput::strictness`]
@@ -187,8 +187,8 @@ impl<E: EncoderBackend> Encoder for E {
         E::TARGET.targets(E::FORMAT)
     }
 
-    fn request(&self) -> DecodeDepth {
-        E::REQUEST
+    fn demand(&self) -> DecodeDemand {
+        E::DEMAND
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
@@ -448,12 +448,32 @@ fn plan_output<E: EncoderBackend>(
         losses.extend(loss::dropped_source_loss(input.fidelity));
     }
     let recorded = input.ir.scope().depth();
-    if recorded < E::REQUEST {
+    if recorded < E::DEMAND.depth() {
         notes.push(format!(
             "the document records {recorded} depth; the {} writer plans from {}, so it wrote \
                  what the document holds",
             E::FORMAT,
-            E::REQUEST
+            E::DEMAND.depth()
+        ));
+    }
+    let unread: Vec<&Omitted> = input
+        .ir
+        .omitted()
+        .iter()
+        .filter(|omitted| match omitted {
+            Omitted::Product(product) => E::DEMAND.wants(*product),
+            Omitted::Unknown(_) => true,
+        })
+        .collect();
+    if !unread.is_empty() {
+        notes.push(format!(
+            "the document omits {}; the {} writer plans from what it holds",
+            unread
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+            E::FORMAT
         ));
     }
     let synthesis_cause = match &write_path {
@@ -1508,6 +1528,12 @@ impl ExportPlan {
         self.annotations.as_ref()
     }
 
+    /// Moves the annotations of the root output's written document out of
+    /// the plan ([`Self::annotations`]).
+    pub fn take_annotations(&mut self) -> Option<crate::annotations::Annotations> {
+        self.annotations.take()
+    }
+
     /// The error findings of `report` that name something this payload may carry.
     ///
     /// `ir` is the document this plan was built from. Only findings at or above
@@ -1519,15 +1545,22 @@ impl ExportPlan {
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
     pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        let errors: Vec<_> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.severity >= Severity::Error)
-            .collect();
+        let errors = error_findings(report);
         if errors.is_empty() {
             return errors;
         }
         let locator = FindingLocator::new(ir, errors.iter().copied());
+        self.carried_located(&locator, errors)
+    }
+
+    /// The findings of `errors` that this payload carries, located by
+    /// `locator`, which indexes at least their ids
+    /// ([`Self::carried_errors`]).
+    fn carried_located<'r>(
+        &self,
+        locator: &FindingLocator<'_, 'r>,
+        errors: Vec<&'r Finding>,
+    ) -> Vec<&'r Finding> {
         errors
             .into_iter()
             .filter(|finding| {
@@ -1545,8 +1578,12 @@ impl ExportPlan {
     /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let carried = self.carried_errors(ir, report);
-        let locator = FindingLocator::new(ir, carried.iter().copied());
+        let errors = error_findings(report);
+        if errors.is_empty() {
+            return;
+        }
+        let locator = FindingLocator::new(ir, errors.iter().copied());
+        let carried = self.carried_located(&locator, errors);
         let notes: Vec<LossNote> = carried
             .iter()
             .map(|finding| {
@@ -1674,7 +1711,7 @@ impl EncoderBackend for CadirEncoder {
     const NAME: &'static str = "CADIR";
     /// The document states its own depth, so a container-only dump is a
     /// faithful CADIR document.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const REPORT_STALE_CURRENT: bool = false;
 
@@ -2184,6 +2221,15 @@ fn drop_records_past_the_bounds(
         ));
     }
     Ok(losses)
+}
+
+/// The findings of `report` at or above [`Severity::Error`], in report order.
+fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
+    report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity >= Severity::Error)
+        .collect()
 }
 
 #[cfg(test)]

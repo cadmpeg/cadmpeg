@@ -46,6 +46,7 @@ mod extrude;
 mod gaps;
 mod hole;
 mod image;
+mod input_faces;
 pub(crate) mod joint;
 mod loft;
 mod move_faces;
@@ -77,7 +78,7 @@ mod treatment;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -132,6 +133,8 @@ pub(crate) struct Reads<'a> {
     pub(crate) document: Option<&'a Sources<'a>>,
     /// What the walk of the stored states of the root document reads.
     pub(crate) walk: Option<&'a Walk<'a>>,
+    /// Scope histories of archive members, with archive-qualified identities.
+    pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
     /// Whether the projection keeps the stored state of each scope of a
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
@@ -147,6 +150,9 @@ pub(crate) struct Projected {
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    /// Whether the source holds stored states that the walk skipped because
+    /// the decode's demand does not read them.
+    pub(crate) states_omitted: bool,
 }
 
 /// Project the design of a decoded Fusion document into `ir.design`, and push
@@ -187,6 +193,7 @@ pub(crate) fn project_with_states(
         document: sources,
         walk,
         retain_member_scopes,
+        member_scope_histories,
     } = reads;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
@@ -281,7 +288,18 @@ pub(crate) fn project_with_states(
         &records.design_types,
         losses,
     )?;
-    let tails = state_tails(records, walk.map(|walk| walk.scope_histories));
+    let mut tails = state_tails(records, walk.map(|walk| walk.scope_histories));
+    if let Some(histories) = member_scope_histories {
+        for scope in &records.design_parameter_scopes {
+            if let Some(history) = histories.get(&scope.id) {
+                if let Some(tail) = crate::ids::native_stream(&scope.id)
+                    .and_then(|stream| tails.get_mut(&(stream, u64::from(scope.record_index))))
+                {
+                    tail.history = Some(history);
+                }
+            }
+        }
+    }
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -544,6 +562,7 @@ pub(crate) fn project_with_states(
                 inserted: inserted.as_ref(),
             },
         );
+        read.tolerances = ir.tolerances;
         if let Some(walk) = walk {
             read.bind_model_faces(&ir.geometry.faces, walk.scope_histories);
         }
@@ -685,10 +704,15 @@ pub(crate) fn project_with_states(
     }
     let mut carried = Vec::new();
     let mut projected_ends = 0;
+    let mut states_omitted = false;
     match (root, walk) {
+        (Some(_), Some(_)) if !ctx.wants(Product::StoredStates) => {
+            states_omitted = records.stored_histories;
+        }
         (Some(root), Some(walk)) => {
-            (carried, projected_ends) =
-                states::project(ctx, ir, records, walk, &root, &tails, losses)?;
+            let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
+            (carried, projected_ends) = (projection.carried, projection.projected_ends);
+            marks.extend(projection.marks);
             state_picks::resolve(
                 ir,
                 records,
@@ -716,6 +740,7 @@ pub(crate) fn project_with_states(
         marks,
         member_scopes,
         bound_move_faces,
+        states_omitted,
     })
 }
 

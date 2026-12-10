@@ -157,33 +157,99 @@ impl Scope<'_> {
     }
 }
 
-/// The work of one validation pass.
+/// The work of one validation pass. It may run more than once: a pass that
+/// ran on a worker thread runs again on the caller's context when its
+/// charges cannot be replayed there.
 type PassFn<'p> = Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p>;
 
-/// One validation pass and the rule families of the findings it reports
-/// outside the design and process layers.
+/// The work of a pass that may run on a worker thread.
+type SharedPassFn<'p> =
+    Box<dyn Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p>;
+
+/// Where a pass may run.
+enum Work<'p> {
+    /// On any thread.
+    Shared(SharedPassFn<'p>),
+    /// On the calling thread only.
+    Local(PassFn<'p>),
+}
+
+/// One validation pass, the rule families of the findings it reports
+/// outside the design and process layers, the earlier passes' findings
+/// it reads, and whether workers start it before the passes ahead of it.
 struct Pass<'p> {
     families: &'static [&'static str],
-    run: PassFn<'p>,
+    reads: Option<fn(&Finding) -> bool>,
+    first: bool,
+    work: Work<'p>,
 }
 
 impl<'p> Pass<'p> {
     fn new(
         families: &'static [&'static str],
-        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p,
+        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + Sync + 'p,
     ) -> Self {
         Self {
             families,
-            run: Box::new(run),
+            reads: None,
+            first: false,
+            work: Work::Shared(Box::new(run)),
         }
     }
 
     /// A pass that charges nothing and cannot fail.
-    fn plain(families: &'static [&'static str], run: impl Fn(&mut Vec<Finding>) + 'p) -> Self {
+    fn plain(
+        families: &'static [&'static str],
+        run: impl Fn(&mut Vec<Finding>) + Sync + 'p,
+    ) -> Self {
         Self::new(families, move |_, findings| {
             run(findings);
             Ok(())
         })
+    }
+
+    /// A pass that runs on the calling thread.
+    fn local(
+        families: &'static [&'static str],
+        run: impl Fn(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError> + 'p,
+    ) -> Self {
+        Self {
+            families,
+            reads: None,
+            first: false,
+            work: Work::Local(Box::new(run)),
+        }
+    }
+
+    /// This pass, reading the findings of earlier passes that `reads`
+    /// selects.
+    fn reading(self, reads: fn(&Finding) -> bool) -> Self {
+        Self {
+            reads: Some(reads),
+            ..self
+        }
+    }
+
+    /// This pass, which workers start before the passes ahead of it outside
+    /// a verdict scope: it takes longest, so the run ends soonest when it
+    /// starts first. Its findings keep their place in pass order.
+    fn first(self) -> Self {
+        Self {
+            first: true,
+            ..self
+        }
+    }
+
+    /// Whether this pass reads one of `earlier`.
+    fn reads_any(&self, earlier: &[Finding]) -> bool {
+        self.reads.is_some_and(|reads| earlier.iter().any(reads))
+    }
+
+    fn run(&self, ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>) -> Result<(), CodecError> {
+        match &self.work {
+            Work::Shared(run) => run(ctx, findings),
+            Work::Local(run) => run(ctx, findings),
+        }
     }
 }
 
@@ -204,34 +270,238 @@ fn reported_by(families: &[&str], finding: &Finding) -> bool {
     matches!(finding.check, Check::Design | Check::Process) || families.contains(&family)
 }
 
-/// Run `passes` in order into `findings`, as `scope` selects them.
+/// A pass run on its own context: its result, findings, and charges.
+type Detached = (
+    Result<(), CodecError>,
+    Vec<Finding>,
+    cadmpeg_core::decode::DecodeTrace,
+);
+
+fn run_detached(
+    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
+    run: impl FnOnce(&DecodeContext<'_>, &mut Vec<Finding>) -> Result<(), CodecError>,
+) -> Detached {
+    let arena = DecodeArena::new();
+    let ctx = checkpoint.resume(&arena);
+    let mut findings = Vec::new();
+    let result = run(&ctx, &mut findings);
+    (result, findings, ctx.take_trace())
+}
+
+/// Run `passes` into `findings` as `scope` selects them, with the findings,
+/// charges and refusals of running them in order on `ctx`.
+///
+/// Passes start on `ctx` in order. Once the first have run for the serial
+/// span of [`Schedule`](cadmpeg_core::parallelism::Schedule), the rest run
+/// at once on worker threads, each on a context resumed from one checkpoint,
+/// and `ctx` accepts their charges in pass order. From the first pass that
+/// failed or whose charges `ctx` refuses, the passes run again on `ctx` in
+/// order, which reproduces the serial refusal. A pass that reads findings
+/// of earlier passes runs again on `ctx` when one of them reported such a
+/// finding.
 fn run_passes(
     ctx: &DecodeContext<'_>,
     scope: Scope<'_>,
     passes: Vec<Pass<'_>>,
+    records: usize,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    for pass in passes {
-        if !scope.runs(pass.families) {
-            continue;
+    let mut schedule = cadmpeg_core::parallelism::Schedule::default();
+    schedule.workers = schedule.workers.min(WORKERS);
+    if records >= EAGER_RECORDS {
+        schedule.serial_span = std::time::Duration::ZERO;
+    }
+    run_passes_on(ctx, scope, passes, findings, schedule)
+}
+
+/// The most worker threads one run of passes starts. One pass bounds a run's
+/// wall time, so more workers would only hold more passes' working memory at
+/// once.
+const WORKERS: usize = 4;
+
+/// The records of a document from which its passes start on worker threads
+/// without a serial span. The first pass of a larger document runs past the
+/// span on its own; the passes of a smaller one together take about as long.
+const EAGER_RECORDS: usize = 4096;
+
+/// The number of records of `ir`'s model arenas.
+fn record_count(ir: &CadIr) -> usize {
+    macro_rules! count_records {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            0 $(+ ir.$home.$field.len())*
+        };
+    }
+    crate::document::arena_registry!(count_records)
+}
+
+thread_local! {
+    /// The verdict of the run whose pass this worker thread runs, and that
+    /// pass's position in the run.
+    static RUNNING: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the pass running on this thread can no longer change its run's
+/// result: an earlier pass of the run decided its scope, so the run never
+/// reads this pass's findings.
+fn superseded() -> bool {
+    RUNNING.with(|running| {
+        running
+            .borrow()
+            .as_ref()
+            .is_some_and(|(decided, at)| decided.load(std::sync::atomic::Ordering::Relaxed) < *at)
+    })
+}
+
+/// [`run_passes`] on `schedule`.
+fn run_passes_on(
+    ctx: &DecodeContext<'_>,
+    scope: Scope<'_>,
+    passes: Vec<Pass<'_>>,
+    findings: &mut Vec<Finding>,
+    schedule: cadmpeg_core::parallelism::Schedule,
+) -> Result<(), CodecError> {
+    let passes: Vec<Pass<'_>> = passes
+        .into_iter()
+        .filter(|pass| scope.runs(pass.families))
+        .collect();
+    let started = std::time::Instant::now();
+    let mut next = 0;
+    while next < passes.len() && (schedule.workers < 2 || started.elapsed() < schedule.serial_span)
+    {
+        if run_serial(ctx, scope, &passes[next], findings)? {
+            return Ok(());
         }
-        let start = findings.len();
-        (pass.run)(ctx, findings)?;
-        debug_assert!(
-            findings[start..]
-                .iter()
-                .all(|finding| reported_by(pass.families, finding)),
-            "a validation pass reported a rule outside its families {:?}: {:?}",
-            pass.families,
-            findings[start..]
-                .iter()
-                .find(|finding| !reported_by(pass.families, finding))
-        );
-        if scope.decided(&findings[start..]) {
-            break;
+        next += 1;
+    }
+    if next == passes.len() {
+        return Ok(());
+    }
+    let rest = &passes[next..];
+    let checkpoint = ctx.checkpoint();
+    let mut shared: Vec<(usize, bool, &SharedPassFn<'_>)> = rest
+        .iter()
+        .enumerate()
+        .filter_map(|(at, pass)| match &pass.work {
+            Work::Shared(run) => Some((at, pass.reads.is_some(), run)),
+            Work::Local(_) => None,
+        })
+        .collect();
+    // A verdict run skips the passes not yet started once one decides it,
+    // so there the workers start passes in order.
+    if !matches!(scope, Scope::Verdict(_)) {
+        shared.sort_by_key(|&(at, _, _)| !rest[at].first);
+    }
+    // The first pass whose own findings decide `scope`: later passes not yet
+    // started need not run.
+    let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+    let taken = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<Option<Detached>> =
+        std::iter::repeat_with(|| None).take(rest.len()).collect();
+    #[cfg(test)]
+    let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
+    std::thread::scope(|threads| {
+        let workers: Vec<_> = (0..schedule.workers.min(shared.len()))
+            .map(|_| {
+                threads.spawn(|| {
+                    #[cfg(test)]
+                    crate::test_support::evaluation_work::EVALUATION_CAP.with(|slot| slot.set(cap));
+                    let mut ran = Vec::new();
+                    loop {
+                        let slot = taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(at, reads, run)) = shared.get(slot) else {
+                            break ran;
+                        };
+                        if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
+                            continue;
+                        }
+                        RUNNING.with(|running| {
+                            *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
+                        });
+                        let detached =
+                            run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
+                        RUNNING.with(|running| running.borrow_mut().take());
+                        // A pass that reads earlier findings ran without them.
+                        if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
+                            decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        ran.push((at, detached));
+                    }
+                })
+            })
+            .collect();
+        for (at, pass) in rest.iter().enumerate() {
+            if let Work::Local(run) = &pass.work {
+                if at < decided.load(std::sync::atomic::Ordering::Relaxed) {
+                    results[at] = Some(run_detached(&checkpoint, |ctx, findings| {
+                        run(ctx, findings)
+                    }));
+                }
+            }
+        }
+        for worker in workers {
+            match worker.join() {
+                Ok(ran) => {
+                    for (at, detached) in ran {
+                        results[at] = Some(detached);
+                    }
+                }
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    for (at, result) in results.into_iter().enumerate() {
+        match result {
+            Some(_) if rest[at].reads_any(findings) => {
+                if run_serial(ctx, scope, &rest[at], findings)? {
+                    return Ok(());
+                }
+            }
+            Some((Ok(()), mut ran, trace)) if ctx.accept_trace(&trace) => {
+                check_families(&rest[at], &ran);
+                let decided = scope.decided(&ran);
+                findings.append(&mut ran);
+                if decided {
+                    return Ok(());
+                }
+            }
+            _ => {
+                for pass in &rest[at..] {
+                    if run_serial(ctx, scope, pass, findings)? {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
         }
     }
     Ok(())
+}
+
+/// Run `pass` on `ctx` into `findings`; whether its findings decide `scope`.
+fn run_serial(
+    ctx: &DecodeContext<'_>,
+    scope: Scope<'_>,
+    pass: &Pass<'_>,
+    findings: &mut Vec<Finding>,
+) -> Result<bool, CodecError> {
+    let start = findings.len();
+    pass.run(ctx, findings)?;
+    check_families(pass, &findings[start..]);
+    Ok(scope.decided(&findings[start..]))
+}
+
+fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
+    debug_assert!(
+        findings
+            .iter()
+            .all(|finding| reported_by(pass.families, finding)),
+        "a validation pass reported a rule outside its families {:?}: {:?}",
+        pass.families,
+        findings
+            .iter()
+            .find(|finding| !reported_by(pass.families, finding))
+    );
 }
 
 fn validate_model_with_index<'ir>(
@@ -244,8 +514,12 @@ fn validate_model_with_index<'ir>(
 
     let mut findings = Vec::new();
     let design_records = std::rc::Rc::new(design::records::DesignRecords::new(ir));
-    let state_records = std::rc::Rc::new(design::states::States::new(ir));
-    let doc_records = std::cell::OnceCell::new();
+    // Built by the first pass that reads stored states.
+    let state_records = std::sync::OnceLock::new();
+    let states = || -> &std::sync::Arc<design::states::States<'_>> {
+        state_records.get_or_init(|| std::sync::Arc::new(design::states::States::new(ir)))
+    };
+    let doc_records = std::sync::OnceLock::new();
     let file_keys = products::decode_set::file_keys(ir);
 
     // The identity walk enumerates every entity id in the product document;
@@ -276,9 +550,9 @@ fn validate_model_with_index<'ir>(
             check_native_links(ids.native_view(), ids, findings);
         }),
         Pass::plain(&["geometry_payloads"], |findings| {
-            geometry_payloads::check_tessellations_with(ids, &state_records, findings);
+            geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
-        Pass::new(&["products"], |ctx, findings| {
+        Pass::local(&["products"], |ctx, findings| {
             products::check_products_with(ctx, ir, &design_records, findings)
         }),
         Pass::plain(&["physics"], |findings| {
@@ -304,17 +578,21 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["drawings"], |findings| {
             drawings::check_drawings(ir, ids, findings);
         }),
+        // A typed reference that an earlier referential-integrity finding of
+        // its owner names is not reported again.
         Pass::new(&["referential_integrity"], |ctx, findings| {
             referential_integrity::check_typed_references_with(
                 ctx,
                 ir,
                 ids,
-                &state_records,
+                || &**states(),
                 findings,
             )
-        }),
-        Pass::new(&["products"], |ctx, findings| {
-            let matchers = design::matching::Matchers::shared(std::rc::Rc::clone(&state_records));
+        })
+        .reading(|finding| finding.check == Check::ReferentialIntegrity)
+        .first(),
+        Pass::local(&["products"], |ctx, findings| {
+            let matchers = design::matching::Matchers::shared(std::sync::Arc::clone(states()));
             process::check_design_and_process_with(
                 ctx,
                 std::rc::Rc::clone(&design_records),
@@ -322,9 +600,13 @@ fn validate_model_with_index<'ir>(
                 &matchers,
                 findings,
             )
-        }),
+        })
+        // A dangling design reference that an earlier design Error of its
+        // record names, and a design finding equal to an earlier one, are not
+        // reported again.
+        .reading(|finding| finding.check == Check::Design),
     ];
-    run_passes(ctx, scope, passes, &mut findings)?;
+    run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
 
     Ok(ValidationReport {
         entity_counts: crate::document::census::count(ids.native_view()),
@@ -401,7 +683,7 @@ fn check_topology_rules(
         Pass::new(&["geometry_consistency", "eval"], move |ctx, findings| {
             let evaluations = crate::eval::admission::ModelEvaluationPass::new();
             check_pcurve_surface_consistency(ctx, index, &evaluations, findings)?;
-            if caches {
+            if caches && !superseded() {
                 check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
             }
             evaluations.report(findings);
@@ -414,7 +696,7 @@ fn check_topology_rules(
             check_subdivision_schemes(&ir.geometry, findings);
         }),
     ];
-    run_passes(ctx, scope, passes, findings)
+    run_passes(ctx, scope, passes, record_count(ir), findings)
 }
 
 /// `finding` on a record of a topology that the record `holder` holds, as a
@@ -617,5 +899,115 @@ mod caller_policy_tests {
                 matches!(result, Err(CodecError::ResourceLimit(limit)) if limit.dimension == ResourceDimension::RecursionDepth && limit.limit == 0)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod pass_tests {
+    use super::{run_passes_on, Pass, Scope};
+    use crate::report::check::{Check, Finding};
+    use crate::report::Severity;
+    use crate::validate::admit::Admission;
+    use cadmpeg_core::decode::test_support::ResourceUsage;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::parallelism::Schedule;
+    use cadmpeg_core::CodecError;
+    use std::time::Duration;
+
+    const PASSES: u64 = 12;
+
+    /// Passes that each charge ten entities and report one finding; pass 3
+    /// reports an Error, pass 5 runs on the calling thread, passes 5 and 8
+    /// report how many findings came before theirs, and workers start passes
+    /// 8 and 10 first.
+    fn passes() -> Vec<Pass<'static>> {
+        (0..PASSES)
+            .map(|at| {
+                let reads = at == 5 || at == 8;
+                let run = move |ctx: &DecodeContext<'_>, findings: &mut Vec<Finding>| {
+                    ctx.charge_entities(10, "test validation pass")?;
+                    let message = if reads {
+                        format!("pass {at} after {}", findings.len())
+                    } else {
+                        format!("pass {at}")
+                    };
+                    super::record_finding(
+                        findings,
+                        Check::ReferentialIntegrity,
+                        if at == 3 {
+                            Severity::Error
+                        } else {
+                            Severity::Info
+                        },
+                        Some(&format!("test:model:point#{at}")),
+                        crate::rule!("test.pass", "{message}"),
+                    );
+                    Ok(())
+                };
+                let pass = if at == 5 {
+                    Pass::local(&["test"], run)
+                } else {
+                    Pass::new(&["test"], run)
+                };
+                let pass = if reads {
+                    pass.reading(|finding| finding.check == Check::ReferentialIntegrity)
+                } else {
+                    pass
+                };
+                if at == 8 || at == 10 {
+                    pass.first()
+                } else {
+                    pass
+                }
+            })
+            .collect()
+    }
+
+    fn run(
+        scope: Scope<'_>,
+        max_entities: u64,
+        schedule: Schedule,
+    ) -> (Result<(), CodecError>, Vec<Finding>, ResourceUsage) {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = max_entities;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut findings = Vec::new();
+        let result = run_passes_on(&ctx, scope, passes(), &mut findings, schedule);
+        (result, findings, ctx.usage())
+    }
+
+    /// Passes run on worker threads report the findings, charges and
+    /// refusal of the serial run, in its order.
+    #[test]
+    fn parallel_passes_match_the_serial_run() {
+        const RULES: &[crate::report::check::RuleName] = &[crate::rule_name!("test.pass")];
+        const ROUTE: &Admission = &Admission::new(RULES, false);
+        let serial = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 1,
+        };
+        let parallel = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        for scope in [Scope::All, Scope::Verdict(ROUTE)] {
+            // Enough for every pass, then a refusal at the sixth.
+            for max_entities in [10 * PASSES, 55] {
+                let (serial_result, serial_findings, serial_usage) =
+                    run(scope, max_entities, serial);
+                let (parallel_result, parallel_findings, parallel_usage) =
+                    run(scope, max_entities, parallel);
+                assert_eq!(format!("{serial_result:?}"), format!("{parallel_result:?}"));
+                assert_eq!(serial_findings, parallel_findings);
+                assert_eq!(serial_usage, parallel_usage);
+            }
+        }
+        let (result, findings, _) = run(Scope::All, 55, serial);
+        assert!(matches!(result, Err(CodecError::ResourceLimit(_))));
+        assert_eq!(findings.len(), 5);
+        let (result, findings, _) = run(Scope::Verdict(ROUTE), 10 * PASSES, parallel);
+        assert!(result.is_ok());
+        assert_eq!(findings.len(), 4, "a verdict stops after the deciding pass");
     }
 }

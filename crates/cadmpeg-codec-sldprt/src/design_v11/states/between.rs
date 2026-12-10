@@ -33,7 +33,10 @@ use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, 
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-use super::{admit_state, resolved_stateless, stateless, topology_ids, topology_len, Reach, Scope};
+use super::{
+    admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
+    Scope,
+};
 use crate::brep::replay_solves::{lock, ReplaySolves};
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
@@ -432,7 +435,7 @@ impl Held<'_> {
                 names,
                 bodies,
             } => HeldState {
-                records: Reach::new(ctx, geometry)?.state(ctx, bodies)?,
+                records: Reach::new(ctx, geometry)?.state(bodies),
                 names: (*names).clone(),
             },
             Self::Evaluation { records, names } => HeldState {
@@ -798,7 +801,7 @@ fn read_state(
         Ok(decoded) => decoded,
         Err(reason) => return Ok(Err(reason)),
     };
-    let records = Reach::new(ctx, &decoded.geometry)?.state(ctx, &decoded.bodies)?;
+    let records = take_state(ctx, decoded.geometry, &decoded.bodies)?;
     let names = names.state_entries(
         Persistent {
             faces: &decoded.faces,

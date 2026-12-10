@@ -342,7 +342,7 @@ impl<'a> Matcher<'a> {
                         Some((entity.id(), Entry::of(entry.name.as_ref()?)))
                     })
                     .collect(),
-                StateKey::Extents(extents.iter().map(Rc::as_ptr).collect()),
+                StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect()),
             ),
             Stored::Evaluation(evaluation) => (
                 states
@@ -372,8 +372,8 @@ impl<'a> Matcher<'a> {
                         .states
                         .extents
                         .iter()
-                        .filter(|extent| extents.contains(&Rc::as_ptr(extent)))
-                        .map(Rc::as_ref)
+                        .filter(|extent| extents.contains(&std::sync::Arc::as_ptr(extent)))
+                        .map(std::sync::Arc::as_ref)
                         .collect();
                     Some(StateTopology::of_extents(self.states.geometry(), &extents))
                 }
@@ -642,7 +642,7 @@ fn index_places(name: &TopoName) -> BTreeMap<Place, BTreeSet<u32>> {
 enum StatesRef<'a> {
     #[cfg(test)]
     Borrowed(&'a States<'a>),
-    Owned(Rc<States<'a>>),
+    Owned(std::sync::Arc<States<'a>>),
 }
 
 impl<'a> std::ops::Deref for StatesRef<'a> {
@@ -672,7 +672,7 @@ impl<'a> Matchers<'a> {
         }
     }
 
-    pub(in crate::validate) fn shared(states: Rc<States<'a>>) -> Self {
+    pub(in crate::validate) fn shared(states: std::sync::Arc<States<'a>>) -> Self {
         Self {
             states: StatesRef::Owned(states),
             built: std::cell::RefCell::new(BTreeMap::new()),
@@ -688,7 +688,9 @@ impl<'a> Matchers<'a> {
     /// bases does not resolve.
     pub(super) fn get(&self, state: &Stored<'a>) -> Option<Rc<Matcher<'a>>> {
         let key = match state {
-            Stored::Extents(extents) => StateKey::Extents(extents.iter().map(Rc::as_ptr).collect()),
+            Stored::Extents(extents) => {
+                StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect())
+            }
             Stored::Evaluation(evaluation) => StateKey::Evaluation(evaluation),
         };
         if let Some(found) = self.built.borrow().get(&key) {
