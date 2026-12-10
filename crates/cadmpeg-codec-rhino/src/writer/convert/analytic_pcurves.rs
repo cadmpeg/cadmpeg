@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameter lines of the line and circle edges of cylinder and cone
 //! faces whose coedges carry no pcurve, and the patch pcurves of the NURBS
-//! edges of such cylinder faces.
+//! edges of such faces on a cylinder or a cone of circular section.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -19,7 +19,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 
-use super::super::exact::projected::{Cylinder, Projection};
+use super::super::exact::projected::{Projection, Support};
 use super::super::exact::Spline;
 
 /// The largest difference from one of the absolute cosine between a circle's
@@ -48,7 +48,6 @@ struct Revolved {
     radius: f64,
     slope: f64,
     ratio: f64,
-    cylinder: bool,
 }
 
 impl Revolved {
@@ -65,7 +64,6 @@ impl Revolved {
                     radius: cylinder.radius().get(),
                     slope: 0.0,
                     ratio: 1.0,
-                    cylinder: true,
                 })
             }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
@@ -79,21 +77,24 @@ impl Revolved {
                     radius: cone.radius().get(),
                     slope: cone.half_angle().get().tan(),
                     ratio: cone.ratio().get(),
-                    cylinder: false,
                 })
             }
             _ => None,
         }
     }
 
-    /// The cylinder, where the support is one.
-    fn cylinder(&self) -> Option<Cylinder> {
-        self.cylinder.then_some(Cylinder {
+    /// The support of a projected edge, where its section is a circle.
+    fn support(&self) -> Result<Support, String> {
+        if self.ratio != 1.0 {
+            return Err("its cone has an elliptic section".into());
+        }
+        Ok(Support {
             origin: self.origin,
             x: self.x,
             y: self.y,
             z: self.z,
             radius: self.radius,
+            slope: self.slope,
         })
     }
 
@@ -146,7 +147,7 @@ impl Line {
 
 /// One coedge's trace in the parameters of its cylinder or cone: the
 /// parameter line of a line or circle edge, or the projection of a NURBS
-/// edge onto a cylinder.
+/// edge onto a cylinder or a cone of circular section.
 enum Trace {
     Line(Line),
     Projected {
@@ -211,7 +212,8 @@ type Hull = ([f64; 2], [f64; 2]);
 /// the edge.
 type PatchPcurve = (CoedgeId, EdgeId, Spline);
 
-/// The patch pcurves of the projected NURBS edges of cylinder faces.
+/// The patch pcurves of the projected NURBS edges of cylinder and cone
+/// faces.
 #[derive(Default)]
 pub(super) struct Projected {
     /// The parameter box over which each face with a projected edge writes
@@ -296,8 +298,8 @@ fn turns_to(u: f64, target: f64) -> f64 {
 
 /// Adds to `ir` a degree-1 pcurve for each coedge of each cylinder or cone
 /// face whose coedges carry none, where each coedge runs on a line along a
-/// generator or a circle about the axis at one height, or, on a cylinder,
-/// on a NURBS curve. Each pcurve is the parameter line of its edge over the
+/// generator or a circle about the axis at one height, or, on a cylinder or
+/// a cone of circular section, on a NURBS curve. Each pcurve is the parameter line of its edge over the
 /// edge's own range; within a loop each is moved by whole turns of `u` to
 /// start where the previous one ends, and each later loop of the face is
 /// moved by whole turns toward the first. A NURBS edge gets no pcurve in
@@ -616,16 +618,17 @@ fn coedge_trace(
             (start, Point2::new(0.0, rise))
         }
         SolvedCurveGeometry::Nurbs(nurbs) => {
-            let Some(cylinder) = form.cylinder() else {
-                return Ok(Err(Untraced::Uncovered));
-            };
             if from.partial_cmp(&to) != Some(std::cmp::Ordering::Less) {
                 return Ok(Err(Untraced::Uncovered));
             }
             let tolerance = super::super::stated_write_tolerance(edge.tolerance, ir);
-            return Ok(Spline::from_curve(nurbs)
-                .and_then(|spline| spline.over(nurbs.periodic(), [from, to]))
-                .and_then(|spline| Projection::new(&spline, &cylinder, tolerance))
+            return Ok(form
+                .support()
+                .and_then(|support| {
+                    Spline::from_curve(nurbs)
+                        .and_then(|spline| spline.over(nurbs.periodic(), [from, to]))
+                        .and_then(|spline| Projection::new(&spline, &support, tolerance))
+                })
                 .map(|projection| Trace::Projected {
                     coedge: coedge.id.clone(),
                     edge: edge.id.clone(),
