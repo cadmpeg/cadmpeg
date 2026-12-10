@@ -223,6 +223,7 @@ fn bounded_offset_faces_require_every_boundary_edge() {
         unresolved_loop: None,
         unresolved_fins: Vec::new(),
         unlinked_loops: HashSet::new(),
+        unpaired_link_loops: HashSet::new(),
         lost_loops: Vec::new(),
         chain_cut: None,
     };
@@ -258,6 +259,7 @@ fn a_face_that_loses_a_loop_has_no_exact_boundary() {
         unresolved_loop: None,
         unresolved_fins: Vec::new(),
         unlinked_loops: HashSet::new(),
+        unpaired_link_loops: HashSet::new(),
         lost_loops: Vec::new(),
         chain_cut: None,
     };
@@ -309,6 +311,7 @@ fn offset_support_alias_keeps_a_resolved_sweep_with_chart_boundaries() {
         unresolved_loop: None,
         unresolved_fins: Vec::new(),
         unlinked_loops: HashSet::new(),
+        unpaired_link_loops: HashSet::new(),
         lost_loops: Vec::new(),
         chain_cut: None,
     };

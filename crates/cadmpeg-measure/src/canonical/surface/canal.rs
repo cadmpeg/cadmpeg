@@ -232,12 +232,13 @@ fn no_value(message: &str) -> MeasureFailure {
 /// The solution of the 3×3 system with rows `rows` and right side `rhs`.
 fn solve3(rows: [Vector3; 3], rhs: [f64; 3]) -> Option<Vector3> {
     let [a, b, c] = rows;
-    let det = a.dot(b.cross(c));
+    let b_cross_c = b.cross(c);
+    let det = a.dot(b_cross_c);
     if !det.is_finite() || det == 0.0 {
         return None;
     }
     let solution = combine(&[
-        (rhs[0], b.cross(c)),
+        (rhs[0], b_cross_c),
         (rhs[1], c.cross(a)),
         (rhs[2], a.cross(b)),
     ])
