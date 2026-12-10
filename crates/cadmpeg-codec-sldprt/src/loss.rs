@@ -687,6 +687,8 @@ pub(crate) enum SldprtLossCode {
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
     DesignParameterClassAssumed,
+    /// Declaration-order hop classes contradict the face-list join.
+    DesignHopClassJoinContradicted,
     /// Dimensions whose scalars' parameter classes the decoder's class
     /// sources name differently, and whose length the equation manager's
     /// stored value gives where their display shows it.
@@ -1086,6 +1088,7 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceUnbound => "design.parameter-reference-unbound",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
+            Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
             Self::DesignEquationUnread => "design.equation-unread",
@@ -1363,6 +1366,7 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceUnbound
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationUnread
@@ -1529,6 +1533,7 @@ impl SldprtLossCode {
             | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationSource
@@ -2158,6 +2163,7 @@ mod tests {
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
                 "design.parameter-class-assumed",
+                "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",
                 "design.equation-unread",
                 "design.equation-source",

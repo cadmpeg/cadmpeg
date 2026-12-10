@@ -17,7 +17,7 @@ fn hops(
     declared: &[&str],
     faces: &[&[u32]],
 ) -> Vec<Option<Vec<Vec<u32>>>> {
-    let mut read = selection_hops(lane, declared.iter().copied(), faces.iter().copied());
+    let mut read = selection_hops(lane, declared.iter().copied(), faces.iter().copied()).0;
     lane.edge_selections
         .iter()
         .map(|vector| read.remove(&vector.offset))
@@ -185,11 +185,35 @@ fn the_first_hop_of_a_face_is_the_face() {
     let face = |hops: &[Option<Hop<'_>>]| {
         let lane = face_lane(hops);
         let offset = lane.surface_selections[0].offset;
-        selection_hops(&lane, std::iter::empty(), std::iter::empty()).remove(&offset)
+        selection_hops(&lane, std::iter::empty(), std::iter::empty())
+            .0
+            .remove(&offset)
     };
     for beside in [side, wrapping, None] {
         assert_eq!(face(&[side, beside]), Some(vec![vec![74, 9, 100, 0, 4]]));
     }
     assert_eq!(face(&[wrapping, side]), None);
     assert_eq!(face(&[None, side]), None);
+}
+
+#[test]
+fn declaration_order_survives_an_impossible_candidate_join() {
+    let third = "moFromSktEnt3IntSurfIdRep_c";
+    let lane = lane(&[
+        &[Some((Tag(0x140), [9, 100], &[2]))],
+        &[Some((Tag(0x150), [9, 100], &[2, 0]))],
+        &[Some((Tag(0x160), [9, 100], &[2, 0, 3]))],
+    ]);
+    let faces: &[&[u32]] = &[&[74, 9, 100, 0, 2], &[40, 9, 100, 0, 2, 0]];
+    let (read, contradicted) =
+        selection_hops(&lane, [SIDE, END, third].into_iter(), faces.iter().copied());
+    assert_eq!(contradicted, [0x160]);
+    let expected = [
+        vec![74, 9, 100, 0, 2],
+        vec![40, 9, 100, 0, 2, 0],
+        vec![83, 9, 100, 0, 2, 0, 3],
+    ];
+    for (vector, list) in lane.edge_selections.iter().zip(expected) {
+        assert_eq!(read.get(&vector.offset), Some(&vec![list]));
+    }
 }

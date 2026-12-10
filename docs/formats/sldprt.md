@@ -1846,6 +1846,8 @@ Classes and objects share one map counter. A new-class declaration takes the nex
 
 ### 2.3 Object classes
 
+When the face-list candidate sets admit no order-preserving assignment of hop tags to identity declarations, declaration order applies with only singleton joins as constraints. A fallback class outside its tag's candidate set charges `design.hop-class-join-contradicted` once per lane and the loss names the affected tags.
+
 A configuration declares each class at most once across its `Contents/Config-N` and `Contents/Config-N-ResolvedFeatures` streams; a class one configuration declares in `Config-N` another can declare in `ResolvedFeatures`. The class of an object fixes its body layout (§2.2).
 
 An object of a named class opens its body with its name object: a `moNodeName_c` object, written as that class's declaration on its first use in the stream and as its tag after, whose body is a Unicode `CString` holding the name. A named class's body bytes after the name object belong to the class. The name object's tag, string marker and length byte are the same for every named class whose names have the same length, so they do not identify the class.
