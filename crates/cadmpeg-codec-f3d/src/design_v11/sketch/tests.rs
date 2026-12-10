@@ -693,6 +693,36 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
 }
 
 #[test]
+fn a_fixed_constraint_states_the_fixed_relation_of_its_entity() {
+    let mut model = model();
+    model.constraints = vec![related(
+        "fixed",
+        SketchConstraintDefinition::Fixed {
+            entity: eid("line"),
+        },
+    )];
+    let mut losses = Vec::new();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let [fixed] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert_eq!(fixed.id.as_str(), constraint("fixed"));
+    assert!(
+        matches!(&fixed.relation, SketchRelation::Fixed { of: Operand::Entity(of) } if *of == eid("line")),
+        "{:#?}",
+        fixed.relation
+    );
+}
+
+#[test]
 fn a_sketch_of_an_unordered_member_anchors_its_plane_in_the_current_state() {
     let model = model();
     let mut features = [unresolved_sketch(OWNER)];

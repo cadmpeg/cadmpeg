@@ -2789,7 +2789,11 @@ a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
 `pmi.aspect-direction-assumed` reports it. A datum is not a part of the feature
-that establishes it. A datum target is not a part of the feature on which it
+that establishes it. A datum feature with no usage and no part of its own takes
+the items that the usages of its datum identify when it names exactly one datum
+as related, no other datum relates to it, and each item of each usage of that
+datum decodes. `pmi.datum-feature-items-assumed` reports it (open item AP-19).
+A datum target is not a part of the feature on which it
 lies, and a member of a composite takes no part in this way.
 An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not

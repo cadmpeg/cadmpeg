@@ -1505,7 +1505,10 @@ fn on_edge(
 
 /// The pcurve of an oriented edge on a NURBS surface: the projection of
 /// its edge curve, from the points of the pcurve `guide`, traced within
-/// `tolerance`.
+/// `tolerance`. In a direction where the surface is closed or periodic, a
+/// guide that lies outside the domain, farther than a seam guide, is moved
+/// by the whole periods that put its middle in the domain, where that shift
+/// leaves more of it in the domain.
 fn projected_nurbs_pcurve(
     surface: &NurbsSurfaceRecord,
     guide: &NurbsCurveRecord<2>,
@@ -1518,6 +1521,35 @@ fn projected_nurbs_pcurve(
         *guide.knots.get(guide.order - 1)?,
         *guide.knots.get(guide.points.len())?,
     ];
+    let domain = surface_domain(surface)?;
+    let forms = [surface.u_form, surface.v_form];
+    let shift: [f64; 2] = std::array::from_fn(|axis| {
+        let [low, high] = domain[axis];
+        let (least, most) = guide.points.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(least, most), point| (least.min(point[axis]), most.max(point[axis])),
+        );
+        if forms[axis] == Form::Open || high <= low {
+            return 0.0;
+        }
+        let period = high - low;
+        let shift = -((f64::midpoint(least, most) - low) / period).floor() * period;
+        let overlap = |shift: f64| (most + shift).min(high) - (least + shift).max(low);
+        if overlap(0.0) < -BOX_MARGIN * period && overlap(shift) > overlap(0.0) {
+            shift
+        } else {
+            0.0
+        }
+    });
+    let in_domain = |uv: [f64; 2]| -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            if shift[axis] == 0.0 {
+                uv[axis]
+            } else {
+                uv[axis] + shift[axis]
+            }
+        })
+    };
     let image = |fraction: f64| {
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
@@ -1525,7 +1557,11 @@ fn projected_nurbs_pcurve(
             range[1] - (range[1] - range[0]) * fraction
         };
         let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
-        project(surface, evaluate(curve, t)?, evaluate(guide, along)?)
+        project(
+            surface,
+            evaluate(curve, t)?,
+            in_domain(evaluate(guide, along)?),
+        )
     };
     traced(&image, 0.0, 1.0, tolerance)
 }
@@ -1871,21 +1907,37 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     }
     let pcurve =
         |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
-    let Ordered { serial, parallel } = Schedule::default().ordered(
+    // The pcurves of one body are a small batch, so they start on the
+    // workers at once.
+    let Ordered { serial, parallel } = Schedule {
+        serial_span: std::time::Duration::ZERO,
+        ..Schedule::default()
+    }
+    .ordered(
         owners.len(),
         &pcurve,
         || Some(()),
         |(), index| pcurve(index),
     );
-    for mapped in serial.into_iter().chain(parallel) {
+    let mut untrimmed = None;
+    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
         match mapped {
             Some(curve) => pcurves.push(curve),
-            None => trimmed = false,
+            None => {
+                trimmed = false;
+                untrimmed.get_or_insert(oriented);
+            }
         }
     }
     // A degenerate edge reads back as a pole only with its trim curve.
-    if let (false, Some(index)) = (trimmed, degenerate.first()) {
-        return Err(format!("edge {index} has no curve"));
+    if let (Some(oriented), Some(index)) = (untrimmed, degenerate.first()) {
+        let edge = brep
+            .oriented_edges
+            .get(oriented)
+            .map_or(oriented, |use_| use_.edge);
+        return Err(format!(
+            "oriented edge {oriented} of edge {edge} has no trim curve, so the degenerate edge {index} has no pole"
+        ));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();

@@ -16,6 +16,10 @@ use crate::part21::{Instance, Part21, Value};
 /// Millimetres per model unit of the stream.
 const CM_TO_MM: f64 = 10.0;
 
+/// The absolute tolerance, and the relative one for lengths, with which the
+/// weights and points of a circular arc agree.
+const ARC_TOLERANCE: f64 = 1.0e-6;
+
 fn bad(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
 }
@@ -102,7 +106,7 @@ pub(crate) fn parse_equation(text: &str) -> Option<Equation> {
     })
 }
 
-/// The point of a sketch that a line or circle of the sketch owns.
+/// The point of a sketch that a line, circle or arc of the sketch owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PointRole {
     Start,
@@ -114,8 +118,21 @@ pub(crate) enum PointRole {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Curve {
     Point(Vec2),
-    Line { start: Vec2, end: Vec2 },
-    Circle { center: Vec2, radius: f64 },
+    Line {
+        start: Vec2,
+        end: Vec2,
+    },
+    Circle {
+        center: Vec2,
+        radius: f64,
+    },
+    /// A circular arc from `start` to `end`, counterclockwise about `center`.
+    Arc {
+        center: Vec2,
+        radius: f64,
+        start: Vec2,
+        end: Vec2,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +236,12 @@ pub(crate) enum Operation {
     },
     Loft {
         sections: Vec<usize>,
+    },
+    Sweep {
+        /// The sketch that holds the profile.
+        profile: usize,
+        /// The sketches that hold the path, in list order.
+        path: Vec<usize>,
     },
     /// An operation record the history does not map.
     Unmapped(String),
@@ -530,6 +553,126 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
+    /// The circular arc of a complex instance that holds a single rational
+    /// quadratic Bezier span with the form `.CIRCULAR_ARC.`, with the flag
+    /// that the stored direction runs clockwise. The error names what is not
+    /// a single-span circular arc.
+    fn arc(&self, geometry: &Instance) -> Result<(Curve, bool), String> {
+        const PARTS: [&str; 7] = [
+            "BOUNDED_CURVE",
+            "B_SPLINE_CURVE",
+            "B_SPLINE_CURVE_WITH_KNOTS",
+            "CURVE",
+            "GEOMETRIC_REPRESENTATION_ITEM",
+            "RATIONAL_B_SPLINE_CURVE",
+            "REPRESENTATION_ITEM",
+        ];
+        if let Some((name, _)) = geometry
+            .parts
+            .iter()
+            .find(|(name, _)| !PARTS.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "the partial record {name} is not of a B-spline curve"
+            ));
+        }
+        let (Some(curve), Some(knots), Some(weights)) = (
+            geometry.part("B_SPLINE_CURVE"),
+            geometry.part("B_SPLINE_CURVE_WITH_KNOTS"),
+            geometry.part("RATIONAL_B_SPLINE_CURVE"),
+        ) else {
+            return Err("it is not a rational B-spline curve with knots".to_owned());
+        };
+        let form = curve.get(2).and_then(|form| match form {
+            Value::Enum(word) => Some(word.as_str()),
+            _ => None,
+        });
+        let controls = curve.get(1).and_then(Value::refs).unwrap_or_default();
+        if curve.first().and_then(Value::as_int) != Some(2)
+            || controls.len() != 3
+            || form != Some("CIRCULAR_ARC")
+            || curve.get(3).and_then(Value::as_logical) != Some(false)
+        {
+            return Err("it is not one open quadratic span of the form CIRCULAR_ARC".to_owned());
+        }
+        let multiplicities: Option<Vec<i64>> = knots
+            .first()
+            .and_then(Value::as_list)
+            .map(|list| list.iter().filter_map(Value::as_int).collect());
+        let values: Option<Vec<f64>> = knots
+            .get(1)
+            .and_then(Value::as_list)
+            .map(|list| list.iter().filter_map(Value::as_real).collect());
+        let single_span = multiplicities.as_deref() == Some(&[3, 3][..])
+            && values
+                .as_deref()
+                .is_some_and(|values| values.len() == 2 && values[0] < values[1]);
+        if !single_span {
+            return Err("it has more than one span".to_owned());
+        }
+        let weights: Vec<f64> = weights
+            .first()
+            .and_then(Value::as_list)
+            .map(|list| list.iter().filter_map(Value::as_real).collect())
+            .unwrap_or_default();
+        let &[first, shoulder, last] = weights.as_slice() else {
+            return Err("it does not hold three weights".to_owned());
+        };
+        if (first - 1.0).abs() > ARC_TOLERANCE
+            || (last - 1.0).abs() > ARC_TOLERANCE
+            || !(shoulder > 0.0 && shoulder < 1.0)
+        {
+            return Err("its weights are not 1, w, 1 with 0 < w < 1".to_owned());
+        }
+        let mut points = [[0.0; 2]; 3];
+        for (slot, id) in points.iter_mut().zip(&controls) {
+            *slot = point(self.part, *id, 2)
+                .map(|values| mm2(&values))
+                .map_err(|_| "a control point is not a CARTESIAN_POINT".to_owned())?;
+        }
+        let [p0, p1, p2] = points;
+        let mid = [f64::midpoint(p0[0], p2[0]), f64::midpoint(p0[1], p2[1])];
+        let half = ((p2[0] - p0[0]).powi(2) + (p2[1] - p0[1]).powi(2)).sqrt() / 2.0;
+        let lift = [mid[0] - p1[0], mid[1] - p1[1]];
+        let height = (lift[0] * lift[0] + lift[1] * lift[1]).sqrt();
+        if !(half > 0.0 && height > 0.0) {
+            return Err("its control points are degenerate".to_owned());
+        }
+        // The shoulder of a circular arc of half angle a lies at the tangent
+        // length from both ends and has the weight cos a, where tan a is the
+        // height of the shoulder over the half chord.
+        let slant = half * half + height * height;
+        if (shoulder * shoulder - half * half / slant).abs() > ARC_TOLERANCE {
+            return Err("its middle weight does not state a circular arc".to_owned());
+        }
+        let reach = slant / height;
+        let center = [
+            p1[0] + lift[0] / height * reach,
+            p1[1] + lift[1] / height * reach,
+        ];
+        let radius = half * slant.sqrt() / height;
+        let distance = |p: Vec2| ((p[0] - center[0]).powi(2) + (p[1] - center[1]).powi(2)).sqrt();
+        if !(radius.is_finite() && radius > 0.0)
+            || (distance(p0) - radius).abs() > ARC_TOLERANCE * radius
+            || (distance(p2) - radius).abs() > ARC_TOLERANCE * radius
+        {
+            return Err("its end points do not lie on one circle".to_owned());
+        }
+        let turn =
+            (p0[0] - center[0]) * (p2[1] - center[1]) - (p0[1] - center[1]) * (p2[0] - center[0]);
+        let clockwise = turn < 0.0;
+        let (start, end) = if clockwise { (p2, p0) } else { (p0, p2) };
+        Ok((
+            Curve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            },
+            clockwise,
+        ))
+    }
+
     fn primitive(
         &mut self,
         sketch: &mut Sketch,
@@ -540,7 +683,28 @@ impl<'a> Reader<'a> {
             .part
             .get(geometry)
             .ok_or_else(|| bad("a BLOCKPRIMITIVE names no geometry record"))?;
+        // The dependents of a complex arc state the roles of its points:
+        // index 0 is the centre, and 2 and 3 are the first and last control
+        // points of the stored direction.
+        let mut arc_reversed = false;
         let curve = match geometry.name.as_str() {
+            "" if geometry.is_complex() => match self.arc(geometry) {
+                Ok((curve, reversed)) => {
+                    arc_reversed = reversed;
+                    curve
+                }
+                Err(reason) => {
+                    self.history
+                        .losses
+                        .push(AlibreLossCode::HistorySketchGeometryUnmapped.note(format!(
+                        "sketch {} holds the complex geometry record #{} ({}), which the history does not map as a circular arc: {reason}",
+                        sketch.name,
+                        geometry.id,
+                        geometry.label()
+                    )));
+                    return Ok(());
+                }
+            },
             "LINE" => {
                 let start = mm2(&point(
                     self.part,
@@ -632,6 +796,25 @@ impl<'a> Reader<'a> {
                     ("LINE", Some(0)) => Some((primitive.id, PointRole::Start)),
                     ("LINE", Some(1)) => Some((primitive.id, PointRole::End)),
                     ("CIRCLE", Some(0)) => Some((primitive.id, PointRole::Center)),
+                    ("", Some(0)) if geometry.is_complex() => {
+                        Some((primitive.id, PointRole::Center))
+                    }
+                    ("", Some(2)) if geometry.is_complex() => Some((
+                        primitive.id,
+                        if arc_reversed {
+                            PointRole::End
+                        } else {
+                            PointRole::Start
+                        },
+                    )),
+                    ("", Some(3)) if geometry.is_complex() => Some((
+                        primitive.id,
+                        if arc_reversed {
+                            PointRole::Start
+                        } else {
+                            PointRole::End
+                        },
+                    )),
                     _ => None,
                 };
             }
@@ -1054,6 +1237,23 @@ impl<'a> Reader<'a> {
                 ));
                 Operation::Loft { sections }
             }
+            "SWEEPSKETCHOPERATION" => {
+                let profile = self.sketch_feature(record(2, "a sweep has no profile sketch")?)?;
+                let path = operation
+                    .arg(3)
+                    .and_then(Value::refs)
+                    .ok_or_else(|| bad("a sweep has no path sketches"))?
+                    .into_iter()
+                    .map(|sketch| self.sketch_feature(sketch))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if path.is_empty() {
+                    return Err(bad("a sweep names no path sketch"));
+                }
+                self.history.losses.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(
+                    format!("state {name} holds sweep attributes, and a condition record, that the history does not map"),
+                ));
+                Operation::Sweep { profile, path }
+            }
             other => self.unmapped(other, &name),
         };
         Ok(Feature {
@@ -1140,6 +1340,104 @@ mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::report::Severity;
+
+    /// The arc of the complex instance #9 over the control points
+    /// `(3,0) (4,0) (4,1)` in centimetres, with the given replacements.
+    fn arc_of(
+        points: [&str; 3],
+        weights: &str,
+        form: &str,
+        mults: &str,
+    ) -> Result<(Curve, bool), String> {
+        let text = format!(
+            "DATA;#1=CARTESIAN_POINT($,({}));#2=CARTESIAN_POINT($,({}));#3=CARTESIAN_POINT($,({}));\
+             #9=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#1,#2,#3),.{form}.,.F.,.F.) \
+             B_SPLINE_CURVE_WITH_KNOTS(({mults}),(0.,1.),.PIECEWISE_BEZIER_KNOTS.) \
+             RATIONAL_B_SPLINE_CURVE(({weights})) REPRESENTATION_ITEM($));ENDSEC;",
+            points[0], points[1], points[2]
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+        let reader = Reader {
+            part: &part,
+            sketch_at: BTreeMap::new(),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        reader.arc(part.get(9).unwrap())
+    }
+
+    const QUARTER: &str = "1.,0.707106781186548,1.";
+
+    #[test]
+    fn a_quarter_arc_reads_its_centre_radius_and_ends() {
+        let (curve, clockwise) =
+            arc_of(["3.,0.", "4.,0.", "4.,1."], QUARTER, "CIRCULAR_ARC", "3,3").unwrap();
+        let Curve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } = curve
+        else {
+            panic!("arc");
+        };
+        assert!(!clockwise);
+        for (actual, expected) in [
+            (center, [30.0, 10.0]),
+            (start, [30.0, 0.0]),
+            (end, [40.0, 10.0]),
+        ] {
+            assert!(
+                (actual[0] - expected[0]).abs() < 1.0e-9
+                    && (actual[1] - expected[1]).abs() < 1.0e-9
+            );
+        }
+        assert!((radius - 10.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn an_arc_stored_clockwise_swaps_its_ends() {
+        let (curve, clockwise) =
+            arc_of(["4.,1.", "4.,0.", "3.,0."], QUARTER, "CIRCULAR_ARC", "3,3").unwrap();
+        let Curve::Arc { start, end, .. } = curve else {
+            panic!("arc");
+        };
+        assert!(clockwise);
+        assert!((start[0] - 30.0).abs() < 1.0e-9 && (end[0] - 40.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_curve_that_is_no_single_span_circular_arc_is_refused() {
+        // Another form, a weight that states no circle, two spans, and
+        // control points on a line.
+        assert!(arc_of(["3.,0.", "4.,0.", "4.,1."], QUARTER, "UNSPECIFIED", "3,3").is_err());
+        assert!(arc_of(
+            ["3.,0.", "4.,0.", "4.,1."],
+            "1.,0.9,1.",
+            "CIRCULAR_ARC",
+            "3,3"
+        )
+        .is_err());
+        assert!(arc_of(
+            ["3.,0.", "4.,0.", "4.,1."],
+            "1.,1.,1.",
+            "CIRCULAR_ARC",
+            "3,3"
+        )
+        .is_err());
+        assert!(arc_of(
+            ["3.,0.", "4.,0.", "4.,1."],
+            QUARTER,
+            "CIRCULAR_ARC",
+            "3,1,3"
+        )
+        .is_err());
+        assert!(arc_of(["3.,0.", "4.,0.", "5.,0."], QUARTER, "CIRCULAR_ARC", "3,3").is_err());
+    }
 
     fn charged(text: &[u8]) -> Vec<LossNote> {
         let arena = DecodeArena::new();
