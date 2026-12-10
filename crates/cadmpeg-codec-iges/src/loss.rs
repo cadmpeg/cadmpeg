@@ -169,8 +169,10 @@ cadmpeg_ir::loss_codes! {
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
     /// A Type 128 closure flag that the boundary controls do not decide was
-    /// stated from three boundary samples, or stated open where a sample has
-    /// no finite point.
+    /// stated from three boundary samples.
+    WriterSplineClaimSampled => "writer.spline-claim-sampled",
+    /// A Type 128 closure flag that neither the boundary controls nor the
+    /// boundary samples decide was stated from the periodic flag.
     WriterSplineClaimAssumed => "writer.spline-claim-assumed",
     /// A vertex tolerance was raised to its distance from an edge's curve.
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
@@ -244,6 +246,7 @@ impl IgesLossCode {
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
             | Self::WriterLoopClassificationOmitted
+            | Self::WriterSplineClaimSampled
             | Self::WriterSplineClaimAssumed
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
@@ -316,11 +319,12 @@ impl IgesLossCode {
             Self::ProceduralReduced => LossTaxonomy::ProceduralReduced,
             Self::EdgePcurveAgreementSampled
             | Self::EdgePcurveSampledToBspline
-            | Self::WriterSplineClaimAssumed => LossTaxonomy::GeometryAgreementSampled,
+            | Self::WriterSplineClaimSampled => LossTaxonomy::GeometryAgreementSampled,
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
-            | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
+            | Self::WriterPcurveMetadataNotRepresented
+            | Self::WriterSplineClaimAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
             | Self::WriterFaceOpacityNotRepresented
@@ -450,6 +454,8 @@ mod tests {
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
+                "writer.spline-claim-sampled",
+                "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
             ]

@@ -672,7 +672,6 @@ enum Type128ReadBack {
 /// Writes `nurbs` alone at the Global minimum resolution `resolution`, reads
 /// the file back, and checks Type 128 `PROP1` to `PROP3` against `expected`
 /// and the losses against `read_back`.
-
 fn assert_type_128_properties(
     name: &str,
     nurbs: NurbsSurface,
@@ -699,7 +698,14 @@ fn assert_type_128_properties(
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::IgesLossCode::WriterSplineClaimAssumed.kind())
+        .filter(|loss| {
+            [
+                crate::loss::IgesLossCode::WriterSplineClaimSampled,
+                crate::loss::IgesLossCode::WriterSplineClaimAssumed,
+            ]
+            .iter()
+            .any(|code| loss.code == code.kind())
+        })
         .map(|loss| loss.message.clone())
         .collect::<Vec<_>>();
     let mut written = Vec::new();
@@ -872,14 +878,16 @@ fn a_type_128_closure_with_a_far_weighted_pole_follows_the_reader() {
 
 /// A boundary control whose coordinate underflows to zero when scaled by its
 /// normalized weight leaves the reader's rule without a decision. `PROP1`
-/// then states whether the boundaries meet at three samples, also where the
-/// `u` axis is periodic, and the writer and the reader report the claims.
+/// then states whether the boundaries meet at three samples within the Global
+/// minimum resolution, also where the `u` axis is periodic, and the writer and
+/// the reader report the claims.
 #[test]
 fn a_type_128_closure_the_reader_cannot_decide_follows_the_samples() {
     let resolution = 0.01;
     let row = |x: f64, gap: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, gap)];
     let cases = [
         ("meets-at-samples", false, 0.0, [1, 0, 0]),
+        ("meets-within-resolution", false, 0.005, [1, 0, 0]),
         ("parted", false, 1.0, [0, 0, 0]),
         ("periodic-parted", true, 1.0, [0, 0, 0]),
     ];
@@ -898,65 +906,30 @@ fn a_type_128_closure_the_reader_cannot_decide_follows_the_samples() {
             nurbs,
             resolution,
             expected,
-            Type128ReadBack::Unchecked(&["U-closed flag", "three boundary samples"]),
+            Type128ReadBack::Unchecked(&["U-closed flag", "from three boundary samples"]),
         );
     }
 }
 
-/// Where the reader's rule cannot decide, a closure flag follows the three
-/// boundary samples, and a flag whose samples have no finite point is stated
-/// open. The writer names each such flag.
+/// Where the boundary controls do not decide a Type 128 closure flag, the
+/// flag follows the three boundary samples where they decide it, and the
+/// periodic flag of that direction otherwise.
 #[test]
-fn an_undecided_type_128_closure_follows_its_samples() {
-    let row = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)];
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![row(1.0e-30), row(1.0), row(1.0e-30)],
-            Some(vec![vec![1.0e-300, 1.0], vec![1.0; 2], vec![1.0e-300, 1.0]]),
-        ),
-        false,
-    )
-    .expect("a valid surface");
-    let mut entities = [crate::writer::Entity {
-        spline_claims: Some(crate::writer::SplineClaims::Surface {
-            surface,
-            ranges: [[0.0, 2.0], [0.0, 1.0]],
-            sampled: [None, Some(true)],
-        }),
-        ..surface_entity("2,1,1,1,@CLOSED-U@,@CLOSED-V@,0,0,0;", None)
-    }];
-    let mut losses = Vec::new();
-    crate::writer::state_spline_claims(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut entities,
-        0.01,
-        &mut losses,
-    )
-    .expect("stated claims");
-    assert_eq!(entities[0].parameter_body, b"2,1,1,1,0,1,0,0,0;");
-    let messages = losses
-        .iter()
-        .map(|loss| {
-            assert_eq!(
-                loss.code,
-                crate::loss::IgesLossCode::WriterSplineClaimAssumed.kind()
-            );
-            loss.message.clone()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    assert!(
-        messages[0].contains("U-closed flag")
-            && messages[0].contains("open: a boundary sample has no finite point"),
-        "{messages:?}"
-    );
-    assert!(
-        messages[1].contains("V-closed flag")
-            && messages[1].contains("closed from three boundary samples"),
-        "{messages:?}"
-    );
+fn an_undecided_type_128_closure_follows_its_samples_then_its_period() {
+    use crate::loss::IgesLossCode::{WriterSplineClaimAssumed, WriterSplineClaimSampled};
+    for (sampled, periodic, closed, code) in [
+        (Some(true), false, true, WriterSplineClaimSampled),
+        (Some(false), true, false, WriterSplineClaimSampled),
+        (None, true, true, WriterSplineClaimAssumed),
+        (None, false, false, WriterSplineClaimAssumed),
+    ] {
+        let (stated, charged, _) = crate::writer::undecided_closure(sampled, periodic);
+        assert_eq!(
+            (stated, charged.kind()),
+            (closed, code.kind()),
+            "{sampled:?} {periodic}"
+        );
+    }
 }
 
 fn surface_entity(body: &str, surface: Option<NurbsSurface>) -> crate::writer::Entity {
@@ -971,7 +944,6 @@ fn surface_entity(body: &str, surface: Option<NurbsSurface>) -> crate::writer::E
         spline_claims: surface.map(|surface| crate::writer::SplineClaims::Surface {
             surface,
             ranges: [[0.0, 2.0], [0.0, 1.0]],
-            sampled: [Some(false); 2],
         }),
     }
 }

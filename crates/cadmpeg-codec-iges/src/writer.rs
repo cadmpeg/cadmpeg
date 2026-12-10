@@ -6861,21 +6861,6 @@ fn encode_nurbs_surface(
         }
         None => ctx.alloc_filled(pole_count, FiniteReal::ONE, "iges NURBS surface weights")?,
     };
-    let ranges = [u_range.map(FiniteReal::get), v_range.map(FiniteReal::get)];
-    let sampled_u = nurbs_surface_boundaries_meet_at_samples(
-        ctx,
-        nurbs,
-        SurfaceParameterAxis::U,
-        ranges[0],
-        ranges[1],
-    )?;
-    let sampled_v = nurbs_surface_boundaries_meet_at_samples(
-        ctx,
-        nurbs,
-        SurfaceParameterAxis::V,
-        ranges[1],
-        ranges[0],
-    )?;
     let polynomial = weights
         .first()
         .is_some_and(|first| weights.iter().all(|weight| weight == first));
@@ -6922,8 +6907,7 @@ fn encode_nurbs_surface(
         restates: Vec::new(),
         spline_claims: Some(SplineClaims::Surface {
             surface: surface_as_read(nurbs, polynomial)?,
-            ranges,
-            sampled: [sampled_u, sampled_v],
+            ranges: [u_range.map(FiniteReal::get), v_range.map(FiniteReal::get)],
         }),
     })
 }
@@ -6951,15 +6935,16 @@ fn surface_as_read(nurbs: &NurbsSurface, polynomial: bool) -> Result<NurbsSurfac
     .map_err(|error| CodecError::malformed(format_args!("IGES NURBS surface: {error}")))
 }
 
-/// Whether the boundaries at the ends of `fixed_range` meet at both ends and
-/// the midpoint of `varying_range`; `None` where a sample that does not part
-/// has no finite point.
+/// Whether the boundaries at the ends of `fixed_range` meet within
+/// `tolerance` at both ends and the midpoint of `varying_range`; `None` where
+/// a sample that does not part has no evaluated finite point.
 fn nurbs_surface_boundaries_meet_at_samples(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsSurface,
     fixed_axis: SurfaceParameterAxis,
     fixed_range: [f64; 2],
     varying_range: [f64; 2],
+    tolerance: f64,
 ) -> Result<Option<bool>, CodecError> {
     let point = |fixed: f64, varying: f64| {
         let (u, v) = match fixed_axis {
@@ -6984,7 +6969,7 @@ fn nurbs_surface_boundaries_meet_at_samples(
             point(fixed_range[1], varying)?,
         ) {
             (Some(start), Some(end)) => {
-                if !close_point(start.get(), end.get()) {
+                if !close_point_with_tolerance(start.get(), end.get(), tolerance) {
                     return Ok(Some(false));
                 }
             }
@@ -8400,17 +8385,16 @@ fn state_spline_claims(
             SplineClaims::Surface {
                 surface,
                 ranges: [u_range, v_range],
-                sampled,
             } => {
                 let mut stated = Vec::new();
-                for (claim, direction, fixed_axis, fixed_range, varying_range, sampled) in [
+                for (claim, direction, fixed_axis, fixed_range, varying_range, periodic) in [
                     (
                         CLOSED_U_CLAIM,
                         "U",
                         SurfaceParameterAxis::U,
                         u_range,
                         v_range,
-                        sampled[0],
+                        surface.u_periodic(),
                     ),
                     (
                         CLOSED_V_CLAIM,
@@ -8418,7 +8402,7 @@ fn state_spline_claims(
                         SurfaceParameterAxis::V,
                         v_range,
                         u_range,
-                        sampled[1],
+                        surface.v_periodic(),
                     ),
                 ] {
                     let closed = match surface_boundary_is_closed(
@@ -8432,12 +8416,19 @@ fn state_spline_claims(
                     )? {
                         Some(closed) => closed,
                         None => {
-                            let (closed, basis) = match sampled {
-                                Some(closed) => (closed, "from three boundary samples"),
-                                None => (false, "open: a boundary sample has no finite point"),
-                            };
-                            losses.push(IgesLossCode::WriterSplineClaimAssumed.note(format!(
-                                "IGES Type 128 entity at Directory Entry {sequence}: the                                  boundary controls do not decide the {direction}-closed flag;                                  it is stated {} {basis}",
+                            let sampled = nurbs_surface_boundaries_meet_at_samples(
+                                ctx,
+                                &surface,
+                                fixed_axis,
+                                fixed_range,
+                                varying_range,
+                                minimum_resolution,
+                            )?;
+                            let (closed, code, basis) = undecided_closure(sampled, periodic);
+                            losses.push(code.note(format!(
+                                "IGES Type 128 entity at Directory Entry {sequence}: the \
+                                 boundary controls do not decide the {direction}-closed flag; \
+                                 it is stated {} {basis}",
                                 if closed { "closed" } else { "open" }
                             )));
                             closed
@@ -8917,10 +8908,6 @@ fn polyline_knots(parameters: &PolylineParameters) -> Vec<f64> {
     knots
 }
 
-fn close_point(left: Point3, right: Point3) -> bool {
-    close_point_with_tolerance(left, right, 0.0)
-}
-
 fn close_point_with_tolerance(left: Point3, right: Point3, explicit_tolerance: f64) -> bool {
     let scale = left
         .x
@@ -8974,13 +8961,10 @@ enum SplineClaims {
         endpoint_distance: Option<f64>,
     },
     /// The surface that the reader builds from a Type 128 entity and its
-    /// stated `[u, v]` ranges, for `PROP1` and `PROP2`. `sampled` holds, in
-    /// `[u, v]`, whether the boundaries meet at three samples, which the
-    /// writer states where the reader's rule cannot decide.
+    /// stated `[u, v]` ranges, for `PROP1` and `PROP2`.
     Surface {
         surface: NurbsSurface,
         ranges: [[f64; 2]; 2],
-        sampled: [Option<bool>; 2],
     },
 }
 
@@ -8989,6 +8973,24 @@ const CLOSED_CLAIM: &str = "@CLOSED@";
 const PLANE_NORMAL_CLAIM: &str = "@NORMAL@";
 const CLOSED_U_CLAIM: &str = "@CLOSED-U@";
 const CLOSED_V_CLAIM: &str = "@CLOSED-V@";
+
+/// The Type 128 closure flag where the boundary controls do not decide it:
+/// the three boundary samples where each has a finite point or one parts,
+/// else the periodic flag of that direction.
+fn undecided_closure(sampled: Option<bool>, periodic: bool) -> (bool, IgesLossCode, &'static str) {
+    match sampled {
+        Some(closed) => (
+            closed,
+            IgesLossCode::WriterSplineClaimSampled,
+            "from three boundary samples within the Global minimum resolution",
+        ),
+        None => (
+            periodic,
+            IgesLossCode::WriterSplineClaimAssumed,
+            "from the periodic flag: a boundary sample has no evaluated finite point",
+        ),
+    }
+}
 
 fn flag(value: bool) -> String {
     String::from(if value { "1" } else { "0" })
