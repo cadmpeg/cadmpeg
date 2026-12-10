@@ -9,6 +9,7 @@ use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::identity::Located;
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
@@ -823,39 +824,39 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert_eq!(hole(&unread).extent, Some(Limit::Unread));
 }
 
+fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
+    let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
+        "form": "standard_extended", "designation_offset": 100,
+        "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+        "profile": "ISO Metric profile", "major_diameter": major,
+        "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+        "extended": {"class": "6H", "external": false, "right_handed": true}
+    }))
+    .unwrap();
+    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+        std::num::NonZeroU32::new(SCOPE).unwrap(),
+    ));
+    thread
+}
+
+fn tapped(tap: u32, thread: Option<DesignThreadConstruction>) -> Stated {
+    let mut document = document(DesignHoleExtent {
+        leading_word: Some(located(tap)),
+        ..extent()
+    });
+    if let Some(thread) = thread {
+        document.records.design_parameter_scopes.push(scope_at(
+            crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+            40,
+        ));
+    }
+    document.stated()
+}
+
 #[test]
 fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
-    let thread = |major: f64, pitch_diameter: f64, minor: f64| {
-        let mut thread: crate::records::feature::thread::DesignThreadConstruction =
-            json::from_value(cadmpeg_core::json!({
-                "form": "standard_extended", "designation_offset": 100,
-                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
-                "profile": "ISO Metric profile", "major_diameter": major,
-                "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
-                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-                "extended": {"class": "6H", "external": false, "right_handed": true}
-            }))
-            .unwrap();
-        thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-            std::num::NonZeroU32::new(SCOPE).unwrap(),
-        ));
-        thread
-    };
-    let tapped =
-        |tap, thread: Option<crate::records::feature::thread::DesignThreadConstruction>| {
-            let mut document = document(DesignHoleExtent {
-                leading_word: Some(located(tap)),
-                ..extent()
-            });
-            if let Some(thread) = thread {
-                document.records.design_parameter_scopes.push(scope_at(
-                    crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
-                    40,
-                ));
-            }
-            document.stated()
-        };
-    let m4 = || Some(thread(0.41095, 0.3645, 0.3332));
+    let m4 = || Some(hole_thread(0.41095, 0.3645, 0.3332));
     let drill = Some(Dimension::Parameter(
         ParameterId::mint("f3d:model:parameter#0").unwrap(),
     ));
@@ -879,7 +880,10 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
 
     // Centimetre values whose millimetre values exceed the f64 range.
-    let unread_minor = tapped(HOLE_TAP_TAPPED, Some(thread(1.7e308, 1.6e308, 1.5e308)));
+    let unread_minor = tapped(
+        HOLE_TAP_TAPPED,
+        Some(hole_thread(1.7e308, 1.6e308, 1.5e308)),
+    );
     assert!(hole(&unread_minor).thread.is_some() && minor(&unread_minor).is_none());
     assert!(unread_minor.noted(F3dLossCode::HoleTappedDiameterStored));
 
