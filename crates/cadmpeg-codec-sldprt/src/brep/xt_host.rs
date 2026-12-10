@@ -840,10 +840,16 @@ fn derive_boundaries(
     extras
         .losses
         .extend(blends.issues.iter().map(blend_cache_loss));
-    if blends.dropped_support_pcurves > 0 {
+    if blends.dropped.support > 0 {
         extras.losses.push(crate::loss::SldprtLossCode::GeometryPcurveNotTransferred.note(format!(
             "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are not transferred.",
-            blends.dropped_support_pcurves
+            blends.dropped.support
+        )));
+    }
+    if blends.dropped.coedges > 0 {
+        extras.losses.push(crate::loss::SldprtLossCode::GeometryPcurveNotTransferred.note(format!(
+            "{} coedge(s) of a face on a newly cached blend give up a FIN pcurve that does not move to the cache parameters by inversion of the edge curve.",
+            blends.dropped.coedges
         )));
     }
     if fitted > 0 {

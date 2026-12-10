@@ -1041,9 +1041,9 @@ pub enum BlendCacheIssue {
 pub struct BlendCaches {
     /// What the completion states about each blend face it read.
     pub issues: Vec<BlendCacheIssue>,
-    /// The intersection support pcurves on a newly cached blend that do not
-    /// move to the cache parameters and are removed.
-    pub dropped_support_pcurves: usize,
+    /// The pcurves on a newly cached blend that do not move to the cache
+    /// parameters.
+    pub dropped: DroppedBlendPcurves,
 }
 
 /// The stored degree-one chart of each blend spine, by curve, before the
@@ -1150,10 +1150,10 @@ pub fn complete_blend_surface_caches(
             .into_iter()
             .map(|(_, fit_tolerance)| super::ApproximationEvent::Blend(fit_tolerance)),
     );
-    let dropped_support_pcurves = transfer_charted_blend_pcurves(ctx, brep, &recharted)?;
+    let dropped = transfer_charted_blend_pcurves(ctx, brep, &recharted)?;
     Ok(BlendCaches {
         issues: issues.into_iter().map(|(_, issue)| issue).collect(),
-        dropped_support_pcurves,
+        dropped,
     })
 }
 
@@ -1573,13 +1573,24 @@ fn solve_blend_faces(
     Ok(caches)
 }
 
+/// The pcurves on newly cached blends that do not move to the cache
+/// parameters.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DroppedBlendPcurves {
+    /// The removed intersection support pcurves.
+    pub support: usize,
+    /// The coedges that give up a pcurve.
+    pub coedges: usize,
+}
+
 /// Restate in the parameters of its new cache each pcurve on a blend surface
-/// that an intersection charts in the blend's own parameters. A support
-/// pcurve of a degree-one chart moves each pole to the cache parameters of
-/// the chart's point at the pole's parameter; a support pcurve that does not
-/// move is removed. The face's coedges give up their pcurves, which the
-/// boundary derivation states again on the cache. Returns the number of
-/// removed support pcurves.
+/// that an intersection charts in the blend's own parameters. A degree-one
+/// pcurve moves each pole to the cache parameters of a chart's point at the
+/// pole's parameter: an intersection support pcurve on the intersection
+/// chart, and a coedge pcurve of a face on the blend on its edge curve, when
+/// its ends then reach the edge vertices. A support pcurve that does not move
+/// is removed. A coedge pcurve that does not move leaves its coedge, and is
+/// removed when no coedge uses it.
 ///
 /// # Errors
 ///
@@ -1588,31 +1599,17 @@ pub(super) fn transfer_charted_blend_pcurves(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
     recharted: &std::collections::HashSet<cadmpeg_ir::ids::SurfaceId>,
-) -> Result<usize, CodecError> {
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+) -> Result<DroppedBlendPcurves, CodecError> {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     if recharted.is_empty() {
-        return Ok(0);
+        return Ok(DroppedBlendPcurves::default());
     }
-    let loops: std::collections::HashSet<_> = brep
-        .faces
+    let surface_tolerances: HashMap<_, _> = brep
+        .procedural_surfaces
         .iter()
-        .filter(|face| recharted.contains(&face.surface))
-        .flat_map(|face| face.loops.stated().cloned())
+        .filter_map(|procedural| Some((&procedural.id, procedural.cache_fit_tolerance()?.get())))
         .collect();
-    let mut released = std::collections::HashSet::new();
-    for coedge in &mut brep.coedges {
-        if loops.contains(&coedge.owner_loop) {
-            released.extend(coedge.pcurves.drain(..).map(|used| used.pcurve));
-        }
-    }
-    for coedge in &brep.coedges {
-        for used in &coedge.pcurves {
-            released.remove(&used.pcurve);
-        }
-    }
-    brep.pcurves.retain(|pcurve| !released.contains(&pcurve.id));
     let caches: HashMap<_, _> = brep
         .surfaces
         .iter()
@@ -1621,15 +1618,22 @@ pub(super) fn transfer_charted_blend_pcurves(
             SurfaceGeometry::Procedural {
                 construction,
                 cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
-            } => Some((surface.id.clone(), (construction.clone(), cache))),
+            } => Some((
+                surface.id.clone(),
+                (
+                    cache,
+                    surface_tolerances.get(construction).copied().unwrap_or(0.0),
+                ),
+            )),
             _ => None,
         })
         .collect();
-    let tolerances: HashMap<_, _> = brep
-        .procedural_surfaces
+    let chart_tolerances: HashMap<_, _> = brep
+        .procedural_curves
         .iter()
         .filter_map(|procedural| Some((&procedural.id, procedural.cache_fit_tolerance()?.get())))
         .collect();
+    let linear = cadmpeg_ir::units::Tolerances::default().linear.get();
     let charts: HashMap<_, _> = brep
         .curves
         .iter()
@@ -1641,93 +1645,279 @@ pub(super) fn transfer_charted_blend_pcurves(
         else {
             continue;
         };
-        let chart_tolerance = procedural
-            .cache_fit_tolerance()
-            .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+        let chart_tolerance = chart_tolerances.get(&procedural.id).copied().unwrap_or(0.0);
         for (side, support) in context.sides().iter().enumerate() {
             let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
                 continue;
             };
-            let Some((construction, cache)) = caches.get(surface) else {
+            let Some(&(cache, fit_tolerance)) = caches.get(surface) else {
                 continue;
             };
-            let allowed = chart_tolerance
-                + tolerances.get(construction).copied().unwrap_or(0.0)
-                + cadmpeg_ir::units::Tolerances::default().linear.get();
-            let restated = match (
-                &pcurve.geometry,
-                pcurve.parameter_range,
-                charts.get(&procedural.id),
-            ) {
-                (PcurveGeometry::Nurbs { nurbs }, None, Some(chart)) if nurbs.degree() == 1 => {
-                    let PcurveNurbsPoles::Polynomial { points } = nurbs.pole_rows() else {
-                        moved.push((slot, side, None));
-                        continue;
-                    };
-                    let knots = nurbs.knots().as_slice();
-                    let mut poles = Vec::with_capacity(points.len());
-                    let mut seed = None;
-                    for index in 0..points.len() {
-                        let Some(&parameter) = knots.get(index + 1) else {
-                            break;
-                        };
-                        let Some(point) =
-                            super::super::evaluate::curve_point(ctx, chart, parameter)?
-                        else {
-                            break;
-                        };
-                        let Some(uv) = super::super::evaluate::nurbs_surface_parameter_near_point(
-                            ctx,
-                            cache,
-                            point.get(),
-                            seed,
-                        )?
-                        else {
-                            break;
-                        };
-                        let Some(image) = super::super::evaluate::nurbs_surface_point(
-                            ctx,
-                            cache,
-                            uv.get().u,
-                            uv.get().v,
-                        )?
-                        else {
-                            break;
-                        };
-                        if image.get().distance(point.get()) > allowed {
-                            break;
-                        }
-                        seed = Some(uv.get());
-                        poles.push(uv);
-                    }
-                    (poles.len() == points.len())
-                        .then(|| {
-                            PcurveNurbs::new(
-                                1,
-                                nurbs.knots().clone(),
-                                PcurveNurbsPoles::Polynomial { points: poles },
-                                false,
-                            )
-                            .ok()
-                        })
-                        .flatten()
-                        .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
+            let allowed = chart_tolerance + fit_tolerance + linear;
+            let restated = match (pcurve.parameter_range, charts.get(&procedural.id)) {
+                (None, Some(chart)) => {
+                    pcurve_on_cache(ctx, chart, &pcurve.geometry, cache, allowed, None)?
                 }
                 _ => None,
             };
             moved.push((slot, side, restated));
         }
     }
-    let mut dropped = 0;
+    let coedges = coedge_pcurves_on_caches(ctx, brep, &caches, &chart_tolerances, linear)?;
+    let mut support = 0;
     for (slot, side, restated) in moved {
-        dropped += usize::from(restated.is_none());
+        support += usize::from(restated.is_none());
         brep.procedural_curves[slot].edit_definition(|definition| {
             if let ProceduralCurveDefinition::Intersection { context, .. } = definition {
                 context.set_unmapped_pcurve(side, restated);
             }
         });
     }
-    Ok(dropped)
+    let coedges = coedges.apply(brep);
+    Ok(DroppedBlendPcurves { support, coedges })
+}
+
+/// The coedge pcurves of the faces on newly cached blends, each restated in
+/// the cache parameters or released.
+struct CoedgePcurveMoves {
+    /// The coedges of the faces on the blends.
+    coedges: Vec<usize>,
+    /// The restated geometry of each pcurve that every use restates alike.
+    restated: HashMap<cadmpeg_ir::ids::PcurveId, cadmpeg_ir::geometry::pcurve::PcurveGeometry>,
+}
+
+impl CoedgePcurveMoves {
+    /// Sets each restated pcurve, removes from the coedges each use of
+    /// another pcurve and each pcurve no coedge then uses, and returns the
+    /// number of coedges that give up a pcurve.
+    fn apply(self, brep: &mut ProjectedBrep) -> usize {
+        let mut released = std::collections::HashSet::new();
+        let mut coedges = 0;
+        for &index in &self.coedges {
+            let coedge = &mut brep.coedges[index];
+            let before = coedge.pcurves.len();
+            coedge.pcurves.retain(|used| {
+                self.restated.contains_key(&used.pcurve) || {
+                    released.insert(used.pcurve.clone());
+                    false
+                }
+            });
+            coedges += usize::from(coedge.pcurves.len() < before);
+        }
+        for coedge in &brep.coedges {
+            for used in &coedge.pcurves {
+                released.remove(&used.pcurve);
+            }
+        }
+        brep.pcurves.retain(|pcurve| !released.contains(&pcurve.id));
+        for pcurve in &mut brep.pcurves {
+            if let Some(geometry) = self.restated.get(&pcurve.id) {
+                pcurve.geometry = geometry.clone();
+                pcurve.metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+                    pcurve.wrapper_reversed(),
+                    pcurve.parameter_range(),
+                    None,
+                );
+            }
+        }
+        coedges
+    }
+}
+
+/// Restates on its blend's cache the pcurve of each use by a coedge of a face
+/// on a newly cached blend. A pcurve restates when it is a degree-one pcurve
+/// in the parameter of its edge curve, every coedge that uses it lies on such
+/// a face and restates it alike, and the restated ends reach the edge
+/// vertices.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn coedge_pcurves_on_caches(
+    ctx: &DecodeContext<'_>,
+    brep: &ProjectedBrep,
+    caches: &HashMap<cadmpeg_ir::ids::SurfaceId, (&cadmpeg_ir::geometry::nurbs::NurbsSurface, f64)>,
+    chart_tolerances: &HashMap<&cadmpeg_ir::ids::ProceduralCurveId, f64>,
+    linear: f64,
+) -> Result<CoedgePcurveMoves, CodecError> {
+    let faces: HashMap<_, _> = brep
+        .faces
+        .iter()
+        .map(|face| (&face.id, &face.surface))
+        .collect();
+    let loop_surfaces: HashMap<_, _> = brep
+        .loops
+        .iter()
+        .filter_map(|lp| Some((&lp.id, *faces.get(&lp.face)?)))
+        .collect();
+    let blend_loops: std::collections::HashSet<_> = brep
+        .faces
+        .iter()
+        .filter(|face| caches.contains_key(&face.surface))
+        .flat_map(|face| face.loops.stated())
+        .collect();
+    let pcurves: HashMap<_, _> = brep
+        .pcurves
+        .iter()
+        .map(|pcurve| (&pcurve.id, pcurve))
+        .collect();
+    let edges: HashMap<_, _> = brep.edges.iter().map(|edge| (&edge.id, edge)).collect();
+    let curves: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, &curve.geometry))
+        .collect();
+    let vertices: HashMap<_, _> = brep
+        .vertices
+        .iter()
+        .map(|vertex| (&vertex.id, &vertex.point))
+        .collect();
+    let points: HashMap<_, _> = brep
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect();
+    let mut coedges = Vec::new();
+    let mut outcomes: HashMap<
+        &cadmpeg_ir::ids::PcurveId,
+        Option<cadmpeg_ir::geometry::pcurve::PcurveGeometry>,
+    > = HashMap::new();
+    for (index, coedge) in brep.coedges.iter().enumerate() {
+        let on_blend = blend_loops.contains(&coedge.owner_loop);
+        if on_blend {
+            coedges.push(index);
+        }
+        for used in &coedge.pcurves {
+            let restated = match (on_blend, loop_surfaces.get(&coedge.owner_loop)) {
+                (true, Some(surface)) => {
+                    let Some(&(cache, fit_tolerance)) = caches.get(*surface) else {
+                        continue;
+                    };
+                    let Some(edge) = edges.get(&coedge.edge) else {
+                        outcomes.insert(&used.pcurve, None);
+                        continue;
+                    };
+                    let curve = edge.curve().and_then(|id| curves.get(id).copied());
+                    let ends = edge.ends.as_ref().and_then(|ends| {
+                        Some([
+                            *points.get(vertices.get(&ends.start)?)?,
+                            *points.get(vertices.get(&ends.end)?)?,
+                        ])
+                    });
+                    let chart_tolerance = curve
+                        .and_then(cadmpeg_ir::geometry::CurveGeometry::procedural_construction)
+                        .and_then(|construction| chart_tolerances.get(construction))
+                        .copied()
+                        .unwrap_or(0.0);
+                    let allowed = chart_tolerance
+                        + fit_tolerance
+                        + edge.tolerance.map_or(linear, |tolerance| tolerance.get());
+                    match (curve, pcurves.get(&used.pcurve), ends) {
+                        (Some(curve), Some(pcurve), Some(ends)) => pcurve_on_cache(
+                            ctx,
+                            curve,
+                            &pcurve.geometry,
+                            cache,
+                            allowed,
+                            Some(ends),
+                        )?,
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let outcome = outcomes
+                .entry(&used.pcurve)
+                .or_insert_with(|| restated.clone());
+            if *outcome != restated {
+                *outcome = None;
+            }
+        }
+    }
+    Ok(CoedgePcurveMoves {
+        coedges,
+        restated: outcomes
+            .into_iter()
+            .filter_map(|(id, geometry)| Some((id.clone(), geometry?)))
+            .collect(),
+    })
+}
+
+/// The degree-one polynomial pcurve `geometry`, in the parameter of `chart`,
+/// restated on `cache`: each pole moves to the cache parameters of the
+/// chart's point at the pole's parameter, within `allowed` of that point.
+/// With `ends`, the restated pcurve's end images are within `allowed` of the
+/// two points, in either order.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn pcurve_on_cache(
+    ctx: &DecodeContext<'_>,
+    chart: &cadmpeg_ir::geometry::CurveGeometry,
+    geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    cache: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    allowed: f64,
+    ends: Option<[cadmpeg_ir::math::Point3; 2]>,
+) -> Result<Option<cadmpeg_ir::geometry::pcurve::PcurveGeometry>, CodecError> {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    let PcurveGeometry::Nurbs { nurbs } = geometry else {
+        return Ok(None);
+    };
+    if nurbs.degree() != 1 {
+        return Ok(None);
+    }
+    let PcurveNurbsPoles::Polynomial { points } = nurbs.pole_rows() else {
+        return Ok(None);
+    };
+    let knots = nurbs.knots().as_slice();
+    let mut poles = Vec::with_capacity(points.len());
+    let mut images = Vec::with_capacity(points.len());
+    let mut seed = None;
+    for index in 0..points.len() {
+        let Some(&parameter) = knots.get(index + 1) else {
+            return Ok(None);
+        };
+        let Some(point) = super::super::evaluate::curve_point(ctx, chart, parameter)? else {
+            return Ok(None);
+        };
+        let Some(uv) = super::super::evaluate::nurbs_surface_parameter_near_point(
+            ctx,
+            cache,
+            point.get(),
+            seed,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(image) =
+            super::super::evaluate::nurbs_surface_point(ctx, cache, uv.get().u, uv.get().v)?
+        else {
+            return Ok(None);
+        };
+        if image.get().distance(point.get()) > allowed {
+            return Ok(None);
+        }
+        seed = Some(uv.get());
+        poles.push(uv);
+        images.push(image.get());
+    }
+    if let (Some(ends), Some(first), Some(last)) = (ends, images.first(), images.last()) {
+        let reaches = |a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3| {
+            first.distance(a) <= allowed && last.distance(b) <= allowed
+        };
+        if !reaches(ends[0], ends[1]) && !reaches(ends[1], ends[0]) {
+            return Ok(None);
+        }
+    }
+    Ok(PcurveNurbs::new(
+        1,
+        nurbs.knots().clone(),
+        PcurveNurbsPoles::Polynomial { points: poles },
+        false,
+    )
+    .ok()
+    .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
 /// Blends a rolling-ball support may nest within one another.

@@ -302,10 +302,16 @@ fn completion_messages(
             ),
         }
     }));
-    if completion.blends.dropped_support_pcurves > 0 {
+    if completion.blends.dropped.support > 0 {
         messages.push(format!(
             "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
-            completion.blends.dropped_support_pcurves
+            completion.blends.dropped.support
+        ));
+    }
+    if completion.blends.dropped.coedges > 0 {
+        messages.push(format!(
+            "{} coedge(s) of a face on a newly cached blend give up a FIN pcurve that does not move to the cache parameters by inversion of the edge curve",
+            completion.blends.dropped.coedges
         ));
     }
     if completion.fitted > 0 {
