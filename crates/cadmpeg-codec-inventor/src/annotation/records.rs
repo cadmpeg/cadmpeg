@@ -474,7 +474,7 @@ pub(super) fn value(
 
 /// The major diameter, in millimetres, of a thread hole note: the first run
 /// of four qualified parameter references follows a counted size text and a
-/// counted ISO metric designation `M<d>` or `M<d>x<p>` that state the same
+/// counted ISO metric designation `M<d>x<p>` that state the same
 /// `d`, and then three bytes, a counted tap-drill text, a counted
 /// thread-class text, a byte, a u32, and a counted text that shows
 /// `<THDCD>`.
@@ -533,17 +533,11 @@ fn counted_text_before(
 // resource-cap: MAX_THREAD_TEXT_UNITS = 1
 const MAX_THREAD_TEXT_UNITS: usize = 64;
 
-/// The size `d` of an ISO metric thread designation `M<d>` or `M<d>x<p>`,
-/// with `d` and `p` positive decimal numbers.
+/// The size `d` of an ISO metric thread designation `M<d>x<p>`, with `d`
+/// and `p` positive decimal numbers.
 fn metric_size(designation: &str) -> Option<f64> {
-    let rest = designation.strip_prefix('M')?;
-    let size = match rest.split_once('x') {
-        Some((size, pitch)) => {
-            decimal(pitch)?;
-            size
-        }
-        None => rest,
-    };
+    let (size, pitch) = designation.strip_prefix('M')?.split_once('x')?;
+    decimal(pitch)?;
     decimal(size)
 }
 

@@ -108,7 +108,7 @@ fn assert_native(note: &Thread<'_>) {
 fn a_thread_hole_note_states_the_size_of_its_metric_designation() {
     for (size, designation, diameter) in [
         ("12", "M12x1.75", 12.0),
-        ("3", "M3", 3.0),
+        ("3", "M3x0.5", 3.0),
         ("12.5", "M12.5x1.5", 12.5),
     ] {
         let (nominal, tolerance) = read(&thread_fixture(&thread(size, designation)));
@@ -146,8 +146,18 @@ fn a_thread_note_of_another_standard_stays_native() {
 }
 
 #[test]
+fn a_metric_designation_without_a_pitch_stays_native() {
+    assert_native(&thread("3", "M3"));
+}
+
+#[test]
 fn a_thread_size_that_is_no_positive_decimal_stays_native() {
-    for (size, designation) in [("10", "M1e1"), ("12", "M+12"), (".5", "M.5"), ("0", "M0")] {
+    for (size, designation) in [
+        ("10", "M1e1x1"),
+        ("12", "M+12x1.75"),
+        (".5", "M.5x0.1"),
+        ("0", "M0x0.5"),
+    ] {
         assert_native(&thread(size, designation));
     }
 }
@@ -171,8 +181,8 @@ fn a_thread_note_whose_text_shows_no_thread_designation_stays_native() {
 /// u32 `2` before them counts.
 #[test]
 fn a_thread_text_that_two_counts_frame_stays_native() {
-    let mut note = thread("3", "M3");
-    note.designation = vec![2, 0, u16::from(b'M'), u16::from(b'3')];
+    let mut note = thread("3", "M3x0.5");
+    note.designation = [2, 0].into_iter().chain("M3x0.5".encode_utf16()).collect();
     assert_native(&note);
 }
 
@@ -185,8 +195,14 @@ fn a_thread_text_longer_than_the_bound_stays_native() {
 
 #[test]
 fn a_thread_text_that_is_no_utf16_stays_native() {
-    let mut note = thread("12", "M12");
-    note.designation = vec![u16::from(b'M'), 0xd800, u16::from(b'2')];
+    let mut note = thread("12", "M12x1.75");
+    note.designation = vec![
+        u16::from(b'M'),
+        0xd800,
+        u16::from(b'2'),
+        u16::from(b'x'),
+        u16::from(b'1'),
+    ];
     assert_native(&note);
 }
 
