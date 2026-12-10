@@ -13,6 +13,13 @@ Such a file holds exactly one item, whose ID is the file name. Those items count
 as items of the document, and a new item file whose ID upstream already uses in
 another file of the folder collides.
 
+A new item takes the number of the pull request that claims the work:
+`DR-3340`, then `DR-3340A` and `DR-3340B` for more items of that pull request
+in one document. Items that exist keep their IDs. The check reads the number
+from `CADMPEG_PR`, or from `gh pr view` for the current branch, and fails a new
+item that carries another number. With no pull request number it applies only
+the collision rule.
+
 Run as a program, it checks every open-items document of the tree for a repeated
 ID and reads no Git history. CI runs this form on each PR merge commit and
 on main. Two pull requests that take one ID both pass and merge, and the
@@ -21,6 +28,7 @@ main run then reports the duplicate.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections import Counter
@@ -34,6 +42,9 @@ OPEN_ITEMS_GLOB = "docs/formats/*-open-items.md"
 OPEN_ITEMS = re.compile(r"^docs/formats/[^/]+-open-items(?:\.md|/.+\.md)$")
 ITEM_FILE = re.compile(r"^(docs/formats/[^/]+-open-items)/.+\.md$")
 ITEM = re.compile(r"^#{2,4} ([A-Z]{1,4})-(\d+)([A-Z]?)\.\s*(.*?)\s*$")
+PR_ENV = "CADMPEG_PR"
+CLAIM = ("fix: open the claiming draft pull request first, then give each new item "
+         "its number (git grep -n '<old ID>' for the references)")
 RENUMBER = ("fix: renumber the new item and every reference to it (spec text, loss "
             "messages, code and test comments: git grep -n '<old ID>')")
 
@@ -130,17 +141,43 @@ def item_file_problems(context, path: str) -> list[str]:
             f"next free is {free}"]
 
 
+def pr_number(context) -> int | None:
+    """The number of the pull request for the branch under test."""
+    if PR_ENV in os.environ:
+        value = os.environ[PR_ENV].strip()
+        return int(value) if value.isdigit() else None
+    try:
+        status, output = context.run(["gh", "pr", "view", "--json", "number", "--jq", ".number"])
+    except OSError:
+        return None
+    return int(output) if status == 0 and output.isdigit() else None
+
+
+def claim_problems(path: str, new: list[tuple[str, str, int]], number: int) -> list[str]:
+    """One finding for each new item whose ID does not carry the pull request number."""
+    problems = []
+    for identifier, title, line in new:
+        prefix = identifier.split("-")[0]
+        if not re.fullmatch(rf"{prefix}-0*{number}[A-Z]?", identifier):
+            problems.append(f"{path}:{line}: new item {identifier} \"{title}\" takes the pull "
+                            f"request number: {prefix}-{number}, then {prefix}-{number}A")
+    return problems
+
+
 def run(context):
     paths = [path for path in context.changed_paths() if OPEN_ITEMS.match(path)]
     if not paths:
         return context.passed("no open-items document changed")
     results = []
+    claimed: list[tuple[str, list[tuple[str, str, int]]]] = []
     for path in paths:
         if ITEM_FILE.match(path):
             problems = item_file_problems(context, path)
             if problems:
                 results.append(context.failed(f"open-item ID collision in {path}", *problems,
                                               RENUMBER))
+            elif context.read_base(path) is None and context.read_upstream(path) is None:
+                claimed.append((path, items(context.read(path))))
             continue
         new = items(context.read(path))
         base_ids = {identifier for identifier, _, _ in items(context.read_base(path))}
@@ -155,6 +192,16 @@ def run(context):
                                 f"{identifier} \"{upstream_titles[identifier]}\"; next free is {free}")
         if problems:
             results.append(context.failed(f"open-item ID collision in {path}", *problems, RENUMBER))
+        claimed.append((path, [entry for entry in new if entry[0] not in base_ids
+                               and entry[0] not in upstream_titles]))
+    if any(new for _, new in claimed):
+        number = pr_number(context)
+        if number is not None:
+            for path, new in claimed:
+                problems = claim_problems(path, new, number)
+                if problems:
+                    results.append(context.failed(f"open-item ID not from #{number} in {path}",
+                                                  *problems, CLAIM))
     return results or context.passed(f"{len(paths)} open-items document(s): no ID collision")
 
 
