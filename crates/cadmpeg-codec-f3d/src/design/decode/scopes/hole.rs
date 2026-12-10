@@ -507,6 +507,7 @@ fn exact_hole_face_selection(
                 primary_identity_offset: frame.primary_identity_offset,
                 secondary: frame.secondary,
                 historical_face_candidates: Vec::new(),
+                placement_face_slot: None,
                 next_record_index: frame.next_record_index,
                 next_byte_offset: frame.next_byte_offset,
             };
