@@ -912,11 +912,11 @@ fn a_threaded_reciprocal_hole_reads_only_its_first_flag() {
             );
             let mut moved = wire;
             moved["companion_suppressed"]["offset"] = second_at.into();
-            assert!(
+            let moved =
                 json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved)
-                    .is_err(),
-                "{case}"
-            );
+                    .unwrap();
+            assert_eq!(moved.stored_suppression(), None, "{case}");
+            assert_eq!(scope.stored_suppression(), Some(first == 1), "{case}");
         }
     }
 }

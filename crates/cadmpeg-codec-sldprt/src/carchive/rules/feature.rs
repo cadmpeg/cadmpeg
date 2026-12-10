@@ -21,6 +21,7 @@ use crate::layout::corner_relief_tail as relief_tail;
 use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
+use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
@@ -494,6 +495,15 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             selected = Some(length);
             break;
         }
+    }
+    if selected.is_none()
+        && class == "moDetailFolder_c"
+        && reader
+            .pu16(kind + BLOCK_END + folder_item_tail::ONE)
+            .is_ok_and(|word| word == folder_item_tail::ONE_VALUE)
+        && objat(reader, kind + BLOCK_END + folder_item_tail::LEN)
+    {
+        selected = Some(BLOCK_END + folder_item_tail::LEN);
     }
     let length = selected.unwrap_or(preferred);
     if length != preferred || selected.is_none() {

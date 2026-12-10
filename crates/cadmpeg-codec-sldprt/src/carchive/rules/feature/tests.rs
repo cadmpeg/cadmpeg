@@ -3,8 +3,8 @@ use super::{
     block_after_zero_word, cutlist, declared_class_start, dimtol, display_object_at, displaydim,
     drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem, is_turn_block,
     long_head_zeros, named_object_has_id, named_object_start, next_display_object,
-    next_named_object, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
-    turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    next_named_object, nonefolder, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind,
+    solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::Stop;
@@ -1814,6 +1814,46 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
 mod bounding_box_bodies;
 mod header_forms;
 mod profile_instance;
+
+/// A `moDetailFolder_c` with an empty block whose 64-byte tail is followed by `tail`, then a
+/// declared `suObList`.
+fn detail_folder_with_tail(tail: &[u8]) -> Vec<u8> {
+    let mut bytes = solid_body_folder_feature();
+    bytes.truncate(bytes.len() - 8);
+    bytes.extend(tail);
+    bytes.extend(LIST);
+    bytes
+}
+
+fn read_detail_folder(bytes: &[u8]) -> Result<usize, String> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    nonefolder(&mut reader, "moDetailFolder_c")
+        .map(|_| reader.p)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_detail_folder_reads_the_u16_one_before_the_object_it_holds() {
+    let bytes = detail_folder_with_tail(&[1, 0]);
+    assert_eq!(read_detail_folder(&bytes), Ok(bytes.len() - LIST.len()));
+}
+
+#[test]
+fn a_detail_folder_with_the_block_u32_and_folder_u32_keeps_its_form() {
+    let mut tail = 1u32.to_le_bytes().to_vec();
+    tail.extend(0u32.to_le_bytes());
+    let bytes = detail_folder_with_tail(&tail);
+    assert_eq!(read_detail_folder(&bytes), Ok(bytes.len() - LIST.len()));
+}
+
+#[test]
+fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
+    let bytes = detail_folder_with_tail(&[2, 0]);
+    assert!(read_detail_folder(&bytes).is_err());
+}
 
 mod pattern;
 
