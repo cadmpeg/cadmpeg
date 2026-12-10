@@ -1584,8 +1584,8 @@ pub(crate) struct SketchCurveIdentity {
         deserialize_with = "deserialize_construction"
     )]
     pub(crate) construction: Option<bool>,
-    /// Whether the third pad byte after two point references of the planar
-    /// analytic tail marks the curve as a fixed line.
+    /// Whether the third pad byte after two point references of a planar
+    /// line that stores a unit auxiliary normal marks the line as fixed.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -138,8 +138,9 @@ pub(crate) enum F3dLossCode {
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
-    /// Planar sketch lines that store `1` in the third pad byte after two
-    /// point references are read as fixed lines.
+    /// Planar sketch lines that store a unit auxiliary normal and `1` in the
+    /// third pad byte after two point references, and that project to a
+    /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
@@ -679,8 +680,8 @@ pub(crate) enum F3dLossCode {
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
     /// Sketch curves store the tail pad byte of a fixed line but are not lines
-    /// with a unit direction or project to no planar sketch entity, so the
-    /// reader emits no Fixed relation for them.
+    /// that store a unit auxiliary normal or project to no planar sketch
+    /// entity, so the reader emits no Fixed relation for them.
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,

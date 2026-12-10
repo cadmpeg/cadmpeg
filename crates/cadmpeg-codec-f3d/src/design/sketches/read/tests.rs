@@ -118,7 +118,7 @@ fn a_fixed_line_states_a_fixed_relation_of_its_entity() {
     assert_eq!(assumed.len(), 1, "{losses:?}");
     assert!(assumed[0]
         .message
-        .starts_with(&format!("1 planar sketch curve(s) in {scope} store")));
+        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
 }
 
 #[test]
@@ -137,5 +137,5 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
     assert_eq!(unprojected.len(), 1);
     assert!(unprojected[0]
         .message
-        .starts_with(&format!("1 planar sketch curve(s) in {scope} store")));
+        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
 }

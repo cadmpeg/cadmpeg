@@ -163,12 +163,12 @@ pub(crate) fn read(
     for (stream, [projected, unprojected]) in fixed {
         if projected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLineAssumed.note(format!(
-                "{projected} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, which f3d.md §3.1 gives for a fixed line; each is read as a fixed line and states a Fixed relation."
+                "{projected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, which f3d.md §3.1 gives for a fixed line; each is read as a fixed line and states a Fixed relation."
             )));
         }
         if unprojected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
-                "{unprojected} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does, but project to no planar sketch entity; the reader emits no Fixed relation for them."
+                "{unprojected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, as a fixed line does, but project to no planar sketch entity; the reader emits no Fixed relation for them."
             )));
         }
     }

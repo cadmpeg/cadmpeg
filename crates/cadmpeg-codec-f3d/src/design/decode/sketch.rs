@@ -4792,7 +4792,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if unread_fixed_tails != 0 {
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{unread_fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does, but are not lines with a unit direction; the reader emits no Fixed relation for them."
+            "{unread_fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does, but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
         )));
     }
     if short_tails != 0 {

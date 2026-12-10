@@ -223,9 +223,8 @@ fn a_curve_construction_flag_stays_within_its_primary_frame() {
 }
 
 #[test]
-fn a_fixed_line_tail_states_fixed_only_after_a_unit_line_direction() {
-    let fixed_line = |index: u32| {
-        let mut bytes = curve_record(index);
+fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
+    let fixed_tail = |bytes: &mut Vec<u8>| {
         for reference in [10u32, 11] {
             bytes.push(1);
             bytes.extend_from_slice(&reference.to_le_bytes());
@@ -234,14 +233,26 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_line_direction() {
         bytes.extend_from_slice(&[0, 0, 1, 7, 8, 9, 0]);
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.push(0);
-        bytes
     };
-    let mut bytes = fixed_line(41);
+    let mut bytes = curve_record(41);
+    fixed_tail(&mut bytes);
     let sibling_start = bytes.len();
-    let mut second = fixed_line(42);
-    second[133 + 72..133 + 76].copy_from_slice(&u32::MAX.to_le_bytes());
-    bytes.extend_from_slice(&second);
+    let mut compact = curve_record(42);
+    compact.truncate(133);
+    for value in [1.0f64, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        compact.extend_from_slice(&value.to_le_bytes());
+    }
+    compact.push(1);
+    compact.extend_from_slice(&12u32.to_le_bytes());
+    compact.extend_from_slice(&[0; 6]);
+    compact.extend_from_slice(&[0; 13]);
+    fixed_tail(&mut compact);
+    bytes.extend_from_slice(&compact);
     let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
+    assert!(matches!(
+        curves[1].geometry,
+        Some(SketchCurveGeometry::Line { .. })
+    ));
     assert_eq!(curves[0].fixed, Some(true));
     assert_eq!(curves[1].fixed, None);
     let fixed_losses = losses
