@@ -212,6 +212,7 @@ pub(crate) enum TreeNodeRole {
     History,
     LightsAndCameras,
     Markups,
+    MateReferences,
     Materials,
     ModelOrigin,
     Notes,
@@ -274,6 +275,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moDelFace_c" => NativeClassKind::Operation(FeatureClass::DeleteFace),
         "moMoveFace_c" => NativeClassKind::Operation(FeatureClass::MoveFace),
         "moMoveCopyBody_c" => NativeClassKind::Operation(FeatureClass::MoveBody),
+        "moScale_c" => NativeClassKind::Operation(FeatureClass::Scale),
         "VarFillet_c" => NativeClassKind::Fillet,
         "moRefPoint_c" => NativeClassKind::Operation(FeatureClass::ReferencePoint),
         "moCoordSys_c" => NativeClassKind::Operation(FeatureClass::CoordinateSystem),
@@ -289,6 +291,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::FeatureFolder),
         "moHistoryFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::History),
         "moInkMarkupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Markups),
+        "moMateReferenceGroupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::MateReferences),
         "moMaterialFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Materials),
         "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
@@ -514,6 +517,7 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
         | "Surface-Loft" => FeatureClass::Loft,
         "Body-Delete" | "Body-Delete/Keep " | "Body-Delete/Keep" => FeatureClass::DeleteBody,
         "Body-Move/Copy" => FeatureClass::MoveBody,
+        "Scale" => FeatureClass::Scale,
         "Dome" => FeatureClass::Dome,
         "Rib" => FeatureClass::Rib,
         "Shell" => FeatureClass::Shell,
@@ -636,6 +640,7 @@ mod tests {
             ("moCirPattern_c", FeatureClass::Pattern),
             ("moCoordSys_c", FeatureClass::CoordinateSystem),
             ("moPLine_c", FeatureClass::SplitFace),
+            ("moScale_c", FeatureClass::Scale),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", "localized", Some(class))),
@@ -657,6 +662,7 @@ mod tests {
             ("Surface-Offset", FeatureClass::OffsetSurface),
             ("SurfaceCut", FeatureClass::CutWithSurface),
             ("Body-Move/Copy", FeatureClass::MoveBody),
+            ("Scale", FeatureClass::Scale),
             ("3DPoint", FeatureClass::ReferencePoint),
             ("Coordinate System", FeatureClass::CoordinateSystem),
             ("Split Line", FeatureClass::SplitFace),
@@ -697,6 +703,11 @@ mod tests {
                 "moPLine_c",
                 NativeClassKind::Operation(FeatureClass::SplitFace),
                 FeatureClass::SplitFace,
+            ),
+            (
+                "moScale_c",
+                NativeClassKind::Operation(FeatureClass::Scale),
+                FeatureClass::Scale,
             ),
         ] {
             let class = native_object_class(name);
@@ -795,6 +806,7 @@ mod tests {
             ("moSpotLight_c", TreeNodeRole::SpotLight),
             ("moTableFolder_c", TreeNodeRole::Tables),
             ("moConfigTableFolder_c", TreeNodeRole::Tables),
+            ("moMateReferenceGroupFolder_c", TreeNodeRole::MateReferences),
         ] {
             let folder = native_object_class(class);
             assert_eq!(folder.role(), FeatureInputClassRole::Auxiliary, "{class}");

@@ -3,7 +3,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{SplitMode, TransformStep};
+use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, DraftAngle, FilletSet, FilletSize, OffsetResult,
 };
@@ -1448,4 +1448,87 @@ fn a_loft_with_unreadable_guides_keeps_its_sections() {
             );
         },
     );
+}
+
+/// The scale of a record of class `moScale_c` whose `ScaleFactors` property is `factors`, and the
+/// operands that the decoder says it leaves unread.
+fn scaled(factors: Option<&str>) -> (cadmpeg_ir::design::ops::body::TransformStep, String) {
+    let attribute = factors.map_or_else(String::new, |text| format!(r#" ScaleFactors="{text}""#));
+    let history =
+        format!(r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{attribute}/></Keywords>"#);
+    let ir = part_with_history(history.as_bytes(), &[("moScale_c", "Edge1", 9)]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let (timeline, _entries, typed) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Edge1");
+    let Operation::TransformBodies(transform) = &feature.definition.operation else {
+        panic!("expected a body transformation")
+    };
+    let [step] = transform.transformation.steps.as_slice() else {
+        panic!("expected one step")
+    };
+    let unread = noted(&typed.operations, SldprtLossCode::DesignOperandUnread)
+        .map(|note| note.message.clone())
+        .unwrap_or_default();
+    (step.clone(), unread)
+}
+
+fn literal(value: f64) -> Dimension<cadmpeg_ir::scalar::NonZeroReal> {
+    Dimension::Literal(cadmpeg_ir::scalar::NonZeroReal::new(value).unwrap())
+}
+
+#[test]
+fn three_equal_scale_factors_are_one_uniform_factor_about_an_unread_center() {
+    let (step, unread) = scaled(Some("2.5,2.5,2.5"));
+    assert_eq!(
+        step,
+        TransformStep::Scale {
+            center: None,
+            factors: Some(ScaleFactors::Uniform(literal(2.5))),
+        }
+    );
+    assert!(unread.contains("the center of a scale"), "{unread}");
+    assert!(!unread.contains("factors"), "{unread}");
+}
+
+#[test]
+fn three_different_scale_factors_are_one_factor_per_axis_in_an_unread_frame() {
+    let (step, unread) = scaled(Some("2,0.5,4"));
+    assert_eq!(
+        step,
+        TransformStep::Scale {
+            center: None,
+            factors: Some(ScaleFactors::PerAxis {
+                factors: [Some(literal(2.0)), Some(literal(0.5)), Some(literal(4.0))],
+                frame: None,
+            }),
+        }
+    );
+    assert!(unread.contains("the frame of a per-axis scale"), "{unread}");
+}
+
+#[test]
+fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() {
+    for factors in [
+        None,
+        Some("2,2"),
+        Some("2,2,2,2"),
+        Some("2,0,2"),
+        Some("2,x,2"),
+    ] {
+        let (step, unread) = scaled(factors);
+        assert_eq!(
+            step,
+            TransformStep::Scale {
+                center: None,
+                factors: None,
+            },
+            "{factors:?}"
+        );
+        assert!(unread.contains("the factors of a scale"), "{unread}");
+    }
 }

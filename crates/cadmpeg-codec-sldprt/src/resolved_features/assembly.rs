@@ -42,8 +42,15 @@ type ArchiveReadings = (
     Vec<crate::carchive::PatternSeeds>,
     Vec<crate::carchive::reader::BaseBody>,
     Vec<(String, [u8; 5])>,
-    Vec<crate::carchive::reader::CabinetTail>,
+    ArchiveTails,
 );
+
+/// The detail cabinet tails and the scale factors a lane's archive walk read.
+#[derive(Default)]
+struct ArchiveTails {
+    cabinets: Vec<crate::carchive::reader::CabinetTail>,
+    scales: Vec<crate::carchive::reader::ScaleTail>,
+}
 
 pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
     lane.id.contains(":config-objects#")
@@ -106,7 +113,7 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns, bodies, allowances, cabinets) =
+            let (marks, configuration, patterns, bodies, allowances, tails) =
                 type_scalars_from_archive(
                     ctx,
                     scan,
@@ -121,7 +128,23 @@ pub(crate) fn lanes(
                 body
             }));
             sheet_allowances.extend(allowances);
-            for cabinet in cabinets {
+            for scale in tails.scales {
+                let mut features = histories
+                    .iter_mut()
+                    .flat_map(|history| &mut history.features)
+                    .filter(|feature| {
+                        feature.input_class.as_deref() == Some("moScale_c")
+                            && scale.name.as_deref() == Some(feature.name.as_str())
+                    });
+                if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+                    let [x, y, z] = scale.factors;
+                    feature.properties.insert(
+                        cadmpeg_core::nonblank_literal!("ScaleFactors"),
+                        format!("{x},{y},{z}"),
+                    );
+                }
+            }
+            for cabinet in tails.cabinets {
                 let mut features = histories
                     .iter_mut()
                     .flat_map(|history| &mut history.features)
@@ -217,7 +240,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
+            ArchiveTails::default(),
         ));
     };
     let Some(config) = scan.sections().find_map(|other| {
@@ -232,7 +255,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
+            ArchiveTails::default(),
         ));
     };
     let Some(count) = crate::archive::resolved_count(resolved) else {
@@ -242,7 +265,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
+            ArchiveTails::default(),
         ));
     };
     let map = match crate::archive::class_index_scan(config, count, resolved, ctx)? {
@@ -261,7 +284,7 @@ fn type_scalars_from_archive(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
-                Vec::new(),
+                ArchiveTails::default(),
             ));
         }
     };
@@ -275,7 +298,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
+            ArchiveTails::default(),
         ));
     };
     let Some(mut walk) =
@@ -287,7 +310,7 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
+            ArchiveTails::default(),
         ));
     };
     let bodies = std::mem::take(&mut walk.base_bodies);
@@ -301,7 +324,10 @@ fn type_scalars_from_archive(
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
-    let cabinets = std::mem::take(&mut walk.cabinet_tails);
+    let tails = ArchiveTails {
+        cabinets: std::mem::take(&mut walk.cabinet_tails),
+        scales: std::mem::take(&mut walk.scale_tails),
+    };
     exact
         .inputs
         .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
@@ -319,13 +345,13 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns, bodies, allowances, cabinets));
+        return Ok((marks, configuration, patterns, bodies, allowances, tails));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns, bodies, allowances, cabinets))
+    Ok((marks, configuration, patterns, bodies, allowances, tails))
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.

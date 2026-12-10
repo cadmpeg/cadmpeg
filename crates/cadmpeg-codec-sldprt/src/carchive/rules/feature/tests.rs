@@ -3,8 +3,9 @@ use super::{
     block_after_zero_word, cutlist, declared_class_start, dimtol, display_object_at, displaydim,
     drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem, is_turn_block,
     long_head_zeros, named_object_has_id, named_object_start, next_display_object,
-    next_named_object, nonefolder, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind,
-    solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    next_named_object, nonefolder, ppdd, scale_tail, scaled_bodies, sheet_metal_flags,
+    short_block_behind, solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS,
+    M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::Stop;
@@ -203,6 +204,49 @@ fn a_scale_with_two_bodies_is_refused() {
     let mut bytes = 2u16.to_le_bytes().to_vec();
     bytes.extend([0; 16]);
     assert!(read_scale_tail(&bytes).0.is_err());
+}
+
+/// The bytes of a scale after its mark record, with the factors `factors`.
+fn scale_tail_bytes(factors: [f64; 3]) -> Vec<u8> {
+    let mut bytes = 1u32.to_le_bytes().to_vec();
+    for factor in factors {
+        bytes.extend(factor.to_le_bytes());
+    }
+    bytes.extend([0; 6]);
+    bytes.extend(0u16.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
+    let bytes = scale_tail_bytes([2.0, 0.5, 25.4]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let read = scale_tail(&mut reader, Some("Scale1")).expect("tail");
+    assert_eq!(read, vec![V::from(2.0), V::from(0.5), V::from(25.4)]);
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.scale_tails,
+        vec![crate::carchive::reader::ScaleTail {
+            name: Some("Scale1".into()),
+            factors: [2.0, 0.5, 25.4],
+        }]
+    );
+}
+
+#[test]
+fn a_scale_tail_with_nonzero_bytes_after_its_factors_records_nothing() {
+    let mut bytes = scale_tail_bytes([2.0; 3]);
+    bytes[4 + 24] = 1;
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    assert!(scale_tail(&mut reader, Some("Scale1")).is_err());
+    assert!(reader.scale_tails.is_empty());
 }
 
 /// A cut-list folder tail whose word at +8 is `word`.
