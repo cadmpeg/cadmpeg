@@ -302,7 +302,7 @@ Parsed by:
 | 4 | 4 | `marker_word` | `u32` | little | spec | \| 4 \| `u32` `8` \| · value `8` |
 | 8 | 4 | `flags` | `u32` | little | spec | \| 8 \| `u32` flag word \| |
 | 12 | 4 | `word_a` | `u32` | little | spec | \| 12 \| `u32` \| |
-| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` design body, `2` construction body \| |
+| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first \| |
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |

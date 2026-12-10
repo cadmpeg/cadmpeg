@@ -714,7 +714,7 @@ name = "kind"
 offset = 16
 type = "u32"
 source = "spec"
-anchor = "| 16 | `u32` entry kind: `1` design body, `2` construction body |"
+anchor = "| 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |"
 
 [[record.field]]
 name = "body_id"

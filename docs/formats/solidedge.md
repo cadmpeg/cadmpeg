@@ -535,20 +535,22 @@ are little-endian.
 | 4 | `u32` `8` |
 | 8 | `u32` flag word |
 | 12 | `u32` |
-| 16 | `u32` entry kind: `1` design body, `2` construction body |
+| 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |
 | 20 | `u32` body identifier |
 | 24 | `u32` entry ordinal |
 | 28 | `u32` name count `n` |
 | 32 | name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The entry kind agrees with the role number of §8.1: kind 1 for role number
-86 and kind 2 for role number 96. The body identifier equals the first value
+The entry kind agrees with the role number of §8.1: kinds 1 and 15 for role
+number 86 and kind 2 for role number 96. A sheet-metal body is a design body. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
 the second value of that node. An entry of another kind, and an entry whose
 name does not fit in the stream, is not a body entry.
 
 Bit `0x0800` of the flag word is set while the body is displayed and clear
-while it is hidden. No other bit of the flag word changes with the display
+while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
+features are all suppressed; that entry has no ordinal field, its name count
+is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
 ### 8.3 Body records of CLSID_JMPartOwner

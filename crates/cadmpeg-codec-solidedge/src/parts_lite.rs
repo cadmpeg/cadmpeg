@@ -13,10 +13,15 @@ pub(crate) const STREAM: &str = "PartsLiteData";
 
 /// The flag-word bit that is set while a body is displayed.
 const DISPLAYED: u32 = 0x0800;
-/// The entry kind of a design body.
+/// The flag-word bit that is clear in the short entry of a body whose
+/// features are all suppressed.
+const FULL_ENTRY: u32 = 0x0010_0000;
+/// The entry kind of the first design body.
 const KIND_DESIGN: u32 = 1;
 /// The entry kind of a construction body.
 const KIND_CONSTRUCTION: u32 = 2;
+/// The entry kind of a design body added after the first.
+const KIND_ADDED_DESIGN: u32 = 15;
 
 /// The display state and name that a body entry states.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +75,9 @@ fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, Entry)> {
     let word =
         |offset: usize| -> Option<u32> { View::u32_le_at(bytes, start.checked_add(offset)?) };
     let kind = word(entry::KIND)?;
-    (kind == KIND_DESIGN || kind == KIND_CONSTRUCTION).then_some(())?;
+    matches!(kind, KIND_DESIGN | KIND_CONSTRUCTION | KIND_ADDED_DESIGN).then_some(())?;
+    let flags = word(entry::FLAGS)?;
+    (flags & FULL_ENTRY != 0).then_some(())?;
     let count = usize::try_from(word(entry::NAME_COUNT)?).ok()?;
     let name_at = start.checked_add(entry::LEN)?;
     let name = bytes.get(name_at..name_at.checked_add(count.checked_mul(2)?)?)?;
@@ -82,7 +89,7 @@ fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, Entry)> {
     Some((
         word(entry::BODY_ID)?,
         Entry {
-            displayed: word(entry::FLAGS)? & DISPLAYED != 0,
+            displayed: flags & DISPLAYED != 0,
             name: String::from_utf16_lossy(&units),
         },
     ))
@@ -96,11 +103,11 @@ mod tests {
     #[test]
     fn flag_bit_states_the_display_of_a_design_and_a_construction_body() {
         let mut bytes = vec![0xAA; 5];
-        bytes.extend(body_entry(0x0020_0803, 2, 7, "Body_A"));
+        bytes.extend(body_entry(0x0030_0803, 2, 7, "Body_A"));
         bytes.extend([0x11; 3]);
-        bytes.extend(body_entry(0x0020_0003, 2, 9, "Body_B"));
-        bytes.extend(body_entry(0x0020_0003, 1, 1, "Block_1"));
-        bytes.extend(body_entry(0x0020_0803, 1, 2, "Block_2"));
+        bytes.extend(body_entry(0x0030_0003, 2, 9, "Body_B"));
+        bytes.extend(body_entry(0x0030_0003, 1, 1, "Block_1"));
+        bytes.extend(body_entry(0x0030_0803, 1, 2, "Block_2"));
         let states = display_states(&bytes);
         assert_eq!(
             states.into_iter().collect::<Vec<_>>(),
@@ -110,12 +117,12 @@ mod tests {
 
     #[test]
     fn entry_of_another_kind_or_with_a_name_outside_the_stream_is_ignored() {
-        let mut bytes = body_entry(0x0020_0803, 3, 5, "Plane");
-        bytes.extend(body_entry(0x0020_0803, 9, 6, "View"));
-        let mut cut = body_entry(0x0020_0803, 1, 7, "Cut");
+        let mut bytes = body_entry(0x0030_0803, 3, 5, "Plane");
+        bytes.extend(body_entry(0x0030_0803, 9, 6, "View"));
+        let mut cut = body_entry(0x0030_0803, 1, 7, "Cut");
         cut.truncate(cut.len() - 4);
         bytes.extend(cut);
-        let mut unterminated = body_entry(0x0020_0803, 1, 8, "Open");
+        let mut unterminated = body_entry(0x0030_0803, 1, 8, "Open");
         let last = unterminated.len() - 2;
         unterminated[last] = b'x';
         bytes.extend(unterminated);
@@ -126,16 +133,27 @@ mod tests {
 
     #[test]
     fn repeated_identifier_keeps_the_first_entry() {
-        let mut bytes = body_entry(0x0020_0003, 1, 3, "A");
-        bytes.extend(body_entry(0x0020_0803, 1, 3, "B"));
+        let mut bytes = body_entry(0x0030_0003, 1, 3, "A");
+        bytes.extend(body_entry(0x0030_0803, 1, 3, "B"));
         assert_eq!(display_states(&bytes).get(&3), Some(&false));
     }
 
     #[test]
     fn entry_states_its_counted_name() {
-        let named = entries(&body_entry(0x0800, 1, 7, "Housing"));
+        let named = entries(&body_entry(0x0010_0800, 1, 7, "Housing"));
         let entry = named.get(&7).expect("entry");
         assert!(entry.displayed);
         assert_eq!(entry.name, "Housing");
+    }
+
+    #[test]
+    fn added_design_body_states_its_display_and_a_short_entry_is_skipped() {
+        let mut bytes = body_entry(0x0010_103b, 15, 4, "Body2");
+        bytes.extend(body_entry(0x0010_183b, 15, 5, "Body3"));
+        bytes.extend(body_entry(0x0000_182b, 15, 6, "Body4"));
+        assert_eq!(
+            display_states(&bytes).into_iter().collect::<Vec<_>>(),
+            [(4, false), (5, true)]
+        );
     }
 }

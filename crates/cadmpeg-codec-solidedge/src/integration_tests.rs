@@ -521,9 +521,9 @@ fn construction_role_string_on_a_body_charges_a_construction_loss() {
 #[test]
 fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
     let entries = [
-        test_support::body_entry(0x0020_0803, 2, 7, "Body_A"),
-        test_support::body_entry(0x0020_0003, 2, 8, "Body_B"),
-        test_support::body_entry(0x0020_0003, 1, 1, "Block_1"),
+        test_support::body_entry(0x0030_0803, 2, 7, "Body_A"),
+        test_support::body_entry(0x0030_0003, 2, 8, "Body_B"),
+        test_support::body_entry(0x0030_0003, 1, 1, "Block_1"),
     ]
     .concat();
     let visible = |identifier: Option<f64>, entries: &[u8]| {
