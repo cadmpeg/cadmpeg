@@ -6287,6 +6287,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                                     resolution.curve_identities,
                                     resolution.sketch_entities,
                                     scoped,
+                                    revolutions
+                                        .iter()
+                                        .find(|revolution| {
+                                            revolution.group == group.id
+                                                && revolution.stored.turns_full()
+                                        })
+                                        .and_then(|revolution| revolution.axis.as_ref()),
                                 )?;
                                 if later_curve.is_some() {
                                     profile_work.finish_selection();

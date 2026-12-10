@@ -22,6 +22,7 @@ fn selected(
     let unnamed = super::super::super::UnnamedBoundaryCurves {
         later: ids(later),
         ignored: ids(ignored),
+        mirror_axis: None,
     };
     crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_regions_holding_named_curves(

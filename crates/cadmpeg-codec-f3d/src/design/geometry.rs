@@ -102,6 +102,8 @@ pub(crate) struct ProfileGeometryWork {
     piece_partition_assumed_selections: Cell<usize>,
     later_curve_boundary_assumed: Cell<bool>,
     later_curve_boundary_assumed_selections: Cell<usize>,
+    revolve_axis_side_assumed: Cell<bool>,
+    revolve_axis_side_assumed_selections: Cell<usize>,
     coincident_circle_piece_assumed: Cell<bool>,
     coincident_circle_piece_assumed_selections: Cell<usize>,
     polyline_side_assumed: Cell<bool>,
@@ -248,6 +250,8 @@ impl ProfileGeometryWork {
             piece_partition_assumed_selections: Cell::new(0),
             later_curve_boundary_assumed: Cell::new(false),
             later_curve_boundary_assumed_selections: Cell::new(0),
+            revolve_axis_side_assumed: Cell::new(false),
+            revolve_axis_side_assumed_selections: Cell::new(0),
             coincident_circle_piece_assumed: Cell::new(false),
             coincident_circle_piece_assumed_selections: Cell::new(0),
             polyline_side_assumed: Cell::new(false),
@@ -752,6 +756,10 @@ impl ProfileGeometryWork {
                 &self.later_curve_boundary_assumed_selections,
             ),
             (
+                &self.revolve_axis_side_assumed,
+                &self.revolve_axis_side_assumed_selections,
+            ),
+            (
                 &self.coincident_circle_piece_assumed,
                 &self.coincident_circle_piece_assumed_selections,
             ),
@@ -829,6 +837,12 @@ impl ProfileGeometryWork {
     /// curve bounds, with boundary curves that the member list does not name.
     pub(crate) fn note_later_curve_boundary_assumed(&self) {
         self.later_curve_boundary_assumed.set(true);
+    }
+
+    /// Record that the open selection took the one of several equal faces
+    /// that lies on one side of the Revolve axis.
+    pub(crate) fn note_revolve_axis_side_assumed(&self) {
+        self.revolve_axis_side_assumed.set(true);
     }
 
     /// Record that the open selection read a piece of a circle with a
@@ -934,6 +948,12 @@ impl ProfileGeometryWork {
         if later_curve != 0 {
             losses.push(F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed.note(format!(
                 "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076)."
+            )));
+        }
+        let axis_side = self.revolve_axis_side_assumed_selections.get();
+        if axis_side != 0 {
+            losses.push(F3dLossCode::FeatureProfileRevolveAxisSideAssumed.note(format!(
+                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis, where faces that mirror one another about the axis hold the same named curves. The Revolve turns fully, so a face and its mirror image make one body; the choice of side is not stored (DR-1076)."
             )));
         }
         let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
@@ -2597,17 +2617,53 @@ pub(super) fn atomic_sketch_regions(
 pub(super) struct UnnamedBoundaryCurves {
     pub(super) later: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     pub(super) ignored: HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    /// The axis of a Revolve that turns fully, in the Sketch plane. It
+    /// separates faces that mirror one another about it.
+    pub(super) mirror_axis: Option<MirrorAxis>,
+}
+
+/// A Revolve axis in the coordinates of the Sketch.
+#[derive(Clone, Copy)]
+pub(super) struct MirrorAxis {
+    pub(super) origin: Point2,
+    /// The unit direction of the axis.
+    pub(super) direction: Point2,
+    pub(super) tolerance: f64,
+}
+
+impl MirrorAxis {
+    /// Which side of the axis a polyline lies on: `Some(true)` for the left
+    /// of the direction. `None` when the polyline crosses the axis or lies on
+    /// it.
+    fn side(&self, polyline: &[Point2]) -> Option<bool> {
+        let mut side = None;
+        for point in polyline {
+            let offset = (point.u - self.origin.u) * self.direction.v
+                - (point.v - self.origin.v) * self.direction.u;
+            if offset.abs() <= self.tolerance {
+                continue;
+            }
+            if *side.get_or_insert(offset < 0.0) != (offset < 0.0) {
+                return None;
+            }
+        }
+        side
+    }
 }
 
 /// The regions that counted member rings select when no face walk matches a
 /// ring because curves that the member lists do not name also bound the
 /// face. Each ring selects the one atomic face whose boundary holds every
 /// curve of the ring, where every other boundary curve is in `later` or
-/// `ignored` and at least one is in `later`. A neighbouring face across a
+/// `ignored`. A neighbouring face across a
 /// later boundary curve that holds a curve of the ring is part of the region
 /// that the later curve split: it joins the ring's selection as a further
 /// region when only curves of the ring, later curves and ignored curves bound
 /// it, and any other such neighbour leaves the selection native.
+/// A ring can also select a face that only its curves bound, when another
+/// selected face holds a later curve. When several faces hold a ring and the
+/// Revolve axis is known, the selection takes one face of each ring on one
+/// side of the axis, and a neighbour on the other side joins no face.
 /// `None` when a ring is empty, a ring has no such face or several, a face
 /// has an island or can hold an unlisted curve, two rings select one face,
 /// or the work budget runs out. The arrangement is built here and not
@@ -2623,7 +2679,11 @@ pub(super) fn arrangement_regions_holding_named_curves(
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
     use crate::design::profiles::SketchProfileRegion;
 
-    let UnnamedBoundaryCurves { later, ignored } = unnamed;
+    let UnnamedBoundaryCurves {
+        later,
+        ignored,
+        mirror_axis,
+    } = unnamed;
     if rings.is_empty() || later.is_empty() || rings.iter().any(HashSet::is_empty) {
         return Ok(None);
     }
@@ -2639,31 +2699,90 @@ pub(super) fn arrangement_regions_holding_named_curves(
                 .collect::<HashSet<_>>()
         })
         .collect::<Vec<_>>();
-    let mut selected = Vec::new();
-    for named in rings {
-        let mut holding = boundaries.iter().enumerate().filter(|(_, boundary)| {
-            named.iter().all(|entity| boundary.contains(entity))
-                && boundary.iter().any(|entity| later.contains(*entity))
-                && boundary.iter().all(|entity| {
-                    named.contains(*entity) || later.contains(*entity) || ignored.contains(*entity)
+    let holding = rings
+        .iter()
+        .map(|named| {
+            let holds = boundaries
+                .iter()
+                .enumerate()
+                .filter(|(_, boundary)| {
+                    named.iter().all(|entity| boundary.contains(entity))
+                        && boundary.iter().all(|entity| {
+                            named.contains(*entity)
+                                || later.contains(*entity)
+                                || ignored.contains(*entity)
+                        })
                 })
-        });
-        let Some((index, _)) = holding.next() else {
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            let with_later = holds
+                .iter()
+                .copied()
+                .filter(|index| {
+                    boundaries[*index]
+                        .iter()
+                        .any(|entity| later.contains(*entity))
+                })
+                .collect::<Vec<_>>();
+            if with_later.is_empty() {
+                holds
+            } else {
+                with_later
+            }
+        })
+        .collect::<Vec<_>>();
+    if holding.iter().any(Vec::is_empty) {
+        return Ok(None);
+    }
+    let sides = mirror_axis.map(|axis| {
+        faces
+            .iter()
+            .map(|face| axis.side(&face.polyline))
+            .collect::<Vec<_>>()
+    });
+    let mut chosen_side = None;
+    let chosen = if holding.iter().all(|faces| faces.len() == 1) {
+        holding.iter().map(|faces| faces[0]).collect::<Vec<_>>()
+    } else {
+        let Some(sides) = &sides else {
             return Ok(None);
         };
+        // One face of each ring on one side of the axis. The full turn of a
+        // face and of its mirror image is one body, so the left side is
+        // taken when both sides fit.
+        let on = |side: bool| {
+            holding
+                .iter()
+                .map(|candidates| {
+                    let mut on_side = candidates
+                        .iter()
+                        .copied()
+                        .filter(|index| sides[*index] == Some(side));
+                    let only = on_side.next()?;
+                    on_side.next().is_none().then_some(only)
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let (picked, side) = match (on(true), on(false)) {
+            (Some(picked), _) => (picked, true),
+            (None, Some(picked)) => (picked, false),
+            (None, None) => return Ok(None),
+        };
+        chosen_side = Some(side);
+        picked
+    };
+    let mut selected = Vec::new();
+    for (named, index) in rings.iter().zip(chosen) {
         let face = &faces[index];
-        if holding.next().is_some()
-            || face.encloses_island
-            || face.island_absence_assumed
-            || selected.contains(&index)
-        {
+        if face.encloses_island || face.island_absence_assumed || selected.contains(&index) {
             return Ok(None);
         }
         // A neighbouring face across a later curve that holds a named curve
         // of this ring is a part of the region that the later curve divided:
         // it joins the selection when only named, later and ignored curves
         // bound it. Any other neighbour that holds a named curve leaves the
-        // selection native.
+        // selection native. After a choice of side, a neighbour on the other
+        // side of the axis is no part of the region.
         let mut group = vec![index];
         let mut at = 0;
         while at < group.len() {
@@ -2679,6 +2798,13 @@ pub(super) fn arrangement_regions_holding_named_curves(
                         || !rings.iter().flatten().any(|named| boundary.contains(named))
                     {
                         continue;
+                    }
+                    if let (Some(side), Some(sides)) = (chosen_side, &sides) {
+                        match sides[other] {
+                            Some(other_side) if other_side != side => continue,
+                            Some(_) => {}
+                            None => return Ok(None),
+                        }
                     }
                     let joins = boundary.iter().any(|curve| named.contains(*curve))
                         && boundary.iter().all(|curve| {
@@ -2700,6 +2826,13 @@ pub(super) fn arrangement_regions_holding_named_curves(
         }
         selected.extend(group);
     }
+    if !selected.iter().any(|index| {
+        boundaries[*index]
+            .iter()
+            .any(|entity| later.contains(*entity))
+    }) {
+        return Ok(None);
+    }
     let mut regions = Vec::with_capacity(selected.len());
     for index in selected {
         let Ok(region) = SketchProfileRegion::trimmed(faces[index].boundary.clone(), Vec::new())
@@ -2707,6 +2840,9 @@ pub(super) fn arrangement_regions_holding_named_curves(
             return Ok(None);
         };
         regions.push(region);
+    }
+    if chosen_side.is_some() {
+        work.note_revolve_axis_side_assumed();
     }
     Ok(Some(regions))
 }

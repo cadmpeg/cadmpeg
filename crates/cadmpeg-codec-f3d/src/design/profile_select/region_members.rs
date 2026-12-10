@@ -130,6 +130,11 @@ fn resolve_with_bridge(
 /// named identity of the selection. Curves with tail marker `1` are neither
 /// named nor later; they stay on the boundary. `resolve` and its fallbacks
 /// have already failed, so no certificate tests the face.
+///
+/// `axis` is the axis of a Revolve that turns fully. Faces that mirror one
+/// another about it can hold the same named curves, and the full turn of a
+/// face and of its mirror image is one body. The selection then takes the
+/// faces on one side of the axis.
 pub(super) fn resolve_later_curve_boundary(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -137,6 +142,7 @@ pub(super) fn resolve_later_curve_boundary(
     curves: &[SketchCurveIdentity],
     entities: &[SketchEntity],
     resolution: ScopedExtrudeProfileResolution<'_>,
+    axis: Option<&cadmpeg_ir::design::construction::AxisValue>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(selection) = profile.planar_region_selection() else {
         return Ok(None);
@@ -188,6 +194,26 @@ pub(super) fn resolve_later_curve_boundary(
         }
     }
     let ignored = unnamed_curves(curves, sketch, entities);
+    let mirror_axis = axis.and_then(|axis| {
+        let crate::design::sketches::SketchFrame {
+            origin,
+            normal,
+            u_axis,
+        } = sketch.frame;
+        let normal = normal.get().unit()?;
+        let u = u_axis.get().unit()?;
+        let v = normal.cross(u);
+        let direction = axis.direction.as_raw().unit()?;
+        if direction.dot(normal).abs() > resolution.angular_tolerance {
+            return None;
+        }
+        let offset = axis.origin.get().vector_from(origin.get());
+        Some(crate::design::geometry::MirrorAxis {
+            origin: Point2::new(offset.dot(u), offset.dot(v)),
+            direction: Point2::new(direction.dot(u), direction.dot(v)),
+            tolerance: resolution.linear_tolerance,
+        })
+    });
     let later = entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id && !entity.construction)
@@ -201,7 +227,11 @@ pub(super) fn resolve_later_curve_boundary(
         sketch,
         entities,
         &named,
-        &crate::design::geometry::UnnamedBoundaryCurves { later, ignored },
+        &crate::design::geometry::UnnamedBoundaryCurves {
+            later,
+            ignored,
+            mirror_axis,
+        },
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
