@@ -7,8 +7,19 @@ pub(super) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBy
     0x55, 0xdb, 0xdf, 0x16, 0xd3, 0x11, 0x8c, 0x9b, 0x60, 0x00, 0xf2, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
 ]));
 
+/// The slots that a 34-property Cut leaves null (section 13.5).
+const LONG_FORM_NULL_SLOTS: [std::ops::RangeInclusive<usize>; 4] =
+    [8..=14, 16..=25, 27..=30, 32..=32];
+
 pub(super) fn accepts(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
-    matches!(source.properties.references().len(), 20 | 34)
+    let slots = source.properties.references();
+    matches!(slots.len(), 20 | 34)
+        && (slots.len() == 20
+            || LONG_FORM_NULL_SLOTS
+                .iter()
+                .cloned()
+                .flatten()
+                .all(|slot| slots[slot].index() == 0))
         && super::enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index) == Some(2)
 }
 
@@ -173,6 +184,43 @@ mod tests {
                     Some(&NativeOption::Bool(Dimension::Literal(normal)))
                 );
             }
+        }
+    }
+
+    #[test]
+    fn long_cut_requires_its_null_slots() {
+        use super::super::tests::{test_feature, test_projection_index, test_property};
+        let operation = test_property(
+            1,
+            super::super::PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value: 2,
+            },
+        );
+        let index = test_projection_index(
+            std::slice::from_ref(&operation),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(accepts(&test_feature(100, 34, &[(0, 1)]), &index));
+        assert!(accepts(&test_feature(100, 20, &[(0, 1), (16, 2)]), &index));
+        for slot in LONG_FORM_NULL_SLOTS.iter().cloned().flatten() {
+            assert!(
+                !accepts(&test_feature(100, 34, &[(0, 1), (slot, 2)]), &index),
+                "slot {slot}"
+            );
+        }
+        for slot in [1, 26, 31, 33] {
+            assert!(accepts(
+                &test_feature(100, 34, &[(0, 1), (slot, 2)]),
+                &index
+            ));
         }
     }
 
