@@ -2064,6 +2064,7 @@ mod tests {
             header_value: 0,
             title: Some("placed part".into()),
             header_padding_words: 0,
+            header_name: None,
             prototype_document_id: Some(fixture_document(reference_id).into()),
             component_name: Some("part".into()),
             record_len: 1,

@@ -1650,6 +1650,16 @@ fn decode_container<'a>(
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
+                let name_blocks = document
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.header_name.is_some())
+                    .count();
+                if name_blocks != 0 {
+                    losses.push(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.note(format!(
+                        "Retained {name_blocks} occurrence name block(s) in native occurrence records; the block name is not stated as an occurrence name."
+                    )));
+                }
             }
             // An occurrence given up below has its one loss there.
             let mut kept = assembly_projection
@@ -3008,6 +3018,7 @@ fn project_ufrx_occurrence(
         header_value: occurrence.header_value,
         title: occurrence.title.as_deref().map(str::to_owned),
         header_padding_words: occurrence.header_padding_words,
+        header_name: occurrence.header_name.clone(),
         prototype_document_id: occurrence
             .prototype_document_id
             .map(cadmpeg_ir::native::bytes::NativeBytes::from),
