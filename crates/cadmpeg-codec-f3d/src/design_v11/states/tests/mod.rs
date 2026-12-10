@@ -1958,6 +1958,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
         let pairs = std::collections::HashMap::new();
         let mut losses = Vec::new();
         let reader = Reader {
+            projected_ends: 0,
             ctx,
             ir: &design.ir,
             fidelity: &fidelity,
