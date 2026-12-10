@@ -956,7 +956,7 @@ impl ProfileGeometryWork {
         let axis_side = self.revolve_axis_side_assumed_selections.get();
         if axis_side != 0 {
             losses.push(F3dLossCode::FeatureProfileRevolveAxisSideAssumed.note(format!(
-                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis, where, if both sides qualify, their boundary polylines were checked to be mirror images about the axis within the linear tolerance. The Revolve turns fully; the choice of side is not stored (DR-1076)."
+                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076)."
             )));
         }
         let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
