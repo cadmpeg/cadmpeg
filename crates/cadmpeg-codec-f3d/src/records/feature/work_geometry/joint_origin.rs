@@ -137,10 +137,18 @@ impl DirectJointOriginCarrier {
     }
 
     /// Whether `frame` stores the input count that the length of this form
-    /// implies.
+    /// implies, followed by that many marked references to records.
     pub(crate) fn admits_inputs(&self, frame: &[u8]) -> bool {
         self.inputs.is_none_or(|inputs| {
             cadmpeg_core::decode::View::u32_le_at(frame, counted::INPUT_COUNT) == Some(inputs)
+                && (0..inputs).all(|input| {
+                    usize::try_from(input)
+                        .ok()
+                        .and_then(|input| input.checked_mul(INPUT_REFERENCE_LEN))
+                        .and_then(|delta| counted::FIRST_INPUT_REFERENCE.checked_add(delta))
+                        .and_then(|at| local_reference_target(frame, at, false))
+                        .is_some_and(|index| index != 0)
+                })
         })
     }
 

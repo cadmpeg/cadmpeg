@@ -17455,7 +17455,7 @@ The one-input form. Each further input reference adds 11 bytes after the first o
 | 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
 | 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
-| 377 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 377 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 377 + 11 minus 11. |
 
 Unstated regions:
 

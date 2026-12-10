@@ -100,9 +100,15 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
             }
             let inputs = u32::try_from(carrier_length.saturating_sub(377) / 11).unwrap();
+            let input_at = |input: u32| start + 289 + 11 * usize::try_from(input).unwrap();
             if version == 16 {
                 bytes[start + 48] = 1;
                 bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
+                for input in 0..inputs {
+                    bytes[input_at(input)] = 1;
+                    bytes[input_at(input) + 1..input_at(input) + 5]
+                        .copy_from_slice(&CONSTRUCTION.to_le_bytes());
+                }
             }
             bytes[start + suffix_offset..start + matrix_offset].copy_from_slice(suffix);
             for (index, value) in matrix.into_iter().flatten().enumerate() {
@@ -111,6 +117,18 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
             }
             let records = indexed_record_offsets_for_test(&bytes);
             assert!(direct_joint_origin_frame(&bytes, &records, &scope, &HashMap::new()).is_none());
+            let other_version = if version == 16 { 6 } else { 16 };
+            let other_types = HashMap::from([
+                (
+                    u64::from(OWNER),
+                    ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2),
+                ),
+                (
+                    u64::from(CARRIER),
+                    ("7B6C3C2D-4096-4E6D-B225-699E8C2D9355", other_version),
+                ),
+            ]);
+            assert!(direct_joint_origin_frame(&bytes, &records, &scope, &other_types).is_none());
             if !admitted {
                 assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
                 continue;
@@ -161,6 +179,11 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                     assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
                 }
                 bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
+                for input in 0..inputs {
+                    bytes[input_at(input)] = 0;
+                    assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
+                    bytes[input_at(input)] = 1;
+                }
             }
             for invalid_byte in [
                 start + 11,

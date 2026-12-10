@@ -14709,6 +14709,8 @@ pub(crate) mod joint_origin_direct_carrier_v16 {
     pub(crate) const MATRIX: usize = 69;
     /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const INPUT_COUNT: usize = 285;
+    /// Offset of `first_input_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FIRST_INPUT_REFERENCE: usize = 289;
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_BACKLINK: usize = 377;
 }

@@ -61070,8 +61070,9 @@ note = "Carrier fields outside the solved-frame prefix, the input run and the ba
 name = "scope_backlink"
 offset = 377
 type = "bytes[11]"
-source = "spec"
-anchor = "A version-2 `JointOrigin` scope can store its solved frame"
+source = "derived"
+anchor = "the scope backlink is at the carrier length minus 11"
+note = "The one-input carrier length 377 + 11 minus 11."
 
 [[record]]
 name = "assembly_ownerless_as_built_scope_378"
