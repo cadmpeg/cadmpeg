@@ -663,3 +663,19 @@ result directrix intervals agree. This ring contribution charges
 rescaled parameter intervals, then change its trim bounds. Compare the
 class-`14` intervals, source pcurve, base surface limits, ring curves and
 model-space vertices to identify the map and permitted continuation.
+
+### RU-01. Ruled offset result-window continuation
+
+**Question.** Which native incidence permits a ruled offset face trim to extend beyond the result V window confirmed by its outer class-`30` reference?
+
+**Known.** A class-`31` offset cache can name an A-family class-`39` guide. The outer class-`30` reference confirms the cached result U and V intervals. Ruled V measures distance along the unit ruling. Shared shell edges can supply a face boundary beyond that stored V window. The decoder samples each trim at 65 stations and admits a widened V window only when both the V overrun and the measured model-space displacement from its stored-window boundary are at most 0.005 mm at every admitted station. An emitted face reports `geometry.ruled-sheet-extended` with its source offset, stored and recovered V windows, and largest extension. The stored interval remains native data.
+
+**Need.** Save a ruled offset face with a trim at each V limit, move one trim beyond its limit, and compare the class-`30` intervals, class-`31` cache and trim incidences to establish the continuation relation.
+
+### AR-01. Governing sheet geometry-reference addressing
+
+**Question.** Which serialized field selects slot-start or allocation-end addressing for nested geometry references in a governing forward sheet roster whose member supports precede the group?
+
+**Known.** A forward owned-child or tagged reference supplies a slot offset from the first slot after the referencing frame. Slot-start addressing selects a frame that starts at that slot. Allocation-end addressing selects a frame whose last slot equals it. A multi-slot frame can have a valid start reading and no end reading, or a valid end reading and no start reading. A one-slot frame has the same target under both readings. The decoder prefers allocation ends for governing forward groups whose member supports precede the group, retaining a valid slot-start reading when no end target exists. It reports `source.allocation-reference-reading-inferred` for each distinct record, operand and pair of disagreeing readings, naming the logical source and both targets.
+
+**Need.** Save a governing sheet with a support before the group and a nested multi-slot geometry frame, change the frame allocation width, and compare the roster, nested reference operands and frame ends to identify the addressing selector.
