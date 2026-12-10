@@ -267,7 +267,9 @@ impl IgesLossCode {
             | Self::WriterShellSplit
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
-            Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
+            Self::WriterEdgeRangeAssumed | Self::WriterSplineClaimAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
@@ -323,8 +325,7 @@ impl IgesLossCode {
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
-            | Self::WriterPcurveMetadataNotRepresented
-            | Self::WriterSplineClaimAssumed => LossTaxonomy::MetadataNotTransferred,
+            | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
             | Self::WriterFaceOpacityNotRepresented

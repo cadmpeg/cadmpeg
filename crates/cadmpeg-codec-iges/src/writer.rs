@@ -6935,9 +6935,10 @@ fn surface_as_read(nurbs: &NurbsSurface, polynomial: bool) -> Result<NurbsSurfac
     .map_err(|error| CodecError::malformed(format_args!("IGES NURBS surface: {error}")))
 }
 
-/// Whether the boundaries at the ends of `fixed_range` meet within
-/// `tolerance` at both ends and the midpoint of `varying_range`; `None` where
-/// a sample that does not part has no evaluated finite point.
+/// Whether the boundaries at the ends of `fixed_range` lie within the
+/// distance `tolerance` of each other at both ends and the midpoint of
+/// `varying_range`; `None` where no sample parts and a sample has no
+/// evaluated finite point.
 fn nurbs_surface_boundaries_meet_at_samples(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsSurface,
@@ -6969,7 +6970,7 @@ fn nurbs_surface_boundaries_meet_at_samples(
             point(fixed_range[1], varying)?,
         ) {
             (Some(start), Some(end)) => {
-                if !close_point_with_tolerance(start.get(), end.get(), tolerance) {
+                if start.get().distance(end.get()) > tolerance {
                     return Ok(Some(false));
                 }
             }
@@ -8387,14 +8388,13 @@ fn state_spline_claims(
                 ranges: [u_range, v_range],
             } => {
                 let mut stated = Vec::new();
-                for (claim, direction, fixed_axis, fixed_range, varying_range, periodic) in [
+                for (claim, direction, fixed_axis, fixed_range, varying_range) in [
                     (
                         CLOSED_U_CLAIM,
                         "U",
                         SurfaceParameterAxis::U,
                         u_range,
                         v_range,
-                        surface.u_periodic(),
                     ),
                     (
                         CLOSED_V_CLAIM,
@@ -8402,7 +8402,6 @@ fn state_spline_claims(
                         SurfaceParameterAxis::V,
                         v_range,
                         u_range,
-                        surface.v_periodic(),
                     ),
                 ] {
                     let closed = match surface_boundary_is_closed(
@@ -8424,7 +8423,8 @@ fn state_spline_claims(
                                 varying_range,
                                 minimum_resolution,
                             )?;
-                            let (closed, code, basis) = undecided_closure(sampled, periodic);
+                            let (closed, code, basis) =
+                                undecided_closure(sampled, &surface, fixed_axis);
                             losses.push(code.note(format!(
                                 "IGES Type 128 entity at Directory Entry {sequence}: the \
                                  boundary controls do not decide the {direction}-closed flag; \
@@ -8974,10 +8974,18 @@ const PLANE_NORMAL_CLAIM: &str = "@NORMAL@";
 const CLOSED_U_CLAIM: &str = "@CLOSED-U@";
 const CLOSED_V_CLAIM: &str = "@CLOSED-V@";
 
-/// The Type 128 closure flag where the boundary controls do not decide it:
-/// the three boundary samples where each has a finite point or one parts,
-/// else the periodic flag of that direction.
-fn undecided_closure(sampled: Option<bool>, periodic: bool) -> (bool, IgesLossCode, &'static str) {
+/// The Type 128 closure flag across `fixed_axis` where the boundary controls
+/// do not decide it: the three boundary samples where one parts or each has
+/// a finite point, else the periodic flag of `surface` along `fixed_axis`.
+fn undecided_closure(
+    sampled: Option<bool>,
+    surface: &NurbsSurface,
+    fixed_axis: SurfaceParameterAxis,
+) -> (bool, IgesLossCode, &'static str) {
+    let periodic = match fixed_axis {
+        SurfaceParameterAxis::U => surface.u_periodic(),
+        SurfaceParameterAxis::V => surface.v_periodic(),
+    };
     match sampled {
         Some(closed) => (
             closed,

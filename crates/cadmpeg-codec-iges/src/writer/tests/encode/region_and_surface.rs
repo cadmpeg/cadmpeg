@@ -917,17 +917,72 @@ fn a_type_128_closure_the_reader_cannot_decide_follows_the_samples() {
 #[test]
 fn an_undecided_type_128_closure_follows_its_samples_then_its_period() {
     use crate::loss::IgesLossCode::{WriterSplineClaimAssumed, WriterSplineClaimSampled};
-    for (sampled, periodic, closed, code) in [
-        (Some(true), false, true, WriterSplineClaimSampled),
-        (Some(false), true, false, WriterSplineClaimSampled),
-        (None, true, true, WriterSplineClaimAssumed),
-        (None, false, false, WriterSplineClaimAssumed),
+    use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::{U, V};
+    let row = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)];
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], true),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(vec![row(0.0), row(1.0), row(0.0)], None),
+        false,
+    )
+    .expect("a valid surface");
+    for (sampled, axis, closed, code) in [
+        (Some(true), V, true, WriterSplineClaimSampled),
+        (Some(false), U, false, WriterSplineClaimSampled),
+        (None, U, true, WriterSplineClaimAssumed),
+        (None, V, false, WriterSplineClaimAssumed),
     ] {
-        let (stated, charged, _) = crate::writer::undecided_closure(sampled, periodic);
+        let (stated, charged, _) = crate::writer::undecided_closure(sampled, &surface, axis);
         assert_eq!(
             (stated, charged.kind()),
             (closed, code.kind()),
-            "{sampled:?} {periodic}"
+            "{sampled:?} {axis:?}"
+        );
+    }
+}
+
+/// The boundary samples of a Type 128 closure flag part where the distance
+/// between their points exceeds the Global minimum resolution, also where
+/// each coordinate differs by less.
+#[test]
+fn type_128_boundary_samples_compare_by_distance() {
+    let resolution = 0.01;
+    for (offset, meets) in [
+        (Point3::new(0.005, 0.005, 0.0), true),
+        (Point3::new(0.007, 0.007, 0.007), false),
+    ] {
+        let row = |delta: Point3| {
+            vec![
+                Point3::new(delta.x, delta.y, delta.z),
+                Point3::new(delta.x, 1.0 + delta.y, delta.z),
+            ]
+        };
+        let surface = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    row(Point3::new(0.0, 0.0, 0.0)),
+                    row(Point3::new(1.0, 0.0, 1.0)),
+                    row(offset),
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("a valid surface");
+        assert_eq!(
+            crate::writer::nurbs_surface_boundaries_meet_at_samples(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &surface,
+                cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
+                [0.0, 2.0],
+                [0.0, 1.0],
+                resolution,
+            )
+            .expect("sampled"),
+            Some(meets),
+            "{offset:?}"
         );
     }
 }
