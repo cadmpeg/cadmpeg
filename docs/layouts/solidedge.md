@@ -318,6 +318,10 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 76 | 4 | `count` | `u32` | little | spec | \| 76 \| `u32` body name count `k` \| |
 
+Unstated regions:
+
+- `0..76` (76 B): §8.2 states no field between the end of the feature name and the body name count.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

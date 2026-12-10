@@ -745,6 +745,11 @@ section = "8.2"
 anchor = "Offsets below count from the end of"
 size = 80
 
+[[record.gap]]
+offset = 0
+size = 76
+note = "§8.2 states no field between the end of the feature name and the body name count."
+
 [[record.field]]
 name = "count"
 offset = 76

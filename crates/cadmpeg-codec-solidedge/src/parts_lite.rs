@@ -101,11 +101,10 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
         usize::try_from(View::u32_le_at(bytes, tail.checked_add(body_name::COUNT)?)?).ok()?;
     (1..=NAME_LIMIT).contains(&count).then_some(())?;
     let at = tail.checked_add(body_name::LEN)?;
-    let units: Vec<u16> = bytes
-        .get(at..at.checked_add(count.checked_mul(2)?)?)?
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    let text = bytes.get(at..at.checked_add(count.checked_mul(2)?)?)?;
+    let units = (0..count)
+        .map(|unit| View::u16_le_at(text, unit * 2))
+        .collect::<Option<Vec<u16>>>()?;
     String::from_utf16(&units).ok()
 }
 
@@ -133,13 +132,13 @@ mod tests {
     fn entry_of_another_kind_or_with_a_name_outside_the_stream_is_ignored() {
         let mut bytes = body_entry(0x0030_0803, 3, 5, "Plane");
         bytes.extend(body_entry(0x0030_0803, 9, 6, "View"));
-        let mut cut = body_entry(0x0030_0803, 1, 7, "Cut");
-        cut.truncate(crate::layout::parts_lite_body_entry::LEN + 4);
-        bytes.extend(cut);
         let mut unterminated = body_entry(0x0030_0803, 1, 8, "Open");
         let nul = crate::layout::parts_lite_body_entry::LEN + 2 * "Feature_1".len();
         unterminated[nul] = b'x';
         bytes.extend(unterminated);
+        let mut cut = body_entry(0x0030_0803, 1, 7, "Cut");
+        cut.truncate(crate::layout::parts_lite_body_entry::LEN + 4);
+        bytes.extend(cut);
         assert!(display_states(&bytes).is_empty());
         assert!(display_states(&[]).is_empty());
         assert!(display_states(b"QQQQ\x08\0\0\0").is_empty());
