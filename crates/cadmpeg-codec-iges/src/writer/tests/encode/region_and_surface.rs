@@ -659,12 +659,23 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
 /// Writes `nurbs` alone at the Global minimum resolution `resolution`, reads
 /// the file back, and checks Type 128 `PROP1` to `PROP3` against `expected`;
 /// with `clean`, the read-back also has no loss.
+/// What the reader reports on the written Type 128 entity.
+#[derive(Clone, Copy)]
+enum Type128ReadBack {
+    /// No loss.
+    Clean,
+    /// No spline claim loss.
+    Agrees,
+    /// Spline claim losses only where the reader's rule cannot decide closure.
+    Unchecked,
+}
+
 fn assert_type_128_properties(
     name: &str,
     nurbs: NurbsSurface,
     resolution: f64,
     expected: [i64; 3],
-    clean: bool,
+    read_back: Type128ReadBack,
 ) {
     let mut ir = CadIr::empty();
     ir.tolerances.linear =
@@ -706,12 +717,21 @@ fn assert_type_128_properties(
             index + 1
         );
     }
-    if clean {
-        assert!(
-            decoded.report().losses.is_empty(),
-            "{name}: {:?}",
-            decoded.report().losses
-        );
+    let losses = &decoded.report().losses;
+    let claims = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::IgesLossCode::SplineClaimRecovered.kind())
+        .collect::<Vec<_>>();
+    match read_back {
+        Type128ReadBack::Clean => assert!(losses.is_empty(), "{name}: {losses:?}"),
+        Type128ReadBack::Agrees => assert!(claims.is_empty(), "{name}: {claims:?}"),
+        Type128ReadBack::Unchecked => assert!(
+            !claims.is_empty()
+                && claims
+                    .iter()
+                    .all(|loss| loss.message.contains("could not be checked")),
+            "{name}: {claims:?}"
+        ),
     }
 }
 
@@ -742,7 +762,7 @@ fn type_128_claims_follow_the_written_minimum_resolution() {
             false,
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_type_128_properties(name, nurbs, resolution, expected, true);
+        assert_type_128_properties(name, nurbs, resolution, expected, Type128ReadBack::Clean);
     }
 }
 
@@ -773,7 +793,13 @@ fn a_type_128_boundary_that_meets_only_at_samples_is_stated_open() {
         false,
     )
     .expect("a valid surface");
-    assert_type_128_properties("cubic-gap", nurbs, resolution, [0, 0, 1], true);
+    assert_type_128_properties(
+        "cubic-gap",
+        nurbs,
+        resolution,
+        [0, 0, 1],
+        Type128ReadBack::Clean,
+    );
 }
 
 /// The `u` boundaries carry a control point near the largest finite value,
@@ -816,7 +842,105 @@ fn a_type_128_closure_with_a_far_weighted_pole_follows_the_reader() {
             false,
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_type_128_properties(name, nurbs, resolution, expected, false);
+        assert_type_128_properties(name, nurbs, resolution, expected, Type128ReadBack::Agrees);
+    }
+}
+
+/// A boundary control whose coordinate underflows to zero when scaled by its
+/// normalized weight leaves the reader's rule without a decision. `PROP1`
+/// then states whether the `u` axis is periodic or the boundaries meet at
+/// three samples, and the reader reports the unchecked claims.
+#[test]
+fn a_type_128_closure_the_reader_cannot_decide_follows_the_samples() {
+    let resolution = 0.01;
+    let row = |x: f64, gap: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, gap)];
+    let cases = [
+        ("meets-at-samples", false, 0.0, [1, 0, 0]),
+        ("parted", false, 1.0, [0, 0, 0]),
+        ("periodic-parted", true, 1.0, [1, 0, 0]),
+    ];
+    for (name, periodic, gap, expected) in cases {
+        let rows = vec![row(1.0e-30, 0.0), row(1.0, 0.0), row(1.0e-30, gap)];
+        let weights = vec![vec![1.0e-300, 1.0], vec![1.0; 2], vec![1.0e-300, 1.0]];
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], periodic),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(rows, Some(weights)),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_type_128_properties(
+            name,
+            nurbs,
+            resolution,
+            expected,
+            Type128ReadBack::Unchecked,
+        );
+    }
+}
+
+fn surface_entity(body: &str, surface: Option<NurbsSurface>) -> crate::writer::Entity {
+    crate::writer::Entity {
+        type_code: 128,
+        form: 0,
+        label: "NURBSSRF",
+        status: crate::writer::EntityStatus::Independent,
+        parameter_body: body.as_bytes().to_vec(),
+        transform: None,
+        restates: Vec::new(),
+        spline_claims: surface.map(|surface| crate::writer::SplineClaims::Surface {
+            surface,
+            ranges: [[0.0, 2.0], [0.0, 1.0]],
+            sampled: [false, false],
+        }),
+    }
+}
+
+#[test]
+fn an_unstated_type_128_claim_is_refused() {
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("a valid surface");
+    for (name, entity) in [
+        (
+            "missing claim",
+            surface_entity("2,1,1,1,@CLOSED-U@,0,1,0,0;", Some(surface.clone())),
+        ),
+        (
+            "repeated claim",
+            surface_entity(
+                "2,1,1,1,@CLOSED-U@,@CLOSED-U@,@CLOSED-V@,0,0;",
+                Some(surface),
+            ),
+        ),
+        (
+            "claim without values",
+            surface_entity("2,1,1,1,@CLOSED-U@,@CLOSED-V@,1,0,0;", None),
+        ),
+    ] {
+        let mut entities = [entity];
+        assert!(
+            matches!(
+                crate::writer::state_spline_claims(
+                    &cadmpeg_core::decode::test_support::service_decode_context(),
+                    &mut entities,
+                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE
+                ),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ),
+            "{name}"
+        );
     }
 }
 

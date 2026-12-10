@@ -8432,6 +8432,7 @@ fn state_spline_claims(
                 ] {
                     let closed = surface_boundary_is_closed(
                         ctx,
+                        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                         &surface,
                         fixed_axis,
                         fixed_range,
