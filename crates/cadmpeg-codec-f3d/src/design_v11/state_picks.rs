@@ -37,13 +37,28 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
 
+use self::tail_slots::{TailBodies, TailSlot};
 use super::exactness::{self, Mark};
 use super::records::Records;
+use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::unique;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
+
+mod tail_slots;
+
+/// What the picks of a scope read beside its records.
+#[derive(Clone, Copy)]
+pub(crate) struct Inputs<'a> {
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(crate) scope_histories: &'a HashMap<String, String>,
+    /// The body browser nodes of the whole-body reference tails.
+    pub(crate) body_tails: &'a [TailBodyNodes],
+    /// The Move Face features whose faces the history binding selects.
+    pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
+}
 
 /// Populate `Picked.resolved` on features of `scope_definition` whose picks
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
@@ -52,15 +67,21 @@ pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
     scope_definition: &ProductDefinitionId,
-    scope_histories: &HashMap<String, String>,
-    bound_move_faces: &BTreeSet<FeatureId>,
+    inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let Inputs {
+        scope_histories,
+        body_tails,
+        bound_move_faces,
+    } = *inputs;
     let Some(states) = ScopeStates::build(ir, scope_definition) else {
         return Ok(());
     };
     let slots = OperandSlots::new(records);
+    let prefix = history_prefix(scope_definition.as_str());
+    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
     let scopes_by_id: HashMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -72,7 +93,6 @@ pub(crate) fn resolve(
         })
         .collect();
     let groups_by_scope = groups_by_scope(records);
-    let prefix = history_prefix(scope_definition.as_str());
 
     let mut refreshed = Vec::new();
     for feature in &mut ir.design.features {
@@ -95,6 +115,8 @@ pub(crate) fn resolve(
         let mut walker = FeatureWalker {
             states: &states,
             slots: &slots,
+            tails: &tails,
+            assumed_tail: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -105,6 +127,23 @@ pub(crate) fn resolve(
             marks,
         };
         walker.operation(&mut feature.definition.operation);
+        if walker.assumed_tail.get() {
+            losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
+                "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts",
+                feature.id
+            )));
+        }
+        let unbound = unbound_tail_nodes(
+            &feature.definition.operation,
+            &tails,
+            (stream, scope_record_index),
+        );
+        if unbound > 0 {
+            losses.push(F3dLossCode::FeatureBodyTailUnbound.note(format!(
+                "feature {}: {unbound} body browser nodes of its whole-body reference tail bind no body",
+                feature.id
+            )));
+        }
         if walker.changed {
             let groups = groups_by_scope
                 .get(&(stream, scope_record_index))
@@ -168,6 +207,44 @@ fn refresh_native_loss(
         updated.push(loss);
     }
     *losses = updated;
+}
+
+/// The number of browser nodes of the whole-body reference tails of the scope
+/// `(stream, scope_record_index)` that the body picks of `operation` leave
+/// without a resolved body.
+fn unbound_tail_nodes(
+    operation: &FeatureOperation,
+    tails: &TailBodies<'_>,
+    (stream, scope_record_index): (&str, u32),
+) -> usize {
+    let selection = match operation {
+        FeatureOperation::DeleteBodies(delete) => &delete.bodies,
+        FeatureOperation::Pattern(pattern) => match &pattern.seeds {
+            PatternSeeds::Bodies { bodies, .. } => bodies,
+            _ => return 0,
+        },
+        _ => return 0,
+    };
+    let Picks::Named(members) = &selection.picks else {
+        return 0;
+    };
+    members
+        .as_slice()
+        .iter()
+        .filter(|pick| {
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                return false;
+            };
+            let &[value] = values.as_slice() else {
+                return false;
+            };
+            let named = u32::try_from(value)
+                .is_ok_and(|record| tails.nodes.contains(&(stream, scope_record_index, record)));
+            named && pick.resolved.is_none()
+        })
+        .count()
 }
 
 fn history_prefix(definition: &str) -> String {
@@ -1041,6 +1118,9 @@ impl<'a> GeometryReach<'a> {
 struct FeatureWalker<'a> {
     states: &'a ScopeStates,
     slots: &'a OperandSlots<'a>,
+    tails: &'a TailBodies<'a>,
+    /// Whether a tail node bound through an assumed slot.
+    assumed_tail: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -1059,18 +1139,32 @@ impl FeatureWalker<'_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
-        if pick.resolved.is_some()
-            || pick.context.is_some()
-            || pick.target != (PickTarget::Native { within: None })
-        {
-            return None;
-        }
         let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
             return None;
         };
         let &[value] = values.as_slice() else {
             return None;
         };
+        let tail = if asm_slot_direct || !matches!(expected, ExpectedKind::Body | ExpectedKind::Any)
+        {
+            None
+        } else {
+            u32::try_from(value).ok().and_then(|record| {
+                self.tails
+                    .slots
+                    .get(&(self.stream, self.scope_record_index, record))
+            })
+        };
+        let owned = matches!(pick.target, PickTarget::Native { .. });
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || !(pick.target == (PickTarget::Native { within: None }) || (tail.is_some() && owned))
+        {
+            return None;
+        }
+        if let Some(tail) = tail {
+            return self.resolve_tail(stored, tail);
+        }
         let (kind, slots, inferred) = if asm_slot_direct {
             (EntityKind::Face, vec![value], false)
         } else {
@@ -1096,6 +1190,36 @@ impl FeatureWalker<'_> {
             Exactness::Derived
         };
         Some((resolved, exactness))
+    }
+
+    /// The body of `tail` in the state that holds it.
+    fn resolve_tail(
+        &self,
+        stored: &[&LiveState],
+        tail: &TailSlot,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let after = tail.after.as_ref().map(|feature| {
+            self.states.anchored_states(
+                self.feature,
+                &Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
+            )
+        });
+        let body = self.states.match_slot(
+            after.as_deref().unwrap_or(stored),
+            self.prefix,
+            crate::history::face_resolution::historical_brep_source(&tail.history),
+            EntityKind::Body,
+            tail.slot,
+        )?;
+        if tail.assumed {
+            self.assumed_tail.set(true);
+        }
+        let exactness = if tail.assumed {
+            Exactness::Inferred
+        } else {
+            Exactness::Derived
+        };
+        Some((vec![body], exactness))
     }
 
     fn resolve_members<O: MemberOrder>(
@@ -1232,7 +1356,7 @@ impl FeatureWalker<'_> {
         asm_slot_direct: bool,
     ) {
         let stored = self.states.anchored_states(self.feature, &selection.at);
-        if stored.is_empty() {
+        if stored.is_empty() && !self.tails.names_nodes(self.stream, self.scope_record_index) {
             return;
         }
         match &mut selection.picks {
