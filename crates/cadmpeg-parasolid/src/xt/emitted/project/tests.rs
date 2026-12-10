@@ -42,6 +42,8 @@ impl crate::xt::policy::EmittedProjectionHost for DerivedPassPolicy {
 mod edge_free;
 mod numerical_range;
 mod offset_support;
+mod pruned_inverse;
+mod spherical_meridian;
 mod supports;
 
 #[test]

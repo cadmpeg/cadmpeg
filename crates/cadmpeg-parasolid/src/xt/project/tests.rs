@@ -1173,6 +1173,7 @@ fn surface_refusal_causes(stream: &[u8]) -> Vec<cadmpeg_ir::unknown::part::Cause
         index: 0,
         ordinal: 0,
         name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
+        part_name: cadmpeg_ir::stream_name!("nx:parasolid#0:partition"),
         holder: cadmpeg_ir::ids::Identity::new("nx:container:parasolid#0")
             .expect("identity grammar"),
     };

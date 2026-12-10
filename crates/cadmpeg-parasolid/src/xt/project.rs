@@ -79,6 +79,11 @@ pub(crate) struct XtProjectionHost<'a> {
     /// Whether a vertexless ring edge requires a partner FIN that names its
     /// FIN back and has the opposite sense.
     pub(crate) ring_partners: RingPartners,
+    /// How a LOOP whose FIN forward links are not all reciprocal is read.
+    pub(crate) unpaired_fin_link: super::topology::UnpairedFinLink,
+    /// How a boundary-dummy FIN with a null vertex is read
+    /// ([`dummy_fin_ring_end`]).
+    pub(crate) dummy_fin_end: super::topology::DummyFinEnd,
     /// Whether the decode derives the intersection pcurves and support-UV
     /// lanes that the stream does not store.
     pub(crate) derive_intersection_lanes: bool,
@@ -320,7 +325,7 @@ pub(crate) fn emit_topology(
     let mut face_loop_rings: BTreeMap<u32, Vec<(u32, Vec<u32>)>> = BTreeMap::new();
     let mut face_loop_failures: BTreeMap<u32, FaceLoopFailure> = BTreeMap::new();
     for face_xmt in &valid_face_xmts {
-        match graph.face_loop_rings(*face_xmt) {
+        match graph.face_loop_rings_reading(*face_xmt, host.unpaired_fin_link) {
             Ok(rings) => {
                 face_loop_rings.insert(*face_xmt, rings);
             }
@@ -333,7 +338,7 @@ pub(crate) fn emit_topology(
                     if !omitted.insert(loop_xmt) {
                         break;
                     }
-                    match graph.face_loop_rings_omitting(*face_xmt, &omitted) {
+                    match graph.face_loop_rings_omitting(*face_xmt, &omitted, host.unpaired_fin_link) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
                             break;
@@ -346,9 +351,16 @@ pub(crate) fn emit_topology(
         }
     }
     let mut valid_loop_rings: BTreeMap<u32, &[u32]> = BTreeMap::new();
-    for rings in face_loop_rings.values() {
+    for (face_xmt, rings) in &face_loop_rings {
         for (loop_xmt, ring) in rings {
             valid_loop_rings.insert(*loop_xmt, ring.as_slice());
+            if graph.ring_forward_link_unpaired(*loop_xmt, ring) {
+                projection_issues.push(XtProjectIssue::FinForwardLinkUnpaired {
+                    stream: stream_index,
+                    loop_xmt: *loop_xmt,
+                    face_xmt: *face_xmt,
+                });
+            }
         }
     }
     let mut valid_fin_xmts = BTreeSet::new();
@@ -1091,7 +1103,14 @@ pub(crate) fn emit_topology(
         let start = fin_fields
             .vertex
             .and_then(|target| vertices.get(&u32::from(target)))
-            .cloned();
+            .cloned()
+            .or_else(|| {
+                (host.dummy_fin_end == super::topology::DummyFinEnd::VertexFinRing && !closed_edge)
+                    .then(|| dummy_fin_ring_end(graph, fin.xmt(), &fin_fields))
+                    .flatten()
+                    .and_then(|vertex| vertices.get(&vertex))
+                    .cloned()
+            });
         let synthesized_start = start.is_none() && closed_edge;
         let start = if start.is_some() || !closed_edge {
             start
@@ -1490,6 +1509,13 @@ pub(crate) fn emit_topology(
             write_fields(annotations, host.projection, XtProjectionSite::Face, &id)?;
         }
 
+        if !fields.sense_stated {
+            projection_issues.push(XtProjectIssue::FaceSenseUnstated {
+                stream: stream_index,
+                face_xmt: node.xmt(),
+                face: id.clone(),
+            });
+        }
         let sense = face_sense(graph, &fields);
         if sense != fields.sense {
             annotations.derived(&id, "sense")?;
@@ -2778,6 +2804,37 @@ struct ClosedEdge<'inputs> {
 /// is independent of the stream's adaptive geometry budget.
 // resource-cap: MAX_CLOSED_EDGE_VERTEX_WORK = 4
 const MAX_CLOSED_EDGE_VERTEX_WORK: usize = 1 << 24;
+
+/// The end of the boundary-dummy FIN `fin_xmt`, whose vertex is null and
+/// whose loop and FIN links are null, from the fin ring of the one VERTEX
+/// that names it. The dummy runs its edge opposite to its partner FIN, so
+/// its end is the partner's start, the vertex of the FIN before the partner
+/// in its loop; another VERTEX, or no unique one, leaves the end unread.
+fn dummy_fin_ring_end(
+    graph: &crate::xt::topology::Graph,
+    fin_xmt: u32,
+    fin: &crate::xt::topology::FinFields,
+) -> Option<u32> {
+    let stated =
+        |target: Option<crate::xmt::XmtTarget>| target.map(u32::from).filter(|&value| value > 1);
+    if stated(fin.vertex).is_some()
+        || stated(fin.loop_xmt).is_some()
+        || stated(fin.forward).is_some()
+        || stated(fin.backward).is_some()
+    {
+        return None;
+    }
+    let partner_xmt = stated(fin.other)?;
+    let partner = graph.get(NodeKind::Fin, partner_xmt)?.fin_fields()?;
+    if stated(partner.other) != Some(fin_xmt) || partner.edge != fin.edge {
+        return None;
+    }
+    let before = graph
+        .get(NodeKind::Fin, stated(partner.backward)?)?
+        .fin_fields()?;
+    let partner_start = stated(before.vertex)?;
+    (graph.fin_ring_vertex(fin_xmt)? == partner_start).then_some(partner_start)
+}
 
 /// Whether a vertexless ring edge requires a partner FIN that names its FIN
 /// back and has the opposite sense.

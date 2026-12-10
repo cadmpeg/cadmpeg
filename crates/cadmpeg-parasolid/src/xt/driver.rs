@@ -44,7 +44,7 @@ use crate::xt::carrier::geometry_work::{
     MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK,
 };
 use crate::xt::carrier::intersection::{
-    IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
+    AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
 use crate::xt::carrier::nurbs::{CarrierRefusal, Parsed, UnresolvedControls};
@@ -245,6 +245,24 @@ pub trait XtHostHooks {
         RingPartners::Optional
     }
 
+    /// How the end of a sheet-boundary dummy FIN whose vertex is null is
+    /// read.
+    fn dummy_fin_end(&self) -> crate::xt::topology::DummyFinEnd {
+        crate::xt::topology::DummyFinEnd::Unread
+    }
+
+    /// How a LOOP whose FINs all state a forward link but whose forward links
+    /// are not all reciprocal is read.
+    fn unpaired_fin_link(&self) -> crate::xt::topology::UnpairedFinLink {
+        crate::xt::topology::UnpairedFinLink::Refused
+    }
+
+    /// How an open intersection chart end whose LIMIT is absent and that no
+    /// unique EDGE endpoint pair witnesses is read.
+    fn absent_limit(&self) -> AbsentLimit {
+        AbsentLimit::Refused
+    }
+
     /// Whether the decode derives the intersection pcurves and support-UV
     /// lanes that the stream does not store.
     fn derive_intersection_lanes(&self) -> bool {
@@ -266,6 +284,17 @@ pub trait XtHostHooks {
 
     /// The source stream name this host states, when it states one.
     fn stream_name(
+        &self,
+        _stream_index: usize,
+        _stream: &XtStream<'_>,
+    ) -> Option<cadmpeg_ir::StreamName> {
+        None
+    }
+
+    /// The name of the XT stream alone that its given-up parts name, when
+    /// the stream that [`Self::stream_name`] states holds more than this XT
+    /// stream.
+    fn part_stream_name(
         &self,
         _stream_index: usize,
         _stream: &XtStream<'_>,
@@ -570,7 +599,8 @@ pub fn decode(
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut parsed = ParsedStreams::parse(streams, host.profile)?;
+    let mut parsed =
+        ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
     let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
@@ -628,6 +658,8 @@ pub fn decode(
             container_stream: host.container_stream.clone(),
             chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
             ring_partners: host.hooks.ring_partners(),
+            unpaired_fin_link: host.hooks.unpaired_fin_link(),
+            dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
         };
@@ -1583,6 +1615,12 @@ fn scan_intersections(
         }
         if curve.terminator_extended.contains(&true) {
             native_facts.push(XtLoss::IntersectionTerminatorChordAssumed {
+                stream: si,
+                offset: curve.pos,
+            });
+        }
+        if curve.limit_absent {
+            native_facts.push(XtLoss::IntersectionLimitAbsent {
                 stream: si,
                 offset: curve.pos,
             });
@@ -2956,6 +2994,8 @@ fn finish_decode(
             container_stream: host.container_stream.clone(),
             chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
             ring_partners: host.hooks.ring_partners(),
+            unpaired_fin_link: host.hooks.unpaired_fin_link(),
+            dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
         };
@@ -3094,10 +3134,15 @@ pub(crate) fn part_streams(
                 .name()
                 .clone(),
         };
+        let part_name = host
+            .hooks
+            .part_stream_name(index, stream)
+            .unwrap_or_else(|| name.clone());
         named.push(PartStream {
             index,
             ordinal,
             name,
+            part_name,
             holder: container_scope.id_from_display_kind(
                 host.profiles.identity.kind(XtIdentityKind::RetainedStream),
                 ordinal,

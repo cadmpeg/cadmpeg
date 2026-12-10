@@ -151,6 +151,10 @@ fn orient_edges_along_fitted_curves(
     }
 }
 
+/// Worker threads that refine the intersection charts of one B-rep.
+// resource-cap: MAX_CHART_WORKERS = N
+const MAX_CHART_WORKERS: usize = 8;
+
 /// Refine every degree-one surface-intersection chart onto the exact
 /// intersection of its two supports. A refinement replaces the chart when
 /// its ends and chord error lie within the chart's stored fit tolerance; the
@@ -201,7 +205,7 @@ pub fn refine_intersection_charts(
         };
         Some([points.first()?.get(), points.last()?.get()])
     };
-    let mut refined = Vec::new();
+    let mut charts = Vec::new();
     for (index, curve) in brep.curves.iter().enumerate() {
         let CurveGeometry::Procedural {
             construction,
@@ -210,32 +214,48 @@ pub fn refine_intersection_charts(
         else {
             continue;
         };
-        let Some(([first, second], tolerance)) = targets.get(construction) else {
+        let Some(&(supports, tolerance)) = targets.get(construction) else {
             continue;
         };
         if stored.degree() != 1 {
             continue;
         }
-        let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stored.clone()));
-        let Some(solved) = ReplaySolves::refine_chart(
-            solves,
-            ctx,
-            &chart,
-            [Support::Analytic(first), Support::Analytic(second)],
-        )?
-        else {
-            continue;
+        charts.push((index, stored, supports, tolerance));
+    }
+    let refine =
+        |ctx: &DecodeContext<'_>,
+         &(index, stored, [first, second], tolerance): &(
+            usize,
+            &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+            [&cadmpeg_ir::geometry::SurfaceGeometry; 2],
+            f64,
+        )|
+         -> Result<Option<(usize, cadmpeg_ir::geometry::nurbs::NurbsCurve)>, CodecError> {
+            let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stored.clone()));
+            let Some(solved) = ReplaySolves::refine_chart(
+                solves,
+                ctx,
+                &chart,
+                [Support::Analytic(first), Support::Analytic(second)],
+            )?
+            else {
+                return Ok(None);
+            };
+            let reaches = match (ends(stored), ends(&solved.curve)) {
+                (Some(stored), Some(solved)) => {
+                    stored[0].distance(solved[0]) <= tolerance
+                        && stored[1].distance(solved[1]) <= tolerance
+                }
+                _ => false,
+            };
+            Ok((reaches && solved.chord_error_mm <= tolerance).then_some((index, solved.curve)))
         };
-        let reaches = match (ends(stored), ends(&solved.curve)) {
-            (Some(stored), Some(solved)) => {
-                stored[0].distance(solved[0]) <= *tolerance
-                    && stored[1].distance(solved[1]) <= *tolerance
-            }
-            _ => false,
-        };
-        if reaches && solved.chord_error_mm <= *tolerance {
-            refined.push((index, solved.curve));
-        }
+    let workers = cadmpeg_core::parallelism().min(MAX_CHART_WORKERS);
+    let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
+    let committed = forked.len();
+    let mut refined = forked.into_iter().flatten().collect::<Vec<_>>();
+    for chart in charts.iter().skip(committed) {
+        refined.extend(refine(ctx, chart)?);
     }
     let count = refined.len();
     for (index, curve) in refined {

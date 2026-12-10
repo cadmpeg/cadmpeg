@@ -505,14 +505,16 @@ mesh_offset_data
 ```
 
 This list has 36 fields. The 35-field list omits `boundary_lattice`. The
-34-field list omits both lattice fields. The 29-field list also omits `mesh`,
+34-field list omits both lattice fields. The 33-field list, the schema-30000
+list of §2.2, also omits `mesh_offset_data`; a list that declares a lattice
+field declares `mesh_offset_data`. The 29-field list also omits `mesh`,
 `polyline`, `boundary_mesh`, `boundary_polyline`, and `mesh_offset_data`.
 The 27-field list further omits `child` and `lowest_node_id`. Each list is
 selected by its edit program; a following header does not bound a BODY tail.
 
 The 27-field BODY has 20 pointers, two integers, two doubles, and three bytes.
 The 29-field BODY has 21 pointers, three integers, two doubles, and three
-bytes. The 34-, 35-, and 36-field forms have 26, 27, and 28 pointers,
+bytes. The 33-, 34-, 35-, and 36-field forms have 25, 26, 27, and 28 pointers,
 respectively, with three integers, two doubles, and three bytes each. The
 instance length is the XMT identity width, plus four bytes per integer,
 sixteen bytes for the two doubles, three enum bytes, and the sum of each
@@ -804,6 +806,8 @@ Topology node layouts (logical offsets, pre-shift):
 | POINT (29)  | `attributes +8`, `owner +10`, `next +12`, `prev +14`, `xyz:3×f64 +16` (meters)                                                                                                                                                   |
 | REGION (19) | `node_id +4`; referenced by SHELL                                                                                                                                                                                                |
 
+A FACE `sense` of `+` (`2b`) keeps the orientation of its surface and `-` (`2d`) reverses it. In a record that the schema frames, a FACE `sense` byte of another value reads forward: the face keeps the forward sense, and the projection reports the FACE. A FACE that a tag scan finds without a schema frames only with `sense` `+` or `-`.
+
 An edge FIN has `sense` `+` (`2b`) or `-` (`2d`) and a non-null `edge`, and bounds the EDGE that `FIN.edge` names; `+` reads forward and `-` reads reversed. A vertex-loop FIN has `sense` `?` (`3f`), `forward_fin` and `backward_fin` equal to its own xmt, null `other_fin`, and null `edge`; its `vertex` names the VERTEX at which its LOOP bounds the face. A vertex-loop FIN is the single FIN of its LOOP. The vertex-loop form is the complete grammar of a FIN with `sense` `?`, so a FIN with `sense` `?` of another form frames no FIN. An isolated loop is one vertex. Its single FIN is a vertex-loop FIN, or a FIN with `sense` `+` or `-` that is its own forward and backward partner, states null `other_fin`, `edge`, and `curve` references, and names a vertex. The isolated loop's boundary is that vertex. BODY and REGION ownership records admit
 by identity and span; their payload field contract belongs to typed projections.
 
@@ -835,6 +839,28 @@ A FACE or EDGE with no stated tolerance holds the missing-tolerance sentinel
 and at body +9 in the Deltas framing. Each large index moves the fields after
 it by two bytes in both framings.
 
+The compact topology readers name the primary framing `bare` and the Deltas
+framing `tripled`. With every index small, each body has these fields. `refs`
+is the run of pointers after the fixed-width fields before it, in the order of
+the node layout table above; `surface_front_refs` is the FACE run from
+`next_on_surface`; `owner` is the VERTEX `owner` pointer. A `u16` pointer is the
+primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
+
+| Record | Body length | Body fields |
+| ------ | ----------: | ----------- |
+| `face_bare` | 37 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (u16), `tolerance +8` (f64), `refs +16` (u16[5]), `sense +26` (u8), `surface_front_refs +27` (u16[5]) |
+| `face_tripled` | 48 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (bytes[3]), `tolerance +9` (f64), `refs +17` (bytes[15]), `sense +32` (u8), `surface_front_refs +33` (bytes[15]) |
+| `loop_bare` | 14 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[4]) |
+| `loop_tripled` | 18 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]) |
+| `edge_bare` | 30 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (u16), `tolerance +8` (f64), `refs +16` (u16[7]) |
+| `edge_tripled` | 38 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (bytes[3]), `tolerance +9` (f64), `refs +17` (bytes[21]) |
+| `fin_bare` | 21 | `identity +0` (u16), `refs +2` (u16[9]), `sense +20` (u8) |
+| `fin_tripled` | 30 | `identity +0` (u16), `refs +2` (bytes[27]), `sense +29` (u8) |
+| `vertex_bare` | 26 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[5]), `tolerance +16` (f64), `owner +24` (u16) |
+| `vertex_tripled` | 32 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[15]), `tolerance +21` (f64), `owner +29` (bytes[3]) |
+| `point_bare` | 38 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[4]), `xyz +14` (f64[3]) |
+| `point_tripled` | 42 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]), `xyz +18` (f64[3]) |
+
 A **body-shape SHELL** requires the invariant fields `attributes`, `next_shell`, and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
 
 Within one physical graph view, each fixed-record `(type, XMT)` identity is
@@ -861,7 +887,7 @@ referenced list and its instances resolve.
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | vertices | FIN-referenced VERTEX nodes; coordinates from same-stream POINT nodes                                                                                                                                                                                                                                                                      |
 | edges    | one per EDGE node; `FIN.vertex` is the vertex at the end of its FIN, and a FIN begins at `FIN.other_fin → FIN.vertex`, or at `FIN.backward_fin → FIN.vertex` when `other_fin` is null; a forward `EDGE.fin` runs along its EDGE and a reversed one against it; the EDGE runs along its curve when the curve's common-header sense is `+` and against it when the sense is `-`; canonical start/end order follows the curve direction and each coedge sense is relative to that order; the carrier resolves through non-null `EDGE.curve`, otherwise through the first `FIN.curve` in radial order from `EDGE.fin` that resolves to a carrier |
-| loops    | walked from `FACE.loop` through the null-terminated LOOP chain; each FIN ring closes at its first FIN with reciprocal forward/backward links; non-null partner FINs reciprocally reference one another and carry the same EDGE; a ring of one isolated FIN bounds the loop by its vertex; a LOOP whose ring does not resolve is omitted from its FACE, and a FACE from which a LOOP is omitted, or whose loop chain does not resolve, is partial |
+| loops    | walked from `FACE.loop` through the null-terminated LOOP chain; each FIN ring closes at its first FIN with reciprocal forward/backward links; when every FIN of a ring states a `forward_fin` but a `forward_fin` names no FIN of the LOOP whose `backward_fin` returns, the ring that the `backward_fin` links close is the ring, the unpaired `forward_fin` is not read, and the loss names the assumption; non-null partner FINs reciprocally reference one another and carry the same EDGE; a ring of one isolated FIN bounds the loop by its vertex; a LOOP whose ring does not resolve is omitted from its FACE, and a FACE from which a LOOP is omitted, or whose loop chain does not resolve, is partial |
 | faces    | one per FACE node, with resolved surface when available                                                                                                                                                                                                                                                                                    |
 | bodies   | one per validated body-shape SHELL                                                                                                                                                                                                                                                                                                         |
 
@@ -1028,7 +1054,7 @@ Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPS
 
 **SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Null `start`, `end`, `start_param`, and `end_param` values select a full revolution. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
-**OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. A parameter-space curve on an OFFSET_SURF states the parameters of its recursive support in the units of that support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. The OFFSET_SURF normal is `∂P/∂u × ∂P/∂v` in the parameters of its recursive support. The header sense orients this normal, and the owning FACE's sense composes with it. Outside a B_SURFACE support's active knot rectangle, the support extends each end span past the knot domain: the rational polynomial of the end span evaluates at the out-of-domain parameter. The offset at an extended point follows the B_SURFACE-oriented support normal at that extended point. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
+**OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. A parameter-space curve on an OFFSET_SURF states the parameters of its recursive support in the units of that support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. A zero distance gives the support surface with the same parameterization and normal; its point equals the support point, also at a degenerate support normal. The validity check and the distance are independent fields. The OFFSET_SURF normal is `∂P/∂u × ∂P/∂v` in the parameters of its recursive support. The header sense orients this normal, and the owning FACE's sense composes with it. Outside a B_SURFACE support's active knot rectangle, the support extends each end span past the knot domain: the rational polynomial of the end span evaluates at the out-of-domain parameter. The offset at an extended point follows the B_SURFACE-oriented support normal at that extended point. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
 
 ```text
 Pu = (Au·W − A·Wu)/W²,  Pv = (Av·W − A·Wv)/W²,  normal = normalize(Pu × Pv)
@@ -1266,7 +1292,9 @@ each point of the extended chart. When a term reference does not resolve, exactl
 must carry the intersection curve, both edge vertices must resolve through
 VERTEX and POINT, and exactly one ordering must match the chart endpoints
 within `chordal_error`. The matching topology point replaces only the missing
-term witness. Direct tagged, `0xff`-escaped, and descriptor-inline record framing
+term witness. Without that EDGE match the construction stores no curve, unless the
+host reads the chart endpoint as the missing end; that reading charges a named
+loss (`sldprt.md` §7.3). Direct tagged, `0xff`-escaped, and descriptor-inline record framing
 is retained. Within one physical stream a duplicate term-use XMT invalidates
 that endpoint identity for carrier construction. Unselected Deltas records do not replace primary endpoint witnesses.
 
