@@ -2791,6 +2791,7 @@ pub(crate) fn decode_scanned(
                             document: Some(&sources),
                             walk: Some(&walk),
                             retain_member_scopes: false,
+                            member_scope_histories: None,
                         },
                         losses,
                     )?;
@@ -3752,6 +3753,18 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    for source in table
+        .references
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+    {
+        for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            report.losses.push(code.note(format!(
+                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                source.carrier_record_index
+            )));
+        }
+    }
     let native_metadata = table
         .references
         .iter()
@@ -4408,6 +4421,20 @@ fn populate_annotations(
             );
         }};
     }
+    // A history record's annotation key shares the text of its id.
+    macro_rules! note_shared {
+        ($id:expr, $tag:expr $(,)?) => {{
+            let id: &crate::history_records::SharedText = $id;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::from_shared(id.shared())
+                    .map_err(CodecError::malformed)?,
+                id,
+                $tag,
+            );
+        }};
+    }
     macro_rules! note_projected {
         ($id:expr, $source:expr, $tag:expr $(,)?) => {{
             note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
@@ -4572,13 +4599,13 @@ fn populate_annotations(
             for state in history.states() {
                 note!(&state.id, "delta_state");
                 for board in &state.bulletin_boards {
-                    note!(&board.id, "BulletinBoard");
+                    note_shared!(&board.id, "BulletinBoard");
                     for change in &board.changes {
-                        note!(&change.id, "entity_change");
+                        note_shared!(&change.id, "entity_change");
                     }
                 }
                 for record in &state.records {
-                    note!(&record.id, record.name());
+                    note_shared!(&record.id, record.name());
                 }
             }
         }

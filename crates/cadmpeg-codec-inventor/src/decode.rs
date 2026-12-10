@@ -1419,6 +1419,7 @@ fn decode_container<'a>(
         losses.extend(unresolved.loft_losses);
         losses.extend(unresolved.split_losses);
         losses.extend(unresolved.thicken_losses);
+        losses.extend(unresolved.bend_part_losses);
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
         losses.extend(crate::feature::work_plane::native_losses(read.nodes));
@@ -1647,6 +1648,9 @@ fn decode_container<'a>(
                 )));
             }
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+            if let UfrxState::Parsed(document) = &container.ufrx {
+                losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
+            }
             // An occurrence given up below has its one loss there.
             let mut kept = assembly_projection
                 .unresolved_placements
@@ -2151,6 +2155,7 @@ struct UnresolvedDesign {
     refused_surface_lofts: std::collections::HashSet<String>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -2238,6 +2243,7 @@ fn project_design(
             refused_surface_lofts: features.refused_surface_lofts,
             split_losses: features.split_losses,
             thicken_losses: features.thicken_losses,
+            bend_part_losses: features.bend_part_losses,
             plate_losses: features.plate_losses,
             mirror_losses: features.mirror_losses,
         },
@@ -2757,6 +2763,15 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
         ))
     })
+}
+
+/// The loss for an occurrence table whose read ended at a record that does not
+/// match the known layout.
+fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
+    InventorLossCode::AssemblyOccurrenceRecordUnread.note(format!(
+        "Occurrence record {} of {} at offset {} does not match the known layout; the table read ends there and {} occurrence(s) before it are kept: {}",
+        stop.index, stop.count, stop.offset, stop.index, stop.detail
+    ))
 }
 
 fn project_ufrx_state(

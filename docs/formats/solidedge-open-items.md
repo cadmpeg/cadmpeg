@@ -60,10 +60,10 @@
 
 **Need.** Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
 
-### DR-1098. PartsLiteData name owner
+### DR-1258. Type declaration relation word
 
-**Question.** Does the counted name belong to the feature or the body?
+**Question.** Which class relationship does the finite declaration relation word select?
 
-**Known.** A body entry stores a body identifier and a counted NUL-terminated UTF-16LE name after its 32-byte prefix. The identifier links to the body role attribute. The name has no decoded feature reference.
+**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three. In assembly documents the word is finite on the `JAsmRefPlane` and `ReferencePlaneObject` declarations once the document holds a user reference plane, and `0xFFFF` before; a second plane, another template or an added face style leaves it unchanged. Its value there equals the index of the `Style Manager` declaration. That declaration has the same index in documents from every assembly and weldment template of one release, so the saves do not separate a declaration index from a fixed code.
 
-**Need.** Rename the feature and body separately and compare the entry name and feature-name records.
+**Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index.

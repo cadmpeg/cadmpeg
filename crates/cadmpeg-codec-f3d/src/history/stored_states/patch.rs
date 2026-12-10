@@ -6,11 +6,12 @@
 //! [`Patch`] keeps the units of the last decoded record table, which give
 //! the rows of the next graph and the row of the last graph that each row
 //! is ([`StreamUnits`]). It keeps the retention graph that the rows of the
-//! last graph span, and what id qualification and the native-record
-//! charges made of its kept rows. A row of the next graph that is a row of
-//! the last graph keeps that row's edges of the retention graph, its
-//! qualified row and its charges. Only the other rows are linked into the
-//! retention graph, qualified and serialized.
+//! last graph span, and the native-record charges of its kept rows. A row
+//! of the next graph that is a row of the last graph keeps that row's edges
+//! of the retention graph and its charges. Only the other rows are linked
+//! into the retention graph and serialized. Where the caller gives back the
+//! records of the last graph, the records of the next graph take the
+//! records of the rows they share from them ([`live`]).
 
 use std::rc::Rc;
 
@@ -19,7 +20,7 @@ use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{id_from_index, index_from_u32, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
@@ -30,9 +31,11 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell,
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::brep::Brep;
-use crate::decode::geometry_admission;
+use crate::decode::geometry_admission::{self, Note};
 
 use super::StateRecords;
+
+mod live;
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
@@ -546,35 +549,6 @@ impl<'q> Qualify<'q> {
     }
 }
 
-/// The kept rows of an arena of the last graph, qualified.
-type Qualified<T> = Vec<Option<T>>;
-
-/// The kept rows of an arena of a graph, qualified, with the kept rows of
-/// the last graph that they reuse taken from `last`.
-fn qualified<T: Row>(
-    ctx: &DecodeContext<'_>,
-    qualify: &mut Qualify<'_>,
-    rows: &[T],
-    kept: &Kept,
-    last: &mut Qualified<T>,
-) -> Result<Vec<T>, CodecError> {
-    let mut out = Vec::with_capacity(kept.rows.len());
-    within(ctx, &ASM_ROW, || {
-        for (&row, &reused) in kept.rows.iter().zip(&kept.reused) {
-            let reused = match reused {
-                NONE => None,
-                reused => last.get_mut(reused).and_then(Option::take),
-            };
-            out.push(match reused {
-                Some(row) => row,
-                None => qualify.row(ctx, rows[row].clone())?,
-            });
-        }
-        Ok(())
-    })?;
-    Ok(out)
-}
-
 /// The charges that serializing each kept native row of the last graph
 /// made.
 type Charges = Vec<Option<Rc<DecodeTrace>>>;
@@ -709,8 +683,8 @@ fn all(here: usize, there: usize) -> Candidates {
 
 macro_rules! patch {
     (
-        entities { $($entity:ident: $entity_type:ty,)* }
-        procedurals { $($procedural:ident: $procedural_type:ty,)* }
+        entities { $($entity:ident,)* }
+        procedurals { $($procedural:ident,)* }
         natives { $($native:ident,)* }
     ) => {
         /// What each arena of the last decoded graph leaves for the next.
@@ -724,16 +698,11 @@ macro_rules! patch {
             attributes: Arena,
         }
 
-        /// The kept rows of each entity, procedural and unknown arena of
-        /// the last graph, qualified, and the charges of its native rows.
-        /// It holds no rows where qualification keeps each id.
+        /// The charges of the kept native rows of the last graph.
         #[derive(Default)]
         #[cfg_attr(test, derive(Clone))]
         struct Outputs {
-            $($entity: Qualified<$entity_type>,)*
-            $($procedural: Qualified<$procedural_type>,)*
             $($native: Charges,)*
-            unknowns: Qualified<UnknownRecord>,
         }
 
         /// The matches of each arena of a graph.
@@ -798,60 +767,55 @@ macro_rules! patch {
         }
 
         impl Outputs {
-            /// The kept rows of `asm`, qualified, with the charges of its
-            /// native rows made, and the charges and the qualified rows that
-            /// the next graph may reuse. Where qualification keeps each id,
-            /// the next graph takes its kept rows from its own graph.
+            /// Charges the serialization of the kept native rows of `asm`,
+            /// and gives the charges that the next graph may reuse.
             fn next(
                 &mut self,
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
                 asm: &AsmBrep,
                 kept: &AllKept,
-            ) -> Result<(AsmBrep, Outputs), CodecError> {
-                $(let $entity = qualified(ctx, qualify, &asm.$entity, &kept.$entity, &mut self.$entity)?;)*
-                $(let $procedural = qualified(ctx, qualify, &asm.$procedural, &kept.$procedural, &mut self.$procedural)?;)*
-                let unknowns = qualified(ctx, qualify, &asm.unknowns, &kept.unknowns, &mut self.unknowns)?;
-                $(let $native = charge_native(ctx, qualify, stringify!($native), &asm.$native, &kept.$native, &mut self.$native)?;)*
-                if qualify.map.is_none() {
-                    let graph = AsmBrep {
-                        $($entity,)*
-                        $($procedural,)*
-                        unknowns,
+            ) -> Result<Outputs, CodecError> {
+                Ok(Outputs {
+                    $($native: charge_native(ctx, qualify, stringify!($native), &asm.$native, &kept.$native, &mut self.$native)?,)*
+                })
+            }
+        }
+
+        impl AllKept {
+            /// The kept rows of the entity, procedural and unknown arenas of
+            /// `asm`, qualified.
+            fn qualified(
+                &self,
+                ctx: &DecodeContext<'_>,
+                qualify: &mut Qualify<'_>,
+                asm: &AsmBrep,
+            ) -> Result<AsmBrep, CodecError> {
+                within(ctx, &ASM_ROW, || {
+                    Ok(AsmBrep {
+                        $($entity: self.$entity.rows.iter()
+                            .map(|&row| qualify.row(ctx, asm.$entity[row].clone()))
+                            .collect::<Result<_, _>>()?,)*
+                        $($procedural: self.$procedural.rows.iter()
+                            .map(|&row| qualify.row(ctx, asm.$procedural[row].clone()))
+                            .collect::<Result<_, _>>()?,)*
+                        unknowns: self.unknowns.rows.iter()
+                            .map(|&row| qualify.row(ctx, asm.unknowns[row].clone()))
+                            .collect::<Result<_, _>>()?,
                         ..AsmBrep::default()
-                    };
-                    let next = Outputs {
-                        $($native,)*
-                        ..Outputs::default()
-                    };
-                    return Ok((graph, next));
-                }
-                let graph = AsmBrep {
-                    $($entity: $entity.clone(),)*
-                    $($procedural: $procedural.clone(),)*
-                    unknowns: unknowns.clone(),
-                    ..AsmBrep::default()
-                };
-                let next = Outputs {
-                    $($entity: $entity.into_iter().map(Some).collect(),)*
-                    $($procedural: $procedural.into_iter().map(Some).collect(),)*
-                    $($native,)*
-                    unknowns: unknowns.into_iter().map(Some).collect(),
-                };
-                Ok((graph, next))
+                    })
+                })
             }
         }
     };
 }
 patch!(
     entities {
-        bodies: Body, regions: Region, shells: Shell, faces: Face, loops: Loop,
-        coedges: Coedge, edges: Edge, vertices: Vertex, points: Point, surfaces: Surface,
-        curves: Curve, pcurves: Pcurve,
+        bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces,
+        curves, pcurves,
     }
     procedurals {
-        procedural_surfaces: (SurfaceId, ProceduralSurface),
-        procedural_curves: (CurveId, ProceduralCurve),
+        procedural_surfaces, procedural_curves,
     }
     natives {
         edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys,
@@ -869,6 +833,9 @@ pub(super) struct Patch {
     graph: Graph,
     arenas: Arenas,
     outputs: Outputs,
+    /// What the admission of the records of the last decoded graph gave.
+    admitted: live::Admitted,
+    lookup: live::Lookup,
     /// The sequence number of the last decoded graph; none before the
     /// first.
     sequence: Option<u64>,
@@ -885,16 +852,40 @@ pub(super) struct Patched {
     matches: AllMatches,
     kept: AllKept,
     outputs: Outputs,
+    admitted: live::Admitted,
     procedurals: (usize, usize),
     unique: bool,
+    /// What restores the records of the last state, where the records are
+    /// built from them.
+    undo: Option<live::Undo>,
+}
+
+impl Patched {
+    /// The records of the last state that the records were built from.
+    pub(super) fn restore(self) -> Option<StateRecords> {
+        let undo = self.undo?;
+        undo.restore(&self.kept, self.records.records, self.records.unknowns)
+    }
+}
+
+/// The records of a graph decoded from all its kept rows.
+struct Full {
+    records: Topology,
+    unknowns: Vec<UnknownRecord>,
+    notes: Vec<Note>,
+    projected_ends: usize,
+    admitted: live::Admitted,
 }
 
 impl Patch {
     /// The records of `asm` that the bodies `selected` reach, as
     /// [`super::StateDecoder::fresh`] of `decoder` gives them, numbered
     /// `sequence`. `origins` names the row of the last graph that each row
-    /// of `asm` is; with none, no row is one. The patch is left for
-    /// [`Patch::commit`] or to be dropped.
+    /// of `asm` is; with none, no row is one. Where the sink gave back the
+    /// records of the last decoded graph to `decoder`, the records may take
+    /// them; the records that they do not take are those of the records'
+    /// `prior`. An error leaves the records given back as they are. The
+    /// patch is left for [`Patch::commit`] or to be dropped.
     pub(super) fn records(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -929,7 +920,7 @@ impl Patch {
         };
         let kept = self.arenas.kept(&matches, &visited);
 
-        let (mut graph, outputs) = self.outputs.next(ctx, &mut qualify, asm, &kept)?;
+        let outputs = self.outputs.next(ctx, &mut qualify, asm, &kept)?;
         let attributes = kept.attributes.rows.len();
         Self::check_links(ctx, &mut qualify, asm, &kept)?;
         within(ctx, &ASM_ROW, || {
@@ -949,8 +940,130 @@ impl Patch {
             qualify.check(ctx, &asm.stats)?;
             qualify.check(ctx, &asm.withheld)
         })?;
-        qualify.finish()?;
 
+        let unique = Arenas::unique(&matches, &self.graph);
+        let mut dirty = match self.sequence {
+            Some(prior) if unique && self.unique => Some(Dirty {
+                prior,
+                arenas: self.dirty(asm, &matches, &kept),
+            }),
+            _ => None,
+        };
+        let mut prior = decoder.prior.borrow_mut();
+        let follows = prior
+            .as_ref()
+            .is_some_and(|prior| Some(prior.sequence) == self.sequence);
+        let built = match &mut dirty {
+            Some(dirty) if follows => {
+                #[cfg(test)]
+                let expected = {
+                    let arena = cadmpeg_core::decode::DecodeArena::new();
+                    let local = ctx.checkpoint().resume(&arena);
+                    Qualify::new(decoder.blob.namespace)
+                        .ok()
+                        .and_then(|mut qualify| {
+                            Self::full(&local, decoder, &mut qualify, asm, &kept, attributes).ok()
+                        })
+                };
+                let built = live::build(
+                    live::Inputs {
+                        ctx,
+                        qualify: &mut qualify,
+                        prefix: decoder.prefix,
+                        tolerances: decoder.tolerances,
+                        graph: &self.graph,
+                        lookup: &mut self.lookup,
+                        asm,
+                        matches: &matches,
+                        kept: &kept,
+                        dirty: &mut dirty.arenas,
+                        attributes,
+                    },
+                    &mut prior,
+                    &self.admitted,
+                )?;
+                #[cfg(test)]
+                if let (Some(built), Some(expected)) = (&built, &expected) {
+                    assert_eq!(
+                        (
+                            &built.records,
+                            &built.unknowns,
+                            &built.notes,
+                            built.projected_ends,
+                            &built.admitted,
+                        ),
+                        (
+                            &expected.records,
+                            &expected.unknowns,
+                            &expected.notes,
+                            expected.projected_ends,
+                            &expected.admitted,
+                        ),
+                        "the records built from the last state differ from those of all kept rows"
+                    );
+                }
+                built
+            }
+            _ => None,
+        };
+        let (full, undo) = match built {
+            Some(built) => {
+                if let Err(error) = qualify.finish() {
+                    *prior = built.undo.restore(&kept, built.records, built.unknowns);
+                    return Err(error);
+                }
+                let full = Full {
+                    records: built.records,
+                    unknowns: built.unknowns,
+                    notes: built.notes,
+                    projected_ends: built.projected_ends,
+                    admitted: built.admitted,
+                };
+                (full, Some(built.undo))
+            }
+            None => (
+                Self::full(ctx, decoder, &mut qualify, asm, &kept, attributes)?,
+                None,
+            ),
+        };
+        let procedurals = (
+            full.records.procedural_surfaces.len(),
+            full.records.procedural_curves.len(),
+        );
+        Ok(Patched {
+            records: StateRecords {
+                projected_ends: full.projected_ends,
+                records: full.records,
+                unknowns: full.unknowns,
+                notes: full.notes,
+                helix_axes_assumed: asm.stats.helix_axes_assumed,
+                sequence,
+                dirty,
+                prior: None,
+            },
+            matches,
+            kept,
+            outputs,
+            admitted: full.admitted,
+            procedurals,
+            unique,
+            undo,
+        })
+    }
+
+    /// The records of the kept rows of `asm`, each qualified, transferred,
+    /// admitted and given the identity prefix of `decoder`, as
+    /// [`super::StateDecoder::fresh`] gives them.
+    fn full(
+        ctx: &DecodeContext<'_>,
+        decoder: &super::StateDecoder<'_>,
+        qualify: &mut Qualify<'_>,
+        asm: &AsmBrep,
+        kept: &AllKept,
+        attributes: usize,
+    ) -> Result<Full, CodecError> {
+        let mut graph = kept.qualified(ctx, qualify, asm)?;
+        qualify.finish()?;
         let mut scratch = CadIr::empty();
         scratch.tolerances = *decoder.tolerances;
         cadmpeg_asm::brep::transfer::transfer_state_geometry(
@@ -959,36 +1072,45 @@ impl Patch {
             &mut graph,
             attributes,
         )?;
-        let mut notes = Vec::new();
-        let projected_ends = geometry_admission::admit_noted(ctx, &mut scratch, &mut notes)?;
-
-        let unique = Arenas::unique(&matches, &self.graph);
-        let procedurals = (
-            scratch.geometry.procedural_surfaces.len(),
-            scratch.geometry.procedural_curves.len(),
-        );
-        let dirty = match self.sequence {
-            Some(prior) if unique && self.unique => Some(Dirty {
-                prior,
-                arenas: self.dirty(asm, &matches, &kept),
-            }),
-            _ => None,
+        let admission = geometry_admission::admit_parts(ctx, &mut scratch)?;
+        let mut admitted = live::Admitted {
+            edges: admission.edges,
+            supports: admission.supports,
         };
-        Ok(Patched {
-            records: StateRecords {
-                projected_ends,
-                records: scratch.geometry,
-                unknowns: std::mem::take(&mut graph.unknowns),
-                notes,
-                helix_axes_assumed: asm.stats.helix_axes_assumed,
-                sequence,
-                dirty,
-            },
-            matches,
-            kept,
-            outputs,
-            procedurals,
-            unique,
+        let mut unknowns = std::mem::take(&mut graph.unknowns);
+        let mut notes = Vec::new();
+        notes.extend(admission.replaced.into_iter().map(|slot| {
+            Note::SpringPcurve {
+                curve: scratch.geometry.procedural_curves[slot]
+                    .id
+                    .as_str()
+                    .to_owned(),
+            }
+        }));
+        let mut records = scratch.geometry;
+        super::prefix_records(ctx, decoder.prefix, &mut records, &mut unknowns, &mut notes)?;
+        for note in admitted
+            .edges
+            .iter_mut()
+            .flat_map(|projection| &mut projection.notes)
+            .chain(admitted.supports.iter_mut().flatten())
+        {
+            super::prefix_note(decoder.prefix, note);
+        }
+        let mut projected_ends = 0;
+        let mut all = Vec::new();
+        for projection in &admitted.edges {
+            projected_ends += projection.projected;
+            all.extend(projection.notes.iter().cloned());
+        }
+        all.extend(admitted.supports.iter().flatten().cloned());
+        all.append(&mut notes);
+        Ok(Full {
+            records,
+            unknowns,
+            notes: all,
+            projected_ends,
+            admitted,
         })
     }
 
@@ -998,10 +1120,13 @@ impl Patch {
         self.arenas.commit(patched.matches, patched.kept);
         self.units.keep(asm);
         self.outputs = patched.outputs;
+        self.admitted = patched.admitted;
         self.sequence = Some(patched.records.sequence);
         self.procedurals = patched.procedurals;
         self.unique = patched.unique;
-        patched.records
+        let mut records = patched.records;
+        records.prior = patched.undo.map(|undo| undo.removed.records);
+        records
     }
 
     /// Qualifies each kept attribute that reuses no kept attribute of the
@@ -1108,6 +1233,29 @@ impl Patch {
                     .map(|use_curve| &use_curve.curve));
             }
         }
+        let curves = candidates(
+            &self.arenas.curves,
+            &matches.curves,
+            &kept.curves,
+            &owners.1,
+        );
+        let vertices = candidates(
+            &self.arenas.vertices,
+            &matches.vertices,
+            &kept.vertices,
+            &[],
+        );
+        let points = candidates(&self.arenas.points, &matches.points, &kept.points, &[]);
+        // An edge projection reads its curve, its vertices and their points.
+        let mut edges = projects(
+            &self.graph,
+            matches,
+            kept,
+            [&curves.here, &vertices.here, &points.here],
+        );
+        for (edge, on_subset) in edges.iter_mut().zip(on_subsets.0) {
+            *edge |= on_subset;
+        }
         DirtyArenas {
             bodies: candidates(&self.arenas.bodies, &matches.bodies, &kept.bodies, &[]),
             regions: candidates(&self.arenas.regions, &matches.regions, &kept.regions, &[]),
@@ -1120,31 +1268,16 @@ impl Patch {
                 &kept.coedges,
                 &on_subsets.1,
             ),
-            edges: candidates(
-                &self.arenas.edges,
-                &matches.edges,
-                &kept.edges,
-                &on_subsets.0,
-            ),
-            vertices: candidates(
-                &self.arenas.vertices,
-                &matches.vertices,
-                &kept.vertices,
-                &[],
-            ),
-            points: candidates(&self.arenas.points, &matches.points, &kept.points, &[]),
+            edges: candidates(&self.arenas.edges, &matches.edges, &kept.edges, &edges),
+            vertices,
+            points,
             surfaces: candidates(
                 &self.arenas.surfaces,
                 &matches.surfaces,
                 &kept.surfaces,
                 &owners.0,
             ),
-            curves: candidates(
-                &self.arenas.curves,
-                &matches.curves,
-                &kept.curves,
-                &owners.1,
-            ),
+            curves,
             subds: Candidates::default(),
             pcurves: candidates(&self.arenas.pcurves, &matches.pcurves, &kept.pcurves, &[]),
             procedural_surfaces: all(kept.procedural_surfaces.rows.len(), self.procedurals.0),
@@ -1172,6 +1305,79 @@ fn changed(arena: &Arena, matches: &Matches, kept: &Kept) -> Vec<(usize, usize, 
         }
     }
     keys
+}
+
+/// Of each kept edge, whether its projection reads one of the kept curves
+/// `curves`, vertices `vertices` or points `points`: the edge refers to it,
+/// or to a vertex that refers to it.
+fn projects(
+    graph: &Graph,
+    matches: &AllMatches,
+    kept: &AllKept,
+    [curves, vertices, points]: [&[usize]; 3],
+) -> Vec<bool> {
+    const DECODED: u8 = 1;
+    const VERTEX: u8 = 2;
+    let mut nodes = vec![0_u8; graph.out.len()];
+    let mut mark =
+        |matches: &Matches, kept: &Kept, positions: &mut dyn Iterator<Item = usize>, flag: u8| {
+            for position in positions {
+                let node = kept
+                    .rows
+                    .get(position)
+                    .and_then(|&row| matches.keys.get(row))
+                    .and_then(|&key| nodes.get_mut(key));
+                if let Some(node) = node {
+                    *node |= flag;
+                }
+            }
+        };
+    mark(
+        &matches.vertices,
+        &kept.vertices,
+        &mut (0..kept.vertices.rows.len()),
+        VERTEX,
+    );
+    mark(
+        &matches.curves,
+        &kept.curves,
+        &mut curves.iter().copied(),
+        DECODED,
+    );
+    mark(
+        &matches.vertices,
+        &kept.vertices,
+        &mut vertices.iter().copied(),
+        DECODED,
+    );
+    mark(
+        &matches.points,
+        &kept.points,
+        &mut points.iter().copied(),
+        DECODED,
+    );
+    let flags = |node: u32| nodes.get(index_from_u32(node)).copied().unwrap_or(0);
+    kept.edges
+        .rows
+        .iter()
+        .map(|&row| {
+            let Some(out) = matches
+                .edges
+                .keys
+                .get(row)
+                .and_then(|&key| graph.out.get(key))
+            else {
+                return false;
+            };
+            out.iter().any(|&node| {
+                flags(node) & DECODED != 0
+                    || flags(node) & VERTEX != 0
+                        && graph.out[index_from_u32(node)]
+                            .iter()
+                            .any(|&point| flags(point) & DECODED != 0)
+            })
+        })
+        .collect()
 }
 
 /// Of each kept row, whether its key is one of `keys`.
