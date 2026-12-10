@@ -1619,13 +1619,7 @@ fn on_edge(
         else {
             return false;
         };
-        seeds
-            .nearest(point)
-            .and_then(|t| edge.point_at(t))
-            .is_some_and(|nearest| {
-                let gap = sub(nearest, point);
-                dot(gap, gap).sqrt() <= tolerance
-            })
+        seeds.distance(point).is_some_and(|gap| gap <= tolerance)
     })
 }
 
