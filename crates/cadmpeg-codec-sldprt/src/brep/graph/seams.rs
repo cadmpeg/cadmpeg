@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The periodic seams of a decoded graph: the ruling that joins the two closed
-//! circles of a complete cylindrical face, and the two meridians that join the
-//! poles of a complete spherical face. A seam is derived only where the
-//! reference point of each circle gives it, and only where the seam it gives
-//! matches the stored position of every fixed circle vertex.
+//! Seam edges that a complete periodic face needs so its loops close.
 
 use std::collections::{HashMap, HashSet};
 
