@@ -506,7 +506,7 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_work_plane_input_selections,
-    Vec<DesignWorkPlaneInputSelection>,
+    Vec<DesignWorkPlaneInput>,
     "work_plane_input_selections"
 );
 cadmpeg_core::named_optional_field!(
@@ -1962,7 +1962,7 @@ struct WorkPlaneFrameWire {
     construction: Option<DesignWorkPlaneConstruction>,
     #[serde(default, deserialize_with = "deserialize_work_plane_input_selections")]
     #[serde(rename = "work_plane_input_selections")]
-    input_selections: Option<Vec<DesignWorkPlaneInputSelection>>,
+    input_selections: Option<Vec<DesignWorkPlaneInput>>,
 }
 
 fn deserialize_work_plane_frame<'de, D>(
@@ -2379,19 +2379,54 @@ pub(crate) struct DesignWorkPlaneTransform {
     /// Exact construction rule carried by this `WorkPlane` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_construction: Option<DesignWorkPlaneConstruction>,
-    /// The persistent entity selections among the scope's reference-table
-    /// members, in table order, when any member is one.
+    /// The entity selections and the face or vertex recipe selections among
+    /// the scope's reference-table members, in table order, when any member is
+    /// one.
     #[serde(
         rename = "work_plane_input_selections",
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    pub(crate) input_selections: Option<Vec<DesignWorkPlaneInputSelection>>,
+    pub(crate) input_selections: Option<Vec<DesignWorkPlaneInput>>,
+}
+
+/// One input that a `WorkPlane` scope's reference table names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum DesignWorkPlaneInput {
+    /// A persistent entity selection.
+    Entity(DesignWorkPlaneInputSelection),
+    /// A recipe selection whose envelope holds one face or vertex recipe.
+    Recipe(DesignWorkPlaneRecipeInput),
+}
+
+impl DesignWorkPlaneInput {
+    /// Record index of the input in the scope's reference table.
+    pub(crate) fn record_index(&self) -> u32 {
+        match self {
+            Self::Entity(selection) => selection.record_index,
+            Self::Recipe(recipe) => recipe.record_index,
+        }
+    }
+}
+
+/// A recipe selection that a `WorkPlane` scope's reference table names: its
+/// record and the one construction recipe in its envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneRecipeInput {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Native id of the construction recipe in the selection's envelope.
+    pub(crate) recipe_id: String,
+    /// Kind of that recipe: face or vertex.
+    pub(crate) recipe_kind: crate::records::recipes::ConstructionRecipeKind,
 }
 
 /// A persistent entity selection that a `WorkPlane` scope's reference table
 /// names: its record and the primary persistent identity it selects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct DesignWorkPlaneInputSelection {
     /// Record index of the selection in the scope's reference table.
     pub(crate) record_index: u32,

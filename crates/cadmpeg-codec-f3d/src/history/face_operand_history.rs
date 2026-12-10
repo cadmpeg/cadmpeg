@@ -706,21 +706,32 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     if let Some(candidates) = &thread_face_candidates {
         // Thread's first prefix reference is its exclusive selection lane.
         // An unresolved lane must not fall back to construction context.
+        let mut resized = false;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,
             )
             .or_else(|| {
-                resolve_thread_face_by_transition(
+                let (face, above_major) = resolve_thread_face_by_transition(
                     scope,
                     candidates,
                     history,
                     topology,
                     &changed_faces,
-                )
+                )?;
+                resized = above_major;
+                Some(face)
             })
             .into_iter()
             .collect();
+        if resized {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
+                    "Face operand {} selects the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter.",
+                    operand.id
+                )),
+            );
+        }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
         // A grouped frame's unique changed topology-face reference is its
@@ -858,14 +869,23 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             topology,
             topology_queries,
         )?;
-        withdrawals
-            .admits(
-                operand,
-                std::slice::from_ref(&face),
-                topology,
-                topology_queries,
-            )
-            .then_some(face)
+        if !withdrawals.admits(
+            operand,
+            std::slice::from_ref(&face),
+            topology,
+            topology_queries,
+        ) {
+            return None;
+        }
+        if !operand.resolved_face_slots.is_empty() && operand.resolved_face_slots != [face] {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
+                    "Extrude face operand {} drops standing fallback face slots {:?} and selects recipe-edge face slot {face}, assuming the named edges bound the selected face.",
+                    operand.id, operand.resolved_face_slots
+                )),
+            );
+        }
+        Some(face)
     });
     if let Some(face) = alternate_start_face {
         let selected = vec![historical_face_id(face)?];

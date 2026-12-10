@@ -678,8 +678,11 @@ fn a_work_plane_rule_states_the_roles_of_its_two_recipe_selections() {
     use crate::design_v11::parameters::OwnerPlace;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
     use crate::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
-    use crate::records::feature::scope::DesignWorkPlaneReference;
+    use crate::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneRecipeInput, DesignWorkPlaneReference,
+    };
     use crate::records::placement_construction::PlacementReference;
+    use crate::records::recipes::ConstructionRecipeKind;
     use cadmpeg_ir::design::construction::InputRole;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -711,6 +714,7 @@ fn a_work_plane_rule_states_the_roles_of_its_two_recipe_selections() {
     }
     struct Case {
         ref_type: u32,
+        recipes: &'static [(u32, ConstructionRecipeKind)],
         alter: Alter,
         inputs: Vec<u32>,
         owners: Vec<(u32, f64, ValueKind)>,
@@ -736,19 +740,29 @@ fn a_work_plane_rule_states_the_roles_of_its_two_recipe_selections() {
     const COUNTS: &str = "its placement names references or values";
     const NOT_RECIPE: &str = "an input is not a recipe selection with one registered type";
     const TABLE_OWNER: &str = "its extraOffset names no ExtraOffset owner of its reference table";
+    const TANGENT: Roles = &[(Relation::Tangent, &[410]), (Relation::Coincident, &[415])];
+    const TWO_FACES: &str = "both of its inputs hold a face recipe";
+    const NO_VERTEX: &str =
+        "its input other than the face holds no vertex recipe that the reader reads";
+    const NO_FACE: &str = "neither of its inputs holds a face recipe that the reader reads";
+    const FACE_VERTEX: &[(u32, ConstructionRecipeKind)] = &[
+        (FIRST, ConstructionRecipeKind::Face),
+        (SECOND, ConstructionRecipeKind::Vertex),
+    ];
 
     let length = ValueKind::Quantity(Quantity::LENGTH);
     let real = ValueKind::Quantity(Quantity::REAL);
     let base = |ref_type: u32, expect: Expect| Case {
         ref_type,
+        recipes: if ref_type == 11 { FACE_VERTEX } else { &[] },
         alter: Alter::Nothing,
         inputs: vec![FIRST, SECOND],
-        owners: if ref_type == 8 {
-            vec![(OWNER, 0.0, length.clone())]
-        } else {
+        owners: if ref_type == 5 {
             Vec::new()
+        } else {
+            vec![(OWNER, 0.0, length.clone())]
         },
-        table_owner: (ref_type == 8).then_some(OWNER),
+        table_owner: (ref_type != 5).then_some(OWNER),
         extra: None,
         types: Types::Recipe,
         edge_references: Some(0),
@@ -882,6 +896,79 @@ fn a_work_plane_rule_states_the_roles_of_its_two_recipe_selections() {
                 Expect::Reason("its placement has no checked solved frame"),
             )
         },
+        base(11, Expect::Roles(TANGENT)),
+        Case {
+            extra: Some(OWNER),
+            ..base(11, Expect::Roles(TANGENT))
+        },
+        Case {
+            recipes: &[
+                (FIRST, ConstructionRecipeKind::Vertex),
+                (SECOND, ConstructionRecipeKind::Face),
+            ],
+            ..base(
+                11,
+                Expect::Roles(&[(Relation::Tangent, &[415]), (Relation::Coincident, &[410])]),
+            )
+        },
+        Case {
+            recipes: &[
+                (FIRST, ConstructionRecipeKind::Face),
+                (SECOND, ConstructionRecipeKind::Face),
+            ],
+            ..base(11, Expect::Reason(TWO_FACES))
+        },
+        Case {
+            recipes: &[
+                (FIRST, ConstructionRecipeKind::Face),
+                (SECOND, ConstructionRecipeKind::Edge),
+            ],
+            ..base(11, Expect::Reason(NO_VERTEX))
+        },
+        Case {
+            recipes: &[(FIRST, ConstructionRecipeKind::Face)],
+            ..base(11, Expect::Reason(NO_VERTEX))
+        },
+        Case {
+            recipes: &[(SECOND, ConstructionRecipeKind::Face)],
+            ..base(11, Expect::Reason(NO_VERTEX))
+        },
+        Case {
+            recipes: &[(FIRST, ConstructionRecipeKind::Vertex)],
+            ..base(11, Expect::Reason(NO_FACE))
+        },
+        Case {
+            recipes: &[],
+            ..base(11, Expect::Reason(NO_FACE))
+        },
+        Case {
+            recipes: &[
+                (FIRST, ConstructionRecipeKind::Face),
+                (SECOND, ConstructionRecipeKind::Vertex),
+                (SECOND, ConstructionRecipeKind::Vertex),
+            ],
+            ..base(11, Expect::Reason(NO_VERTEX))
+        },
+        Case {
+            recipes: FACE_VERTEX,
+            ..base(8, Expect::Roles(EDGES))
+        },
+        Case {
+            owners: Vec::new(),
+            table_owner: None,
+            ..base(11, Expect::Reason(TABLE))
+        },
+        Case {
+            types: Types::OtherSecond,
+            ..base(11, Expect::Reason(NOT_RECIPE))
+        },
+        Case {
+            alter: Alter::Flip,
+            ..base(
+                11,
+                Expect::Reason("its placement has no checked solved frame"),
+            )
+        },
     ];
     for case in cases {
         let mut placement = crate::test_support::work_plane::placements().remove(0);
@@ -927,6 +1014,22 @@ fn a_work_plane_rule_states_the_roles_of_its_two_recipe_selections() {
         }
         if case.alter == Alter::Flip {
             placement.fields.z_flip.value = 1;
+        }
+        if !case.recipes.is_empty() {
+            scopes[0].work_plane_frame_mut().unwrap().input_selections = Some(
+                case.recipes
+                    .iter()
+                    .map(|(record_index, recipe_kind)| {
+                        DesignWorkPlaneInput::Recipe(DesignWorkPlaneRecipeInput {
+                            record_index: *record_index,
+                            recipe_id: format!(
+                                "f3d:Design/BulkStream.dat:construction-recipe#{record_index}"
+                            ),
+                            recipe_kind: *recipe_kind,
+                        })
+                    })
+                    .collect(),
+            );
         }
         let list = (
             crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
@@ -1067,7 +1170,7 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     use crate::design_v11::parameters::OwnerPlace;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
     use crate::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
-    use crate::records::feature::scope::DesignWorkPlaneInputSelection;
+    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
     use crate::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::construction::InputRole;
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -1476,23 +1579,25 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         }
         if let Some([first, second]) = case.selections {
             let mut selections = vec![
-                DesignWorkPlaneInputSelection {
+                DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
                     record_index: FIRST,
                     primary_identity: first,
                     primary_identity_offset: 0,
-                },
-                DesignWorkPlaneInputSelection {
+                }),
+                DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
                     record_index: SECOND,
                     primary_identity: second,
                     primary_identity_offset: 0,
-                },
+                }),
             ];
             if case.alter == Alter::DuplicateSelection {
-                selections.push(DesignWorkPlaneInputSelection {
-                    record_index: FIRST,
-                    primary_identity: first,
-                    primary_identity_offset: 0,
-                });
+                selections.push(DesignWorkPlaneInput::Entity(
+                    DesignWorkPlaneInputSelection {
+                        record_index: FIRST,
+                        primary_identity: first,
+                        primary_identity_offset: 0,
+                    },
+                ));
             }
             scopes[0].work_plane_frame_mut().unwrap().input_selections = Some(selections);
         }
