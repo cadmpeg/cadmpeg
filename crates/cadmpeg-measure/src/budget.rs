@@ -65,8 +65,8 @@ const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
 
-/// Canal columns one item slice keeps. A column past the cap is computed
-/// again each time, with the same value and charge.
+/// Canal columns one item slice keeps. At the cap the slice forgets the
+/// columns it kept and keeps those it computes next.
 // resource-cap: MAX_REUSED_CANAL_COLUMNS = N
 const MAX_REUSED_CANAL_COLUMNS: usize = 1 << 15;
 
@@ -408,7 +408,10 @@ impl ItemBudget<'_> {
                     reused.canals.len() - 1
                 })
             });
-            if let Some(canal) = canal.filter(|_| reused.columns.len() < MAX_REUSED_CANAL_COLUMNS) {
+            if let Some(canal) = canal {
+                if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                    reused.columns.clear();
+                }
                 reused
                     .columns
                     .insert((canal, t.to_bits()), (*column, units));

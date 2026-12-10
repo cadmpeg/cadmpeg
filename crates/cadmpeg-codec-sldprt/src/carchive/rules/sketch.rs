@@ -1077,18 +1077,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
             reader.ptr(Some(&["sgPGMProfileData_c"]))?;
         }
     }
-    let ver = ver_or(reader, 0);
-    let mut length = if ver >= 19000 { 78 } else { 76 };
-    if !reader.eq(reader.p + length, &CSTRING_MARK) {
-        if reader.eq(reader.p + SETTINGS_BLOCK, &CSTRING_MARK) {
-            length = SETTINGS_BLOCK;
-        } else if reader.zeros(reader.p, 2)
-            && reader.eq(reader.p + SETTINGS_BLOCK_PADDED, &CSTRING_MARK)
-        {
-            // The block leads with two zero bytes in front of its 76 bytes.
-            length = SETTINGS_BLOCK_PADDED;
-        }
-    }
+    let length = settings_block_length(reader);
     reader.skip(length);
     reader.cstring()?;
     reader.skip(42);
@@ -1152,6 +1141,32 @@ const SETTINGS_BLOCK: usize = 76;
 
 /// The bytes of a sketch's settings block with the two zero bytes that can lead it.
 const SETTINGS_BLOCK_PADDED: usize = 78;
+
+/// The bytes of a sketch's settings block with the six zero bytes that lead it in the
+/// later form.
+const SETTINGS_BLOCK_LATE: usize = 82;
+
+/// The length of a sketch's settings block at the reader, told by where its `CString` lies.
+fn settings_block_length(reader: &Reader<'_>) -> usize {
+    let ver = ver_or(reader, 0);
+    let mut length = if ver >= 19000 { 78 } else { 76 };
+    if !reader.eq(reader.p + length, &CSTRING_MARK) {
+        if reader.eq(reader.p + SETTINGS_BLOCK, &CSTRING_MARK) {
+            length = SETTINGS_BLOCK;
+        } else if reader.zeros(reader.p, 2)
+            && reader.eq(reader.p + SETTINGS_BLOCK_PADDED, &CSTRING_MARK)
+        {
+            // The block leads with two zero bytes in front of its 76 bytes.
+            length = SETTINGS_BLOCK_PADDED;
+        } else if reader.zeros(reader.p, 6)
+            && reader.eq(reader.p + SETTINGS_BLOCK_LATE, &CSTRING_MARK)
+        {
+            // The block of the later form leads with six zero bytes.
+            length = SETTINGS_BLOCK_LATE;
+        }
+    }
+    length
+}
 
 /// Whether the four zero bytes in front of a sketch's settings block lie behind the
 /// reader's position: the four bytes before it are zero, the bytes at it are not, and
@@ -2985,6 +3000,31 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// How far the squared length of an axis tail's direction can be from one.
+const UNIT_DIRECTION_TOLERANCE: f64 = 1e-9;
+
+/// Whether eight zero bytes, seven finite f64 whose last three are a unit
+/// direction, and a zero byte follow at the read position.
+fn axis_tail_follows(r: &Reader<'_>) -> bool {
+    let values = r.p + 8;
+    if !r.zeros(r.p, 8) || r.zeros(values, 8) || !matches!(r.byte(values + 56), Ok(0)) {
+        return false;
+    }
+    let mut square = 0.0;
+    for index in 0..7 {
+        let Ok(value) = r.pf64(values + 8 * index) else {
+            return false;
+        };
+        if !value.is_finite() {
+            return false;
+        }
+        if index >= 4 {
+            square += value * value;
+        }
+    }
+    (square - 1.0).abs() <= UNIT_DIRECTION_TOLERANCE
+}
+
 /// `moCompRefAxis_c`, `moCompRefPoint_c` (`comprefaxis`).
 pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
@@ -3000,6 +3040,13 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
         r.skip(16);
     } else {
         r.expect_zeros(12, "axis 12 zero")?;
+    }
+    if axis_tail_follows(r) {
+        // The axis tail of a handle block that ends at the version word: no
+        // object lies between the reference and the tail. Stop four bytes
+        // into the eight zero bytes so that `axistail` reads it.
+        r.skip(4);
+        return Ok(V::map([("fid", V::from(fid))]));
     }
     let k = (r.p..r.p + 400).find(|&q| objat(r, q));
     match k {

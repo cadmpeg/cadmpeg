@@ -128,3 +128,144 @@ fn extended_rolling_spans_require_resolved_roles_and_complete_controls() {
         assert!(with_carrier(&truncated, |_| ()).is_none());
     }
 }
+
+#[test]
+fn extended_rolling_boundary_gap_uses_the_native_chart_gauge() {
+    with_carrier(&extended_stream(false, false), |carrier| {
+        let Carrier::OwnedRollingBall {
+            chart_end,
+            native_v_upper,
+            ..
+        } = &carrier
+        else {
+            panic!("owned rolling carrier");
+        };
+        assert_eq!(*chart_end, 2.0);
+        assert_eq!(*native_v_upper, Some(4.0));
+        for v in [0.0, 2.0, 3.0, 4.0] {
+            assert_eq!(carrier.rolling_boundary_gap(0.5, v), Some(0.0));
+        }
+        for v in [-0.1, 4.1] {
+            assert_eq!(carrier.rolling_boundary_gap(0.5, v), None);
+        }
+    })
+    .expect("extended carrier");
+}
+
+fn mapped_stream(sphere: bool, controls: [u8; 2]) -> Vec<u8> {
+    let mut bytes = if sphere {
+        crate::test_support::test_b2::b2_sphere_stream()
+    } else {
+        extended_stream(false, true)
+    };
+    let records = consolidated_records(&bytes);
+    bytes.truncate(records[0].range().expect("carrier frame").end);
+    let mut bridge = vec![0x88];
+    bridge.extend([5; 8]);
+    bridge.extend([if sphere { 0x0d } else { 0x11 }, 9]);
+    bridge.extend(controls);
+    bridge.extend([0; 8]);
+    bridge.extend(if sphere { [5, 9] } else { [1, 5] });
+    bytes.extend([
+        0xb2,
+        3,
+        0x37,
+        u8::try_from(bridge.len()).expect("short bridge"),
+        5,
+    ]);
+    bytes.extend(bridge);
+    bytes
+}
+
+fn mapped_carrier(bytes: &[u8]) -> bool {
+    let records = consolidated_records(bytes);
+    if !records
+        .last()
+        .is_some_and(|record| (record.family(), record.class()) == (Family::B, 0x37))
+    {
+        return false;
+    }
+    let source = Source {
+        bytes,
+        records: &records,
+        tensors: &BTreeMap::new(),
+        physical: Some,
+        resolve: |index: usize, reference: AllocationReference| {
+            (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+                .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
+                .flatten()
+        },
+    };
+    source
+        .carrier(
+            &CadIr::empty(),
+            records.len() - 1,
+            &BTreeMap::new(),
+            &mut LaneRefusals::new(),
+        )
+        .is_some()
+}
+
+#[test]
+fn mapped_bridges_keep_unassigned_references_without_target_role_gates() {
+    for sphere in [false, true] {
+        for controls in [[3, 3], [5, 5]] {
+            let bytes = mapped_stream(sphere, controls);
+            assert!(mapped_carrier(&bytes));
+            let records = consolidated_records(&bytes);
+            let start = records
+                .last()
+                .expect("bridge")
+                .payload()
+                .expect("payload")
+                .start;
+            for offset in [0, 9, 13, 22] {
+                let mut invalid = bytes.clone();
+                invalid[start + offset] ^= 1;
+                assert!(
+                    !mapped_carrier(&invalid),
+                    "sphere={sphere}, offset={offset}"
+                );
+            }
+            for length in [1, 8, 13, 22] {
+                assert!(!mapped_carrier(&bytes[..start + length]));
+            }
+        }
+    }
+}
+
+#[test]
+fn mapped_rolling_bridge_requires_matching_controls_and_preceding_carrier() {
+    for controls in [[3, 5], [5, 3]] {
+        assert!(!mapped_carrier(&mapped_stream(false, controls)));
+    }
+    let bytes = mapped_stream(false, [3, 3]);
+    let records = consolidated_records(&bytes);
+    let end = records[0].range().expect("carrier").end;
+    let mut distant = bytes[..end].to_vec();
+    distant.extend_from_slice(&bytes);
+    let records = consolidated_records(&distant);
+    let start = records
+        .last()
+        .expect("bridge")
+        .payload()
+        .expect("payload")
+        .start;
+    distant[start + 1] = 9;
+    assert!(!mapped_carrier(&distant));
+    distant[start + 1] = 5;
+    let records = consolidated_records(&distant);
+    let source = Source {
+        bytes: &distant,
+        records: &records,
+        tensors: &BTreeMap::new(),
+        physical: Some,
+        resolve: |_, _| Some(0),
+    };
+    assert!(source
+        .mapped_rolling_carrier(2, payload(&distant, &records[2]).expect("bridge payload"))
+        .is_none());
+    let mut wrong_class = bytes;
+    wrong_class[2] = 0x31;
+    assert!(!mapped_carrier(&wrong_class));
+}

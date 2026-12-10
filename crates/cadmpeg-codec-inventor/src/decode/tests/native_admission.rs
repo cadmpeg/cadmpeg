@@ -942,6 +942,7 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
             component_name: None,
             source,
         }],
+        occurrence_stop: None,
         unparsed_tail: root.child(0, 0).expect("empty tail"),
     };
     edit(&mut document);
