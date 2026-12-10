@@ -8970,9 +8970,10 @@ enum SplineClaims {
         endpoint_distance: Option<f64>,
     },
     /// The surface that the reader builds from a Type 128 entity and its
-    /// stated `[u, v]` ranges, for `PROP1` and `PROP2`. `sampled` holds the
-    /// closure in `[u, v]` at three boundary samples, which the writer states
-    /// where the reader's rule cannot decide.
+    /// stated `[u, v]` ranges, for `PROP1` and `PROP2`. `sampled` holds, in
+    /// `[u, v]`, whether the surface is periodic or its boundaries meet at
+    /// three samples, which the writer states where the reader's rule cannot
+    /// decide.
     Surface {
         surface: NurbsSurface,
         ranges: [[f64; 2]; 2],

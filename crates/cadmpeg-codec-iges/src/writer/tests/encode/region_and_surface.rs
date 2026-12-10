@@ -656,6 +656,65 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
     }
 }
 
+/// Writes `nurbs` alone at the Global minimum resolution `resolution`, reads
+/// the file back, and checks Type 128 `PROP1` to `PROP3` against `expected`;
+/// with `clean`, the read-back also has no loss.
+fn assert_type_128_properties(
+    name: &str,
+    nurbs: NurbsSurface,
+    resolution: f64,
+    expected: [i64; 3],
+    clean: bool,
+) {
+    let mut ir = CadIr::empty();
+    ir.tolerances.linear =
+        cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
+    ir.geometry.surfaces.push(Surface {
+        id: SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+        source_object: None,
+    });
+    let plan = IgesCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                IgesVersion::V5_3.descriptor().id.as_str(),
+            )),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let mut written = Vec::new();
+    plan.write_to(&mut written)
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let decoded = IgesCodec
+        .decode(&mut Cursor::new(written), &DecodeOptions::default())
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_eq!(
+        decoded.ir().tolerances.linear.get(),
+        resolution,
+        "{name}: Global minimum resolution"
+    );
+    let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+        .iter()
+        .find(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(128))
+        .unwrap_or_else(|| panic!("{name}: missing Type 128 entity"));
+    let parameters = crate::test_support::native_parameters(&decoded, entity);
+    let parameters = parameters.as_array().unwrap();
+    for (index, expected_value) in expected.into_iter().enumerate() {
+        assert_eq!(
+            parameters[index + 5]["value"]["value"].as_i64(),
+            Some(expected_value),
+            "{name}: Type 128 property {}",
+            index + 1
+        );
+    }
+    if clean {
+        assert!(
+            decoded.report().losses.is_empty(),
+            "{name}: {:?}",
+            decoded.report().losses
+        );
+    }
+}
+
 /// Type 128 `PROP1` and `PROP2` state whether the boundary curves at the ends
 /// of the stated `u` and `v` ranges coincide within the Global minimum
 /// resolution that the written file states, and `PROP3` states whether the
@@ -683,53 +742,81 @@ fn type_128_claims_follow_the_written_minimum_resolution() {
             false,
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let mut ir = CadIr::empty();
-        ir.tolerances.linear =
-            cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            source_object: None,
-        });
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                    IgesVersion::V5_3.descriptor().id.as_str(),
-                )),
-            )
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let mut written = Vec::new();
-        plan.write_to(&mut written)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(
-            decoded.ir().tolerances.linear.get(),
-            resolution,
-            "{name}: Global minimum resolution"
-        );
-        let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
-            .iter()
-            .find(|record| {
-                record.field("entity_type").and_then(|value| value.as_i64()) == Some(128)
+        assert_type_128_properties(name, nurbs, resolution, expected, true);
+    }
+}
+
+/// The `u` boundaries differ by a cubic whose Bezier controls are
+/// `[0, 1, -1, 0]`: they meet at both ends and at the middle of the `v` range,
+/// and part by more than the Global minimum resolution elsewhere. `PROP1`
+/// follows the reader's rule, which compares the boundary controls, and
+/// states the surface open in `u`.
+#[test]
+fn a_type_128_boundary_that_meets_only_at_samples_is_stated_open() {
+    let resolution = 0.01;
+    let row = |x: f64, offsets: [f64; 4]| {
+        [0.0, 1.0, 2.0, 3.0]
+            .into_iter()
+            .zip(offsets)
+            .map(|(y, z)| Point3::new(x, y, z))
+            .collect::<Vec<_>>()
+    };
+    let rows = vec![
+        row(0.0, [0.0; 4]),
+        row(1.0, [0.0; 4]),
+        row(0.0, [0.0, 1.0, -1.0, 0.0]),
+    ];
+    let nurbs = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(rows, None),
+        false,
+    )
+    .expect("a valid surface");
+    assert_type_128_properties("cubic-gap", nurbs, resolution, [0, 0, 1], true);
+}
+
+/// The `u` boundaries carry a control point near the largest finite value,
+/// with a weight that differs from the others. The reader's rule compares the
+/// boundaries with normalized weights and decides; `PROP1` follows it, also
+/// where the `u` axis is periodic and the boundaries part.
+#[test]
+fn a_type_128_closure_with_a_far_weighted_pole_follows_the_reader() {
+    let resolution = 0.01;
+    let far = 1.5e308;
+    let row = |x: f64, last: f64| {
+        (0..9u32)
+            .map(|index| {
+                let y = f64::from(index);
+                if index == 2 {
+                    Point3::new(x, far, 0.0)
+                } else {
+                    Point3::new(x, y, if index == 8 { last } else { 0.0 })
+                }
             })
-            .unwrap_or_else(|| panic!("{name}: missing Type 128 entity"));
-        let parameters = crate::test_support::native_parameters(&decoded, entity);
-        let parameters = parameters.as_array().unwrap();
-        for (index, expected_value) in expected.into_iter().enumerate() {
-            assert_eq!(
-                parameters[index + 5]["value"]["value"].as_i64(),
-                Some(expected_value),
-                "{name}: Type 128 property {}",
-                index + 1
-            );
-        }
-        assert!(
-            decoded.report().losses.is_empty(),
-            "{name}: {:?}",
-            decoded.report().losses
-        );
+            .collect::<Vec<_>>()
+    };
+    let v_knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 8.0];
+    let weights = || {
+        let mut lane = vec![1.0; 9];
+        lane[2] = 2.0;
+        Some(vec![lane; 3])
+    };
+    let cases = [
+        ("closed", false, 0.0, [1, 0, 0]),
+        ("open", false, 1.0, [0, 0, 0]),
+        ("periodic-open", true, 1.0, [0, 0, 0]),
+    ];
+    for (name, periodic, gap, expected) in cases {
+        let rows = vec![row(0.0, 0.0), row(1.0, 0.0), row(0.0, gap)];
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], periodic),
+            NurbsSurfaceAxis::new(1, v_knots.clone(), false),
+            NurbsSurfaceLanes::new(rows, weights()),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_type_128_properties(name, nurbs, resolution, expected, false);
     }
 }
 
