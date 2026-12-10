@@ -466,6 +466,215 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
     }
 }
 
+#[test]
+fn helix_refuses_surface_circle_and_angle_start_forms() {
+    for (axis, start, reason) in [
+        ("SURFACE", "START_POINT", "axisType"),
+        ("CIRCLE", "START_POINT", "axisType"),
+        ("AXIS", "START_ANGLE", "startType"),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"] = json!([{"featureId":"helix", "featureType":"helix", "name":"Helix", "parameters":[
+                    {"parameterId":"axisType", "value":axis},
+                    {"parameterId":"startType", "value":start}
+                ]}]);
+                value["rollbackIndex"] = json!(1);
+            }
+        });
+        let result = review::decode(&bytes);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| format!("{loss:?}").contains(reason)));
+    }
+}
+
+fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
+    review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
+        if !path.ends_with("/features.json") {
+            return;
+        }
+        source["features"][1]["entities"].as_array_mut().unwrap().extend([
+            json!({"btType":"BTMSketchCurveSegment-155","entityId":"axis","isConstruction":true,
+                "startParam":0.0,"endParam":0.02,"geometry":{"btType":"BTCurveGeometryLine-117","dirY":1.0}}),
+            json!({"btType":"BTMSketchPoint-158","entityId":"start","x":0.003,"y":0.004})
+        ]);
+        let selected = |entity: &str, kind: &str| {
+            let mut query = json!({});
+            super::projection::replace_query(
+                &mut query,
+                &json!({"entityType":kind,"historyType":"CREATION",
+                "queryType":"SKETCH_ENTITY","operationId":["path-sketch.wireOp"],"sketchEntityId":entity}),
+            );
+            query
+        };
+        let helix = json!({"featureId":"helix","featureType":"helix","name":"Helix","parameters":[
+            {"parameterId":"axisType","value":"AXIS"}, {"parameterId":"startType","value":"START_POINT"},
+            {"parameterId":"axis","queries":[selected("axis", "EDGE")]},
+            {"parameterId":"startPoint","queries":[selected("start", "VERTEX")]},
+            {"parameterId":"pathType","value":law}, {"parameterId":"endType","value":"HEIGHT"},
+            {"parameterId":"helicalPitch","expression":"2 mm"}, {"parameterId":"height","expression":"6 mm"},
+            {"parameterId":"revolutions","expression":"3"}, {"parameterId":"oppositeDirection","value":reverse},
+            {"parameterId":"handedness","value":hand}
+        ]});
+        let mut query = json!({});
+        super::projection::replace_query(
+            &mut query,
+            &json!({"entityType":"EDGE","historyType":"CREATION",
+            "queryType":"CREATED_BY","operationId":["helix.wireOp"]}),
+        );
+        let features = source["features"].as_array_mut().unwrap();
+        features.insert(2, helix);
+        features[3]["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["parameterId"] == "path")
+            .unwrap()["queries"] = json!([query]);
+        source["rollbackIndex"] = json!(4);
+    })
+}
+
+#[test]
+fn helix_laws_direction_hand_and_start_point_reach_solid_sweep() {
+    for (source_law, law) in [
+        ("TURNS_PITCH", "pitch_turns"),
+        ("TURNS", "height_turns"),
+        ("PITCH", "pitch_height"),
+    ] {
+        for reverse in [false, true] {
+            for (hand, expected) in [("CW", "right"), ("CCW", "left")] {
+                let result = review::decode(&helix_bundle(source_law, reverse, hand));
+                let op = review::design_operation(result.ir(), "swept-body");
+                assert_eq!(op["kind"], "helical_sweep", "{:?}", result.report().losses);
+                assert_eq!(op["value"]["section"]["kind"], "profile");
+                assert_eq!(
+                    op["value"]["section"]["picks"]["value"],
+                    json!([{"target":{"kind":"sketch","value":"onshape:model:sketch#Base%20sketch"}}])
+                );
+                let helix = &op["value"]["helix"];
+                assert_eq!(helix["hand"]["value"], expected);
+                let frame = &helix["placement"]["resolved"];
+                let start = &helix["start"]["resolved"];
+                let vector = |value: &Value| -> Vec<f64> {
+                    ["x", "y", "z"]
+                        .iter()
+                        .map(|key| value[key].as_f64().unwrap())
+                        .collect()
+                };
+                let origin = vector(&frame["origin"]);
+                let point = vector(start);
+                assert_eq!(frame["origin"], json!({"x":0.0,"y":4.0,"z":0.0}));
+                assert_eq!(start, &json!({"x":3.0,"y":4.0,"z":0.0}));
+                let radius = point
+                    .iter()
+                    .zip(&origin)
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                assert!((radius - 3.0).abs() < 1e-12);
+                assert_eq!(
+                    frame["z_axis"],
+                    json!({"x":0.0,"y":if reverse {-1.0} else {1.0},"z":0.0})
+                );
+                let z = vector(&frame["z_axis"]);
+                assert!((z.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < 1e-12);
+                let actual_law = &helix["shape"]["value"]["law"];
+                assert_eq!(actual_law["kind"], law);
+                let values = &actual_law["value"];
+                let quantity = |key: &str| values[key]["value"].as_f64().unwrap();
+                let (pitch, turns, height) = match law {
+                    "pitch_turns" => (
+                        quantity("pitch"),
+                        quantity("turns"),
+                        quantity("pitch") * quantity("turns"),
+                    ),
+                    "height_turns" => (
+                        quantity("height") / quantity("turns"),
+                        quantity("turns"),
+                        quantity("height"),
+                    ),
+                    _ => (
+                        quantity("pitch"),
+                        quantity("height") / quantity("pitch"),
+                        quantity("height"),
+                    ),
+                };
+                assert!((pitch - 2.0).abs() < 1e-12);
+                assert!((turns - 3.0).abs() < 1e-12);
+                assert!((height - 6.0).abs() < 1e-12);
+                assert_eq!(op["value"]["output"]["body"]["kind"], "solid");
+                review::validate(result);
+            }
+        }
+    }
+}
+
+#[test]
+fn helix_limits_and_twisted_sweep_retain_native_forms() {
+    for (key, value) in [
+        ("axisType", json!("SURFACE")),
+        ("axisType", json!("CIRCLE")),
+        ("startType", json!("START_ANGLE")),
+        ("endType", json!("END_POINT")),
+        ("endRadToggle", json!(true)),
+        ("roundUpPitch", json!(true)),
+        ("roundUpTurns", json!(true)),
+        ("oppositeOrigin", json!(true)),
+        ("hasTwist", json!(true)),
+    ] {
+        let bytes = review::edit(&helix_bundle("TURNS", false, "CW"), |path, source| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            let index = if key == "hasTwist" { 3 } else { 2 };
+            let params = source["features"][index]["parameters"]
+                .as_array_mut()
+                .unwrap();
+            params.retain(|p| p["parameterId"] != key);
+            params.push(json!({"parameterId":key,"value":value}));
+        });
+        let result = review::decode(&bytes);
+        assert_ne!(
+            review::design_operation(result.ir(), "swept-body")["kind"],
+            "helical_sweep",
+            "{key}"
+        );
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(key)),
+            "{key}: {:?}",
+            result.report().losses
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
+fn non_helix_edge_keeps_plain_sweep_with_a_helix_in_history() {
+    let bytes = review::edit(&helix_bundle("TURNS_PITCH", false, "CW"), |path, source| {
+        if path.ends_with("/features.json") {
+            source["features"][3]["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|p| p["parameterId"] == "path")
+                .unwrap()["queries"] = json!([path_query("z-line"), path_query("a-arc")]);
+        }
+    });
+    let result = review::decode(&bytes);
+    assert_eq!(
+        review::design_operation(result.ir(), "swept-body")["kind"],
+        "sweep"
+    );
+    review::validate(result);
+}
+
 fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
     let extra = extra.to_vec();
     let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {

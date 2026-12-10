@@ -102,6 +102,9 @@ pub(crate) enum CanalSupport<'ir> {
 /// A constant-radius circular rolling-ball blend.
 #[derive(Debug, Clone)]
 pub(crate) struct CanalChart<'ir> {
+    /// The address of the blend the canal is the chart of, which with the
+    /// placement determines the canal.
+    pub(crate) blend: usize,
     pub(crate) spine: &'ir Curve,
     pub(crate) supports: [CanalSupport<'ir>; 2],
     /// The ball radius in model millimetres.
@@ -127,6 +130,8 @@ struct Frame {
     centre: Point3,
     axis: Vector3,
     start: Vector3,
+    /// `axis × start`, the direction at a quarter turn from `start`.
+    across: Vector3,
     beta: f64,
     seeds: [Option<[f64; 2]>; 2],
 }
@@ -173,6 +178,8 @@ impl Rates {
 pub(crate) struct CanalColumn {
     centre: Frame,
     rates: Rates,
+    /// The `t`-derivative of the section's `axis × start`.
+    across_rate: Vector3,
 }
 
 impl CanalColumn {
@@ -180,15 +187,12 @@ impl CanalColumn {
     pub(crate) fn partials(&self, canal: &CanalChart<'_>, s: f64) -> Partials {
         let frame = &self.centre;
         let rates = &self.rates;
-        let point = canal.point(frame, s);
         let (sine, cosine) = (s * frame.beta).sin_cos();
-        let across = frame.axis.cross(frame.start);
+        let point = offset(frame.centre, frame.turned(sine, cosine).scale(canal.radius));
+        let across = frame.across;
         let ds =
             combine(&[(-sine, frame.start), (cosine, across)]).scale(canal.radius * frame.beta);
-        let across_rate = combine(&[
-            (1.0, rates.axis.cross(frame.start)),
-            (1.0, frame.axis.cross(rates.start)),
-        ]);
+        let across_rate = self.across_rate;
         let turn = s * rates.beta;
         let dt = combine(&[
             (1.0, rates.centre),
@@ -208,7 +212,12 @@ impl CanalColumn {
 impl Frame {
     fn direction(&self, s: f64) -> Vector3 {
         let (sine, cosine) = (s * self.beta).sin_cos();
-        combine(&[(cosine, self.start), (sine, self.axis.cross(self.start))])
+        self.turned(sine, cosine)
+    }
+
+    /// The unit direction at the angle whose sine and cosine are given.
+    fn turned(&self, sine: f64, cosine: f64) -> Vector3 {
+        combine(&[(cosine, self.start), (sine, self.across)])
     }
 }
 
@@ -435,6 +444,7 @@ impl<'ir> CanalChart<'ir> {
             centre,
             axis,
             start: e0,
+            across: axis.cross(e0),
             beta: alpha,
             seeds,
         })
@@ -476,6 +486,14 @@ impl<'ir> CanalChart<'ir> {
     /// exact; `B_t` is a second-order difference over sections that do not
     /// cross a spine knot or a domain end.
     pub(crate) fn column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
+        eval.work
+            .canal_column(eval.ctx, (self.blend, self.placement), t, || {
+                self.computed_column(eval, t)
+            })
+    }
+
+    /// [`Self::column`] computed afresh, never reused.
+    pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
         let spine = self.spine()?;
         let centre = self.frame(eval, t, [None, None])?;
         let h = CANAL_DIFFERENCE_RELATIVE_STEP * Self::span(&spine);
@@ -495,7 +513,15 @@ impl<'ir> CanalChart<'ir> {
         } else {
             Rates::of([&centre, &at(t + h)?, &at(t - h)?], h, true)
         };
-        Ok(CanalColumn { centre, rates })
+        let across_rate = combine(&[
+            (1.0, rates.axis.cross(centre.start)),
+            (1.0, centre.axis.cross(rates.start)),
+        ]);
+        Ok(CanalColumn {
+            centre,
+            rates,
+            across_rate,
+        })
     }
 
     /// The parameters of a model point within `tolerance`: refined from

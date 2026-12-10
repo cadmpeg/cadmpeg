@@ -57,7 +57,11 @@ impl Schema {
     fn alternatives<'s>(&'s self, branches: &'s [Value], value: &Value) -> Vec<&'s Value> {
         if let Some(kind) = value.get("kind").and_then(Value::as_str) {
             let tagged = branches.iter().find(|branch| {
-                let kind_schema = self.resolve(branch).0.pointer("/properties/kind");
+                let kind_schema = self
+                    .resolve(branch)
+                    .0
+                    .get("properties")
+                    .and_then(|properties| properties.get("kind"));
                 kind_schema.and_then(|schema| schema.get("const")) == Some(&Value::from(kind))
             });
             if let Some(tagged) = tagged {
@@ -131,26 +135,26 @@ impl Schema {
     ) -> Vec<(String, String)> {
         let mut names = Vec::new();
         if let Some(schema) = self.record(home, field) {
-            self.name(schema, record, "", lookup, &mut names);
+            self.name(schema, record, &mut String::new(), lookup, &mut names);
         }
         names
     }
 
     /// Adds to `names` each name of an id of `lookup` in `value`, typed by
     /// `schema`, at `path`. The record's own `id`, at the empty path, names
-    /// nothing.
+    /// nothing. `path` is extended for each member and restored after it.
     fn name<'k>(
         &self,
         schema: &Value,
         value: &Value,
-        path: &str,
+        path: &mut String,
         lookup: &impl Fn(&str) -> Option<&'k str>,
         names: &mut Vec<(String, String)>,
     ) {
         let (node, definition) = self.resolve(schema);
         if definition == Some(IDENTITY) {
             if let Some(target) = value.as_str().and_then(lookup) {
-                names.push((path.to_owned(), target.to_owned()));
+                names.push((path.clone(), target.to_owned()));
             }
             return;
         }
@@ -173,7 +177,9 @@ impl Schema {
                     .and_then(|patterns| patterns.iter().next());
                 let keyed_by_ids = patterned.is_some_and(|(pattern, _)| {
                     self.0
-                        .pointer("/$defs/Identity/pattern")
+                        .get("$defs")
+                        .and_then(|defs| defs.get(IDENTITY))
+                        .and_then(|identity| identity.get("pattern"))
                         .and_then(Value::as_str)
                         == Some(pattern.as_str())
                 });
@@ -188,23 +194,22 @@ impl Schema {
                     let listed = properties.and_then(|properties| properties.get(key));
                     if listed.is_none() && keyed_by_ids {
                         if let Some(target) = lookup(key) {
-                            names.push((path.to_owned(), target.to_owned()));
+                            names.push((path.clone(), target.to_owned()));
                         }
                     }
-                    let child_path = if path.is_empty() {
-                        key.clone()
-                    } else {
-                        format!("{path}.{key}")
-                    };
+                    let parent = path.len();
+                    if parent > 0 {
+                        path.push('.');
+                    }
+                    path.push_str(key);
                     if key == "native_ref" {
                         if let Some(target) = child.as_str().and_then(lookup) {
-                            names.push((child_path, target.to_owned()));
+                            names.push((path.clone(), target.to_owned()));
                         }
-                        continue;
+                    } else if let Some(schema) = listed.or(values) {
+                        self.name(schema, child, path, lookup, names);
                     }
-                    if let Some(schema) = listed.or(values) {
-                        self.name(schema, child, &child_path, lookup, names);
-                    }
+                    path.truncate(parent);
                 }
             }
             Value::Array(items) => {
