@@ -18,7 +18,6 @@ use super::procedural::{refine, skipped, ProceduralChart};
 use super::{
     Chart, ConeChart, CylinderChart, NurbsChart, Partials, PlaneChart, SphereChart, TorusChart,
 };
-use crate::budget::CanalLift;
 use crate::canonical::curve::CurveChart;
 use crate::canonical::placement::Placement;
 use crate::context::Eval;
@@ -530,23 +529,6 @@ impl<'ir> CanalChart<'ir> {
     /// `seed`, else from the nearest spine parameter and the section angle
     /// of the point.
     pub(crate) fn invert(
-        &self,
-        eval: &Eval<'_, '_>,
-        chart: &Chart<'ir>,
-        point: Point3,
-        seed: Option<[f64; 2]>,
-        tolerance: f64,
-    ) -> Measure<Option<[f64; 2]>> {
-        eval.work.canal_lift(
-            eval.ctx,
-            (self.blend, self.placement),
-            CanalLift::new(point, seed, tolerance),
-            || self.computed_invert(eval, chart, point, seed, tolerance),
-        )
-    }
-
-    /// [`Self::invert`] computed afresh, never reused.
-    pub(crate) fn computed_invert(
         &self,
         eval: &Eval<'_, '_>,
         chart: &Chart<'ir>,
