@@ -292,7 +292,8 @@ pub(crate) fn bind_face_operand_history_candidates(
             let Some(previous) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous) else {
                 return;
             };
             let states = history_state_index(history);
@@ -311,6 +312,7 @@ pub(crate) fn bind_face_operand_history_candidates(
                     previous,
                     topology,
                     states: &states,
+                    held: &held,
                 };
                 if let Err(error) = bind_historical_face_operand_candidates(
                     operand,
@@ -355,6 +357,8 @@ pub(super) struct FaceOperandTransition<'a> {
     pub(super) previous: &'a AsmDeltaState,
     pub(super) topology: &'a AsmHistoricalTopology,
     pub(super) states: &'a HashMap<i64, Option<&'a AsmDeltaState>>,
+    /// The result topologies the operands of this transition read.
+    pub(super) held: &'a crate::history_records::HeldTopologies<'a>,
 }
 
 /// Indexes over the topologies of one previous state and its results.
@@ -381,6 +385,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         previous,
         topology,
         states,
+        held,
     } = transition;
     let previous_state_id = previous.state_id;
     let FaceOperandCaches {
@@ -684,7 +689,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                         resolve_pattern_face_by_surface_radius(
                             crate::design::face_resolve::face_operand_candidates(operand),
                             topology,
-                            result,
+                            &result,
                             &changed_faces,
                         )
                     } else {
@@ -739,7 +744,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             .as_ref()
             .is_some_and(|transition| transition.previous_state_id == Some(previous_state_id))
     {
-        if let Some((result, transition)) = history.topology(state).zip(state.transition.as_ref()) {
+        if let Some((result, transition)) =
+            held.topology(history, state).zip(state.transition.as_ref())
+        {
             if let Some(face) = resolve_bounded_face_recipe_target(
                 operand,
                 topology,
@@ -769,7 +776,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Draft
     {
         if let Some(result) = history.topology(state) {
-            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, result)
+            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, &result)
             {
                 operand.resolved_face_slots = vec![face];
             }
