@@ -1205,7 +1205,7 @@ fn typed_timeline_with_read<'a>(
             lanes,
             &crate::resolved_features::datums::Datums::default(),
             &crate::resolved_features::datums::Datums::default(),
-            Hops::read(lanes, None, no_ids(), active),
+            Hops::read(lanes, None, no_ids(), active, &mut Vec::new()),
             objects,
             ir.tolerances.angular.get(),
         ),
