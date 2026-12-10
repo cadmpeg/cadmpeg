@@ -2791,6 +2791,7 @@ pub(crate) fn decode_scanned(
                             document: Some(&sources),
                             walk: Some(&walk),
                             retain_member_scopes: false,
+                            member_scope_histories: None,
                         },
                         losses,
                     )?;
