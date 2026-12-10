@@ -17,6 +17,7 @@ mod periodic_loop;
 
 mod curve_orientation;
 mod cylindrical_pcurve;
+mod linear_sweep_patch;
 
 /// The identity profile of the derived-pass tests.
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =

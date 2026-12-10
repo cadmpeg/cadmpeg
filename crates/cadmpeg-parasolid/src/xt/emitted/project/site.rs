@@ -1595,12 +1595,55 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
     }
 }
 
+/// The degree, knots, periodicity, poles and weights of the exact rational
+/// quadratic NURBS of the full turn of a circle or an ellipse with `center`,
+/// `frame`, and `[major, minor]` radii: four quarter arcs over `[0, 2π]`.
+type ConicNurbs = (
+    u32,
+    Vec<f64>,
+    bool,
+    Vec<cadmpeg_ir::math::Point3>,
+    Option<Vec<f64>>,
+);
+
+fn conic_full_turn_nurbs(
+    center: cadmpeg_ir::math::Point3,
+    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    [major_radius, minor_radius]: [f64; 2],
+) -> ConicNurbs {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, SQRT_2, TAU};
+    let major = *frame.reference().as_raw();
+    let minor = *frame.binormal().as_raw();
+    let mut poles = Vec::with_capacity(9);
+    let mut weights = Vec::with_capacity(9);
+    for index in 0_u32..9 {
+        let (sin, cos) = (f64::from(index) * FRAC_PI_4).sin_cos();
+        let (scale, weight) = if index % 2 == 0 {
+            (1.0, 1.0)
+        } else {
+            (SQRT_2, SQRT_2 / 2.0)
+        };
+        poles.push(
+            center
+                .translated(major, scale * major_radius * cos)
+                .translated(minor, scale * minor_radius * sin),
+        );
+        weights.push(weight);
+    }
+    let mut knots = vec![0.0; 3];
+    for quarter in 1..4_u32 {
+        knots.extend([f64::from(quarter) * FRAC_PI_2; 2]);
+    }
+    knots.extend([TAU; 3]);
+    (2, knots, true, poles, Some(weights))
+}
+
 /// The NURBS patch of the linear sweep of `directrix` along `direction` that
 /// spans `vertices` in the sweep direction. The patch is exact: each
-/// directrix pole sweeps to one degree-1 row. A directrix that is neither a
-/// line nor a NURBS curve, or vertices that span no sweep interval, give no
-/// patch.
-fn linear_sweep_patch(
+/// directrix pole sweeps to one degree-1 row, and a circle or ellipse
+/// directrix sweeps through its full-turn rational form. Another directrix,
+/// or vertices that span no sweep interval, give no patch.
+pub(crate) fn linear_sweep_patch(
     directrix: &cadmpeg_ir::geometry::SolvedCurveGeometry,
     direction: cadmpeg_ir::math::Vector3,
     vertices: &[cadmpeg_ir::math::Point3],
@@ -1635,6 +1678,15 @@ fn linear_sweep_patch(
             curve
                 .weights()
                 .map(|weights| weights.iter().map(|weight| weight.get()).collect()),
+        ),
+        SolvedCurveGeometry::Circle(circle) => {
+            let radius = circle.radius().get();
+            conic_full_turn_nurbs(circle.center().get(), circle.frame(), [radius; 2])
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => conic_full_turn_nurbs(
+            ellipse.center().get(),
+            ellipse.frame(),
+            [ellipse.major_radius().get(), ellipse.minor_radius().get()],
         ),
         _ => return None,
     };
