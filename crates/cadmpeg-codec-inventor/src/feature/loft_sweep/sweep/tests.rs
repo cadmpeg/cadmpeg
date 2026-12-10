@@ -519,15 +519,24 @@ mod proof {
     }
 
     #[test]
-    fn a_circular_join_or_cut_stays_typed_along_a_native_path() {
+    fn a_circular_join_stays_typed_and_a_circular_cut_stays_native() {
         let native = path(false, false);
-        for op in [BodyBoolean::Join, BodyBoolean::Cut] {
-            assert_eq!(circular(op, &native), Ok(()));
-            assert_eq!(
-                prove(&model(), GENERATOR, op, Some((3.0, SECTION)), &native, None),
-                Err(NativeReason::ResultTopology)
-            );
-        }
+        assert_eq!(circular(BodyBoolean::Join, &native), Ok(()));
+        assert_eq!(
+            prove(
+                &model(),
+                GENERATOR,
+                BodyBoolean::Join,
+                Some((3.0, SECTION)),
+                &native,
+                None
+            ),
+            Err(NativeReason::ResultTopology)
+        );
+        assert_eq!(
+            circular(BodyBoolean::Cut, &native),
+            Err(NativeReason::ResultTopology)
+        );
     }
 
     #[test]

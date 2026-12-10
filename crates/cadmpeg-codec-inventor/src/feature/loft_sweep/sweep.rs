@@ -244,6 +244,9 @@ fn prove(
     section: Option<&SectionWire>,
 ) -> Result<(), NativeReason> {
     if let Some((radius, name)) = circle {
+        if op == BodyBoolean::Cut {
+            return Err(NativeReason::ResultTopology);
+        }
         return projection::evidence::sweep(
             result,
             generator,
@@ -329,12 +332,14 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A section of one whole circle keeps its form, whatever the operation
-    // and the path.
+    // A section of one whole circle keeps its form for a new body or a join,
+    // whatever the path.
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
-    let circular = circles.next().filter(|_| circles.next().is_none());
+    let circular = circles
+        .next()
+        .filter(|_| circles.next().is_none() && links.op != BodyBoolean::Cut);
     let circle = circular.as_ref().map(|(_, radius, name)| (*radius, *name));
     let (profile, section) = match circular {
         Some((profile, ..)) => (profile, None),
