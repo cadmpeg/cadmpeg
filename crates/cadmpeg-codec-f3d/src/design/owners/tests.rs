@@ -458,6 +458,34 @@ fn an_unstitch_feature_takes_its_owner_from_the_bodies_it_keeps() {
 }
 
 #[test]
+fn an_unstitch_feature_moves_to_the_definition_that_holds_the_bodies_it_keeps() {
+    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    document.definitions[0].bodies.clear();
+    document.definitions[1].bodies = vec![owned.clone()];
+    let (rows, losses) = document.read();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed, owned]);
+    assert_eq!(document.owner(20), Some(1));
+}
+
+#[test]
+fn an_unstitch_feature_keeps_the_consumed_link_beside_a_foreign_output() {
+    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    let foreign = body("foreign");
+    document.definitions[1].bodies = vec![foreign.clone()];
+    document.scope(20).output_bodies.push(foreign);
+    let (rows, losses) = document.read();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeOutputOwnerMismatch.kind());
+    assert!(
+        losses[0].message.contains(" has 1 output body link(s) "),
+        "{losses:?}"
+    );
+    super::state(&rows, &mut document.native.design_parameter_scopes);
+    assert_eq!(document.scope(20).output_bodies, [consumed, owned]);
+}
+
+#[test]
 fn an_unstitch_feature_counts_a_body_that_its_source_run_does_not_name() {
     for (stream, node, source) in [
         ("Design/BulkStream.dat", 282, &[281][..]),
@@ -523,6 +551,10 @@ fn an_unstitch_feature_counts_a_source_body_that_stays_in_the_product() {
         ),
     );
     assert_unresolved(&admitted, owned.clone(), consumed.clone(), "admitted");
+
+    let (mut ambiguous, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    ambiguous.native.design_body_bindings[0].component_owner_unresolved = true;
+    assert_unresolved(&ambiguous, owned.clone(), consumed.clone(), "ambiguous");
 
     let (mut unbound, ..) = unstitch("Design/BulkStream.dat", 281, &[281]);
     unbound.native.design_body_bindings.clear();
