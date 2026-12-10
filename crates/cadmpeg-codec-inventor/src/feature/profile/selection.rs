@@ -583,9 +583,9 @@ fn straight_wire_edges(
     for (edge, name) in edges.iter().zip(names) {
         let middle = edge.middle?;
         let chord = Point3::new(
-            (edge.start.x + edge.end.x) / 2.0,
-            (edge.start.y + edge.end.y) / 2.0,
-            (edge.start.z + edge.end.z) / 2.0,
+            f64::midpoint(edge.start.x, edge.end.x),
+            f64::midpoint(edge.start.y, edge.end.y),
+            f64::midpoint(edge.start.z, edge.end.z),
         );
         if edge.spline.is_some() || !near3(middle, chord) || near3(edge.start, edge.end) {
             return None;
