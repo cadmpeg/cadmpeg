@@ -87,6 +87,9 @@ pub(crate) struct CoedgeUse<'ir> {
 pub(crate) struct Sample {
     pub(crate) uv: [f64; 2],
     pub(crate) duv: [f64; 2],
+    /// The uncertainty of `uv` beyond the inversion resolution; infinite for
+    /// a parameter the chart does not determine at the sample's point.
+    pub(crate) uncertainty: [f64; 2],
 }
 
 /// One piece of a loop, in traversal order from `t0` to `t1`.
@@ -473,6 +476,7 @@ impl<'ir> Piece<'ir> {
             Source::Segment { from, to, .. } => Ok(Sample {
                 uv: self.segment_uv(*from, *to, t),
                 duv: [to[0] - from[0], to[1] - from[1]],
+                uncertainty: [0.0; 2],
             }),
             Source::Pcurve { span, .. } => {
                 let (uv, duv) = span.uv_duv(eval, t)?;
@@ -480,6 +484,7 @@ impl<'ir> Piece<'ir> {
                 Ok(Sample {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
                     duv,
+                    uncertainty: [0.0; 2],
                 })
             }
             Source::Curve(curve) => {
@@ -487,6 +492,7 @@ impl<'ir> Piece<'ir> {
                     return Ok(Sample {
                         uv: [cached.uv[0] + self.shift[0], cached.uv[1] + self.shift[1]],
                         duv: cached.duv,
+                        uncertainty: cached.uncertainty,
                     });
                 }
                 let (point, tangent) = curve.point_and_tangent(eval, t)?;
@@ -504,15 +510,27 @@ impl<'ir> Piece<'ir> {
                     None if singular => singular_velocity(partials.dv, tangent)?,
                     None => parameter_velocity(partials.du, partials.dv, tangent)?,
                 };
+                let uncertainty = match chart {
+                    Chart::Canal(canal) => canal.parameter_uncertainty(eval, lifted, &partials)?,
+                    _ => [0.0; 2],
+                };
                 {
                     let mut cache = self.sample_cache.borrow_mut();
                     if cache.len() < 512 {
-                        cache.insert(t.to_bits(), Sample { uv: lifted, duv });
+                        cache.insert(
+                            t.to_bits(),
+                            Sample {
+                                uv: lifted,
+                                duv,
+                                uncertainty,
+                            },
+                        );
                     }
                 }
                 Ok(Sample {
                     uv: [lifted[0] + self.shift[0], lifted[1] + self.shift[1]],
                     duv,
+                    uncertainty,
                 })
             }
         }

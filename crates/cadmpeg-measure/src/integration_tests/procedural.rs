@@ -20,9 +20,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
+use crate::reason::UnavailableReason;
 use crate::report::{FaceMeasures, MeasureReport};
 use crate::select::Selection;
 use crate::test_support::builders::{assert_measured, measure, Builder, Circle, Frame};
+use crate::value::Quantity;
 
 const RADIUS: f64 = 10.0;
 const TOP_RADIUS: f64 = 4.0;
@@ -616,6 +618,17 @@ fn a_round_whose_section_angle_changes_sign_along_its_spine_takes_the_sense_of_i
     let report = measure(&ir, &faces());
     let face = only_face(&report);
     assert_eq!(*face.orientation().consistent(), Some(true));
+}
+
+#[test]
+fn a_round_whose_section_degenerates_on_its_boundary_reports_no_section_range() {
+    let ir = crossed_rod_round(0.0);
+    let report = measure(&ir, &faces());
+    let measures = only_face(&report).measures();
+    let Some(Quantity::Unavailable(range)) = measures.v_range() else {
+        panic!("the section parameter is not determined where the section degenerates");
+    };
+    assert_eq!(range.reason(), UnavailableReason::EvaluationNoValue);
 }
 
 /// The integral of `|B_t × B_s|` of the closed-form chart of the round between
