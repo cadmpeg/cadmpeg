@@ -344,7 +344,8 @@ pub(crate) fn decode_assembly<'a>(
 /// States the design scope of the root definition: its occurrences with their
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
-/// with one configuration, no anchored inclusion, and no joint has no scope.
+/// with one configuration, no anchored inclusion, no flexible inclusion, and no
+/// joint has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     if build.grounded.is_empty()
         && build.flexible.is_empty()
@@ -460,7 +461,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             .collect::<Vec<_>>()
             .join("; ");
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(format!(
-            "{} assembly record(s) do not read: {shown}{}",
+            "{} assembly record(s) do not read or disagree: {shown}{}",
             model.unreadable.len(),
             more(model.unreadable.len())
         )));
