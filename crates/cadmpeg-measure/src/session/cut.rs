@@ -2,17 +2,21 @@
 //! Items measured in order until a decision taken over their results, in
 //! that order, no longer needs the items after them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::topology::Face;
 
+use crate::body::closure;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
+use crate::canonical::surface::Chart;
+use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
+use crate::owners::Owners;
 use crate::value::Quantity;
-use crate::MIN_PARALLEL_ITEMS;
+use crate::{FastMap, MIN_PARALLEL_ITEMS};
 
 /// A decision taken over item results in item order.
 pub(super) trait Cut<I, T> {
@@ -210,14 +214,18 @@ enum Need {
 /// The faces of one body, in ID order, that its area and volume read.
 ///
 /// The area is the sum over the faces in ID order and names the first face
-/// whose area is unavailable; that face decides it when no face before it
-/// awaits a witness, whose verdict could change its reported area. The
-/// volume of a body whose shells are complete is unavailable as soon as one
-/// shell is open; a shell that every edge closes is open when one of its
-/// faces reaches a natural domain edge, so that face decides it.
+/// whose area is unavailable. The first such face that awaits no witness
+/// decides it, together with the verdicts of the faces before it that
+/// await one, which their witnesses settle
+/// ([`measure_witness_neighbourhood`]). The volume of a body whose shells
+/// are complete is unavailable as soon as one shell is open; a shell that
+/// every edge closes is open when one of its faces reaches a natural domain
+/// edge, so that face decides it.
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: Need,
+    /// The faces read before the area's decision that await a witness.
+    witnessed: Vec<&'ir str>,
     /// The shells whose closure a natural face decides, while the volume
     /// awaits one.
     volume: Option<BTreeSet<&'ir str>>,
@@ -239,13 +247,37 @@ impl<'ir> FaceCut<'ir> {
             Need::Met
         };
         let volume = (reads.volume && !reads.every).then(open_shells).flatten();
-        Self { area, volume }
+        Self {
+            area,
+            witnessed: Vec::new(),
+            volume,
+        }
+    }
+
+    /// The cut after reading `faces`, measured in order.
+    pub(super) fn read_all<'a>(
+        mut self,
+        faces: impl IntoIterator<Item = (&'a (&'ir str, &'ir Face), &'a FaceResult<'ir>)>,
+    ) -> Self
+    where
+        'ir: 'a,
+    {
+        for (face, result) in faces {
+            self.read(self.mark(face, result));
+        }
+        self
+    }
+
+    /// The faces read before the area's decision that await a witness.
+    pub(super) fn witnessed(&self) -> &[&'ir str] {
+        &self.witnessed
     }
 }
 
 /// What a face cut reads of one face.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FaceMark<'ir> {
+    face: &'ir str,
     unavailable_area: bool,
     unconfirmed: bool,
     /// The face's shell, where its region reaches a natural domain edge.
@@ -255,8 +287,9 @@ pub(super) struct FaceMark<'ir> {
 impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
     type Mark = FaceMark<'ir>;
 
-    fn mark(&self, &(_, face): &(&'ir str, &'ir Face), result: &FaceResult<'ir>) -> FaceMark<'ir> {
+    fn mark(&self, &(id, face): &(&'ir str, &'ir Face), result: &FaceResult<'ir>) -> FaceMark<'ir> {
         FaceMark {
+            face: id,
             unavailable_area: matches!(result.row.measures.area, Quantity::Unavailable(_)),
             unconfirmed: result.verdict == Verdict::Unconfirmed,
             natural_shell: result.natural.then_some(face.shell.as_str()),
@@ -266,7 +299,7 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
     fn read(&mut self, mark: FaceMark<'ir>) {
         if self.area == Need::Pending {
             if mark.unconfirmed {
-                self.area = Need::Every;
+                self.witnessed.push(mark.face);
             } else if mark.unavailable_area {
                 self.area = Need::Met;
             }
@@ -281,4 +314,101 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
     fn ended(&self) -> bool {
         self.area == Need::Met && self.volume.is_none()
     }
+}
+
+/// Measure the faces the witness pass reads to settle `witnessed`, faces in
+/// `faces` that await a witness: their edge neighbours, and those of every
+/// neighbour that awaits one too. Returns whether their verdicts are then
+/// those of the pass over every face, which holds where each of them that
+/// awaits a witness lies on a shell already open and on no sphere: their
+/// tangent-edge votes read only their neighbours, and neither a shell sign
+/// nor a shared sphere settles them.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn measure_witness_neighbourhood<'ir>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    workers: usize,
+    owners: &Owners<'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    witnessed: &[&'ir str],
+    faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
+    measure: impl Fn(
+            &DecodeContext<'_>,
+            &ItemBudget<'_>,
+            &(&'ir str, &'ir Face),
+        ) -> Result<FaceResult<'ir>, ResourceLimit>
+        + Sync,
+) -> Result<bool, ResourceLimit> {
+    let mut open: BTreeMap<&'ir str, bool> = BTreeMap::new();
+    let mut local = |faces: &FastMap<&'ir str, FaceResult<'ir>>, id: &'ir str| {
+        let (Some(face), Some(result)) = (owners.face(id), faces.get(id)) else {
+            return false;
+        };
+        if matches!(result.chart, Some(Chart::Sphere(_))) {
+            return false;
+        }
+        let shell = face.shell.as_str();
+        *open.entry(shell).or_insert_with(|| {
+            owners
+                .shell(shell)
+                .is_some_and(|shell| !closure(owners, faces, edges, shell).closed())
+        })
+    };
+    if !witnessed.iter().all(|id| local(faces, id)) {
+        return Ok(false);
+    }
+    let mut seen: BTreeSet<&'ir str> = witnessed.iter().copied().collect();
+    let mut frontier: Vec<&'ir str> = witnessed.to_vec();
+    while !frontier.is_empty() {
+        let mut next: BTreeSet<&'ir str> = BTreeSet::new();
+        for id in frontier {
+            next.extend(edge_neighbours(owners, id).filter(|other| seen.insert(other)));
+        }
+        let missing: Vec<(&'ir str, &'ir Face)> = next
+            .iter()
+            .filter(|id| !faces.contains_key(*id))
+            .filter_map(|id| owners.face(id).map(|face| (*id, face)))
+            .collect();
+        let measured = measured_until(
+            ctx,
+            pass,
+            ItemKind::Face,
+            workers,
+            &missing,
+            &measure,
+            Every,
+        )?;
+        for (&(id, _), (result, _)) in missing.iter().zip(measured) {
+            faces.insert(id, result);
+        }
+        frontier = next
+            .into_iter()
+            .filter(|id| {
+                faces
+                    .get(id)
+                    .is_some_and(|result| result.verdict == Verdict::Unconfirmed)
+            })
+            .collect();
+        if !frontier.iter().all(|id| local(faces, id)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The faces other than `face` whose coedges use an edge of `face`.
+fn edge_neighbours<'a, 'ir>(
+    owners: &'a Owners<'ir>,
+    face: &'ir str,
+) -> impl Iterator<Item = &'ir str> + 'a {
+    owners
+        .face(face)
+        .into_iter()
+        .flat_map(|face| face.loops.stated())
+        .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
+        .flat_map(cadmpeg_ir::topology::Loop::coedges)
+        .filter_map(|coedge| owners.coedge(coedge.as_str()))
+        .flat_map(|coedge| owners.edge_coedges(coedge.edge.as_str()))
+        .filter_map(|coedge| owners.coedge_face(coedge))
+        .filter(move |other| *other != face)
 }
