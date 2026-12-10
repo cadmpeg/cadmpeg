@@ -812,7 +812,9 @@ pub(super) fn map(
         ("isPartial", Cause::Other),
         ("allowEdgeOverflow", Cause::Other),
     ] {
-        if enabled(feature, key)? {
+        if enabled(feature, key)?
+            && !(key == "allowEdgeOverflow" && text(feature, "featureType")? == "fillet")
+        {
             return Err(Refusal::new(cause, format!("{key} is not supported yet")));
         }
     }
