@@ -98,7 +98,7 @@ impl<'ir> IdentityUniverse<'ir> {
 /// The identities from which the universe is built on more than one thread.
 const PARALLEL_UNIVERSE: usize = 1 << 16;
 
-/// The most shards, and so threads, of one identity universe.
+/// The shards of a large identity universe, built on up to as many threads.
 const UNIVERSE_SHARDS: usize = 4;
 
 /// The shard of `identity` among `count`: its last eight bytes, mixed by a
@@ -346,10 +346,12 @@ macro_rules! define_model_index {
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {
                 self.identities.get_or_init(|| {
+                    // The shard count follows the model alone, so that the
+                    // order of `identities` is the same at every thread count.
                     let count = if self.identity_slots() < PARALLEL_UNIVERSE {
                         1
                     } else {
-                        cadmpeg_core::parallelism::parallelism().clamp(1, UNIVERSE_SHARDS)
+                        UNIVERSE_SHARDS
                     };
                     self.build_identity_universe(count)
                 })
@@ -401,8 +403,8 @@ macro_rules! define_model_index {
                     }
                     (identities, recorded)
                 };
-                let built: Vec<_> = if count == 1 {
-                    vec![build(0)]
+                let built: Vec<_> = if count == 1 || cadmpeg_core::parallelism::parallelism() == 1 {
+                    (0..count).map(build).collect()
                 } else {
                     std::thread::scope(|threads| {
                         let rest: Vec<_> = (1..count).map(|shard| threads.spawn(move || build(shard))).collect();
