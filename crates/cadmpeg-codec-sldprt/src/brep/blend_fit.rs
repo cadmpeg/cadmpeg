@@ -1634,6 +1634,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return None;
         }
         let mut current = self.spine_point(s)?;
+        let mut last_step = f64::INFINITY;
         for _ in 0..MAX_CENTER_STEPS {
             let mut planes = [(current, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0)); 2];
             for slot in 0..2 {
@@ -1695,8 +1696,14 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             if step <= CENTER_STEP_TOLERANCE_MM.max(super::evaluation::rounding_scale(current)) {
                 return Some(current);
             }
+            last_step = step;
         }
-        None
+        // A side that is itself a blend places its feet only to the
+        // accuracy of its own centre curve, so the steps stop shrinking above
+        // the tolerance. Once they run out, a final step within that accuracy
+        // has converged.
+        let nested = members.iter().any(|side| matches!(side, Side::Blend(_)));
+        (nested && last_step <= SPINE_CACHE_TOLERANCE_MM).then_some(current)
     }
 
     fn spine_point(&self, s: f64) -> Option<Point3> {
