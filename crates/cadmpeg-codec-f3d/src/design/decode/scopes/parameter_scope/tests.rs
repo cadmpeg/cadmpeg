@@ -847,7 +847,7 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
             .map(|loss| loss.code.clone())
             .collect::<Vec<_>>();
         let mut expected = Vec::new();
-        if !active != (hole_flags[1] == 1) {
+        if active == (hole_flags[1] == 1) {
             expected.push(F3dLossCode::FeatureThreadSuppressionConflict.kind());
         }
         if !active {
@@ -907,7 +907,10 @@ fn bind_thread_under_holes(
         )
         .unwrap()
         .expect("threaded reciprocal Hole");
-        assert!(hole.companion_suppressed.is_some(), "reciprocal Hole {record}");
+        assert!(
+            hole.companion_suppressed.is_some(),
+            "reciprocal Hole {record}"
+        );
         hole.id = format!("f3d:stream:design-parameter-scope#{at}");
         scopes.push(hole);
         at += frame.len();
@@ -988,7 +991,9 @@ fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
         bind_thread_under_holes(&[hole(12, 100, Some(1))], &not_companion);
     let marked_at =
         cadmpeg_core::decode::u64_from_index(thread_at + kind_end + companion::FLAGS + 1);
-    let thread = scopes.get(1).expect("Thread scope without a companion tail");
+    let thread = scopes
+        .get(1)
+        .expect("Thread scope without a companion tail");
     assert_ne!(
         thread.companion_suppressed.as_ref().map(|flag| flag.offset),
         Some(marked_at)
