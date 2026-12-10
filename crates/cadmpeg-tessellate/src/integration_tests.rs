@@ -477,6 +477,24 @@ fn a_long_cylinder_keeps_its_triangles_long_along_the_rulings() {
     );
 }
 
+/// A face that does not derive its pcurves meshes as under options with no
+/// pcurve tolerance.
+#[test]
+fn a_face_that_does_not_derive_meshes_under_the_display_options() {
+    let (ir, face) = long_quarter_cylinder();
+    let display = Options::default();
+    let deriving = Options {
+        pcurve_tolerance: Some(1e-9),
+        ..display
+    };
+    let traced = Tessellator::new(&ir, display).face(&face).unwrap();
+    let kept = Tessellator::new(&ir, deriving)
+        .faces_deriving(&[&face], |_| false)
+        .remove(0)
+        .unwrap();
+    assert_eq!(kept, traced);
+}
+
 const LUNE_RADIUS: f64 = 2.0;
 const LUNE_GAP: f64 = 0.05;
 
