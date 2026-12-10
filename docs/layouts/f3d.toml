@@ -5502,6 +5502,42 @@ source = "spec"
 anchor = "offset 84 stores the marked body-group reference"
 
 [[record]]
+name = "scale_axis_owner_modern_head"
+kind = "byte"
+section = "3.1"
+anchor = "A modern owner-backed per-axis Scale stores zero bytes at offsets 11 through 19"
+size = 33
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "A modern owner-backed per-axis Scale stores zero bytes at offsets 11 through 19"
+
+[[record.field]]
+name = "leading_zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "zero bytes at offsets 11 through 19, u32 factor kind `1` at offset 20"
+
+[[record.field]]
+name = "factor_kind"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "u32 factor kind `1` at offset 20"
+value = 1
+
+[[record.field]]
+name = "trailing_zero_run"
+offset = 24
+type = "bytes[9]"
+source = "spec"
+anchor = "zero bytes at offsets 24 through 32"
+
+[[record]]
 name = "scale_legacy_uniform_tail"
 kind = "byte"
 section = "3.1"
@@ -48747,6 +48783,52 @@ offset = 23
 type = "bytes[6]"
 source = "spec"
 anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record]]
+name = "edge_flange_reference_side_v7"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+size = 33
+note = "Offsets are relative to the reference-side discriminator."
+
+[[record.field]]
+name = "reference_side"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+value = 4
+
+[[record.field]]
+name = "side_zero"
+offset = 4
+type = "bytes[11]"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_control"
+offset = 15
+type = "f64"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_zero"
+offset = 27
+type = "bytes[6]"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+
+[[record.field]]
+name = "radius_control_code"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`."
+value = 2
 
 [[record]]
 name = "edge_flange_reference_groups_short"

@@ -132,6 +132,8 @@ pub(super) struct Read<'a> {
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
+    /// The document tolerances of the design.
+    pub(super) tolerances: cadmpeg_ir::units::Tolerances,
 }
 
 /// The definitions that a design scope belongs to.
@@ -494,6 +496,7 @@ impl<'a> Read<'a> {
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
             entity_ids: sketches.entities.iter().map(|entity| &entity.id).collect(),
             spatial_sketches: sketches.spatial.iter().map(|sketch| &sketch.id).collect(),
+            tolerances: cadmpeg_ir::units::Tolerances::default(),
         }
     }
 

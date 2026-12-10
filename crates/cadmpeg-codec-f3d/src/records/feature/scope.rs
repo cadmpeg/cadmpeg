@@ -3186,7 +3186,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                     }
                 }
                 DesignFeatureKind::Hole => admitted
-                    .reciprocal_hole_own_suppression_offsets()
+                    .reciprocal_hole_suppression_offsets()
                     .is_some_and(|offsets| offsets.contains(&flag.offset)),
                 _ => false,
             };
@@ -4094,11 +4094,19 @@ impl DesignParameterScope {
         })
     }
 
-    /// The suppression that the scope tail stores.
+    /// The suppression that the scope tail stores. A Hole flag at the Thread
+    /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
-        self.tail_flags
-            .map(|flags| flags.suppressed())
-            .or(self.companion_suppressed.as_ref().map(|flag| flag.value))
+        self.tail_flags.map(|flags| flags.suppressed()).or(self
+            .companion_suppressed
+            .as_ref()
+            .filter(|flag| {
+                self.kind() != DesignFeatureKind::Hole
+                    || self
+                        .reciprocal_hole_own_suppression_offsets()
+                        .is_some_and(|offsets| offsets.contains(&flag.offset))
+            })
+            .map(|flag| flag.value))
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored

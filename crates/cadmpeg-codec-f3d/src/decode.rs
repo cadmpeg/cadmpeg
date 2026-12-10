@@ -4408,6 +4408,20 @@ fn populate_annotations(
             );
         }};
     }
+    // A history record's annotation key shares the text of its id.
+    macro_rules! note_shared {
+        ($id:expr, $tag:expr $(,)?) => {{
+            let id: &crate::history_records::SharedText = $id;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::from_shared(id.shared())
+                    .map_err(CodecError::malformed)?,
+                id,
+                $tag,
+            );
+        }};
+    }
     macro_rules! note_projected {
         ($id:expr, $source:expr, $tag:expr $(,)?) => {{
             note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
@@ -4572,13 +4586,13 @@ fn populate_annotations(
             for state in history.states() {
                 note!(&state.id, "delta_state");
                 for board in &state.bulletin_boards {
-                    note!(&board.id, "BulletinBoard");
+                    note_shared!(&board.id, "BulletinBoard");
                     for change in &board.changes {
-                        note!(&change.id, "entity_change");
+                        note_shared!(&change.id, "entity_change");
                     }
                 }
                 for record in &state.records {
-                    note!(&record.id, record.name());
+                    note_shared!(&record.id, record.name());
                 }
             }
         }

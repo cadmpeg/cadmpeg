@@ -14,11 +14,15 @@ Note: Unresolved quantities retain their feature as Native with `history.not-sup
 
 ## ONSHAPE-003 — Exact next-face coverage
 
-Question: Which stored data establish the `UP_TO_NEXT` target for a `booleanScope` selection, and for non-planar or nearly parallel faces?
+Question: Which stored data establish the `UP_TO_NEXT` target when a `booleanScope` selection is nonempty, and for non-planar or nearly parallel faces?
 
-Known: Planar faces of live bodies with closed line boundaries establish exact first intersection and complete coverage for a closed convex line profile. Each body stores `type` and `consumedByComposite`.
+Known: Planar faces of live bodies with closed line boundaries establish exact first intersection and complete coverage for a closed convex line profile. Each body stores `type` and `consumedByComposite`. A `booleanScope` list names target bodies by deterministic ID. The `UP_TO_NEXT` end condition stores no face, no distance and no scope-to-face relation. A non-planar live face, a live loop that is not one closed chain of line edges, and a live plane whose normal has a dot product with the travel direction that is nonzero and at most 128 times the double-precision epsilon in absolute value each prevent the target.
 
-Need: A stored statement of how a `booleanScope` selection limits the next face. Stored exact intersection data for a non-planar face, a loop that is not one closed chain of line edges, and a plane that is nearly parallel to the travel direction.
+Need: A stored statement of whether a nonempty `booleanScope` list limits the faces that can end the travel to the faces of the listed bodies or leaves every live body a candidate. Stored exact intersection data for a non-planar face, for a loop that is not one closed chain of line edges, and for a plane nearly parallel to the travel direction, with the dot-product threshold at which the stored result changes from an intersection to none.
+
+Conflict: A listed scope lets the faces of unlisted bodies either block or not block the travel.
+
+Note: A feature with a nonempty `booleanScope` list, or with a blocking face of an unsupported form, retains its feature as Native with `history.not-supported`.
 
 ## ONSHAPE-004 — Thin sides of mixed curve groups
 
@@ -108,9 +112,11 @@ Note: A face-supported offset plane retains its feature as Native with `plane.no
 
 Question: Does the sign of the `sketchMatrix` normal of a face sketch follow the rollback face `orientation` value?
 
-Known: The `sketchMatrix` normal sign and the face `orientation` value are both stored.
+Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value.
 
-Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal with the surface normal and the orientation value.
+Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal sign with the surface normal and the orientation value.
+
+Conflict: The stored sign can equal the surface normal, or the outward normal of the solid. The two readings differ on faces whose `orientation` is `false`.
 
 ## ONSHAPE-011 — Assembly mate frames and parameter quantities
 
@@ -149,26 +155,39 @@ Known: The feature specification stores `placement` as `AT_ORIGIN` or `AT_MATE_C
 
 Need: `importDerived` features that store a non-default value of one of these fields, with the rollback states before and after each feature and the referenced studio.
 
-## ONSHAPE-013 — Chamfer setback sides
+## ONSHAPE-013 — Chamfer default setback face
 
-Question: On which face of each selected edge does a `chamfer` feature measure `width1` of a `TWO_OFFSETS` chamfer and `width` of a `OFFSET_ANGLE` chamfer, and how does `oppositeDirection` change that face?
+Question: Which face of each selected edge carries `width1` of a `TWO_OFFSETS` chamfer and `width` of an `OFFSET_ANGLE` chamfer when `oppositeDirection` is false?
 
-Known: A `chamfer` feature stores `chamferType` (`EQUAL_OFFSETS`, `TWO_OFFSETS`, or `OFFSET_ANGLE`), the setbacks `width`, `width1`, and `width2`, the angle `angle`, the Boolean `oppositeDirection`, and the edge selection `entities`. An `EQUAL_OFFSETS` chamfer has one setback on both faces. The feature record names no reference face.
+Known: A `chamfer` feature stores `chamferType`, the setbacks `width`, `width1`, and `width2`, the angle `angle`, the Boolean `oppositeDirection`, and the edge selection `entities`. `oppositeDirection` exchanges the two faces of each edge. The feature record names no reference face.
 
-Need: Build a block and chamfer one edge with `TWO_OFFSETS`, `width1` twice `width2`. Save it with `oppositeDirection` false and then true. Repeat with `OFFSET_ANGLE`. Compare the chamfer face's edges in the final body with the two faces of the selected edge in the rollback state before the chamfer, and with the edge's direction there.
+Need: Build a block and chamfer one edge with `TWO_OFFSETS`, `width1` twice `width2`, with `oppositeDirection` false. Repeat with `OFFSET_ANGLE`. Compare the chamfer face's edges in the final body with the two faces of the selected edge in the rollback state before the chamfer, and with the edge's direction there.
 
 Conflict: The two faces give mirrored chamfer faces.
 
-Note: The decoder reads the first setback on the face whose loop runs along the edge in the edge's own direction, swapped when `oppositeDirection` is true, and charges `history.chamfer-side-assumed`.
+Note: When `oppositeDirection` is false or absent, the decoder reads the first setback on the face whose loop runs along the edge in the edge's own direction and charges `history.chamfer-side-assumed`; `true` exchanges the faces.
+
+
+## ONSHAPE-041 — Producer named by an untyped history query
+
+Question: Does a stored query without `historyType` name the feature that created the selected entity, or the latest feature that modified it?
+
+Known: A query can carry a `featureId` or an `operationId` with deterministic IDs. With `historyType: "CREATION"` the named feature is the creator. The rollback states give the feature interval that produced each stored topology ID. A tangent-propagating fillet re-identifies the edges it touches, so a later fillet or chamfer can select an edge whose rollback producer is the earlier fillet while the query names the block.
+
+Need: Select an edge of a block feature, apply a tangent-propagating fillet, then select an edge the fillet created or modified in a second feature from the viewport. Save the second feature's query and the rollback states, once with the selection made before the fillet existed and once after.
+
+Conflict: The named feature is the creator in one reading and the modifier in the other; the rollback producer is the later feature in both.
+
+Note: The decoder keeps both features as dependencies when the named feature is an earlier body feature than the rollback producer, and charges `history.producer-assumed`. A named feature that is not earlier than the producer, or is not a body feature, refuses the operation.
 
 
 ## ONSHAPE-031 — Versioned hole dimensions and table paths
 
-Question: How do the REST lookup table path rows resolve sizes, classes, diameters and depths for V2 and V3 hole definitions?
+Question: How do unresolved REST lookup paths select table entries for V2 and V3 hole definitions?
 
 Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style.
 
-Need: The public REST representation of each lookup path and the public table entries it identifies, including the version that takes each entry's dimensions.
+Need: The lookup path encoding and table entries for paths that omit resolved dimensions, and the geometry semantics of V3-specific rows.
 
 ## ONSHAPE-032 — Face selection witnesses
 
