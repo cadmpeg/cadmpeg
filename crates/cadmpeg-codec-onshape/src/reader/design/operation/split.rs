@@ -108,11 +108,10 @@ pub(super) fn project(
             let kept = if crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
                 && !source.flag("keepBothSides")?
             {
-                if crate::reader::features::parameter(source.record, "keepFront").is_err() {
-                    return Err("split: keepFront is absent for a one-side cut".into());
-                }
+                let front = crate::reader::features::parameter(source.record, "keepFront").is_ok()
+                    && source.flag("keepFront")?;
                 Kept::Side {
-                    side: super::Dimension::Literal(!source.flag("keepFront")?),
+                    side: super::Dimension::Literal(!front),
                 }
             } else {
                 source.usage.ignore_false(&["keepFront"]);

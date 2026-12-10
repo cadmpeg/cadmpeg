@@ -415,6 +415,38 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
 }
 
 #[test]
+fn split_part_without_keep_front_keeps_the_side_a_false_flag_selects() {
+    for stated in [false, true] {
+        let mut parameters = json!([
+            query("targets", "target"), query("tool", "cutter"),
+            {"parameterId":"splitType","value":"PART"},
+            {"parameterId":"keepTools","value":true},
+            {"parameterId":"keepBothSides","value":false}
+        ]);
+        if stated {
+            parameters
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"parameterId":"keepFront","value":false}));
+        }
+        let result = review::decode(&bundle("splitPart", &parameters));
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "split");
+        assert_eq!(
+            op["value"]["mode"]["kept"]["value"]["side"],
+            json!({"kind":"literal","value":true})
+        );
+        let assumed = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| crate::loss::OnshapeLossCode::SplitSideAssumed.matches(loss));
+        assert_eq!(assumed, !stated);
+        review::validate(result);
+    }
+}
+
+#[test]
 fn split_part_side_and_non_solid_tools() {
     for front in [true, false] {
         for body_type in ["SHEET", "WIRE"] {

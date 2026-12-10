@@ -895,7 +895,8 @@ by `targets` with the `tool` query. `keepTools` retains the tool, and
 consumed. Plane and sketch tools remain because they are construction entities.
 Face and edge tools select subentities; their owning bodies remain. A solid or
 unclassified tool requires `keepTools` true. `keepBothSides` false keeps the
-front side when `keepFront` is true and the opposite side when it is false.
+front side when `keepFront` is true and the opposite side when it is false. An
+absent `keepFront` is read as false and charges `history.split-side-assumed`.
 `FACE` cuts `faceTargets` with
 `faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
 `DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
