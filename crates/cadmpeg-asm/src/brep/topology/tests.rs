@@ -892,6 +892,7 @@ fn referenced_solved_surface_keeps_a_typed_face_carrier() {
                 ctx: &ctx,
                 by_index: &by_index,
                 token_table: &table,
+                shared: None,
                 purpose: DecodePurpose::Model,
                 format: crate::asm_format!("f3d"),
             },
