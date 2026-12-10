@@ -415,7 +415,7 @@ fn native_dimension_subtypes_are_reported() {
 fn geometry_report_surfaces_ambiguous_pcurve_loss() {
     let scan = ContainerScan {
         source_image: &[],
-        version: 0,
+        version: None,
         blocks: Vec::new(),
         directory: Vec::new(),
         cache_cells: Vec::new(),
@@ -446,7 +446,7 @@ fn geometry_report_surfaces_ambiguous_pcurve_loss() {
 fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
     let scan = ContainerScan {
         source_image: &[],
-        version: 0,
+        version: None,
         blocks: Vec::new(),
         directory: Vec::new(),
         cache_cells: Vec::new(),

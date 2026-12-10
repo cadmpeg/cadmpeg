@@ -12,6 +12,8 @@ use crate::loss::IronCadLossCode;
 use crate::test_support::corpus;
 use crate::IronCadCodec;
 
+mod step_twins;
+
 const BOX: &str = "Box_50x40x25.ics";
 const CYLINDER: &str = "Cylinder_50x50.ics";
 const SCENE: &str = "Ironcad_2025_simple_test_parts.ics";
@@ -183,6 +185,25 @@ fn parasolid_layers_carry_the_schema_token() {
 }
 
 #[test]
+fn format_13006_parasolid_layers_are_verified() {
+    let result = decode(BOX);
+    let layers = result.report().dialects().unwrap();
+    let parasolid: Vec<_> = layers
+        .iter()
+        .filter(|layer| layer.format() == "parasolid")
+        .collect();
+    assert!(!parasolid.is_empty());
+    for layer in parasolid {
+        assert_eq!(layer.dialect().as_str(), "parasolid:format-13006");
+        assert_eq!(
+            layer.admission(),
+            &cadmpeg_core::dialect::Admission::Admitted
+        );
+    }
+    assert_eq!(count(&result, IronCadLossCode::KernelDialectUnverified), 0);
+}
+
+#[test]
 fn undecoded_scene_streams_are_named() {
     let result = decode(BOX);
     let pending: Vec<_> = result
@@ -204,7 +225,7 @@ fn undecoded_scene_streams_are_named() {
 #[test]
 fn container_depth_reads_no_records() {
     let options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let result = IronCadCodec
@@ -387,7 +408,7 @@ fn a_brep_data_stream_that_does_not_open_is_one_unreadable_give_up() {
     let mut expected = losses(&decode(BOX));
     expected.retain(|(code, _)| {
         ![
-            IronCadLossCode::KernelUnverified,
+            IronCadLossCode::KernelDialectUnverified,
             IronCadLossCode::PlacementBoundByOrder,
             IronCadLossCode::PlacementBoundByIdentity,
             IronCadLossCode::FeatureShapeRetained,
@@ -529,7 +550,7 @@ fn public_access_damage_is_one_give_up_with_its_pinned_floor() {
         );
     }
     let mut container_options = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     container_options.strictness.pinned = true;
@@ -632,7 +653,7 @@ fn inventory_only_brep_leaves_room_for_a_damaged_sibling() {
     put_u32(fat, 12 * 4, END_CHAIN);
 
     let mut options = DecodeOptions {
-        depth: DecodeDepth::Container,
+        demand: DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let arena = DecodeArena::new();
@@ -686,7 +707,7 @@ fn a_broken_access_prefix_leaves_the_budget_for_the_scene_and_its_report() {
     prefix[SECTOR..3 * SECTOR].rotate_left(SECTOR);
     put_u32(&mut bytes, SECTOR + 3 * 128 + 120, 65 * 512);
     let mut options = DecodeOptions {
-        depth: DecodeDepth::Container,
+        demand: DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     options.policy.limits.max_retained_bytes = 64 * 1024;

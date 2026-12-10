@@ -8,13 +8,13 @@
 
 **Need.** Establish the site-to-partition reference and the saved delta-state selector.
 
-### DR-1011. Governing versions and length units
+### DR-1011. Governing versions
 
-**Question.** Which outer version fields govern document streams, and which field declares document display units?
+**Question.** Which outer version fields govern document streams?
 
-**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar. Kernel geometry uses metres, which the reader converts to CADIR millimetres.
+**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar.
 
-**Need.** Establish the outer version record fields, version admission rules, and display-unit declaration.
+**Need.** Save a part after a change to the document version setting. Compare the outer version record fields and the document stream forms to establish version admission rules.
 
 ### DR-1013. Intersection direction without a chart
 
@@ -32,13 +32,13 @@
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
-### DR-1015. Feature suppression, rollback and folders
+### DR-1017. Group feature kind and feature operands
 
-**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
+**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where do swept, lofted, hole, round, chamfer and thin-wall features store their operands?
 
-**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
+**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
+**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 ### DR-1097. Body role values and the position of body records
 
@@ -156,43 +156,20 @@ the opaque prefix and name-extension fields.
 
 ### DR-1252. Drawing view frame and document reference
 
-**Question.** Which fields store view scale, sheet position, direction,
-x direction, projection angle, derivation and model reference?
+**Question.** Which fields store the rotation angle, principal-view code,
+projection angle and model reference?
 
-**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
-593 bytes. The unshifted form stores sheet position and scale. Later numeric fields
-can differ from these values. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
-0.05 metres. Nine consecutive doubles starting at body offset
-50 form an identity matrix, including in projected and isometric views.
-The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
-the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
-160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
-`CLSID_ViewTable` are companion classes. Their counts need not equal the
-view count. Local object-reference candidates do not establish the document
-link. GUID matches to reference streams have count zero.
-`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
-has body lengths 442, 690 and 960. The projection-angle pair has four
-relation records and four table records; the relation bodies stay equal
-while table bytes change. These changes do not select a projection-angle
-flag or a model-axis frame. Cross-cluster candidates do not establish a
-unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
-scale text. The unshifted label byte count is zero. The numeric base is
-42 plus both byte counts. Identity diagonal values at relative offsets
-0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
-and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+**Known.** The view table prefix stores the model-axis direction and X
+direction. The X vector specifies rotation in the view plane.
+The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
+position and scale. Kind pairs 5/7 and 4/6 select detail and section
 derivations. Parent references, detail circles and section planes remain
-unresolved. Direction and model reference remain unresolved.
-The initial sheet reference list settles view ownership: 12 of 12 views
-have exactly one owner, with zero views named by two sheet lists.
-Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
-1 and 3 for one-sheet groups.
+unresolved. Companion relation records do not establish a unique
+view-to-model relation.
 
-**Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
-only the projection angle. Read numeric fields in all object classes,
-partitioned by object. Compare the occurrence and view-table frames with the
-view frames. Resolve view references across clusters with explicit ambiguity
-counts. Compare all object classes for the projection-angle change. Save an
-oblique view with known model axes if all candidate matrices remain identity.
+**Need.** Save views with separate changes to rotation angle, principal
+view, projection angle and model reference. Compare the drawing view,
+view table and relation fields to identify each selector.
 
 ### DR-1254. Dimension display and attachment
 
@@ -203,3 +180,28 @@ oblique view with known model axes if all candidate matrices remain identity.
 **Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. Move only the text along the sheet y axis by a known distance and compare offsets 63 and 67. Repeat the x and y moves on a radius dimension and read each f32 in the prefix. Attach dimensions to a view vertex, a silhouette line and a sketch line drawn on the sheet. Read the member association target class and, for an edge broker, the identifier count and identifiers.
 
 **Note.** In the compared radius and diameter records on one circle, radius bytes 31 to 131 and diameter bytes 31 to 135 are zero, so every shift position in that range aligns the two prefixes. For the radius shift, give both records nonzero text offsets, compare the 152-byte radius prefix with the 156-byte diameter prefix byte by byte, and report the first offset after which the radius bytes equal the diameter bytes four positions later.
+
+### DR-1255. Drawing curve selectors and table ownership
+
+**Question.** Which selectors store weights, closed spline forms, secondary
+curve styles and indirect view ownership?
+
+**Known.** Primary tables store lines, full and segmented conics, circular arcs
+and polynomial splines. A secondary counted list stores silhouette curves,
+model face identifiers and trailing selectors. Hidden secondary lines have
+a distinct flag. Direct class-qualified view references select candidate owners.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved.
+
+**Need.** Keep geometry fixed and change hidden-edge display, line style and
+width separately. Read the complete primary and secondary sequences, their
+selector bytes, and the referenced style objects across all clusters. Change
+only spline closure, then rational weights, and compare pole, knot and tail
+fields. Use separate views with repeated geometry to compare ownership routes.
+
+### DR-1258. Type declaration relation word
+
+**Question.** Which class relationship does the finite declaration relation word select?
+
+**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three. In assembly documents the word is finite on the `JAsmRefPlane` and `ReferencePlaneObject` declarations once the document holds a user reference plane, and `0xFFFF` before; a second plane, another template or an added face style leaves it unchanged. Its value there equals the index of the `Style Manager` declaration. That declaration has the same index in documents from every assembly and weldment template of one release, so the saves do not separate a declaration index from a fixed code.
+
+**Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index.

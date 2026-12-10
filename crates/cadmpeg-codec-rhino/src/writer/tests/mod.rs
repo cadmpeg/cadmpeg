@@ -12,6 +12,7 @@ use cadmpeg_ir::math::Point3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
+mod analytic_pcurves;
 mod cages;
 mod computed_values;
 mod coverage;
@@ -24,6 +25,7 @@ mod nurbs;
 mod partial;
 mod planar;
 mod reported_writes;
+mod schedule;
 mod targets;
 
 #[test]

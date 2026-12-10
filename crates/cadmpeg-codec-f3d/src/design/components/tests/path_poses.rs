@@ -1005,6 +1005,40 @@ fn closing_paths_bound_counts_and_require_local_references() {
 }
 
 #[test]
+fn closing_paths_read_typed_local_references_of_known_types_only() {
+    let (path, count_at) = closing_frame(bare(900, 200, pose(EYE, [2.0, 3.0, 4.0])), &[100, 200]);
+    let first_reference = count_at + size_of::<u32>();
+    let after_target = first_reference + size_of::<u8>() + size_of::<u64>();
+    let retyped = |type_guid: &str| {
+        let mut bytes = path.frame_bytes.as_ref().to_vec();
+        let mut inline = 36_u32.to_le_bytes().to_vec();
+        inline.extend_from_slice(type_guid.as_bytes());
+        bytes.splice(after_target..after_target, inline);
+        let mut changed = path.clone();
+        changed.frame_bytes = bytes.into();
+        changed
+    };
+    let typed = retyped("CE2913AA-CFE0-4F04-9102-24424ED3BCFA");
+    let closing = super::super::closing_occurrence_path(&typed).expect("typed chain");
+    assert_eq!(closing.count, 2);
+    let plain = super::super::closing_occurrence_path(&path).expect("untyped chain");
+    assert_eq!(closing.count, plain.count);
+    let mut references = closing.references;
+    assert_eq!(
+        super::super::local_path_reference(&mut references),
+        Some(100)
+    );
+    assert_eq!(
+        super::super::local_path_reference(&mut references),
+        Some(200)
+    );
+    assert!(super::super::closing_occurrence_path(&retyped(
+        "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
+    ))
+    .is_none());
+}
+
+#[test]
 fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -1056,6 +1090,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         transform_offset: 36,
     });
     for (version, facing, legacy_five) in [
+        (1, None, false),
         (3, Some(DesignJointFrameSense::Opposed), false),
         (3, None, false),
         (4, Some(DesignJointFrameSense::Opposed), false),
@@ -1064,9 +1099,24 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     ] {
         let mut scope = DesignParameterScope::empty(
             &format!("{STREAM}:design-parameter-scope#0"),
-            DesignFeatureKind::Assemble,
+            if version == 1 {
+                DesignFeatureKind::AsBuilt
+            } else {
+                DesignFeatureKind::Assemble
+            },
             30,
         );
+        if version == 1 {
+            scope
+                .try_edit(|draft| {
+                    draft.reference_members =
+                        crate::records::identity::ReferenceRun::unlocated(vec![10, 20]);
+                    draft.layout_fixture_references();
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            assert!(!crate::design::assembly::rigid_as_built_scope(&scope));
+        }
         let mut frames = frames.clone();
         if legacy_five {
             use crate::layout::assembly_version_five_scope as five;
@@ -1097,7 +1147,9 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         )
         .unwrap()
         .with_frame_sense(facing);
-        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+        if let DesignScopePayloadMut::Assemble(slot) | DesignScopePayloadMut::AsBuilt(slot) =
+            scope.payload_mut()
+        {
             *slot = Some(alignment);
         }
         let registration = crate::records::entity_header::SegmentType::try_new(
@@ -1128,11 +1180,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         )
         .unwrap();
         let parent = instance(&carriers, &[100]);
-        let expected = if matches!(version, 3..=5) && facing.is_some() && !legacy_five {
-            millimetres(saved)
-        } else {
-            millimetres(carriers[0].transform().unwrap().value.into())
-        };
+        let expected = millimetres(saved);
         assert_close(world(&projection, &parent), expected);
     }
 }
@@ -1232,14 +1280,11 @@ fn object_snapshot_with_prefix(carrier: &mut DesignComponentOccurrence, prefix: 
 }
 
 #[test]
-fn an_object_snapshot_with_an_unproven_body_frame_keeps_its_subtree_native() {
-    let (mut carriers, components) = fixture(1);
-    object_snapshot(
-        carriers
-            .iter_mut()
-            .find(|carrier| carrier.record_index == 100)
-            .unwrap(),
-    );
+fn an_object_snapshot_in_a_stream_without_paths_keeps_its_closing_matrix_with_the_assumption() {
+    let (original, components) = fixture(1);
+    let expected = project(&original, &components, &[]);
+    let mut carriers = original.clone();
+    snapshot_of_the_module(&mut carriers);
     let projection = project(&carriers, &components, &[]);
     for chain in [
         &[100][..],
@@ -1251,15 +1296,15 @@ fn an_object_snapshot_with_an_unproven_body_frame_keeps_its_subtree_native() {
         ],
     ] {
         let id = instance(&carriers, chain);
-        assert!(projection
-            .occurrences
-            .iter()
-            .all(|occurrence| occurrence.id != id));
+        assert_close(world(&projection, &id), world(&expected, &id));
     }
-    assert!(projection
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::LocalOccurrenceUnplaced.kind()));
+    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
+    assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrenceObjectPreludeAssumed
+    ));
+    let code = F3dLossCode::LocalOccurrencePathlessPreludeAssumed;
+    assert!(message(&projection, code).starts_with("1 local occurrence(s)"));
 }
 
 fn leaf_path() -> DesignComponentPath {
@@ -1338,7 +1383,8 @@ fn an_object_snapshot_stays_native_when_a_path_of_its_stream_is_not_read_or_not_
     let mut stray = leaf_path();
     stray.elements[0].record_index = 902;
     assert!(unplaced(&project(&carriers, &components, &[stray])));
-    // A stream without any path record.
+    // A path record of the stream that no path form keeps.
+    components.get_mut(STREAM).unwrap().stored_paths = 1;
     assert!(unplaced(&project(&carriers, &components, &[])));
 }
 
@@ -1849,8 +1895,10 @@ fn a_prefix_one_object_snapshot_that_no_path_names_keeps_its_closing_matrix_in_a
 
 #[test]
 fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
-    let (mut carriers, components) = fixture(1);
+    let (mut carriers, mut components) = fixture(1);
     module_with_prefix_one(&mut carriers);
+    // A path record of the stream that no path form keeps.
+    components.get_mut(STREAM).unwrap().stored_paths = 1;
     let projection = project(&carriers, &components, &[]);
     assert!(module_is_unplaced(&projection, &carriers));
     let leaf = instance(
@@ -1866,6 +1914,26 @@ fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
         .iter()
         .all(|occurrence| occurrence.id != leaf));
     assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
+    ));
+}
+
+#[test]
+fn a_prefix_one_object_snapshot_in_a_stream_without_paths_keeps_its_closing_matrix() {
+    let (original, components) = fixture(1);
+    let expected = project(&original, &components, &[]);
+    let mut carriers = original.clone();
+    module_with_prefix_one(&mut carriers);
+    let projection = project(&carriers, &components, &[]);
+    let module = instance(&carriers, &[100]);
+    assert_close(world(&projection, &module), world(&expected, &module));
+    assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathlessPreludeAssumed
+    ));
+    assert!(has(
         &projection,
         F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed
     ));

@@ -22,10 +22,10 @@ pub(super) enum ReadProfile {
     /// The link property, where the target is not a sketch or a feature.
     Native(String),
     Unresolved(String),
-    /// Sub-elements of `whole` that `property` names.
+    /// Sub-elements of `whole` that `selection` names.
     Elements {
         whole: Box<ReadProfile>,
-        property: String,
+        selection: ReadSelection,
     },
 }
 
@@ -34,18 +34,6 @@ impl ReadProfile {
     pub(super) fn whole(&self) -> &Self {
         match self {
             Self::Elements { whole, .. } => whole,
-            whole => whole,
-        }
-    }
-
-    /// The profile that `link` of `property` names, where its object is `whole`.
-    fn linked(whole: Self, property: &PropertyRecord, link: &LinkTarget) -> Self {
-        let named = super::link_selectors(link).next().is_some();
-        match whole {
-            Self::Sketch(_) | Self::Feature(_) if named => Self::Elements {
-                whole: Box::new(whole),
-                property: property.id.clone(),
-            },
             whole => whole,
         }
     }
@@ -218,8 +206,49 @@ impl Links<'_> {
             ReadProfile::Native(property.id.clone())
         };
         match super::scalar_link(property) {
-            Some(link) => ReadProfile::linked(whole, property, link),
+            Some(link) => self.linked_profile(whole, property, link),
             None => whole,
+        }
+    }
+
+    fn linked_profile(
+        &self,
+        whole: ReadProfile,
+        property: &PropertyRecord,
+        link: &LinkTarget,
+    ) -> ReadProfile {
+        let subelements = super::link_selectors(link)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if subelements.is_empty() || link.document().is_some() {
+            return whole;
+        }
+        let Some(object) = link.object() else {
+            return whole;
+        };
+        let Some(target) = self.target(object) else {
+            return whole;
+        };
+        let whole = match whole {
+            ReadProfile::Sketch(_) | ReadProfile::Feature(_) => whole,
+            ReadProfile::Native(_) => match &target {
+                ReadTarget::Sketch { sketch, .. } => ReadProfile::Sketch(sketch.clone()),
+                ReadTarget::Feature(feature) | ReadTarget::Datum(feature) => {
+                    ReadProfile::Feature(feature.clone())
+                }
+            },
+            ReadProfile::Unresolved(_) | ReadProfile::Elements { .. } => return whole,
+        };
+        ReadProfile::Elements {
+            whole: Box::new(whole),
+            selection: ReadSelection {
+                property: property.id.clone(),
+                links: vec![Some(ReadLink {
+                    object: object.to_owned(),
+                    target: Some(target),
+                    subelements,
+                })],
+            },
         }
     }
 
@@ -236,7 +265,12 @@ impl Links<'_> {
                     Some(ReadLink {
                         object: object.to_owned(),
                         target: self.target(object),
-                        subelements: link.subelements().to_vec(),
+                        subelements: link
+                            .subelements()
+                            .iter()
+                            .filter(|name| !name.is_empty())
+                            .cloned()
+                            .collect(),
                     })
                 })
                 .collect(),
@@ -284,7 +318,7 @@ impl Links<'_> {
                     (None, Some(feature)) => ReadProfile::Feature(feature.clone()),
                     (None, None) => ReadProfile::Native(object.to_owned()),
                 };
-                profiles.push(ReadProfile::linked(whole, property, link));
+                profiles.push(self.linked_profile(whole, property, link));
             }
         }
         profiles

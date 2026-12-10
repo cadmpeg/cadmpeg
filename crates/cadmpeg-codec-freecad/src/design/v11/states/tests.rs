@@ -406,3 +406,133 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
         }
     }
 }
+
+#[test]
+fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/freecad_fcstd/fixtures/named_constraint_0.21.2_P12a.FCStd"),
+    )
+    .unwrap();
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    let listed = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|definition| &definition.bodies)
+        .collect::<std::collections::HashSet<_>>();
+    assert!(!listed.is_empty());
+    assert!(ir
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| listed.contains(&body.id)));
+    // The appearance state of the shapes left out is reported, not bound.
+    let code = crate::loss::FreecadLossCode::AppearanceStateNotTransferred
+        .note("")
+        .code;
+    assert!(decoded.report().losses.iter().any(|loss| loss.code == code
+        && loss
+            .message
+            .contains("are not transferred below the design depth")));
+    let records = super::record_ids(&ir.geometry)
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    for binding in &ir.model.appearance_bindings {
+        let value = json::to_value(&binding.target.entity).unwrap();
+        if let Some(id) = value["value"].as_str() {
+            if id.starts_with("fcstd:model:") && !id.contains(":product_definition#") {
+                assert!(records.contains(id), "{id}");
+            }
+        }
+    }
+}
+
+#[test]
+fn current_and_drained_states_close_over_a_shared_point() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let key = "Body:Shape:Body.brp";
+    let mut geometry = state(key, &[("1", 3.0)]);
+    let shared = geometry.points[0].id.clone();
+    let member = topology(&cadmpeg_core::json!({
+        "bodies": [{"id": "fcstd:model:body#Member:Shape:Member.brp:1", "kind": "general"}],
+        "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1", "point": shared}]
+    }));
+    geometry.bodies.extend(member.bodies);
+    geometry.vertices.extend(member.vertices);
+    let carriers = super::carrier_index(&geometry);
+    let mut drained = super::drain(&mut geometry, &std::collections::HashSet::from([key]));
+    super::close_carriers(&ctx, &mut geometry, &carriers).unwrap();
+    for records in drained.values_mut() {
+        super::close_carriers(&ctx, records, &carriers).unwrap();
+    }
+    assert_eq!(geometry.points[0].id, shared);
+    assert_eq!(drained[key].points[0].id, shared);
+}
+
+#[test]
+fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_ir::design::scope::DesignScope;
+    let mut ir = CadIr::empty();
+    ir.geometry = state("Body:Shape:Body.brp", &[("1", 3.0)]);
+    let at = Position::After(Member::Feature(feature("Tip")));
+    ir.design.scopes.push(DesignScope {
+        definition: cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:definition#Document")
+            .unwrap(),
+        current: vec![CurrentState {
+            at: at.clone(),
+            bodies: vec![ir.geometry.bodies[0].id.clone()],
+            poses: std::collections::BTreeMap::default(),
+            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            native_ref: None,
+        }],
+        roots: Vec::default(),
+        active_configuration: None,
+        active_arrangements: std::collections::BTreeSet::default(),
+        occurrences: std::collections::BTreeMap::default(),
+        unproduced: std::collections::BTreeSet::default(),
+        unstated: None,
+    });
+    let base = super::Base::current(
+        &ir,
+        at,
+        &ir.geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let shared = ir.geometry.points[0].id.clone();
+    let mut member = state("Member:Shape:Member.brp", &[]);
+    member.vertices = topology(&cadmpeg_core::json!({
+        "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1%40location1", "point": shared}]
+    })).vertices;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    super::close_carriers(&ctx, &mut member, &super::carrier_index(&ir.geometry)).unwrap();
+    let snapshot = snapshot(member, base.resolved);
+    assert_eq!(snapshot.records.points.len(), 1);
+    for vertex in &snapshot.records.vertices {
+        assert!(snapshot
+            .resolved
+            .records
+            .points
+            .iter()
+            .any(|point| point.id == vertex.point));
+    }
+}

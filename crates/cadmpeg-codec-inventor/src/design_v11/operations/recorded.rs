@@ -20,8 +20,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PathRead, PlaneTarget, SplitTool,
-    Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitTool, Termination,
+    TrimSide,
 };
 
 use super::selections::SketchData;
@@ -258,29 +258,39 @@ fn project(
             origin,
             direction,
             angle,
+            symmetric,
             op,
             ..
         } => FeatureOperation::Revolve(Box::new(new::Revolve {
             profile: selections::state_profile(Some(profile), sketches)?,
             loops: None,
             axis: Some(swept::axis(*origin, *direction)?),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(Dimension::Literal(
-                    Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                ))),
+            span: Some(if *symmetric {
+                Span::Symmetric {
+                    amount: Some(Dimension::Literal(
+                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
+                    )),
+                    measure: Some(SymmetricMeasure::Total),
+                }
+            } else {
+                Span::Between {
+                    start: Box::new(Limit::AtOrigin),
+                    end: Box::new(Limit::Amount(Dimension::Literal(
+                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
+                    ))),
+                }
             }),
             fit: None,
             output: swept::output(*op, Some(true)),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
-        Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(new::Sweep {
+        Operation::Sweep { profile, path, op } => FeatureOperation::Sweep(Box::new(new::Sweep {
             section: new::SweepSection::Profile(selections::state_profile(
                 Some(profile),
                 sketches,
             )?),
-            path: path_selection(path)?,
+            path: selections::path_read(path)?,
             controls: new::SweepControls {
                 orientation: None,
                 twist: None,
@@ -294,7 +304,7 @@ fn project(
                 end: None,
             },
             transition: None,
-            output: swept::output(BodyBoolean::NewBody, Some(true)),
+            output: swept::output(*op, Some(true)),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
@@ -343,7 +353,12 @@ fn project(
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
-        Operation::Shell { removed, thickness } => dressup::shell(removed, *thickness)?,
+        Operation::Shell {
+            removed,
+            thickness,
+            direction,
+            overrides,
+        } => dressup::shell(removed, *thickness, *direction, overrides)?,
         Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
         Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
         Operation::MoveFaces {
@@ -504,10 +519,6 @@ fn plane_of(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Plane>,
 > {
     swept::plane(target.plane, target.native.as_str(), Some(target.source))
-}
-
-fn path_selection(path: &PathRead) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
-    selections::path_read(path)
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

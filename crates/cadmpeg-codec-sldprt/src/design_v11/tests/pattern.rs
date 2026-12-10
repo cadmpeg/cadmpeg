@@ -22,6 +22,9 @@ use super::{
 };
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
+use crate::records::{
+    FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+};
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::PatternOperands;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
@@ -29,11 +32,16 @@ use crate::resolved_features::walked_patterns::WalkedPatterns;
 /// What the objects of a pattern store, besides what its record states.
 #[derive(Default)]
 struct Stored<'a> {
+    property_seeds: Option<&'a str>,
+    operand_seed: bool,
     operands: PatternOperands<'a>,
     /// The names of its seed list.
     seeds: Vec<Option<&'a str>>,
     /// The tail of its axis: a value, a point in metres and a direction.
     axis: Option<[f64; 7]>,
+    plane_source: bool,
+    /// One face the pattern's object stores.
+    face: bool,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -48,8 +56,14 @@ fn pattern(
         .iter()
         .map(|(name, text)| [r#"<Dimension Name=""#, name, r#"">"#, text, "</Dimension>"].concat())
         .collect::<String>();
+    let property = stored
+        .property_seeds
+        .map(|value| format!(r#" Seeds="{value}""#))
+        .unwrap_or_default();
     let history = [
-        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30">"#,
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30""#,
+        &property,
+        ">",
         &dimensions,
         "</Feature></Keywords>",
     ]
@@ -57,7 +71,15 @@ fn pattern(
     let ir = part_with_history(
         history.as_bytes(),
         &[
-            ("moProfileFeature_c", "Sketch1", 8),
+            (
+                if stored.plane_source {
+                    "moRefPlane_c"
+                } else {
+                    "moProfileFeature_c"
+                },
+                "Sketch1",
+                8,
+            ),
             (class, "Pattern1", 30),
         ],
     );
@@ -67,6 +89,30 @@ fn pattern(
         ir.tolerances.linear,
     )
     .unwrap();
+    let face = stored.face;
+    let mut native = native;
+    if face {
+        let feature_ref = native.feature_histories[0].features[1].id.clone();
+        native.feature_input_lanes[0]
+            .surface_selections
+            .push(FeatureInputSurfaceSelection {
+                id: "face:1".into(),
+                parent: "lane".into(),
+                ordinal: 1,
+                offset: 1,
+                selector: 0,
+                kind: FeatureInputSurfaceSelectionKind::Component,
+                object_name_ref: "name".into(),
+                feature_ref,
+                producer_feature_refs: Vec::new(),
+                terminal_feature_ref: None,
+                components: vec![FeatureInputComponentPathEntry {
+                    instance: Some(1),
+                    type_signature: [0; 12].into(),
+                    local_id: Some(1),
+                }],
+            });
+    }
     let list = SeedList {
         at: 40,
         pattern: Some("Pattern1".into()),
@@ -83,7 +129,18 @@ fn pattern(
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
     let record = &native.feature_histories[0].features[1];
-    objects.patterns.insert(record.id.clone(), stored.operands);
+    let mut operands = stored.operands;
+    if stored.plane_source {
+        operands
+            .plane_sources
+            .push(&native.feature_histories[0].features[0]);
+    }
+    if stored.operand_seed {
+        operands
+            .seeds
+            .push(&native.feature_histories[0].features[0]);
+    }
+    objects.patterns.insert(record.id.clone(), operands);
     let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);
     let feature = timeline_feature(&timeline, "Pattern1");
     let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
@@ -96,12 +153,23 @@ fn pattern(
     assert!(typed.operations.iter().any(|note| note.code
         == SldprtLossCode::DesignOperandUnread.kind()
         && note.message.contains(feature.id.as_str())));
+    if class != "moMirrorSolid_c"
+        && stored.seeds.is_empty()
+        && !stored.operand_seed
+        && stored.property_seeds.is_none()
+    {
+        assert!(typed.operations.iter().any(|note| note.code
+            == SldprtLossCode::DesignOperandUnread.kind()
+            && note.message.contains("the seeds of a pattern")));
+    }
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })));
+    // A stored face the pattern's object names by its native local identity
+    // is one more pick named natively.
     assert_eq!(
         super::dressup::named_natively(feature, &typed),
-        usize::from(native)
+        usize::from(native) + usize::from(face)
     );
     let parameter = |name: &str| entries.owned(&feature.id, name).unwrap().clone();
     let sketch = &timeline_feature(&timeline, "Sketch1").id;
@@ -412,4 +480,112 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
     assert_eq!(parameter.kind, Some(ValueKind::Integer));
     assert_eq!(parameter.value, Some(ParameterValue::Integer(6)));
     assert_no_design_findings(&ir);
+}
+
+#[test]
+fn a_mirror_plane_names_its_datum() {
+    let stored = Stored {
+        plane_source: true,
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("one datum input");
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("datum selection");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named datum");
+        };
+        assert_eq!(
+            picks.as_slice()[0].target,
+            PickTarget::FeatureResult(datum.clone())
+        );
+        assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+    });
+}
+
+#[test]
+fn a_mirror_plane_keeps_its_stored_face_over_a_datum() {
+    let stored = Stored {
+        plane_source: true,
+        face: true,
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("one plane input");
+        };
+        if let Some(InputReference::Picks(selection)) = &input.reference {
+            if let Picks::Named(picks) = &selection.picks {
+                assert!(picks
+                    .as_slice()
+                    .iter()
+                    .all(|pick| pick.target != PickTarget::FeatureResult(datum.clone())));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_walked_seed_list_selects_the_preceding_feature() {
+    pattern(
+        "moLPattern_c",
+        &[],
+        Stored {
+            seeds: vec![Some("Sketch1")],
+            ..Stored::default()
+        },
+        assert_sketch_seed,
+    );
+}
+
+fn assert_sketch_seed(pattern: &Pattern, sketch: &FeatureId, _: &dyn Fn(&str) -> ParameterId) {
+    let Picks::Named(picks) = &seeds(pattern).picks else {
+        panic!("expected named seeds");
+    };
+    assert!(matches!(picks.as_slice(), [pick]
+        if pick.target == PickTarget::FeatureResult(sketch.clone())));
+}
+
+#[test]
+fn an_operand_seed_selects_the_preceding_feature() {
+    pattern(
+        "moLPattern_c",
+        &[],
+        Stored {
+            operand_seed: true,
+            ..Stored::default()
+        },
+        assert_sketch_seed,
+    );
+}
+
+#[test]
+fn a_seeds_property_selects_the_preceding_feature() {
+    pattern(
+        "moLPattern_c",
+        &[],
+        Stored {
+            property_seeds: Some("8"),
+            ..Stored::default()
+        },
+        assert_sketch_seed,
+    );
+}
+
+#[test]
+fn patterns_without_a_seed_source_report_unread_seeds() {
+    for class in ["moLPattern_c", "moMirrorPattern_c"] {
+        pattern(class, &[], Stored::default(), |pattern, _, _| {
+            assert_eq!(seeds(pattern).picks, Picks::Unread);
+        });
+    }
 }

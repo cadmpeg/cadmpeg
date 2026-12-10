@@ -1306,6 +1306,7 @@ fn against_edge_chains(
                     direction: UseDirection::traversed(coedge.sense),
                     tolerance: topology_edge_explicit_tolerance(&index, edge),
                     owner: coedge.id.as_str(),
+                    coedge: Some(coedge),
                 }
                 .orientation(&coedge.pcurves)
             })
@@ -1829,6 +1830,64 @@ fn placed_surface(
     }
 }
 
+/// `ir` with each surface stated as a basis under a placement restated as the
+/// surface the placement maps its basis to, where that surface keeps the
+/// parameters of the basis, so that the parameter curves of its faces stay
+/// as they are. A placement that changes the parameters, or that is
+/// singular, stays for the writer to refuse.
+pub(super) fn resolve_placed_surfaces(ir: &CadIr) -> Cow<'_, CadIr> {
+    let resolved = ir
+        .geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, surface)| match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Transformed(placed)),
+                ..
+            } => restated_placed_surface(placed.basis(), *placed.transform())
+                .ok()
+                .map(|solved| (index, solved)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if resolved.is_empty() {
+        return Cow::Borrowed(ir);
+    }
+    let mut owned = ir.clone();
+    for (index, solved) in resolved {
+        match &mut owned.geometry.surfaces[index].geometry {
+            SurfaceGeometry::Procedural { cache, .. } => *cache = Some(solved),
+            SurfaceGeometry::Solved(geometry) => *geometry = solved,
+        }
+    }
+    Cow::Owned(owned)
+}
+
+/// The solved surface that `basis` placed by `transform` is, with the
+/// parameters of `basis`; or why the writer does not restate it. A basis that
+/// is itself placed is placed by the composed transform.
+pub(super) fn restated_placed_surface(
+    basis: &SolvedSurfaceGeometry,
+    transform: Transform,
+) -> Result<SolvedSurfaceGeometry, &'static str> {
+    let (mut basis, mut composed) = (basis, transform);
+    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
+        composed = composed
+            .compose(*placed.transform())
+            .map_err(|_| "is under a placement that composes to a non-finite transform")?;
+        basis = placed.basis();
+    }
+    if Linear::of(composed).singular() {
+        return Err("is under a singular transform");
+    }
+    match placed_solved_surface(basis, composed) {
+        Ok((solved, map)) if map == UvMap::IDENTITY => Ok(solved),
+        _ => Err("is under a placement that changes the parameters of its basis"),
+    }
+}
+
 fn placed_solved_surface(
     geometry: &SolvedSurfaceGeometry,
     transform: Transform,
@@ -1922,7 +1981,7 @@ fn placed_solved_surface(
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let (axis, reference, scale, turn) = revolved(torus.frame())?;
-            let torus = TorusSurface::try_new(
+            let placed = TorusSurface::try_new(
                 placed_point(transform, torus.center())?,
                 axis,
                 reference,
@@ -1930,8 +1989,15 @@ fn placed_solved_surface(
                 torus.minor_radius().get() * scale,
             )
             .map_err(invalid)?;
+            let placed = TorusSurface::with_parameter_frame_reversed(
+                placed.center(),
+                *placed.frame(),
+                placed.major_radius(),
+                placed.minor_radius(),
+                torus.parameter_frame_reversed(),
+            );
             Ok((
-                SolvedSurfaceGeometry::Torus(torus),
+                SolvedSurfaceGeometry::Torus(placed),
                 UvMap::scaled(turn, 1.0),
             ))
         }

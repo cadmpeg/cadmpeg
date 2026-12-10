@@ -940,16 +940,25 @@ pub(super) fn project(
                         rollback: None,
                         placement: None,
                     });
-                ir.design.scopes.push(DesignScope {
-                    definition: root.clone(),
-                    roots: vec![container],
-                    unstated: None,
-                    active_configuration: None,
-                    active_arrangements: BTreeSet::new(),
-                    occurrences: BTreeMap::new(),
-                    current: Vec::new(),
-                    unproduced: BTreeSet::new(),
-                });
+                if let Some(scope) = ir
+                    .design
+                    .scopes
+                    .iter_mut()
+                    .find(|scope| &scope.definition == root)
+                {
+                    scope.roots.push(container);
+                } else {
+                    ir.design.scopes.push(DesignScope {
+                        definition: root.clone(),
+                        roots: vec![container],
+                        unstated: None,
+                        active_configuration: None,
+                        active_arrangements: BTreeSet::new(),
+                        occurrences: BTreeMap::new(),
+                        current: Vec::new(),
+                        unproduced: BTreeSet::new(),
+                    });
+                }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
                 "assembly relation container identity is invalid: {reason}"

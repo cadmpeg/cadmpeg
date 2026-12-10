@@ -32,7 +32,7 @@ fn coincident_members_have_one_identity_match_with_conflicting_directions() {
         ]],
     )
     .unwrap();
-    assert!(selected.coincident);
+    assert!(selected.assumptions.coincident);
     assert!(selected.identity_unique);
     assert_eq!(selected.regions.len(), 1);
 }

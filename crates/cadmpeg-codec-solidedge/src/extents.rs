@@ -13,7 +13,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
@@ -25,8 +25,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
@@ -55,6 +54,8 @@ const ANGLE_AFTER_NAME: usize = 212;
 
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
+const KIND_THROUGH_NEXT: f64 = 14.0;
+const KIND_FROM_TO: f64 = 15.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
@@ -234,6 +235,13 @@ fn extrude(
     profile: &Profile,
 ) -> Result<FeatureOperation, String> {
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
+    if is(kind, KIND_FROM_TO) {
+        return Err(
+            "the extent runs between two limiting planes (kind 15); the planes are \
+                    not read"
+                .to_owned(),
+        );
+    }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let both = is(side, SIDE_BOTH);
     let against = is(side, SIDE_AGAINST);
@@ -258,17 +266,20 @@ fn extrude(
                 end: Box::new(Limit::Amount(amount)),
             }
         }
-    } else if is(kind, KIND_THROUGH_ALL) {
-        Span::Between {
-            start: Box::new(if both {
+    } else if is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT) {
+        let limit = || {
+            if is(kind, KIND_THROUGH_ALL) {
                 Limit::ThroughAll
             } else {
-                Limit::AtOrigin
-            }),
-            end: Box::new(Limit::ThroughAll),
+                Limit::Next
+            }
+        };
+        Span::Between {
+            start: Box::new(if both { limit() } else { Limit::AtOrigin }),
+            end: Box::new(limit()),
         }
     } else {
-        return Err(format!("the extent kind {kind} is not 13 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile_selection(&profile.id)?,
@@ -453,7 +464,7 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
 }
 
 /// The sketch `owner` owns, with sample points of its curves.
-fn profile_of(ir: &CadIr, owner: &cadmpeg_ir::design::ids::FeatureId) -> Option<Profile> {
+fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
     let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
         return None;

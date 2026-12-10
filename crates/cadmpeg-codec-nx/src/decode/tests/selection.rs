@@ -438,7 +438,7 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
             for entity in $arena {
                 let provenance = annotations
                     .provenance
-                    .get(&entity.id.to_string())
+                    .get(entity.id.as_str())
                     .expect("annotation provenance");
                 assert!(provenance.stream().starts_with("nx:"));
                 assert!(provenance.tag.is_some());
@@ -460,12 +460,12 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
     let unknowns = ir.native_unknowns("nx").unwrap();
     assert_arena_annotations!(&unknowns);
 
-    let point_note = &annotations.exactness()[&ir.geometry.points[0].id.to_string()];
+    let point_note = &annotations.exactness()[ir.geometry.points[0].id.as_str()];
     assert_eq!(point_note.entity(), Exactness::ByteExact);
     assert_eq!(point_note.fields()["position"], Exactness::Derived);
-    let surface_note = &annotations.exactness()[&ir.geometry.surfaces[0].id.to_string()];
+    let surface_note = &annotations.exactness()[ir.geometry.surfaces[0].id.as_str()];
     assert_eq!(surface_note.fields()["geometry"], Exactness::Derived);
-    let curve_note = &annotations.exactness()[&ir.geometry.curves[0].id.to_string()];
+    let curve_note = &annotations.exactness()[ir.geometry.curves[0].id.as_str()];
     assert_eq!(curve_note.fields()["geometry"], Exactness::Derived);
     for id in [
         ir.geometry.vertices[0].id.to_string(),
@@ -473,7 +473,7 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
         ir.geometry.faces[0].id.to_string(),
     ] {
         assert_eq!(
-            annotations.exactness()[&id].fields()["tolerance"],
+            annotations.exactness()[id.as_str()].fields()["tolerance"],
             Exactness::Derived
         );
     }
@@ -877,6 +877,37 @@ fn decode_refuses_jpeg_preview_asset_copy_when_retained_budget_is_exhausted() {
 }
 
 #[test]
+fn decode_refuses_model_view_asset_copy_when_retained_budget_is_exhausted() {
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let preview = [
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xb9,
+        0x00, 0xf7, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
+    ];
+    let file = prt_with_named_payloads(&[("/Root/images/model_views/Front", preview.to_vec())]);
+    let error = cadmpeg_test_support::refusal::resource_limit_at(
+        ResourceDimension::RetainedBytes,
+        "retain NX JPEG model-view asset",
+        |cap| {
+            let mut options = DecodeOptions::default();
+            options.policy.limits.max_retained_bytes = cap;
+            NxCodec
+                .decode(&mut Cursor::new(&file), &options)
+                .map_err(|error| match error {
+                    cadmpeg_ir::DecodeFailure::Codec(error) => error,
+                    error => panic!("unexpected decode refusal: {error}"),
+                })
+        },
+    );
+    assert!(matches!(
+        error,
+        cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.dimension == ResourceDimension::RetainedBytes
+                && limit.operation == "retain NX JPEG model-view asset"
+    ));
+}
+
+#[test]
 fn decode_refuses_indexed_object_model_record_copy_when_retained_budget_is_exhausted() {
     use cadmpeg_core::decode::ResourceDimension;
 
@@ -1097,6 +1128,8 @@ fn inspect_classifies_named_container_streams() {
         ("/Root/UG_PART/LastSavedToggleInfoStream", vec![6]),
         ("/Root/images/preview", vec![7]),
         ("/Root/materialsTif/Steel", vec![8]),
+        ("/Root/images/model_views/Front", vec![13]),
+        ("/Root/images/model_views/a/b", vec![14]),
         ("/Root/part/arrangements", vec![9]),
         ("/Root/part/attrs", vec![10]),
         ("/Root/qafmetadata", vec![11]),
@@ -1123,6 +1156,8 @@ fn inspect_classifies_named_container_streams() {
         "save-toggle-info"
     );
     assert_eq!(roles["/Root/images/preview"], "preview-image");
+    assert_eq!(roles["/Root/images/model_views/Front"], "image");
+    assert_eq!(roles["/Root/images/model_views/a/b"], "named-opaque-stream");
     assert_eq!(roles["/Root/materialsTif/Steel"], "material-texture");
     assert_eq!(roles["/Root/part/arrangements"], "arrangements");
     assert_eq!(roles["/Root/part/attrs"], "part-attributes");

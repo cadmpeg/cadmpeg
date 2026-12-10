@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, project, revolved, surface_point, traced,
-    ParamMap,
+    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project, projected_pcurve,
+    revolved, surface_point, traced, ParamMap,
 };
-use crate::brep::{Catalog, NurbsCurveRecord};
+use crate::brep::{
+    AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
+    NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord, ShellRecord, SurfaceKind,
+};
 
 /// Distance within which an exact rational form reproduces its analytic
 /// point.
@@ -131,4 +134,422 @@ fn a_cube_converts_with_exact_planar_trims() {
         }
     }
     assert_eq!(ParamMap::Identity.apply(1.25), 1.25);
+}
+
+/// A bilinear patch whose `v = 1` side collapses to an apex, bounded by
+/// three line edges and an edge with no curve at the apex whose pcurve is
+/// `apex_pcurve`.
+fn apex_patch(apex_pcurve: Option<[[f64; 2]; 2]>) -> Brep {
+    let [origin, corner, apex] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]];
+    let line = |points: Vec<[f64; 3]>| NurbsCurveRecord {
+        order: 2,
+        points,
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let pcurve = |points: Vec<[f64; 2]>| NurbsCurveRecord {
+        order: 2,
+        points,
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let edge = |vertices: [usize; 2], curve: Option<usize>| EdgeRecord {
+        vertices,
+        curve: curve.map(|curve| (Catalog::Nurbs, curve)),
+        range: if curve.is_some() {
+            [0.0, 1.0]
+        } else {
+            [0.0, 0.0]
+        },
+        same_sense: true,
+        tolerance: None,
+    };
+    let mut nurbs_pcurves = vec![
+        pcurve(vec![[0.0, 0.0], [1.0, 0.0]]),
+        pcurve(vec![[1.0, 0.0], [1.0, 1.0]]),
+        pcurve(vec![[0.0, 1.0], [0.0, 0.0]]),
+    ];
+    let apex_use = apex_pcurve.map(|points| {
+        nurbs_pcurves.push(pcurve(points.to_vec()));
+        (Catalog::Nurbs, nurbs_pcurves.len() - 1)
+    });
+    let oriented = |edge: usize, pcurve: Option<usize>| OrientedEdgeRecord {
+        edge,
+        orientation: true,
+        pcurve: pcurve.map(|pcurve| (Catalog::Nurbs, pcurve)),
+    };
+    Brep {
+        vertices: vec![origin, corner, apex],
+        edges: vec![
+            edge([0, 1], Some(0)),
+            edge([1, 2], Some(1)),
+            edge([2, 2], None),
+            edge([2, 0], Some(2)),
+        ],
+        oriented_edges: vec![
+            oriented(0, Some(0)),
+            oriented(1, Some(1)),
+            OrientedEdgeRecord {
+                edge: 2,
+                orientation: true,
+                pcurve: apex_use,
+            },
+            oriented(3, Some(2)),
+        ],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0, 1, 2, 3],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![NurbsSurfaceRecord {
+            u_order: 2,
+            v_order: 2,
+            u_count: 2,
+            v_count: 2,
+            u_form: Form::Open,
+            v_form: Form::Open,
+            points: vec![origin, apex, corner, apex],
+            weights: vec![1.0; 4],
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        }],
+        nurbs_curves: vec![
+            line(vec![origin, corner]),
+            line(vec![corner, apex]),
+            line(vec![apex, origin]),
+        ],
+        nurbs_pcurves,
+        tolerance: 1e-7,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    }
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_pcurve_stays_at_its_vertex_is_degenerate() {
+    let converted = nurbs_only(&apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]))).expect("convert");
+    let edge = &converted.brep.edges[2];
+    assert_eq!(edge.vertices, [2, 2]);
+    assert_eq!(edge.curve, Some((Catalog::Nurbs, 2)));
+    assert_eq!(edge.range, [0.0, 1.0]);
+    assert_eq!(
+        converted.brep.nurbs_curves[2].points,
+        vec![[0.5, 1.0, 0.0], [0.5, 1.0, 0.0]]
+    );
+    assert!(converted.trimmed);
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_pcurve_leaves_its_vertex_is_refused() {
+    let refused = nurbs_only(&apex_patch(Some([[1.0, 0.5], [0.0, 0.5]])));
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_and_no_pcurve_is_refused() {
+    let refused = nurbs_only(&apex_patch(None));
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_between_two_vertices_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.edges[2].vertices = [1, 2];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    let last = brep.nurbs_pcurves.len() - 1;
+    brep.nurbs_pcurves[last] = NurbsCurveRecord {
+        order: 2,
+        points: vec![[1.0, 1.0], [0.97, 0.5], [0.94, 1.0], [0.0, 1.0]],
+        weights: vec![1.0; 4],
+        knots: vec![0.0, 0.0, 0.01, 0.02, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_on_a_side_that_does_not_collapse_is_refused() {
+    let mut brep = apex_patch(Some([[0.5, 0.0], [0.5, 0.0]]));
+    brep.vertices[2] = [0.5, 0.0, 0.0];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_and_no_oriented_edge_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.oriented_edges[2].edge = 0;
+    brep.loops[0].oriented_edges = vec![0, 1, 3];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_oriented_edge_is_in_no_loop_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.loops[0].oriented_edges = vec![0, 1, 3];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_and_one_use_that_leaves_its_vertex_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.nurbs_pcurves.push(NurbsCurveRecord {
+        order: 2,
+        points: vec![[1.0, 0.5], [0.0, 0.5]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    });
+    brep.oriented_edges.push(OrientedEdgeRecord {
+        edge: 2,
+        orientation: true,
+        pcurve: Some((Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)),
+    });
+    brep.loops[0].oriented_edges.push(4);
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.oriented_edges[0].pcurve = None;
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+/// A line pcurve between two record-parameter points.
+fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
+    NurbsCurveRecord {
+        order: 2,
+        points: vec![from, to],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    }
+}
+
+/// A cone about +Z through the origin, of radius 1 at `v = 0` and half
+/// angle 45 degrees: its apex is at `v = -1`, the point `(0, 0, -1)`.
+fn unit_cone() -> AnalyticSurface {
+    AnalyticSurface {
+        kind: SurfaceKind::Cone,
+        frame: Frame {
+            position: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            ref_direction: [1.0, 0.0, 0.0],
+        },
+        params: vec![1.0, std::f64::consts::FRAC_PI_4],
+        profile: None,
+    }
+}
+
+/// A sphere of radius 2 about the origin with its poles on Z.
+fn sphere_of_two() -> AnalyticSurface {
+    AnalyticSurface {
+        kind: SurfaceKind::Sphere,
+        frame: Frame {
+            position: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            ref_direction: [1.0, 0.0, 0.0],
+        },
+        params: vec![2.0],
+        profile: None,
+    }
+}
+
+#[test]
+fn a_pcurve_at_the_apex_of_a_cone_stays_at_the_apex() {
+    let tau = std::f64::consts::TAU;
+    let apex = line_pcurve([tau, -1.0], [0.0, -1.0]);
+    assert!(on_pole_circle(&unit_cone(), &apex, [0.0, 0.0, -1.0], 1e-9));
+    let below = line_pcurve([tau, -0.5], [0.0, -0.5]);
+    assert!(!on_pole_circle(
+        &unit_cone(),
+        &below,
+        [0.0, 0.0, -1.0],
+        1e-9
+    ));
+    let slanted = line_pcurve([tau, -1.0], [0.0, -0.9]);
+    assert!(!on_pole_circle(
+        &unit_cone(),
+        &slanted,
+        [0.0, 0.0, -1.0],
+        1e-9
+    ));
+    assert!(!on_pole_circle(&unit_cone(), &apex, [0.0, 0.0, -0.9], 1e-9));
+}
+
+#[test]
+fn a_pcurve_at_the_pole_of_a_sphere_stays_at_the_pole() {
+    let (tau, quarter) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
+    let pole = line_pcurve([0.0, quarter], [tau, quarter]);
+    assert!(on_pole_circle(
+        &sphere_of_two(),
+        &pole,
+        [0.0, 0.0, 2.0],
+        1e-9
+    ));
+    let south = line_pcurve([0.0, -quarter], [tau, -quarter]);
+    assert!(on_pole_circle(
+        &sphere_of_two(),
+        &south,
+        [0.0, 0.0, -2.0],
+        1e-9
+    ));
+    let latitude = line_pcurve([0.0, 1.5], [tau, 1.5]);
+    assert!(!on_pole_circle(
+        &sphere_of_two(),
+        &latitude,
+        [0.0, 0.0, 2.0],
+        1e-9
+    ));
+}
+
+#[test]
+fn a_record_pcurve_with_a_stray_end_point_keeps_its_projection_on_one_branch() {
+    let pi = std::f64::consts::PI;
+    let on_sphere = |u: f64, v: f64| {
+        [
+            2.0 * v.cos() * u.cos(),
+            2.0 * v.cos() * u.sin(),
+            2.0 * v.sin(),
+        ]
+    };
+    let edge = NurbsCurveRecord {
+        order: 2,
+        points: vec![on_sphere(-0.5, 0.3), on_sphere(0.5, 0.3)],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    // The first point is the antipode of the edge's start: half a turn
+    // round and the latitude negated.
+    let guide = NurbsCurveRecord {
+        order: 2,
+        points: vec![[pi - 0.5, -0.3], [-0.5, 0.3], [0.5, 0.3]],
+        weights: vec![1.0; 3],
+        knots: vec![0.0, 0.0, 1e-3, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let identity = [ParamMap::Identity, ParamMap::Identity];
+    let pcurve = projected_pcurve(
+        &sphere_of_two(),
+        &guide,
+        &edge,
+        [0.0, 1.0],
+        true,
+        &identity,
+        1e-9,
+    )
+    .expect("pcurve");
+    for point in &pcurve.points {
+        assert!((-0.5 - 1e-6..=0.5 + 1e-6).contains(&point[0]), "{point:?}");
+    }
+    let start = evaluate(&pcurve, 0.0).expect("start");
+    assert!((start[0] + 0.5).abs() < 1e-9, "{start:?}");
+}
+
+#[test]
+fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
+    let tau = std::f64::consts::TAU;
+    let on_sphere = |u: f64, v: f64| {
+        [
+            2.0 * v.cos() * u.cos(),
+            2.0 * v.cos() * u.sin(),
+            2.0 * v.sin(),
+        ]
+    };
+    let vertices = vec![
+        on_sphere(-0.5, 0.3),
+        on_sphere(0.5, 0.3),
+        on_sphere(0.0, -0.3),
+    ];
+    let line = |from: usize, to: usize| NurbsCurveRecord {
+        order: 2,
+        points: vec![vertices[from], vertices[to]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let edge = |from: usize, to: usize, curve: usize| EdgeRecord {
+        vertices: [from, to],
+        curve: Some((Catalog::Nurbs, curve)),
+        range: [0.0, 1.0],
+        same_sense: true,
+        tolerance: None,
+    };
+    let oriented = |edge: usize| OrientedEdgeRecord {
+        edge,
+        orientation: true,
+        pcurve: Some((Catalog::Nurbs, edge)),
+    };
+    // The third record pcurve lies one turn round from the other two.
+    let brep = Brep {
+        nurbs_curves: vec![line(0, 1), line(1, 2), line(2, 0)],
+        edges: vec![edge(0, 1, 0), edge(1, 2, 1), edge(2, 0, 2)],
+        vertices,
+        oriented_edges: vec![oriented(0), oriented(1), oriented(2)],
+        nurbs_pcurves: vec![
+            line_pcurve([-0.5, 0.3], [0.5, 0.3]),
+            line_pcurve([0.5, 0.3], [0.0, -0.3]),
+            line_pcurve([tau, -0.3], [tau - 0.5, 0.3]),
+        ],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0, 1, 2],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Analytic, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        analytic_surfaces: vec![sphere_of_two()],
+        tolerance: 1e-7,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("convert");
+    assert!(converted.trimmed);
+    let out = converted.brep;
+    let knots = &out.nurbs_surfaces[0].u_knots;
+    let width = knots.last().expect("knot") - knots.first().expect("knot");
+    assert!(width < 1.1, "the surface spans {width} in U");
+    for (before, after) in [(0, 1), (1, 2), (2, 0)] {
+        let end = *out.nurbs_pcurves[before].points.last().expect("point");
+        let start = out.nurbs_pcurves[after].points[0];
+        assert!(
+            (end[0] - start[0]).abs() < 1e-6 && (end[1] - start[1]).abs() < 1e-6,
+            "pcurve {before} ends at {end:?}, pcurve {after} starts at {start:?}"
+        );
+    }
 }

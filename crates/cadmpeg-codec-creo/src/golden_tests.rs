@@ -97,11 +97,11 @@ fn geometry_depth_agrees_with_full_depth() {
 fn geometry_depth_omits_native_arenas() {
     let mut full_arenas = 0;
     for (name, bytes) in harness().fixture_inputs() {
-        let decode = |depth| {
+        let decode = |depth: cadmpeg_core::decode::DecodeDepth| {
             CreoCodec.decode(
                 &mut Cursor::new(bytes.clone()),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

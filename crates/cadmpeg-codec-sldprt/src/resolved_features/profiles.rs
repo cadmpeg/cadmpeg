@@ -627,6 +627,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         let mut objects = native_features
             .iter()
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
             .filter_map(|feature| {
                 let start = names.of(feature).map(|name| name.offset).or_else(|| {
                     markers_by_feature
@@ -789,8 +790,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             ) else {
                 continue;
             };
-            let entity_start = sketch_entities.len();
             if dimensioned_rectangle.is_some() {
+                let entity_start = sketch_entities.len();
                 let points = markers
                     .iter()
                     .filter_map(|marker| {
@@ -899,32 +900,38 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     };
                     lines.push((entity_id, curve, vertex, start, end));
                 }
+                let mut crossing = false;
                 let profile = if let Some(profile) =
                     complete_ordered_compact_line_profile(ctx, &lines, markers.len())?
                 {
-                    let mut projected = Vec::new();
-                    let mut complete = true;
+                    let segments = lines
+                        .iter()
+                        .map(|line| (line.3, line.4))
+                        .collect::<Vec<_>>();
+                    let shape = compact_loop(&segments);
+                    let projected_start = sketch_entities.len();
                     for (entity_id, marker, vertex, start, end) in lines {
                         let Ok(geometry) =
                             SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end })
                         else {
-                            complete = false;
-                            break;
+                            continue;
                         };
-                        let entity = profile_entity(
+                        sketch_entities.push(profile_entity(
                             entity_id,
                             &sketch_id,
                             geometry,
                             Some(marker.id()),
                             Some([marker.id(), vertex.id()]),
-                        );
-                        projected.push(entity);
+                        ));
                     }
-                    if !complete {
-                        continue;
+                    if shape != CompactLoop::Rejected
+                        && sketch_entities.len() - projected_start == segments.len()
+                    {
+                        crossing = shape == CompactLoop::Crossing;
+                        profile
+                    } else {
+                        Vec::new()
                     }
-                    sketch_entities.extend(projected);
-                    profile
                 } else {
                     let Some(points) = markers
                         .iter()
@@ -948,6 +955,13 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                     else {
                         continue;
                     };
+                    let entity_start = sketch_entities.len();
+                    let segments = corners
+                        .iter()
+                        .enumerate()
+                        .map(|(index, start)| (*start, corners[(index + 1) % corners.len()]))
+                        .collect::<Vec<_>>();
+                    let shape = compact_loop(&segments);
                     let mut profile = Vec::new();
                     for (index, start) in corners.iter().enumerate() {
                         let end = corners[(index + 1) % corners.len()];
@@ -980,21 +994,35 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                         );
                         sketch_entities.push(entity);
                     }
+                    if profile.is_empty() {
+                        sketch_entities.truncate(entity_start);
+                        losses.push(crate::loss::SldprtLossCode::SketchProfileRejected.note(
+                            format!("Sketch {sketch_id} profile is not a simple closed line loop"),
+                        ));
+                        continue;
+                    }
+                    if profile.len() != corners.len() || shape == CompactLoop::Rejected {
+                        profile.clear();
+                    } else {
+                        crossing = shape == CompactLoop::Crossing;
+                    }
                     profile
                 };
                 let mut sketch = sketch;
                 if profile.is_empty() {
-                    let error = "sketch profile chain must be nonempty";
-                    sketch_entities.truncate(entity_start);
                     losses.push(
                         crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                            "Sketch {sketch_id} profile was not transferred: {error}"
+                            "Sketch {sketch_id} profile is not a simple closed line loop"
                         )),
                     );
-                    continue;
+                } else {
+                    if crossing {
+                        losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
+                            format!("Sketch {sketch_id} profile crosses itself and is kept"),
+                        ));
+                    }
+                    sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
                 }
-                let profiles = vec![profile];
-                sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
                 sketches.push(sketch);
                 record_component_marker_coordinates(&mut nodes[feature_index], component);
                 plane_bindings.record(&sketch_id, binding);
@@ -1028,6 +1056,12 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             {
                 continue;
             }
+            let segments = points
+                .iter()
+                .enumerate()
+                .map(|(index, (_, start))| (*start, points[(index + 1) % points.len()].1))
+                .collect::<Vec<_>>();
+            let shape = compact_loop(&segments);
             let mut profile = Vec::new();
             for (index, (marker, start)) in points.iter().enumerate() {
                 let end = points[(index + 1) % points.len()].1;
@@ -1051,18 +1085,20 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 sketch_entities.push(entity);
             }
             let mut sketch = sketch;
-            if profile.is_empty() {
-                let error = "sketch profile chain must be nonempty";
-                sketch_entities.truncate(entity_start);
+            if profile.len() != points.len() || shape == CompactLoop::Rejected {
                 losses.push(
                     crate::loss::SldprtLossCode::SketchProfileRejected.note(format!(
-                        "Sketch {sketch_id} profile was not transferred: {error}"
+                        "Sketch {sketch_id} profile is not a simple closed line loop"
                     )),
                 );
-                continue;
+            } else {
+                if shape == CompactLoop::Crossing {
+                    losses.push(crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(
+                        format!("Sketch {sketch_id} profile crosses itself and is kept"),
+                    ));
+                }
+                sketch.profiles = vec![profile].try_into().map_err(CodecError::malformed)?;
             }
-            let profiles = vec![profile];
-            sketch.profiles = profiles.try_into().map_err(CodecError::malformed)?;
             sketches.push(sketch);
             record_component_marker_coordinates(&mut nodes[feature_index], component);
             plane_bindings.record(&sketch_id, binding);
@@ -1070,6 +1106,49 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         }
     }
     Ok(plane_bindings)
+}
+
+/// How a closed compact line loop reads from its stored segments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactLoop {
+    /// Fewer than three segments, or a segment without finite length.
+    Rejected,
+    Simple,
+    /// A closed loop whose stored coordinates cross; the record states the
+    /// segments and their order, so the profile is kept.
+    Crossing,
+}
+
+fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
+    const CROSSING_DISTANCE_TOLERANCE: f64 = 1.0e-8;
+    let side = |a: Point2, b: Point2, p: Point2| {
+        let du = b.u - a.u;
+        let dv = b.v - a.v;
+        let length = du.hypot(dv);
+        ((du * (p.v - a.v) - dv * (p.u - a.u)) / length, length)
+    };
+    let opposite = |a: f64, b: f64| {
+        (a > CROSSING_DISTANCE_TOLERANCE && b < -CROSSING_DISTANCE_TOLERANCE)
+            || (b > CROSSING_DISTANCE_TOLERANCE && a < -CROSSING_DISTANCE_TOLERANCE)
+    };
+    if segments.len() < 3
+        || !segments.iter().all(|&(a, b)| {
+            let (_, length) = side(a, b, a);
+            length.is_finite() && length > CROSSING_DISTANCE_TOLERANCE
+        })
+    {
+        return CompactLoop::Rejected;
+    }
+    let crossing = segments.iter().enumerate().any(|(index, &(a, b))| {
+        segments[index + 1..].iter().any(|&(c, d)| {
+            opposite(side(a, b, c).0, side(a, b, d).0) && opposite(side(c, d, a).0, side(c, d, b).0)
+        })
+    });
+    if crossing {
+        CompactLoop::Crossing
+    } else {
+        CompactLoop::Simple
+    }
 }
 
 fn profile_entity(
@@ -1648,6 +1727,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         for feature in native_features
             .iter()
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
+            .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         {
             let Some((start, feature)) = (|| {
                 let start = names.of(feature).map(|name| name.offset).or_else(|| {
@@ -3351,6 +3431,12 @@ fn marker_sketch_profiles(
     }
 }
 
+/// The key of a sketch assembled from the instances of a block sequence,
+/// after the `#` of its identifier. Such a sketch lies in the plane the first
+/// instance establishes. Any other sketch that holds block copies is the
+/// owning profile's own sketch.
+pub(crate) const BLOCK_PROFILE_SKETCH_KEY: &str = "block-profile:";
+
 #[derive(Clone, Copy)]
 struct SketchBlockAssemblyFrame {
     origin: Point3,
@@ -3460,7 +3546,8 @@ pub(crate) fn project_sketch_block_profiles(
                 let Some(profile_index) = node_positions.first(native_profile.id.as_str()) else {
                     continue;
                 };
-                if !nodes[profile_index].is_unbound_sketch() {
+                let own_host = nodes[profile_index].sketch().cloned();
+                if own_host.is_none() && !nodes[profile_index].is_unbound_sketch() {
                     continue;
                 }
 
@@ -3545,12 +3632,31 @@ pub(crate) fn project_sketch_block_profiles(
                     continue;
                 }
 
+                if let Some(host) = own_host {
+                    let copies = assemble_sketch_block_copies(
+                        &SketchBlockProfileInput {
+                            sketch_id: &host,
+                            native_profile,
+                            native_ref: &lane.id,
+                            configuration: lane.configuration.as_deref(),
+                            block_sketches: &block_sketches,
+                            instances: &instances,
+                            sketches,
+                            sketch_entities,
+                        },
+                        true,
+                    );
+                    if let Some(copies) = copies {
+                        add_sketch_block_copies_to_host(&host, copies, sketches, sketch_entities);
+                    }
+                    continue;
+                }
                 let lane_key = lane
                     .id
                     .rsplit_once('#')
                     .map_or(lane.id.as_str(), |(_, key)| key);
                 let sketch_text = format!(
-                    "sldprt:model:sketch#block-profile:{lane_key}:{}",
+                    "sldprt:model:sketch#{BLOCK_PROFILE_SKETCH_KEY}{lane_key}:{}",
                     native_profile.ordinal
                 );
                 let Ok(sketch_id) = SketchId::mint(sketch_text) else {
@@ -3597,10 +3703,81 @@ fn is_sketch_block_object(feature: &crate::records::Feature) -> bool {
     )
 }
 
+/// The transformed copies of every definition entity for every instance of a
+/// block sequence, and the profile chains those copies complete.
+struct SketchBlockCopies {
+    frame: SketchBlockAssemblyFrame,
+    entities: Vec<SketchEntity>,
+    profiles: Vec<Vec<SketchEntityUse>>,
+}
+
 fn assemble_sketch_block_profile(
     input: &SketchBlockProfileInput<'_>,
 ) -> Option<AssembledSketchBlockProfile> {
-    let (placement, rotations) = sketch_block_assembly_frame(input.instances)?;
+    let copies = assemble_sketch_block_copies(input, false)?;
+    if copies.profiles.is_empty() {
+        return None;
+    }
+    let placement = SketchPlacement::try_resolved(
+        copies.frame.origin,
+        copies.frame.normal,
+        copies.frame.u_axis,
+    )
+    .ok()?;
+    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(copies.profiles)
+    else {
+        return None;
+    };
+    Some(AssembledSketchBlockProfile {
+        sketch: Sketch {
+            id: input.sketch_id.clone(),
+            name: Some(input.native_profile.name.clone()),
+            configuration: input.configuration.map(str::to_owned),
+            placement,
+            profiles,
+            native_ref: Some(input.native_ref.to_owned()),
+        },
+        entities: copies.entities,
+    })
+}
+
+/// Add the copies of a block sequence to the sketch the owning profile
+/// already has. Copies already present are not added again.
+fn add_sketch_block_copies_to_host(
+    host: &SketchId,
+    copies: SketchBlockCopies,
+    sketches: &mut [Sketch],
+    sketch_entities: &mut Vec<SketchEntity>,
+) {
+    let Some(first) = copies.entities.first() else {
+        return;
+    };
+    if sketch_entities
+        .iter()
+        .any(|entity| entity.id() == first.id())
+    {
+        return;
+    }
+    let Some(sketch) = sketches.iter_mut().find(|sketch| sketch.id == *host) else {
+        return;
+    };
+    let mut chains = sketch.profiles.as_slice().to_vec();
+    chains.extend(copies.profiles);
+    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(chains) else {
+        return;
+    };
+    sketch.profiles = profiles;
+    sketch_entities.extend(copies.entities);
+}
+
+/// Transform every definition entity of every instance into the plane of the
+/// owning sketch. With `host_local` the placements are already coordinates of
+/// the owning sketch; otherwise the first instance establishes the plane.
+fn assemble_sketch_block_copies(
+    input: &SketchBlockProfileInput<'_>,
+    host_local: bool,
+) -> Option<SketchBlockCopies> {
+    let (placement, rotations) = sketch_block_assembly_frame(input.instances, host_local)?;
     let mut assembled_profiles = Vec::new();
     let mut assembled_entities = Vec::new();
     for (instance, rotation) in input.instances.iter().zip(rotations) {
@@ -3616,7 +3793,15 @@ fn assemble_sketch_block_profile(
             }
         }
         let mut entity_ids = HashMap::new();
+        let mut without_neutral_geometry = HashSet::new();
         for entity in &source_entities {
+            if matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Native { .. }
+            ) {
+                without_neutral_geometry.insert(entity.id());
+                continue;
+            }
             let id_text = format!(
                 "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
                 id_key(input.sketch_id.as_str()),
@@ -3629,6 +3814,9 @@ fn assemble_sketch_block_profile(
             entity_ids.insert(entity.id(), id);
         }
         for source_entity in &source_entities {
+            if without_neutral_geometry.contains(source_entity.id()) {
+                continue;
+            }
             let id = entity_ids.get(source_entity.id())?;
             let geometry = transform_sketch_block_geometry(
                 &source_entity.geometry,
@@ -3659,6 +3847,12 @@ fn assemble_sketch_block_profile(
             .as_deref()
             .unwrap_or(source_sketch.profiles.as_slice());
         for profile in source_profiles {
+            if profile
+                .iter()
+                .any(|use_| without_neutral_geometry.contains(&use_.entity))
+            {
+                continue;
+            }
             let mut assembled_profile = Vec::new();
             for use_ in profile {
                 let id = entity_ids.get(&use_.entity)?;
@@ -3670,25 +3864,10 @@ fn assemble_sketch_block_profile(
             assembled_profiles.push(assembled_profile);
         }
     }
-    if assembled_profiles.is_empty() {
-        return None;
-    }
-    let placement =
-        SketchPlacement::try_resolved(placement.origin, placement.normal, placement.u_axis).ok()?;
-    let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(assembled_profiles)
-    else {
-        return None;
-    };
-    Some(AssembledSketchBlockProfile {
-        sketch: Sketch {
-            id: input.sketch_id.clone(),
-            name: Some(input.native_profile.name.clone()),
-            configuration: input.configuration.map(str::to_owned),
-            placement,
-            profiles,
-            native_ref: Some(input.native_ref.to_owned()),
-        },
+    Some(SketchBlockCopies {
+        frame: placement,
         entities: assembled_entities,
+        profiles: assembled_profiles,
     })
 }
 
@@ -3696,29 +3875,53 @@ fn id_key(id: &str) -> &str {
     id.rsplit_once('#').map_or(id, |(_, key)| key)
 }
 
+fn sketch_block_scale(transform: Transform) -> Option<f64> {
+    let mut rows = transform.affine_rows();
+    let scale = rows[0][0].hypot(rows[1][0]).hypot(rows[2][0]);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    for row in &mut rows {
+        for value in &mut row[..3] {
+            *value /= scale;
+        }
+    }
+    Transform::affine(rows)?.is_proper_rigid().then_some(scale)
+}
+
 fn sketch_block_assembly_frame(
     instances: &[SketchBlockInstancePlacement],
+    host_local: bool,
 ) -> Option<(SketchBlockAssemblyFrame, Vec<f64>)> {
     const TOLERANCE: f64 = 1.0e-8;
     let first = instances.first().map(|instance| instance.transform)?;
-    if !first.is_proper_rigid() {
-        return None;
-    }
-    let (frame, v_axis) = (|| {
-        let origin = first.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
-        let u_axis = first.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.unit()?;
-        let first_v = first.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.unit()?;
-        let normal = u_axis.cross(first_v).unit()?;
-        let v_axis = normal.cross(u_axis).unit()?;
-        Some((
+    sketch_block_scale(first)?;
+    let (frame, v_axis) = if host_local {
+        (
             SketchBlockAssemblyFrame {
-                origin,
-                normal,
-                u_axis,
+                origin: Point3::new(0.0, 0.0, 0.0),
+                normal: Vector3::new(0.0, 0.0, 1.0),
+                u_axis: Vector3::new(1.0, 0.0, 0.0),
             },
-            v_axis,
-        ))
-    })()?;
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+    } else {
+        (|| {
+            let origin = first.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
+            let u_axis = first.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.unit()?;
+            let first_v = first.apply_vector(Vector3::new(0.0, 1.0, 0.0))?.unit()?;
+            let normal = u_axis.cross(first_v).unit()?;
+            let v_axis = normal.cross(u_axis).unit()?;
+            Some((
+                SketchBlockAssemblyFrame {
+                    origin,
+                    normal,
+                    u_axis,
+                },
+                v_axis,
+            ))
+        })()?
+    };
     let SketchBlockAssemblyFrame {
         origin,
         normal,
@@ -3727,9 +3930,7 @@ fn sketch_block_assembly_frame(
     let mut rotations = Vec::new();
     for instance in instances {
         let placement = instance.transform;
-        if !placement.is_proper_rigid() {
-            return None;
-        }
+        sketch_block_scale(placement)?;
         let rotation = (|| {
             let instance_origin = placement.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
             let origin_delta = instance_origin.vector_from(origin);
@@ -3771,6 +3972,10 @@ fn transform_sketch_block_geometry(
     frame: SketchBlockAssemblyFrame,
     rotation: f64,
 ) -> Option<SketchGeometry> {
+    let scale = sketch_block_scale(transform)?;
+    let length = |value: cadmpeg_ir::scalar::PositiveLength| {
+        cadmpeg_ir::scalar::PositiveLength::new(value.get() * scale)
+    };
     let point =
         |value| transform_sketch_block_point(value, transform, frame).and_then(FinitePoint2::new);
     let angle = |value: Angle| Angle::new(value.get() + rotation);
@@ -3784,7 +3989,7 @@ fn transform_sketch_block_geometry(
         },
         SketchGeometryDefinition::Circle { center, radius } => SketchGeometryDefinition::Circle {
             center: point(center.get())?,
-            radius: *radius,
+            radius: length(*radius)?,
         },
         SketchGeometryDefinition::Arc {
             center,
@@ -3793,7 +3998,7 @@ fn transform_sketch_block_geometry(
             end_angle,
         } => SketchGeometryDefinition::Arc {
             center: point(center.get())?,
-            radius: *radius,
+            radius: length(*radius)?,
             start_angle: angle(*start_angle)?,
             end_angle: angle(*end_angle)?,
         },
@@ -3806,8 +4011,8 @@ fn transform_sketch_block_geometry(
             center: point(center.get())?,
             major_angle: angle(*major_angle)?,
             radii: EllipseRadii {
-                major_radius: radii.major(),
-                minor_radius: radii.minor(),
+                major_radius: length(radii.major())?,
+                minor_radius: length(radii.minor())?,
             },
             bounds: match bounds {
                 Some([start, end]) => Some([angle(*start)?, angle(*end)?]),
@@ -4387,10 +4592,11 @@ fn legacy_config_collinear_sketch(
 mod detached_legacy_sketch_tests {
     use super::super::bindings::bind_detached_legacy_sketch_objects;
     use super::{
+        add_sketch_block_copies_to_host, assemble_sketch_block_copies,
         assemble_sketch_block_profile, compact_linear_dimensions, legacy_config_collinear_sketch,
         legacy_config_hex_sketch, project_marker_backed_sketches, HeldMarkerGeometry,
-        MarkerSketchEntities, SketchBlockInstancePlacement, SketchBlockProfileInput, SortedOffsets,
-        TerminalRelationCarriers,
+        MarkerSketchEntities, SketchBlockCopies, SketchBlockInstancePlacement,
+        SketchBlockProfileInput, SortedOffsets, TerminalRelationCarriers,
     };
     use crate::design_read::nodes::{Node, Role};
     use crate::design_read::sketches::Sketch;
@@ -4467,6 +4673,30 @@ mod detached_legacy_sketch_tests {
             profiles: crate::design_read::sketches::SketchProfiles::default(),
             native_ref: Some("lane".into()),
         }
+    }
+
+    #[test]
+    fn block_assembly_accepts_uniform_scale_and_rejects_shear() {
+        let scaled = Transform::affine([
+            [0.0, -2.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 2.0, 0.0],
+        ])
+        .unwrap();
+        assert_eq!(super::sketch_block_scale(scaled), Some(2.0));
+        let instances = [super::SketchBlockInstancePlacement {
+            feature_id: "synthetic:instance#scaled".to_owned(),
+            block_source: 1,
+            transform: scaled,
+        }];
+        assert!(super::sketch_block_assembly_frame(&instances, false).is_some());
+        let shear = Transform::affine([
+            [1.0, 1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        assert!(super::sketch_block_scale(shear).is_none());
     }
 
     #[test]
@@ -4703,6 +4933,52 @@ mod detached_legacy_sketch_tests {
     #[test]
     fn compact_profile_projection_binds_rectangle() {
         let (history, lane, feature) = compact_profile_projection_fixture();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (service, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &lane.native_payload,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let mut sketches = Vec::new();
+        let mut entities = Vec::new();
+        let mut losses = Vec::new();
+        let mut admitted = [feature.clone()];
+        super::project_compact_sketch_profiles(
+            &service,
+            &mut admitted,
+            &mut sketches,
+            &mut entities,
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(sketches.len(), 1);
+        assert_eq!(sketches[0].profiles.len(), 1);
+        assert_eq!(sketches[0].profiles[0].len(), 4);
+        assert_eq!(entities.len(), 4);
+        assert!(losses.is_empty());
+        assert!(
+            matches!(&admitted[0].role, crate::design_read::nodes::Role::Sketch(Some(id)) if id == &sketches[0].id)
+        );
+    }
+
+    #[test]
+    fn picture_object_does_not_end_the_sketch_geometry_interval() {
+        let (mut history, mut lane, feature) = compact_profile_projection_fixture();
+        let mut picture = history.features[0].clone();
+        picture.id = "picture".into();
+        picture.name = "picture".into();
+        picture.source_id = FeatureSource::from_value(31);
+        picture.input_class = Some("moSketchBitmap_c".into());
+        history.features.push(picture);
+        let mut name = lane.names[0].clone();
+        name.id = "picture-name".into();
+        name.value = "picture".into();
+        name.object_id = ObjectId::from_value(31);
+        name.offset = 1;
+        lane.names.push(name);
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (service, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             &lane.native_payload,
@@ -5882,6 +6158,83 @@ mod detached_legacy_sketch_tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(lines[1], (Point2::new(5.0, 0.0), Point2::new(5.0, 1.0)));
+    }
+
+    #[test]
+    fn sketch_block_copies_in_the_owning_sketch_keep_each_placement() {
+        let block_sketch_id = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
+        let block_entity_id = SketchEntityId::mint("synthetic:test:id#block-circle").unwrap();
+        let block_sketch = Sketch {
+            id: block_sketch_id.clone(),
+            profiles: crate::design_read::sketches::SketchProfiles::try_from(vec![vec![
+                SketchEntityUse {
+                    entity: block_entity_id.clone(),
+                    reversed: false,
+                },
+            ]])
+            .unwrap(),
+            ..sketch()
+        };
+        let mut sketch_entities = vec![SketchEntity::new(
+            block_entity_id,
+            block_sketch_id.clone(),
+            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+                center: Point2::new(1.0, 2.0),
+                radius: Length::new(3.0).unwrap(),
+            })
+            .unwrap(),
+        )];
+        let quarter_turn = Transform::affine([
+            [0.0, -1.0, 0.0, 5.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .expect("affine transform");
+        let host = sketch();
+        let mut sketches = vec![host.clone(), block_sketch];
+        let block_sketches = HashMap::from([(23, block_sketch_id)]);
+        let instances = [SketchBlockInstancePlacement {
+            feature_id: "sldprt:model:feature#instance".into(),
+            block_source: 23,
+            transform: quarter_turn,
+        }];
+        let copies_of = |sketches: &[Sketch], sketch_entities: &[SketchEntity], host_local| {
+            assemble_sketch_block_copies(
+                &SketchBlockProfileInput {
+                    sketch_id: &host.id,
+                    native_profile: &feature(),
+                    native_ref: "lane",
+                    configuration: None,
+                    block_sketches: &block_sketches,
+                    instances: &instances,
+                    sketches,
+                    sketch_entities,
+                },
+                host_local,
+            )
+        };
+        let center = |copies: &SketchBlockCopies| match *copies.entities[0].geometry.definition() {
+            SketchGeometryDefinition::Circle { center, .. } => center.get(),
+            _ => panic!("the copy of a circle is a circle"),
+        };
+        let first_frame = copies_of(&sketches, &sketch_entities, false).expect("assembles");
+        assert_eq!(center(&first_frame), Point2::new(1.0, 2.0));
+        let local = copies_of(&sketches, &sketch_entities, true).expect("assembles");
+        assert_eq!(center(&local), Point2::new(3.0, 1.0));
+        assert_eq!(local.profiles.len(), 1);
+        assert_eq!(
+            local.entities[0].projection_instance(),
+            Some("sldprt:model:feature#instance")
+        );
+
+        add_sketch_block_copies_to_host(&host.id, local, &mut sketches, &mut sketch_entities);
+        assert_eq!(sketches[0].profiles.len(), 1);
+        assert_eq!(sketch_entities.len(), 2);
+        assert_eq!(sketch_entities[1].sketch, host.id);
+        let again = copies_of(&sketches, &sketch_entities, true).expect("assembles");
+        add_sketch_block_copies_to_host(&host.id, again, &mut sketches, &mut sketch_entities);
+        assert_eq!(sketches[0].profiles.len(), 1);
+        assert_eq!(sketch_entities.len(), 2);
     }
 }
 

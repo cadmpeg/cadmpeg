@@ -110,7 +110,7 @@ Parsed by:
 | 0 | 16 | `class_guid` | `bytes[16]` | little | spec | \| 0 \| 16-byte class GUID \| |
 | 16 | 4 | `index` | `u32` | little | spec | \| 16 \| `u32` declaration index |
 | 20 | 2 | `marker_one` | `u16` | little | spec | \| 20 \| `u16` `1` \| · value `1` |
-| 22 | 2 | `parent` | `u16` | little | spec | 0xFFFF when absent, else the index of an earlier declaration. · value `65535` |
+| 22 | 2 | `relation_word` | `u16` | little | spec | \| 22 \| `u16` relation word \| |
 | 24 | 4 | `metadata` | `u32` | little | spec | \| 24 \| `u32` metadata word \| |
 | 28 | 2 | `name_len` | `u16` | little | spec | \| 28 \| `u16` class-name byte count `n` \| |
 
@@ -130,6 +130,52 @@ Unstated regions:
 
 - `16..18` (2 B): §3.2 states no field before the value.
 - `20..26` (6 B): §3.2 states no field after the value.
+
+## `part_feature_object`
+
+Spec §4.3 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `state` | `u32` | little | spec | The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `group_feature_object`
+
+Spec §4.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `suppressed` | `u32` | little | spec | The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed state. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `8..12` (4 B): §4.3 states no field before the suppressed state.
+
+## `folder_object`
+
+Spec §4.3 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `member_count` | `u32` | little | spec | The `u32` at object offset 8 is the member count `c`. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
 
 ## `profile`
 
@@ -1163,3 +1209,156 @@ Unstated regions:
 
 - `0..73` (73 B): Unresolved edge broker fields.
 - `77..78` (1 B): Unresolved edge broker byte.
+
+## `drawing_curve_table`
+
+Spec §14.6 · layout: byte offsets · size: 206 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 8 | `half_x` | `f64` | little | spec | The view curve table |
+| 12 | 8 | `half_y` | `f64` | little | spec | The view curve table |
+| 20 | 8 | `half_z` | `f64` | little | spec | The view curve table |
+| 28 | 8 | `direction_x` | `f64` | little | spec | The view curve table |
+| 36 | 8 | `direction_y` | `f64` | little | spec | The view curve table |
+| 44 | 8 | `direction_z` | `f64` | little | spec | The view curve table |
+| 52 | 8 | `x_direction_x` | `f64` | little | spec | The view curve table |
+| 60 | 8 | `x_direction_y` | `f64` | little | spec | The view curve table |
+| 68 | 8 | `x_direction_z` | `f64` | little | spec | The view curve table |
+| 202 | 4 | `count` | `u32` | little | spec | The view curve table |
+
+Unstated regions:
+
+- `0..4` (4 B): Unresolved prefix.
+- `76..202` (126 B): Unresolved fields.
+
+## `drawing_curve_line`
+
+Spec §14.6 · layout: byte offsets · size: 54 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | The view curve table |
+| 1 | 8 | `x` | `f64` | little | spec | The view curve table |
+| 9 | 8 | `y` | `f64` | little | spec | The view curve table |
+| 17 | 8 | `dx` | `f64` | little | spec | The view curve table |
+| 25 | 8 | `dy` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `reserved` | `f64` | little | spec | The view curve table |
+| 41 | 8 | `length` | `f64` | little | spec | The view curve table |
+| 49 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 50 | 4 | `edge` | `u32` | little | spec | The view curve table |
+
+## `drawing_curve_circle`
+
+Spec §14.6 · layout: byte offsets · size: 47 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | The view curve table |
+| 1 | 8 | `x` | `f64` | little | spec | The view curve table |
+| 9 | 8 | `y` | `f64` | little | spec | The view curve table |
+| 17 | 8 | `radius` | `f64` | little | spec | The view curve table |
+| 25 | 8 | `rotation` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `ratio` | `f64` | little | spec | The view curve table |
+| 41 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 42 | 1 | `flag2` | `u8` | little | spec | The view curve table |
+| 43 | 4 | `edge` | `u32` | little | spec | The view curve table |
+
+## `drawing_curve_link`
+
+Spec §14.6 · layout: byte offsets · size: 311 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 307 | 4 | `table` | `u32` | little | spec | The view curve table |
+
+Unstated regions:
+
+- `0..307` (307 B): Unresolved fields.
+
+## `drawing_conic_header`
+
+Spec §14.6 · layout: byte offsets · size: 43 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | The view curve table |
+| 1 | 8 | `x` | `f64` | little | spec | The view curve table |
+| 9 | 8 | `y` | `f64` | little | spec | The view curve table |
+| 17 | 8 | `radius` | `f64` | little | spec | The view curve table |
+| 25 | 8 | `rotation` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `ratio` | `f64` | little | spec | The view curve table |
+| 41 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 42 | 1 | `form` | `u8` | little | spec | The view curve table |
+
+## `drawing_arc`
+
+Spec §14.6 · layout: byte offsets · size: 63 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 42 | `prefix` | `bytes[42]` | little | spec | The view curve table |
+| 42 | 8 | `start` | `f64` | little | spec | The view curve table |
+| 50 | 8 | `end` | `f64` | little | spec | The view curve table |
+| 58 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 59 | 4 | `edge` | `u32` | little | spec | The view curve table |
+
+## `drawing_segment_header`
+
+Spec §14.6 · layout: byte offsets · size: 47 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 43 | `prefix` | `bytes[43]` | little | spec | The view curve table |
+| 43 | 4 | `count` | `u32` | little | spec | The view curve table |
+
+## `drawing_spline_header`
+
+Spec §14.6 · layout: byte offsets · size: 5 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | The view curve table |
+| 1 | 4 | `count` | `u32` | little | spec | The view curve table |
+
+## `drawing_spline_tail`
+
+Spec §14.6 · layout: byte offsets · size: 18 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `auxiliary` | `f64` | little | spec | The view curve table |
+| 8 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 9 | 1 | `order` | `u8` | little | spec | The view curve table |
+| 10 | 1 | `polynomial` | `u8` | little | spec | The view curve table |
+| 11 | 1 | `flag2` | `u8` | little | spec | The view curve table |
+| 12 | 1 | `closed` | `u8` | little | spec | The view curve table |
+| 13 | 1 | `flag3` | `u8` | little | spec | The view curve table |
+| 14 | 4 | `edge` | `u32` | little | spec | The view curve table |

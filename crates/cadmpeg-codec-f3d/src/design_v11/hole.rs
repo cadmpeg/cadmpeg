@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Holes in the v11 design layer (§6.4).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, Relation, ScalarDimension, Subject,
@@ -16,6 +18,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
@@ -27,9 +30,12 @@ use super::{read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use crate::records::recipes::ConstructionRecipeKind;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
@@ -124,6 +130,9 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source_settings: NativeOptions::new(),
     };
     super::thread::of_hole(&mut hole, source);
+    if tap == HOLE_TAP_TAPPED {
+        tapped_bore(&hole, source);
+    }
     Some(FeatureOperation::Hole(Box::new(hole)))
 }
 
@@ -136,11 +145,7 @@ const HOLE_TAP_TAPER_TAPPED: u32 = 3;
 /// Note what the bore that a tap type makes is read from.
 fn tap_type(tap: u32, source: &mut Source<'_>) {
     match tap {
-        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE => {}
-        HOLE_TAP_TAPPED => source.assume(
-            F3dLossCode::HoleTappedDiameterStored,
-            "the tapped hole keeps its stored HoleDiameter; Fusion models the bore diameter that its thread size gives",
-        ),
+        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE | HOLE_TAP_TAPPED => {}
         HOLE_TAP_TAPER_TAPPED => source.assume(
             F3dLossCode::HoleTaperTappedBoreCylindrical,
             "the taper-tapped hole keeps a cylindrical bore of its stored HoleDiameter; Fusion models the tapered bore that its thread size gives",
@@ -149,6 +154,21 @@ fn tap_type(tap: u32, source: &mut Source<'_>) {
             F3dLossCode::HoleExtentLeadingWordAssumed,
             format_args!("its sizes are read independently of its tap type {other} (DR-106)"),
         ),
+    }
+}
+
+/// Note a tapped hole whose thread states no minor diameter, the diameter to
+/// which its thread sets the bore.
+fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
+    if hole
+        .thread
+        .as_ref()
+        .is_none_or(|thread| thread.minor_diameter.is_none())
+    {
+        source.assume(
+            F3dLossCode::HoleTappedDiameterStored,
+            "the tapped hole keeps its stored HoleDiameter; the minor diameter of its thread, which Fusion gives the bore, is unread",
+        );
     }
 }
 
@@ -199,15 +219,6 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
-    let dimensioned = ["RefDim1", "RefDim2"]
-        .iter()
-        .any(|role| !source.held(role).is_empty());
-    if dimensioned {
-        source.assume(
-            F3dLossCode::HoleReferenceDimensionsNative,
-            "its carrier point is read as the point that its reference distances give (DR-254)",
-        );
-    }
     let references = references(source);
     match placed.as_mut_slice() {
         [point] => point.inputs = references,
@@ -217,8 +228,8 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     HolePositions::Placed(placed)
 }
 
-/// The edges that a hole lies at a stored distance from. Which of two
-/// distances belongs to which of two edges is not read.
+/// The edges that a hole lies at a stored distance from. `RefDimN` is the
+/// distance from the edge of the `N`-th edge group.
 fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
     let edges = source
         .read
@@ -227,16 +238,27 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .copied()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
         .collect::<Vec<_>>();
-    let distance = parameter("RefDim1", Quantity::LENGTH, source)
-        .filter(|_| edges.len() == 1 && parameter("RefDim2", Quantity::LENGTH, source).is_none());
-    if distance.is_none() && !edges.is_empty() {
+    let distances = match (
+        edges.len(),
+        parameter("RefDim1", Quantity::LENGTH, source),
+        parameter("RefDim2", Quantity::LENGTH, source),
+    ) {
+        (1, Some(first), None) => vec![first],
+        (2, Some(first), Some(second)) => vec![first, second],
+        _ => Vec::new(),
+    };
+    let held = ["RefDim1", "RefDim2"]
+        .iter()
+        .any(|role| !source.held(role).is_empty());
+    if distances.is_empty() && (held || !edges.is_empty()) {
         source.unstated("the distances of a position");
     }
     edges
         .into_iter()
-        .map(|edge| {
+        .enumerate()
+        .map(|(index, edge)| {
             let selection = source.members(Some(edge), "an edge of a position");
-            match &distance {
+            match distances.get(index) {
                 Some(distance) => ConstructionInput {
                     value: Some(ScalarDimension::Length(Dimension::Parameter(
                         distance.clone(),
@@ -392,19 +414,124 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
-        (Some(1), None)
-            if saved
-                && hole_start_faces_only(source.scope, source.read.index.face_operands)
-                    == Some(true) =>
-        {
-            Limit::ThroughAll
-        }
+        (Some(1), None) if saved && through_all(source) => Limit::ThroughAll,
         (Some(1), _) => Limit::Native(cadmpeg_core::nonblank_literal!("f3d:hole_extent")),
         _ => {
             source.unread.push("the extent");
             Limit::Unread
         }
     })
+}
+
+/// Whether the face operands of a Through All hole name at most its start
+/// face: all of them, or all but the direct operand that follows the
+/// whole-body member of the scope's role-0x5 group where that operand's lanes
+/// name no face or the faces of the whole-body member of the role-0x4 group.
+fn through_all(source: &mut Source<'_>) -> bool {
+    let faces = source.read.index.face_operands;
+    if hole_start_faces_only(source.scope, faces, None) == Some(true) {
+        return true;
+    }
+    let Some(follower) = body_follower(source) else {
+        return false;
+    };
+    if hole_start_faces_only(source.scope, faces, Some(follower.record)) != Some(true) {
+        return false;
+    }
+    if follower.names_body {
+        source.assume(
+            F3dLossCode::HoleThroughAllBodyFaceAssumed,
+            "the face operand after its role-0x5 body names a face of its role-0x4 body that its lanes do not identify, and is read as no start face and no extent face (DR-467)",
+        );
+    }
+    true
+}
+
+/// The face operand at the indexed record that immediately follows the
+/// whole-body member of the scope's one role-0x5 group.
+struct BodyFollower {
+    record: u32,
+    /// The operand names a face of the whole-body member of the scope's one
+    /// role-0x4 group, else it names no face.
+    names_body: bool,
+}
+
+/// The direct `bounded_face` operand without references, alternate selector
+/// faces or resolved faces that follows the role-0x5 body, where its face
+/// lanes and support contexts are empty, or where its two candidate lanes hold
+/// exactly the two or more preceding faces of the role-0x4 body and its
+/// preceding and changed lanes and support contexts hold only those faces.
+fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
+    let body = sole_body(source, DesignOperandRole::ROLE_0X5)?;
+    let follower = source.read.face(source.scope, body.next_record_index())?;
+    if follower.group_record_index().is_some()
+        || follower.recipe_kind != ConstructionRecipeKind::BoundedFace
+        || !follower.recipe_references.is_empty()
+        || !follower.alternate_selector_candidate_faces.is_empty()
+        || !follower.resolved_face_slots.is_empty()
+        || follower.resolved_active_face.is_some()
+        || !follower.first_reference_support_contexts.is_empty()
+    {
+        return None;
+    }
+    let record = follower.record_index();
+    let lanes = [
+        &follower.candidate_faces,
+        &follower.unreferenced_candidate_faces,
+        &follower.preceding_candidate_faces,
+        &follower.changed_candidate_faces,
+    ];
+    if lanes.iter().all(|lane| lane.is_empty()) && follower.historical_support_contexts.is_empty() {
+        return Some(BodyFollower {
+            record,
+            names_body: false,
+        });
+    }
+    let references = sole_body(source, DesignOperandRole::BODIES_A)?.references();
+    if references
+        .iter()
+        .any(|reference| reference.preceding_candidate_faces.is_empty())
+    {
+        return None;
+    }
+    let faces = references
+        .iter()
+        .flat_map(|reference| &reference.preceding_candidate_faces)
+        .collect::<BTreeSet<_>>();
+    let slots = faces
+        .iter()
+        .map(|face| stable_ref(face.as_str()))
+        .collect::<Option<BTreeSet<_>>>()?;
+    let named = |lane: &[FaceId]| lane.iter().collect::<BTreeSet<_>>() == faces;
+    let within = |lane: &[FaceId]| lane.iter().all(|face| faces.contains(face));
+    (faces.len() > 1
+        && named(&follower.candidate_faces)
+        && named(&follower.unreferenced_candidate_faces)
+        && named(&follower.preceding_candidate_faces)
+        && within(&follower.changed_candidate_faces)
+        && follower.historical_support_contexts.iter().all(|context| {
+            std::iter::once(&context.active_face_slot)
+                .chain(&context.preceding_face_slots)
+                .chain(&context.changed_preceding_face_slots)
+                .all(|slot| slots.contains(slot))
+        }))
+    .then_some(BodyFollower {
+        record,
+        names_body: true,
+    })
+}
+
+/// The whole-body recipe operand that is the sole member of the scope's one
+/// group of `role`.
+fn sole_body<'a>(
+    source: &Source<'a>,
+    role: DesignOperandRole,
+) -> Option<&'a DesignBodyRecipeOperand> {
+    let group = source.group(role)?;
+    let [member] = group.members() else {
+        return None;
+    };
+    source.read.body_recipe(source.scope, member.value)
 }
 
 #[cfg(test)]

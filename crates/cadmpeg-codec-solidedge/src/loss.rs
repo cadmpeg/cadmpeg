@@ -16,6 +16,12 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetNameUnread,
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
+    DrawingCurveUnread,
+    DrawingCurveEdgeUnread,
+    DrawingCurveAssumed,
+    DrawingCurveOwnerUnread,
+    DrawingCurveOwnerAssumed,
+
     DrawingDimensionUnread,
     DrawingDimensionAssumed,
     DrawingDimensionOwnerUnread,
@@ -37,14 +43,18 @@ pub(crate) enum SolidEdgeLossCode {
 
     BodiesPending,
     UnitsUnread,
+    SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
+    FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureOperandsPending,
     FeatureKindUnknown,
     FeatureRollbackUnread,
     FeatureFolderUnread,
+    FeatureFolderNameUnread,
+    FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
@@ -178,6 +188,18 @@ impl SolidEdgeLossCode {
                 "drawing.view-position-unread",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::DrawingCurveUnread => ("drawing.curve-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveEdgeUnread => {
+                ("drawing.curve-edge-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingCurveAssumed => ("drawing.curve-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveOwnerAssumed => (
+                "drawing.curve-owner-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingCurveOwnerUnread => {
+                ("drawing.curve-owner-unread", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::DrawingContentUnread => {
                 ("drawing.content-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -186,12 +208,20 @@ impl SolidEdgeLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::SettingsNotTransferred => (
+                "settings.not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureTypeRelationUnread => (
+                "feature.type-relation-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FeatureNavigatorAbsent => {
                 ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
             }
@@ -203,10 +233,14 @@ impl SolidEdgeLossCode {
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
-            Self::SketchRelationsUnread => {
-                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
-            }
+            Self::FeatureFolderNameUnread => (
+                "feature.folder-name-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeatureSuppressionUnread => (
+                "feature.suppression-unread",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
@@ -252,6 +286,10 @@ impl SolidEdgeLossCode {
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",
                 LossTaxonomy::DecodeDiagnostic,

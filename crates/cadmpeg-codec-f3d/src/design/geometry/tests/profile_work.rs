@@ -293,6 +293,58 @@ fn square_lookups(
     (regions, work.arrangement.remaining(), losses)
 }
 
+/// Three lookups of the square's region, each inside its own
+/// [`ProfileGeometryWork::reusing_arrangement`] call, all inside one
+/// [`ProfileGeometryWork::sharing_arrangements`] call that holds the sketch
+/// and its entities.
+fn square_scoped_lookups(limit: usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>) {
+    let (sketch, entities) = square_sketch();
+    let corners = square_corners();
+    let work = ProfileGeometryWork::with_arrangement_work(limit);
+    let regions = crate::test_support::with_decode_context(|decode_ctx| {
+        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+            (0..3)
+                .map(|_| {
+                    work.reusing_arrangement(&sketch, &entities, EPS_SHARED_ARRANGEMENT, || {
+                        arrangement_region_containing_points(
+                            &sketch,
+                            &entities,
+                            &corners,
+                            EPS_SHARED_ARRANGEMENT,
+                            &work,
+                            decode_ctx,
+                        )
+                        .unwrap()
+                        .map(|found| found.region)
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    work.finish_selection();
+    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
+    (regions, work.arrangement.remaining(), losses)
+}
+
+#[test]
+fn arrangements_shared_across_reuse_scopes_charge_each_lookup_as_its_own_build() {
+    let (_, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);
+    let three_builds = MAX_ARRANGEMENT_WALK_WORK - left;
+    let one_build = three_builds / 3;
+    for limit in [
+        MAX_ARRANGEMENT_WALK_WORK,
+        three_builds,
+        2 * one_build - 1,
+        one_build,
+    ] {
+        assert_eq!(
+            square_scoped_lookups(limit),
+            square_lookups(limit, false),
+            "arrangement work limit {limit}"
+        );
+    }
+}
+
 #[test]
 fn a_shared_arrangement_answers_and_charges_each_lookup_as_its_own_build() {
     let (regions, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);
@@ -312,4 +364,86 @@ fn a_shared_arrangement_answers_and_charges_each_lookup_as_its_own_build() {
             "arrangement work limit {limit}"
         );
     }
+}
+
+#[test]
+fn entity_lookups_follow_the_entities_of_each_call() {
+    let (sketch, mut entities) = square_sketch();
+    assert!(entities.len() >= 4);
+    let work = super::local_profile_work();
+    let moved = entities[1].id().clone();
+    let found = |work: &ProfileGeometryWork, entities: &[SketchEntity]| {
+        work.find_entity(entities, &moved)
+            .map(|entity| std::ptr::from_ref(entity).addr())
+    };
+    assert_eq!(
+        found(&work, &entities),
+        Some(std::ptr::from_ref(&entities[1]).addr())
+    );
+    // A reordered slice at the same address, with the same length and the
+    // same first and last entities, answers from its own order.
+    entities.swap(1, 2);
+    assert_eq!(
+        found(&work, &entities),
+        Some(std::ptr::from_ref(&entities[2]).addr())
+    );
+    let shared = work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+        entities
+            .iter()
+            .map(|entity| work.entity_position(&entities, entity.id()))
+            .collect::<Vec<_>>()
+    });
+    let linear = entities
+        .iter()
+        .map(|entity| entities.iter().position(|other| other.id() == entity.id()))
+        .collect::<Vec<_>>();
+    assert_eq!(shared, linear);
+}
+
+/// Two selections over one sketch inside one `sharing_arrangements` call,
+/// each testing whether `point` lies in a profile region.
+fn shared_region_selections(
+    nurbs_weights: Option<Vec<f64>>,
+    rational: bool,
+    point: Point3,
+) -> (Vec<Option<SketchProfileRegion>>, Vec<String>) {
+    let (sketch, entities) = spline_triangle_sketch(nurbs_weights, rational);
+    let work = super::local_profile_work();
+    let regions = crate::test_support::with_decode_context(|decode_ctx| {
+        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+            (0..2)
+                .map(|_| {
+                    let region = super::region_containing_points(
+                        &sketch,
+                        &entities,
+                        &[point],
+                        EPS_DENSIFICATION_REGION,
+                        &work,
+                        decode_ctx,
+                    )
+                    .unwrap();
+                    work.finish_selection();
+                    region
+                })
+                .collect()
+        })
+    });
+    let losses = work.losses().into_iter().map(|loss| loss.message).collect();
+    (regions, losses)
+}
+
+#[test]
+fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
+    let (regions, losses) = shared_region_selections(None, false, Point3::new(3.0, 1.0, 0.0));
+    let region = Some(SketchProfileRegion::loops(0, Vec::new()).unwrap());
+    assert_eq!(regions, vec![region.clone(), region]);
+    assert!(losses.is_empty());
+
+    let (regions, losses) = shared_region_selections(
+        Some(vec![1.0, 1.0e-9, 1.0]),
+        true,
+        Point3::new(1.0, 0.5, 0.0),
+    );
+    assert_eq!(regions, vec![None, None]);
+    assert_eq!(losses, vec![densification_loss_message(2)]);
 }
