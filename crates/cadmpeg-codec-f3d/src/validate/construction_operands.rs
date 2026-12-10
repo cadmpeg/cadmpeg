@@ -527,7 +527,8 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                                 .any(|profile| profile.value == group.record_index);
                             (group.role() == DesignOperandRole::ROLE_0X21 && profile)
                                 || (group.role() == DesignOperandRole::BODIES_A
-                                    && rib.body_group.value == group.record_index)
+                                    && rib.body_group.value == group.record_index
+                                    && group.members().len() == 1)
                         })
                 }
                 None => false,

@@ -415,44 +415,71 @@ fn align_group_requires_the_body_or_geometry_role() {
     });
 }
 
-fn rib_group_findings(
+struct RibGroup {
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    role: crate::records::topology::construction::DesignConstructionOperandRole,
+    profile_group: u32,
+    body_group: u32,
+    payload: bool,
+    members: &'static [u32],
+}
+
+fn rib_group(
     kind: crate::records::feature::scope::DesignFeatureKind,
     role: crate::records::topology::extrude_selection::DesignOperandRole,
     profile_group: u32,
     body_group: u32,
-    payload: bool,
-) -> usize {
+) -> RibGroup {
+    RibGroup {
+        kind,
+        role: crate::records::topology::construction::DesignConstructionOperandRole::Other(role),
+        profile_group,
+        body_group,
+        payload: true,
+        members: &[101],
+    }
+}
+
+fn rib_group_findings(case: RibGroup) -> usize {
     use crate::records::{
+        decal::DesignRecordHeader,
         feature::{
             rib::DesignRibOperation,
-            scope::{DesignParameterScope, DesignScopePayload},
+            scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload},
         },
         identity::{Located, ReferenceRun},
-        topology::construction::DesignConstructionOperandRole,
+        topology::construction::{
+            DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+            DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
+        },
     };
     let at = |value| Located { value, offset: 0 };
-    let web = kind == crate::records::feature::scope::DesignFeatureKind::Web;
+    let web = case.kind == DesignFeatureKind::Web;
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::CadIr::empty();
         let mut native = native(true, false);
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            kind,
+            case.kind,
             10,
         );
         scope
             .try_edit(|draft| {
-                draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
+                draft.reference_members = ReferenceRun::unlocated(
+                    std::iter::once(100)
+                        .chain(case.members.iter().copied())
+                        .collect(),
+                );
                 draft.layout_fixture_references();
                 draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
                 draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
                 draft.layout_fixture_tail();
-                let rib = payload.then(|| DesignRibOperation {
+                let rib = case.payload.then(|| DesignRibOperation {
                     first_curve: Located {
                         value: 99,
                         offset: 0,
                     },
-                    profile_groups: vec![at(profile_group)],
+                    profile_groups: vec![at(case.profile_group)],
                     flipped: Located {
                         value: false,
                         offset: 0,
@@ -466,7 +493,7 @@ fn rib_group_findings(
                     draft_owner: at(121),
                     fillet_owner: at(122),
                     thickness_owner: at(120),
-                    body_group: at(body_group),
+                    body_group: at(case.body_group),
                 });
                 draft.payload = if web {
                     DesignScopePayload::Web(rib)
@@ -476,8 +503,55 @@ fn rib_group_findings(
             })
             .unwrap();
         native.design_parameter_scopes = vec![scope];
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(role);
+        let shift = 11 * (u64::try_from(case.members.len()).unwrap() - 1);
+        let draft = DesignConstructionOperandGroupDraft {
+            id: "f3d:Design/BulkStream.dat:design-construction-operand-group#100".to_owned(),
+            scope_record_index: 10,
+            scope_reference_ordinal: 0,
+            record_index: 100,
+            byte_offset: 1_000,
+            class_tag: "277".to_owned().try_into().unwrap(),
+            members: (0u64..)
+                .zip(case.members)
+                .map(|(place, value)| Located {
+                    value: *value,
+                    offset: 1_026 + 11 * place,
+                })
+                .collect(),
+            lost_edge_references: Vec::new(),
+            frame: DesignConstructionOperandGroupFrame::try_from(
+                DesignConstructionOperandGroupFrameDraft {
+                    member_count_offset: 1_021,
+                    auxiliary_records: Vec::new(),
+                    auxiliary_paths: Vec::new(),
+                    trailing_records: Vec::new(),
+                    trailing_transforms: Vec::new(),
+                    trailing_dual_transforms: Vec::new(),
+                    trailing_flags: Vec::new(),
+                    opaque_index: 1,
+                    opaque_index_offset: 1_058 + shift,
+                    opaque_scalar: 0.0,
+                    opaque_scalar_offset: 1_062 + shift,
+                    variant: false,
+                    closing_flag: false,
+                },
+            )
+            .unwrap(),
+            operand_role: case.role,
+            role_offset: 1_040 + shift,
+            paired_class_tag: "258".to_owned().try_into().unwrap(),
+            paired_byte_offset: 1_080 + shift,
+        };
+        native.design_construction_operand_groups[0] =
+            DesignConstructionOperandGroup::try_from(draft).unwrap();
+        for value in case.members.iter().filter(|value| **value != 101) {
+            native.design_record_headers.push(DesignRecordHeader {
+                id: format!("f3d:Design/BulkStream.dat:design-record-header#{value}"),
+                record_index: *value,
+                class_tag: "277".to_owned().try_into().unwrap(),
+                byte_offset: 1_100 + u64::from(*value),
+            });
+        }
         let ctx = super::super::Ctx::new(&ir, &native, decode);
         let mut findings = Vec::new();
         super::super::construction_operands::validate_construction_operand_groups(
@@ -494,40 +568,58 @@ fn a_rib_or_web_admits_its_profile_and_body_groups() {
         feature::scope::DesignFeatureKind, topology::extrude_selection::DesignOperandRole,
     };
     for kind in [DesignFeatureKind::Rib, DesignFeatureKind::Web] {
+        for members in [&[101][..], &[101, 102][..]] {
+            let profile = RibGroup {
+                members,
+                ..rib_group(kind.clone(), DesignOperandRole::ROLE_0X21, 100, 110)
+            };
+            assert_eq!(rib_group_findings(profile), 0, "{kind:?} {members:?}");
+        }
         assert_eq!(
-            rib_group_findings(kind.clone(), DesignOperandRole::ROLE_0X21, 100, 110, true),
-            0
-        );
-        assert_eq!(
-            rib_group_findings(kind.clone(), DesignOperandRole::BODIES_A, 110, 100, true),
+            rib_group_findings(rib_group(
+                kind.clone(),
+                DesignOperandRole::BODIES_A,
+                110,
+                100
+            )),
             0
         );
     }
 }
 
 #[test]
-fn a_rib_group_outside_its_role_record_or_payload_is_refused() {
+fn a_rib_or_web_group_outside_its_role_record_member_count_or_payload_is_refused() {
     use crate::records::{
-        feature::scope::DesignFeatureKind, topology::extrude_selection::DesignOperandRole,
+        feature::scope::DesignFeatureKind,
+        topology::{
+            construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
+        },
     };
-    for (role, profile_group, body_group, payload) in [
-        (DesignOperandRole::ROLE_0X21, 110, 100, true),
-        (DesignOperandRole::BODIES_A, 100, 110, true),
-        (DesignOperandRole::ROLE_0X10, 100, 100, true),
-        (DesignOperandRole::ROLE_0X21, 100, 110, false),
-        (DesignOperandRole::BODIES_A, 110, 100, false),
-    ] {
-        assert_eq!(
-            rib_group_findings(
-                DesignFeatureKind::Rib,
-                role,
-                profile_group,
-                body_group,
-                payload
-            ),
-            1,
-            "{role:?} {profile_group} {body_group} {payload}"
-        );
+    for kind in [DesignFeatureKind::Rib, DesignFeatureKind::Web] {
+        let cases = [
+            rib_group(kind.clone(), DesignOperandRole::ROLE_0X21, 110, 100),
+            rib_group(kind.clone(), DesignOperandRole::BODIES_A, 100, 110),
+            rib_group(kind.clone(), DesignOperandRole::ROLE_0X10, 100, 100),
+            RibGroup {
+                payload: false,
+                ..rib_group(kind.clone(), DesignOperandRole::ROLE_0X21, 100, 110)
+            },
+            RibGroup {
+                payload: false,
+                ..rib_group(kind.clone(), DesignOperandRole::BODIES_A, 110, 100)
+            },
+            RibGroup {
+                members: &[101, 102],
+                ..rib_group(kind.clone(), DesignOperandRole::BODIES_A, 110, 100)
+            },
+            RibGroup {
+                role: DesignConstructionOperandRole::ExtrudeBodiesA,
+                ..rib_group(kind.clone(), DesignOperandRole::BODIES_A, 110, 100)
+            },
+        ];
+        for (place, case) in cases.into_iter().enumerate() {
+            assert_eq!(rib_group_findings(case), 1, "{kind:?} case {place}");
+        }
     }
 }
 
