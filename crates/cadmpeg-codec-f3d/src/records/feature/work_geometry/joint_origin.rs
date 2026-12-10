@@ -10,7 +10,7 @@ use crate::bytes::local_reference_target;
 use crate::layout::{
     joint_origin_direct_carrier_369 as short, joint_origin_direct_carrier_391 as long,
     joint_origin_direct_carrier_399 as current, joint_origin_direct_carrier_412 as extended,
-    joint_origin_scope_carrier_separation,
+    joint_origin_direct_carrier_421 as wide, joint_origin_scope_carrier_separation,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
@@ -39,7 +39,7 @@ pub(crate) struct DirectJointOriginCarrier {
 }
 
 impl DirectJointOriginCarrier {
-    pub(crate) fn for_scope(scope: &DesignParameterScope) -> Option<[Self; 4]> {
+    pub(crate) fn for_scope(scope: &DesignParameterScope) -> Option<[Self; 5]> {
         if scope.kind() != DesignFeatureKind::JointOrigin {
             return None;
         }
@@ -89,7 +89,13 @@ impl DirectJointOriginCarrier {
             prefix_marker: Some(current::PREFIX_MARKER),
             version: 16,
         };
-        Some([short, long, extended, current])
+        let wide = Self {
+            length: wide::LEN,
+            matrix: wide::MATRIX,
+            scope_backlink: wide::SCOPE_BACKLINK,
+            ..current
+        };
+        Some([short, long, extended, current, wide])
     }
 
     pub(crate) fn has_registered_types(

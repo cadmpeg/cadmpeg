@@ -107,6 +107,7 @@ pub(super) fn measure(
         | Kind::Symmetric { .. }
         | Kind::Horizontal { .. }
         | Kind::Vertical { .. }
+        | Kind::Fixed { .. }
         | Kind::SameCoordinate { .. }
         | Kind::Parallel { .. }
         | Kind::Perpendicular { .. }
@@ -147,6 +148,7 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
         } => ("symmetric", vec![named(first), named(second), (axis, None)]),
         Kind::Horizontal { entity } => ("horizontal", vec![(entity, None)]),
         Kind::Vertical { entity } => ("vertical", vec![(entity, None)]),
+        Kind::Fixed { entity } => ("fixed", vec![(entity, None)]),
         Kind::SameCoordinate {
             first,
             second,
@@ -317,6 +319,7 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             a: entity(of),
             b: None,
         },
+        Kind::Fixed { entity: of } => SketchRelation::Fixed { of: entity(of) },
         Kind::Equal { first, second } => SketchRelation::Equal {
             members: vec![entity(first), entity(second)],
         },

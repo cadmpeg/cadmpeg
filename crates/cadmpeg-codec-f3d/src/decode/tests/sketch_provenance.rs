@@ -189,3 +189,90 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     );
     assert!(tags(&Sketches::default()).is_empty());
 }
+
+/// The Fixed relation that a fixed line states has the provenance of the
+/// curve record.
+#[test]
+fn a_fixed_line_relation_has_the_provenance_of_its_curve() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+
+    let curve = SketchCurveIdentity {
+        id: "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-curve-identity#50"
+            .to_owned(),
+        record_index: 50,
+        owner_reference: None,
+        geometry_group: None,
+        class_tag: "375".to_owned().try_into().unwrap(),
+        byte_offset: 50,
+        geometry_offset: 133,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(50).unwrap(),
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::line(
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(10.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0).unit().unwrap(),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: Some(0),
+        construction: Some(false),
+        fixed: Some(true),
+    };
+    let native = F3dNative {
+        design_sketch_placements: vec![placement(20)],
+        sketch_curve_identities: vec![curve],
+        ..F3dNative::default()
+    };
+    let planar = crate::ids::neutral_sketch_id(&native.design_sketch_placements[0]);
+    let curve = &native.sketch_curve_identities[0];
+    let entity = SketchEntityId::mint("f3d:model:sketch-entity#50").unwrap();
+    let constraint = crate::ids::neutral_sketch_constraint_id(&curve.id, curve.record_index);
+    let sketches = Sketches {
+        planar: vec![Sketch {
+            id: planar.clone(),
+            name: None,
+            visible: None,
+            frame: crate::design::test_support::sketch_frame(),
+            profiles: Vec::new(),
+            native_ref: None,
+        }],
+        entities: vec![SketchEntity::new(
+            entity.clone(),
+            planar.clone(),
+            SketchGeometry::Curve(PlanarCurve::Point(FinitePoint2::ZERO)),
+        )
+        .with_native_ref(Some(curve.id.clone()))],
+        constraints: vec![SketchConstraint {
+            id: constraint.clone(),
+            sketch: planar,
+            definition: SketchConstraintDefinition::Fixed {
+                entity: entity.clone(),
+            },
+            driving: None,
+            native_ref: Some(curve.id.clone()),
+        }],
+        ..Sketches::default()
+    };
+    let archive = crate::test_support::zip_fixture::synthetic_f3d(true);
+    let provenance = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::decode::populate_annotations(&CadIr::empty(), &sketches, scan, &native, None, &[])
+    })
+    .unwrap()
+    .provenance;
+    for (id, tag) in [
+        (entity.as_str(), "sketch_entity"),
+        (constraint.as_str(), "sketch_constraint"),
+    ] {
+        assert_eq!(
+            provenance.get(id).and_then(|note| note.tag.as_deref()),
+            Some(tag),
+            "{id}"
+        );
+    }
+}

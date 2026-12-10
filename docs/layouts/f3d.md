@@ -15242,7 +15242,10 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 42 B
 
-The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows.
+The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -15258,6 +15261,22 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 | 29 | 4 | `scale_a` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 33 | 4 | `scale_b` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 37 | 5 | `zero_run_5` | `bytes[5]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `[0, 0, 0, 0, 0]` |
+
+## `sketch_conic_curve_members_head`
+
+Spec §3.1 · layout: byte offsets · size: 19 B
+
+Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `class_tag_length` | `u32` | little | spec | the indexed header with the conic's record index · value `3` |
+| 4 | 3 | `class_tag` | `bytes[3]` | little | spec | the indexed header with the conic's record index |
+| 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `sketch_item_relation_head`
 
@@ -17452,6 +17471,23 @@ Unstated regions:
 
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
 - `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
+
+## `joint_origin_direct_carrier_421`
+
+Spec §3.1 · layout: byte offsets · size: 421 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 410 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
+- `197..410` (213 B): Carrier fields outside the solved-frame prefix and backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 
