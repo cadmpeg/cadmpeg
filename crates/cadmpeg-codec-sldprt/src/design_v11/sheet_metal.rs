@@ -3,15 +3,17 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, SheetMetalKind, SheetMetalRule,
 };
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
@@ -23,7 +25,7 @@ use super::swept::Context;
 use super::tree::Timeline;
 use super::{base_flange, edge_flange};
 use crate::loss::SldprtLossCode;
-use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::records::{Feature as Record, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::template_dimensions;
@@ -137,6 +139,127 @@ pub(super) fn rules(
         .collect()
 }
 
+/// The native class of the profile feature records that a flat pattern's
+/// bend-lines and bounding-box sketches have.
+const PROFILE_CLASSES: [&str; 2] = ["moProfileFeature_c", "mo3DProfileFeature_c"];
+
+/// The most sketches one flat pattern holds: the bend-lines sketch and the
+/// bounding-box sketch.
+const FLAT_SKETCHES: u32 = 2;
+
+fn is_flat_record(record: &Record) -> bool {
+    record.kind == "Flat-Pattern"
+        || matches!(
+            record.input_class.as_deref(),
+            Some("moFlatPattern_c" | "moTemplateFlatPattern_c")
+        )
+}
+
+fn is_profile_record(record: &Record) -> bool {
+    match record.input_class.as_deref() {
+        Some(class) => PROFILE_CLASSES.contains(&class),
+        None => record.kind == "Sketch",
+    }
+}
+
+/// The sketches of each flat pattern, by sketch feature, with the flat
+/// pattern's feature.
+///
+/// The source creates the bend-lines sketch and the bounding-box sketch with
+/// the flat pattern, so their source identifiers are the two just before the
+/// flat pattern's own. A sketch binds to a flat pattern when it is a profile
+/// feature (by native class, or by Keywords kind where the stream names none)
+/// and its identifier is one of the two before the identifier of a flat
+/// pattern (by native class, or by Keywords kind), the run stopping at the
+/// first record that is not a profile feature. The name of the sketch, which
+/// the user can change, plays no part. A source identifier that two records
+/// share binds nothing.
+pub(super) fn flat_sketches(
+    histories: &[FeatureHistory],
+    by_record: &HashMap<String, FeatureId>,
+) -> HashMap<FeatureId, FeatureId> {
+    let mut found = HashMap::new();
+    for history in histories {
+        let mut by_source = HashMap::<u32, Vec<&Record>>::new();
+        for record in &history.features {
+            if let Some(source) = record.source_value() {
+                by_source.entry(source).or_default().push(record);
+            }
+        }
+        let alone = |source: u32| match by_source.get(&source).map(Vec::as_slice) {
+            Some([record]) => Some(*record),
+            _ => None,
+        };
+        for flat in history
+            .features
+            .iter()
+            .filter(|record| is_flat_record(record))
+        {
+            let (Some(source), Some(owner)) = (flat.source_value(), by_record.get(&flat.id)) else {
+                continue;
+            };
+            if alone(source).is_none_or(|record| record.id != flat.id) {
+                continue;
+            }
+            for back in 1..=FLAT_SKETCHES {
+                let Some(record) = source.checked_sub(back).and_then(alone) else {
+                    break;
+                };
+                if !is_profile_record(record) {
+                    break;
+                }
+                if let Some(sketch) = by_record.get(&record.id) {
+                    found.insert(sketch.clone(), owner.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// State, on each sketch and each unresolved sketch operation that belongs to
+/// a flat pattern, that flat pattern's feature in the source setting
+/// `sldprt:flat_pattern`. The flat state regenerates these sketches, so the
+/// fact has no design meaning (Rule N case (b)) and is a source setting.
+pub(super) fn mark_flat_sketches(
+    owners: &HashMap<FeatureId, FeatureId>,
+    features: &mut [Feature],
+    sketches: &mut [Sketch],
+    spatial: &mut [SpatialSketch],
+) {
+    if owners.is_empty() {
+        return;
+    }
+    let option = |owner: &FeatureId| {
+        NonBlankString::new(owner.as_str())
+            .map(|owner| NativeOption::Text(Dimension::Literal(owner)))
+    };
+    let key = cadmpeg_ir::codec_name!("sldprt:flat_pattern");
+    for sketch in sketches {
+        if let Some(value) = owners.get(&sketch.owner).and_then(option) {
+            sketch.source_settings.insert(key.clone(), value);
+        }
+    }
+    for sketch in spatial {
+        if let Some(value) = owners.get(&sketch.owner).and_then(option) {
+            sketch.source_settings.insert(key.clone(), value);
+        }
+    }
+    for feature in features {
+        let FeatureOperation::Unresolved {
+            family: OperationFamily::Sketch | OperationFamily::SpatialSketch,
+            source_settings,
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        if let Some(value) = owners.get(&feature.id).and_then(option) {
+            source_settings.insert(key.clone(), value);
+        }
+    }
+}
+
 pub(super) fn is_flat(feature: &Feature) -> bool {
     matches!(&feature.definition.operation, FeatureOperation::SheetMetal(sheet)
         if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }))
@@ -233,7 +356,166 @@ fn k_factor_form(allowances: &[(String, [u8; 5])], name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::k_factor_form;
+    use super::{flat_sketches, k_factor_form, mark_flat_sketches};
+    use crate::history::project::neutral_feature_id;
+    use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
+    use cadmpeg_ir::design::feature::{
+        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
+    };
+    use cadmpeg_ir::design::ids::FeatureId;
+    use std::collections::{BTreeMap, HashMap};
+
+    fn record(id: u32, source: u32, kind: &str, class: Option<&str>) -> Record {
+        Record {
+            id: format!("sldprt:history:feature#{id}"),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
+            ordinal: id,
+            name: format!("Name{id}"),
+            kind: kind.into(),
+            input_class: class.map(str::to_owned),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        }
+    }
+
+    fn history(features: Vec<Record>) -> [FeatureHistory; 1] {
+        [FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features,
+        }]
+    }
+
+    fn id(record: u32) -> FeatureId {
+        neutral_feature_id(&format!("sldprt:history:feature#{record}")).expect("id")
+    }
+
+    fn by_record(histories: &[FeatureHistory]) -> HashMap<String, FeatureId> {
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|record| {
+                (
+                    record.id.clone(),
+                    neutral_feature_id(&record.id).expect("id"),
+                )
+            })
+            .collect()
+    }
+
+    const PROFILE: Option<&str> = Some("moProfileFeature_c");
+
+    #[test]
+    fn the_two_profile_features_before_a_flat_pattern_belong_to_it() {
+        let histories = history(vec![
+            record(1, 10, "Sketch", PROFILE),
+            record(2, 11, "Boss-Extrude", Some("moExtrusion_c")),
+            record(3, 12, "Sketch", PROFILE),
+            record(4, 13, "Sketch", Some("mo3DProfileFeature_c")),
+            record(5, 14, "Flat-Pattern", Some("moTemplateFlatPattern_c")),
+        ]);
+        let found = flat_sketches(&histories, &by_record(&histories));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found.get(&id(3)), Some(&id(5)));
+        assert_eq!(found.get(&id(4)), Some(&id(5)));
+    }
+
+    #[test]
+    fn records_without_a_class_bind_by_their_kind() {
+        let histories = history(vec![
+            record(1, 20, "Sketch", None),
+            record(2, 21, "Sketch", None),
+            record(3, 22, "Flat-Pattern", None),
+            record(4, 23, "Sketch", None),
+        ]);
+        let found = flat_sketches(&histories, &by_record(&histories));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found.get(&id(1)), Some(&id(3)));
+        assert_eq!(found.get(&id(2)), Some(&id(3)));
+    }
+
+    #[test]
+    fn a_run_stops_at_a_record_that_is_no_profile_feature_and_at_two_sketches() {
+        let histories = history(vec![
+            record(1, 30, "Sketch", PROFILE),
+            record(2, 31, "Sketch", PROFILE),
+            record(3, 32, "Sketch", PROFILE),
+            record(4, 33, "Flat-Pattern", Some("moFlatPattern_c")),
+            record(5, 34, "Fillet", Some("moFillet_c")),
+            record(6, 35, "Sketch", PROFILE),
+            record(7, 36, "Flat-Pattern", Some("moFlatPattern_c")),
+        ]);
+        let found = flat_sketches(&histories, &by_record(&histories));
+        assert_eq!(found.len(), 3);
+        assert_eq!(found.get(&id(2)), Some(&id(4)));
+        assert_eq!(found.get(&id(3)), Some(&id(4)));
+        assert_eq!(found.get(&id(6)), Some(&id(7)));
+        assert!(!found.contains_key(&id(1)));
+    }
+
+    #[test]
+    fn a_name_plays_no_part_and_a_shared_identifier_binds_nothing() {
+        let mut named = record(1, 40, "Sketch", PROFILE);
+        named.name = "Bend-Lines1".into();
+        let histories = history(vec![
+            named,
+            record(2, 41, "Sketch", PROFILE),
+            record(3, 42, "Flat-Pattern", None),
+            record(4, 50, "Sketch", PROFILE),
+            record(5, 50, "Sketch", PROFILE),
+            record(6, 51, "Flat-Pattern", None),
+        ]);
+        let found = flat_sketches(&histories, &by_record(&histories));
+        assert_eq!(found.len(), 2);
+        assert!(found.contains_key(&id(1)) && found.contains_key(&id(2)));
+        assert!(!found.contains_key(&id(4)) && !found.contains_key(&id(5)));
+    }
+
+    #[test]
+    fn an_unresolved_sketch_of_a_flat_pattern_states_it_and_others_state_nothing() {
+        let feature = |id: &FeatureId, family| Feature {
+            unstated: None,
+            id: id.clone(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::unresolved(family),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: None,
+        };
+        let mut features = [
+            feature(&id(1), OperationFamily::Sketch),
+            feature(&id(2), OperationFamily::Sketch),
+            feature(&id(1), OperationFamily::Extrude),
+        ];
+        let owners = HashMap::from([(id(1), id(9))]);
+        mark_flat_sketches(&owners, &mut features, &mut [], &mut []);
+        let settings = |feature: &Feature| match &feature.definition.operation {
+            FeatureOperation::Unresolved {
+                source_settings, ..
+            } => source_settings.len(),
+            _ => usize::MAX,
+        };
+        assert_eq!(settings(&features[0]), 1);
+        assert_eq!(settings(&features[1]), 0);
+        assert_eq!(settings(&features[2]), 0);
+    }
 
     #[test]
     fn allowance_requires_agreement_of_complete_forms() {

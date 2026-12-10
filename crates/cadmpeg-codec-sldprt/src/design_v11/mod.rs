@@ -717,11 +717,26 @@ pub(crate) fn project(
     if let Some(flat) = sheet_metal::flat_timeline(&timeline) {
         containers.push(flat);
     }
+    let flat_sketches = sheet_metal::flat_sketches(histories, &timeline.features_by_record);
     let mut features = timeline.features;
     if let Some((group, members)) = group {
         containers.push(group);
         features.extend(members);
     }
+    for restated in &mut sketches.spatial {
+        sheet_metal::mark_flat_sketches(
+            &flat_sketches,
+            &mut [],
+            &mut [],
+            std::slice::from_mut(&mut restated.sketch),
+        );
+    }
+    sheet_metal::mark_flat_sketches(
+        &flat_sketches,
+        &mut features,
+        &mut sketches.records,
+        &mut [],
+    );
     let stated_instances = sketches
         .entities
         .iter()
