@@ -667,11 +667,18 @@ impl DesignHoleFaceSelection {
     /// the history `history_id`: the one face that every identity proof of that
     /// history gives, else the face that the stored placement selects. The flag
     /// is set for the placement face.
-    pub(crate) fn input_face_slot(&self, history_id: Option<&str>) -> Option<(i64, bool)> {
+    pub(crate) fn input_face_slot(
+        &self,
+        history_id: Option<&str>,
+        previous_state_id: Option<i64>,
+    ) -> Option<(i64, bool)> {
         let mut proven = self
             .historical_face_candidates
             .iter()
             .filter(|candidate| history_id.is_none_or(|id| candidate.history_id == id))
+            .filter(|candidate| {
+                previous_state_id.is_some_and(|id| candidate.historical.state_ids.contains(&id))
+            })
             .map(|candidate| candidate.face_slot);
         match proven.next() {
             Some(first) => proven.all(|slot| slot == first).then_some((first, false)),

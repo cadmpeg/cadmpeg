@@ -358,7 +358,27 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
 
 fn hole_bound(scope: DesignParameterScope) -> DesignParameterScope {
     let mut scopes = [scope];
-    let mut histories = vec![history("f3d:one:history#0", topology())];
+    let mut states = Vec::new();
+    for (id, previous, record_ref) in [(5, Some(4), 31), (4, None, 30)] {
+        let (mut state, _, _) = crate::test_support::history::linked_state(id, previous);
+        state.parent = "f3d:one:history#0".to_owned();
+        state.id = format!("{}:state#{id}", state.parent);
+        states.push((
+            state,
+            Some(topology()),
+            vec![crate::history_records::AsmEntityVersion {
+                entity_ref: 3,
+                record_ref,
+            }],
+        ));
+    }
+    let mut histories = vec![crate::test_support::history::history(
+        "f3d:one:history#0".to_owned(),
+        0,
+        None,
+        false,
+        states,
+    )];
     let sources = Sources {
         groups: &[],
         faces: &[],
@@ -479,4 +499,48 @@ fn a_placement_face_must_be_updated_by_the_drilling_transition() {
     };
     assert_eq!(drilled(true), Some(3));
     assert_eq!(drilled(false), None);
+}
+
+#[test]
+fn a_hole_face_proof_must_name_the_preceding_state() {
+    let scope = hole_scope([0.1, 0.1, 0.8], 1, &[3]);
+    let selection = scope
+        .hole_construction()
+        .unwrap()
+        .face_selection
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), Some(4)),
+        Some((3, false))
+    );
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), Some(5)),
+        None
+    );
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), Some(3)),
+        None
+    );
+    assert_eq!(
+        selection.input_face_slot(Some("f3d:one:history#0"), None),
+        None
+    );
+}
+
+#[test]
+fn a_placement_face_requires_a_drilling_transition() {
+    let scope = hole_scope([0.1, 0.1, 0.8], 1, &[]);
+    let mut history = history("f3d:one:history#0", topology());
+    assert_eq!(placement_face(&scope, std::slice::from_ref(&history)), None);
+    let mut result = history.states()[0].clone();
+    result.state_id = 5;
+    result.id = "f3d:one:history#0:state#5".to_owned();
+    result.node_index = 5;
+    result.next_ref = Some(0);
+    result.transition = None;
+    history.states_mut()[0].previous_ref = Some(5);
+    history.states_mut().push(result);
+    assert!(history.topology(&history.states()[0]).is_some());
+    assert_eq!(placement_face(&scope, &[history]), None);
 }
