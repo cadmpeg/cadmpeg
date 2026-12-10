@@ -223,6 +223,113 @@ fn a_curve_construction_flag_stays_within_its_primary_frame() {
 }
 
 #[test]
+fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
+    let fixed_tail = |bytes: &mut Vec<u8>| {
+        for reference in [10u32, 11] {
+            bytes.push(1);
+            bytes.extend_from_slice(&reference.to_le_bytes());
+            bytes.extend_from_slice(&[0; 6]);
+        }
+        bytes.extend_from_slice(&[0, 0, 1, 7, 8, 9, 0]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.push(0);
+    };
+    let mut bytes = curve_record(41);
+    fixed_tail(&mut bytes);
+    let sibling_start = bytes.len();
+    let mut compact = curve_record(42);
+    compact.truncate(133);
+    for value in [1.0f64, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        compact.extend_from_slice(&value.to_le_bytes());
+    }
+    compact.push(1);
+    compact.extend_from_slice(&12u32.to_le_bytes());
+    compact.extend_from_slice(&[0; 6]);
+    compact.extend_from_slice(&[0; 13]);
+    fixed_tail(&mut compact);
+    bytes.extend_from_slice(&compact);
+    let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
+    assert!(matches!(
+        curves[1].geometry,
+        Some(SketchCurveGeometry::Line { .. })
+    ));
+    assert_eq!(curves[0].fixed, Some(true));
+    assert_eq!(curves[1].fixed, None);
+    let fixed_losses = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(fixed_losses.len(), 1, "{losses:?}");
+    let scope = crate::ids::native_scope("Design/BulkStream.dat");
+    assert!(fixed_losses[0]
+        .message
+        .starts_with(&format!("1 planar sketch curve(s) in {scope} store")));
+}
+
+#[test]
+fn a_two_reference_arc_tail_with_the_fixed_line_byte_states_no_fixed_line() {
+    use crate::design::test_support::{design_type, primary_record};
+    use crate::test_support::lp_ascii;
+
+    let mut bytes = Vec::new();
+    lp_ascii(&mut bytes, "256");
+    bytes.extend_from_slice(&41u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.push(1);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for (name, value) in [("crv_primary_id", 41u64), ("crv_secondary_id", 0)] {
+        lp_ascii(&mut bytes, name);
+        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [
+        0.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for reference in [10u32, 11] {
+        bytes.push(1);
+        bytes.extend_from_slice(&reference.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+    }
+    bytes.extend_from_slice(&[0, 0, 1, 7, 8, 9, 0]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(0);
+    let (guid, version, module) = super::super::CURRENT_SKETCH_CIRCULAR_TYPE;
+    let meta = crate::metastream::MetaStream {
+        types: vec![design_type(guid, None, version, module, vec![41])],
+        records: vec![primary_record(41, 0)],
+        secondary_records: Vec::new(),
+    };
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let curves = super::super::decode_sketch_curve_identities_from_stream(
+        &bytes,
+        &meta,
+        "Design/BulkStream.dat",
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
+    let [arc] = curves.as_slice() else {
+        panic!("one curve: {curves:#?}");
+    };
+    assert!(matches!(
+        arc.geometry,
+        Some(SketchCurveGeometry::Arc { .. })
+    ));
+    assert_eq!(arc.fixed, None);
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
+            .count(),
+        1,
+        "{losses:?}"
+    );
+}
+
+#[test]
 fn a_curve_record_without_a_usable_curve_identity_gives_up_its_frame() {
     let damages: [fn(&mut Vec<u8>); 2] = [|bytes| bytes[29] = b'x', |bytes| bytes[70..78].fill(0)];
     for damage in damages {
@@ -605,10 +712,16 @@ fn the_third_pad_byte_of_a_fixed_line_keeps_its_marker() {
         crate::design::decode::sketch::planar_curve_tail(&bytes, 133).expect("a fixed line tail");
     assert_eq!(tail.marker, 1);
     assert_eq!(tail.construction, Some(false));
-    assert!(tail.fixed);
+    assert_eq!(tail.fixed, Some(true));
     let plain = crate::design::decode::sketch::planar_curve_tail(&planar_tail(133, 2, 1), 133)
         .expect("a line tail");
-    assert!(!plain.fixed);
+    assert_eq!(plain.fixed, Some(false));
+    for references in [1, 3] {
+        let other =
+            crate::design::decode::sketch::planar_curve_tail(&planar_tail(133, references, 1), 133)
+                .expect("a tail of one or three references");
+        assert_eq!(other.fixed, None, "{references} references");
+    }
     for (at, value) in [(third_pad, 2), (third_pad - 1, 1), (third_pad - 2, 1)] {
         let mut refused = planar_tail(133, 2, 1);
         refused[at] = value;
@@ -634,8 +747,28 @@ fn a_fixed_line_reads_the_two_opaque_byte_form() {
     let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
         .expect("a fixed short line tail");
     assert!(tail.short);
-    assert!(tail.fixed);
+    assert_eq!(tail.fixed, Some(true));
     assert_eq!(tail.construction, Some(true));
+}
+
+#[test]
+fn a_two_opaque_byte_tail_of_one_or_three_references_states_no_fixed_line() {
+    for references in [1usize, 3] {
+        let mut bytes = vec![0xAA; 133 + 96];
+        for index in 0..references {
+            bytes.push(1);
+            bytes.extend_from_slice(&u32::try_from(index + 10).unwrap().to_le_bytes());
+            bytes.extend_from_slice(&[0; 6]);
+        }
+        bytes.extend(std::iter::repeat_n(0, if references == 1 { 5 } else { 3 }));
+        bytes.extend_from_slice(&[7, 8, 0]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[1, 0, 0]);
+        let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
+            .expect("a short tail of one or three references");
+        assert!(tail.short, "{references} references");
+        assert_eq!(tail.fixed, None, "{references} references");
+    }
 }
 
 #[test]
@@ -675,7 +808,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 marker: 0,
                 construction: Some(construction),
                 short: false,
-                fixed: false
+                fixed: Some(false)
             })
         );
         assert_eq!(
@@ -684,7 +817,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 marker: 0,
                 construction: Some(construction),
                 short: true,
-                fixed: false
+                fixed: Some(false)
             })
         );
     }
@@ -696,7 +829,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             marker: 1,
             construction: Some(true),
             short: true,
-            fixed: false
+            fixed: Some(false)
         })
     );
 }

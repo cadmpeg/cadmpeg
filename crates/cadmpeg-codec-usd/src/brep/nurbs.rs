@@ -52,6 +52,78 @@ impl<const N: usize> Seeds<'_, N> {
     }
 }
 
+/// Homogeneous values that [`point_at`] holds on the stack.
+const STACK_VALUES: usize = 64;
+
+/// The point at parameter `t` of the domain `[knots[degree],
+/// knots[points.len()]]` of a NURBS curve, by de Boor's algorithm.
+pub(crate) fn point_at<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    points: &[[f64; N]],
+    weights: &[f64],
+    t: f64,
+) -> Option<[f64; N]> {
+    let (low, high) = (*knots.get(degree)?, *knots.get(points.len())?);
+    let t = t.clamp(low, high);
+    let last = points.len().checked_sub(1)?;
+    let span = if t >= high {
+        last
+    } else {
+        knots
+            .partition_point(|knot| *knot <= t)
+            .checked_sub(1)?
+            .clamp(degree, last)
+    };
+    // Homogeneous rows of the `degree + 1` control points of the span,
+    // one after another.
+    let width = N + 1;
+    let first = span.checked_sub(degree)?;
+    let len = (degree + 1) * width;
+    let mut stack = [0.0; STACK_VALUES];
+    let mut heap = Vec::new();
+    let work = if len <= STACK_VALUES {
+        &mut stack[..len]
+    } else {
+        heap.resize(len, 0.0);
+        heap.as_mut_slice()
+    };
+    for (row, index) in (first..=span).enumerate() {
+        let weight = *weights.get(index)?;
+        let values = &mut work[row * width..(row + 1) * width];
+        for (value, coordinate) in values.iter_mut().zip(points.get(index)?) {
+            *value = coordinate * weight;
+        }
+        values[N] = weight;
+    }
+    for level in 1..=degree {
+        for j in (level..=degree).rev() {
+            let index = first + j;
+            let denominator = knots[index + degree + 1 - level] - knots[index];
+            let alpha = if denominator == 0.0 {
+                0.0
+            } else {
+                (t - knots[index]) / denominator
+            };
+            for axis in 0..width {
+                let before = work[(j - 1) * width + axis];
+                let value = &mut work[j * width + axis];
+                *value = alpha * *value + (1.0 - alpha) * before;
+            }
+        }
+    }
+    let row = work.get(degree * width..)?;
+    let weight = *row.get(N)?;
+    if weight == 0.0 {
+        return None;
+    }
+    let mut point = [0.0; N];
+    for (axis, value) in point.iter_mut().enumerate() {
+        *value = row[axis] / weight;
+    }
+    Some(point)
+}
+
 /// The distance between two homogeneous rows.
 fn row_distance(a: &[f64], b: &[f64]) -> f64 {
     a.iter()
@@ -378,54 +450,7 @@ impl<const N: usize> Nurbs<N> {
 
     /// The point at parameter `t` of the domain, by de Boor's algorithm.
     pub(crate) fn point_at(&self, t: f64) -> Option<[f64; N]> {
-        let [low, high] = self.domain()?;
-        let t = t.clamp(low, high);
-        let degree = self.degree;
-        let last = self.points.len().checked_sub(1)?;
-        let span = if t >= high {
-            last
-        } else {
-            self.knots
-                .partition_point(|knot| *knot <= t)
-                .checked_sub(1)?
-                .clamp(degree, last)
-        };
-        // Homogeneous rows of the `degree + 1` control points of the span,
-        // one after another.
-        let width = N + 1;
-        let first = span.checked_sub(degree)?;
-        let mut work = Vec::with_capacity((degree + 1) * width);
-        for index in first..=span {
-            let weight = *self.weights.get(index)?;
-            work.extend(self.points.get(index)?.iter().map(|value| value * weight));
-            work.push(weight);
-        }
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let index = first + j;
-                let denominator = self.knots[index + degree + 1 - level] - self.knots[index];
-                let alpha = if denominator == 0.0 {
-                    0.0
-                } else {
-                    (t - self.knots[index]) / denominator
-                };
-                for axis in 0..width {
-                    let before = work[(j - 1) * width + axis];
-                    let value = &mut work[j * width + axis];
-                    *value = alpha * *value + (1.0 - alpha) * before;
-                }
-            }
-        }
-        let row = work.get(degree * width..)?;
-        let weight = *row.get(N)?;
-        if weight == 0.0 {
-            return None;
-        }
-        let mut point = [0.0; N];
-        for (axis, value) in point.iter_mut().enumerate() {
-            *value = row[axis] / weight;
-        }
-        Some(point)
+        point_at(self.degree, &self.knots, &self.points, &self.weights, t)
     }
 
     /// The parameter of the domain whose point is nearest `target`.
