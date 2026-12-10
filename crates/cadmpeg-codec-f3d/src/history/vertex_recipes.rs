@@ -19,6 +19,7 @@ pub(crate) fn bind_vertex_recipe_history(
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let held = crate::history_records::HeldTopologies::new(histories);
     let mut topology_queries = TopologyQueryCache::default();
     let source_ordinals =
         crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
@@ -78,7 +79,7 @@ pub(crate) fn bind_vertex_recipe_history(
             let Some((history, state)) = unique_history_state(histories, state_id) else {
                 continue;
             };
-            let Some(topology) = history.topology(state) else {
+            let Some(topology) = held.topology(history, state) else {
                 continue;
             };
             let Some((vertex, position)) =
@@ -110,7 +111,7 @@ pub(crate) fn bind_vertex_recipe_history(
         let Some((history, state)) = unique_history_state(histories, state_id) else {
             continue;
         };
-        let Some(topology) = history.topology(state) else {
+        let Some(topology) = held.topology(history, state) else {
             continue;
         };
         let [first, second, third] = construction.inputs();
@@ -147,6 +148,7 @@ pub(crate) fn bind_edge_treatment_vertex_history(
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let held = crate::history_records::HeldTopologies::new(histories);
     let mut topology_queries = TopologyQueryCache::default();
     let mut recipe_topologies = RecipeTopologyCache::default();
     for operand in operands {
@@ -177,7 +179,7 @@ pub(crate) fn bind_edge_treatment_vertex_history(
         ) else {
             continue;
         };
-        let Some(topology) = history.topology(previous) else {
+        let Some(topology) = held.topology(history, previous) else {
             continue;
         };
         for reference in &mut operand.recipe.recipe_references {

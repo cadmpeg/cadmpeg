@@ -3718,7 +3718,7 @@ fn decode_graph_inner(
     let duplicates = carriers.duplicate_identity_count();
     if duplicates > 0 {
         out.losses.push(crate::loss::SldprtLossCode::GeometryCarrierDuplicateAssumed.note(format!(
-            "{duplicates} curve or surface identity(ies) have records of differing geometry in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
+            "{duplicates} curve or surface identity(ies) have records of differing geometry or sense in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
         )));
     }
     let mut annotations = AnnotationBuilder::new();

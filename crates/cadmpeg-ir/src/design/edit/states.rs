@@ -98,21 +98,9 @@ pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<Re
     let mut removed = Vec::new();
     macro_rules! differ {
         ($($field:ident $arm:ident),*) => {
-            $(
-                let held: BTreeMap<&str, _> = base.$field.iter()
-                    .map(|record| (record.record_identity(), record))
-                    .collect();
-                let kept: BTreeSet<&str> = state.$field.iter()
-                    .map(|record| record.record_identity())
-                    .collect();
-                records.$field = state.$field.iter()
-                    .filter(|record| held.get(record.record_identity()) != Some(record))
-                    .cloned()
-                    .collect();
-                removed.extend(base.$field.iter()
-                    .filter(|record| !kept.contains(record.record_identity()))
-                    .map(|record| RecordRef::$arm(record.id.clone())));
-            )*
+            $(records.$field = differ_arena(&state.$field, &base.$field, &mut removed, |record| {
+                RecordRef::$arm(record.id.clone())
+            });)*
         };
     }
     topology_arenas!(differ);
@@ -163,6 +151,55 @@ pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<Re
     carry_procedural_pairs!(curves, procedural_curves);
     carry_procedural_pairs!(surfaces, procedural_surfaces);
     (records, removed)
+}
+
+/// The records of `state` that `base` does not hold with equal content, in
+/// `state`'s order; appends to `removed` a reference to each record of `base`
+/// whose id `state` does not hold, in `base`'s order. Arenas whose ids
+/// strictly ascend, as a held state's do, are walked together; others are
+/// looked up by id, where the last record of an id in `base` is the one held.
+fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
+    state: &[T],
+    base: &[T],
+    removed: &mut Vec<RecordRef>,
+    refer: impl Fn(&T) -> RecordRef,
+) -> Vec<T> {
+    let ascending = |records: &[T]| {
+        records
+            .windows(2)
+            .all(|pair| pair[0].record_identity() < pair[1].record_identity())
+    };
+    if ascending(state) && ascending(base) {
+        let mut records = Vec::new();
+        let mut held = base.iter().peekable();
+        for record in state {
+            let id = record.record_identity();
+            while let Some(old) = held.next_if(|old| old.record_identity() < id) {
+                removed.push(refer(old));
+            }
+            match held.next_if(|old| old.record_identity() == id) {
+                Some(old) if old == record => {}
+                _ => records.push(record.clone()),
+            }
+        }
+        removed.extend(held.map(refer));
+        return records;
+    }
+    let held: BTreeMap<&str, &T> = base
+        .iter()
+        .map(|record| (record.record_identity(), record))
+        .collect();
+    let kept: BTreeSet<&str> = state.iter().map(ArenaRecord::record_identity).collect();
+    removed.extend(
+        base.iter()
+            .filter(|record| !kept.contains(record.record_identity()))
+            .map(refer),
+    );
+    state
+        .iter()
+        .filter(|record| held.get(record.record_identity()) != Some(record))
+        .cloned()
+        .collect()
 }
 
 /// Removes the records whose ids `drop` holds.

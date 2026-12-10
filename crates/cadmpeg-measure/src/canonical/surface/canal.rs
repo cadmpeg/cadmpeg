@@ -229,8 +229,14 @@ fn no_value(message: &str) -> MeasureFailure {
     )
 }
 
-/// The solution of the 3×3 system with rows `rows` and right side `rhs`.
-fn solve3(rows: [Vector3; 3], rhs: [f64; 3]) -> Option<Vector3> {
+/// The bits of `values`, equal only where a computation from them repeats.
+fn bits<const N: usize>(values: [f64; N]) -> [u64; N] {
+    values.map(f64::to_bits)
+}
+
+/// The solution of the 3×3 system with rows `rows`, whose first two rows
+/// have the cross product `a_cross_b`, and right side `rhs`.
+fn solve3(rows: [Vector3; 3], a_cross_b: Vector3, rhs: [f64; 3]) -> Option<Vector3> {
     let [a, b, c] = rows;
     let b_cross_c = b.cross(c);
     let det = a.dot(b_cross_c);
@@ -240,7 +246,7 @@ fn solve3(rows: [Vector3; 3], rhs: [f64; 3]) -> Option<Vector3> {
     let solution = combine(&[
         (rhs[0], b_cross_c),
         (rhs[1], c.cross(a)),
-        (rhs[2], a.cross(b)),
+        (rhs[2], a_cross_b),
     ])
     .scale(1.0 / det);
     solution.is_finite().then_some(solution)
@@ -321,6 +327,19 @@ impl<'ir> CanalChart<'ir> {
             .unwrap_or(1.0)
     }
 
+    /// Whether the foot point on support `index` reads its seed.
+    fn seeded(&self, index: usize) -> bool {
+        match &self.supports[index] {
+            CanalSupport::Edge(_) => true,
+            CanalSupport::Surface(chart) => {
+                matches!(
+                    **chart,
+                    SupportChart::Nurbs(_) | SupportChart::Procedural(_)
+                )
+            }
+        }
+    }
+
     /// The nearest point of support `index` to `x`.
     fn foot(
         &self,
@@ -329,6 +348,7 @@ impl<'ir> CanalChart<'ir> {
         x: Point3,
         seed: Option<[f64; 2]>,
     ) -> Measure<Foot> {
+        let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
                 let curve = CurveChart::new(curve, self.placement)?;
@@ -386,11 +406,15 @@ impl<'ir> CanalChart<'ir> {
         let mut seeds = seeds;
         let mut converged = None;
         let mut previous = f64::INFINITY;
+        let seeded = [self.seeded(0), self.seeded(1)];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
             let feet = [
                 self.foot(eval, 0, centre, seeds[0])?,
                 self.foot(eval, 1, centre, seeds[1])?,
             ];
+            let reseeded = [0, 1].map(|index| {
+                seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
+            });
             seeds = feet.map(|foot| Some(foot.seed));
             let away = feet.map(|foot| centre.vector_from(foot.point));
             let distances = away.map(|vector| vector.norm());
@@ -401,16 +425,14 @@ impl<'ir> CanalChart<'ir> {
                 away[0].scale(1.0 / distances[0]),
                 away[1].scale(1.0 / distances[1]),
             ];
-            let tangent = gradients[0]
-                .cross(gradients[1])
-                .unit()
-                .map_or(normal, |tangent| {
-                    if tangent.dot(normal) < 0.0 {
-                        tangent.scale(-1.0)
-                    } else {
-                        tangent
-                    }
-                });
+            let contact_cross = gradients[0].cross(gradients[1]);
+            let tangent = contact_cross.unit().map_or(normal, |tangent| {
+                if tangent.dot(normal) < 0.0 {
+                    tangent.scale(-1.0)
+                } else {
+                    tangent
+                }
+            });
             let residual = [
                 distances[0] - r,
                 distances[1] - r,
@@ -419,13 +441,22 @@ impl<'ir> CanalChart<'ir> {
             let solved = residual.iter().all(|value| value.abs() <= resolution);
             converged = solved.then_some((feet, centre));
             let rows = [gradients[0], gradients[1], tangent];
-            let step = solve3(rows, residual.map(|value| -value))
+            let step = solve3(rows, contact_cross, residual.map(|value| -value))
                 .ok_or_else(|| no_value("the ball centre is not determined"))?;
-            if solved && step.norm() >= previous {
+            let length = step.norm();
+            if solved && length >= previous {
                 break;
             }
-            previous = step.norm();
-            centre = offset(centre, step);
+            previous = length;
+            let next = offset(centre, step);
+            // The next iteration would repeat this one and stop on its step.
+            if solved
+                && bits(<[f64; 3]>::from(next)) == bits(centre.into())
+                && !reseeded.contains(&true)
+            {
+                break;
+            }
+            centre = next;
         }
         let (feet, centre) =
             converged.ok_or_else(|| no_value("the ball centre does not converge"))?;

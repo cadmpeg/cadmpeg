@@ -292,7 +292,8 @@ pub(crate) fn bind_face_operand_history_candidates(
             let Some(previous) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous) else {
                 return;
             };
             let states = history_state_index(history);
@@ -311,6 +312,7 @@ pub(crate) fn bind_face_operand_history_candidates(
                     previous,
                     topology,
                     states: &states,
+                    held: &held,
                 };
                 if let Err(error) = bind_historical_face_operand_candidates(
                     operand,
@@ -355,6 +357,8 @@ pub(super) struct FaceOperandTransition<'a> {
     pub(super) previous: &'a AsmDeltaState,
     pub(super) topology: &'a AsmHistoricalTopology,
     pub(super) states: &'a HashMap<i64, Option<&'a AsmDeltaState>>,
+    /// The result topologies the operands of this transition read.
+    pub(super) held: &'a crate::history_records::HeldTopologies<'a>,
 }
 
 /// Indexes over the topologies of one previous state and its results.
@@ -381,6 +385,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         previous,
         topology,
         states,
+        held,
     } = transition;
     let previous_state_id = previous.state_id;
     let FaceOperandCaches {
@@ -684,7 +689,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                         resolve_pattern_face_by_surface_radius(
                             crate::design::face_resolve::face_operand_candidates(operand),
                             topology,
-                            result,
+                            &result,
                             &changed_faces,
                         )
                     } else {
@@ -701,21 +706,32 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     if let Some(candidates) = &thread_face_candidates {
         // Thread's first prefix reference is its exclusive selection lane.
         // An unresolved lane must not fall back to construction context.
+        let mut resized = false;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,
             )
             .or_else(|| {
-                resolve_thread_face_by_transition(
+                let (face, above_major) = resolve_thread_face_by_transition(
                     scope,
                     candidates,
                     history,
                     topology,
                     &changed_faces,
-                )
+                )?;
+                resized = above_major;
+                Some(face)
             })
             .into_iter()
             .collect();
+        if resized {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
+                    "Face operand {} selects the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter.",
+                    operand.id
+                )),
+            );
+        }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
         // A grouped frame's unique changed topology-face reference is its
@@ -739,7 +755,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             .as_ref()
             .is_some_and(|transition| transition.previous_state_id == Some(previous_state_id))
     {
-        if let Some((result, transition)) = history.topology(state).zip(state.transition.as_ref()) {
+        if let Some((result, transition)) =
+            held.topology(history, state).zip(state.transition.as_ref())
+        {
             if let Some(face) = resolve_bounded_face_recipe_target(
                 operand,
                 topology,
@@ -769,7 +787,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Draft
     {
         if let Some(result) = history.topology(state) {
-            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, result)
+            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, &result)
             {
                 operand.resolved_face_slots = vec![face];
             }
@@ -851,14 +869,23 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             topology,
             topology_queries,
         )?;
-        withdrawals
-            .admits(
-                operand,
-                std::slice::from_ref(&face),
-                topology,
-                topology_queries,
-            )
-            .then_some(face)
+        if !withdrawals.admits(
+            operand,
+            std::slice::from_ref(&face),
+            topology,
+            topology_queries,
+        ) {
+            return None;
+        }
+        if !operand.resolved_face_slots.is_empty() && operand.resolved_face_slots != [face] {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
+                    "Extrude face operand {} drops standing fallback face slots {:?} and selects recipe-edge face slot {face}, assuming the named edges bound the selected face.",
+                    operand.id, operand.resolved_face_slots
+                )),
+            );
+        }
+        Some(face)
     });
     if let Some(face) = alternate_start_face {
         let selected = vec![historical_face_id(face)?];

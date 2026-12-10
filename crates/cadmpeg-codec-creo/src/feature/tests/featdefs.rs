@@ -1284,6 +1284,43 @@ fn compact_identity_section_location_places_the_section_in_xy() {
 }
 
 #[test]
+fn compact_signed_rotation_section_location_states_its_axes_and_normal() {
+    let definition = b"feat_defs_40\0local_sys\0\xf9\x04\x03\x0f\x18\xe6\x0f\x18\x10\x18\xe6\xe0\x00rigid_data\0\xf6".to_vec();
+    let data = build_prt("c", &[("FeatDefs", definition)]);
+    let scan = container::scan_bytes_ok(data);
+    let [definition] = scan.features.definitions.as_slice() else {
+        panic!("one bounded feature definition");
+    };
+    let [frame] = definition.parameter_frames.as_slice() else {
+        panic!("one section-location frame");
+    };
+    assert_eq!(
+        frame.owner,
+        crate::feature::definitions::FeatureParameterFrameOwner::SectionLocation
+    );
+    assert_eq!(
+        frame
+            .decoded_values
+            .map(cadmpeg_ir::units::FiniteVector::get),
+        Some([1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    );
+}
+
+#[test]
+fn compact_left_handed_rotation_section_location_states_no_frame() {
+    let definition = b"feat_defs_40\0local_sys\0\xf9\x04\x03\x0f\x18\xe6\x0f\x18\x0f\x18\xe6\xe0\x00rigid_data\0\xf6".to_vec();
+    let data = build_prt("c", &[("FeatDefs", definition)]);
+    let scan = container::scan_bytes_ok(data);
+    let [definition] = scan.features.definitions.as_slice() else {
+        panic!("one bounded feature definition");
+    };
+    let [frame] = definition.parameter_frames.as_slice() else {
+        panic!("one section-location frame");
+    };
+    assert_eq!(frame.decoded_values, None);
+}
+
+#[test]
 fn short_unresolved_variable_lanes_preserve_independent_full_width_coordinate() {
     use crate::feature::definitions::ScalarLane;
     for short in [

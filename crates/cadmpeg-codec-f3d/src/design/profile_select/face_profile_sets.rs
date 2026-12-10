@@ -287,15 +287,15 @@ fn bind_one(
         .collect();
     let group = root.id.clone();
     let deleted = deleted_profile_faces(
-        preceding,
+        &preceding,
         (&changes.deleted, &changes.updated),
         members.len(),
         &resolved,
         tolerance,
     );
     let (rule, faces, inference) = match cap_profile_faces(&CapSearch {
-        preceding,
-        topology,
+        preceding: &preceding,
+        topology: &topology,
         inserted: &changes.inserted,
         length,
         members: members.len(),
