@@ -2199,9 +2199,10 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
 struct PatternBlock {
     /// Its length in bytes.
     length: usize,
-    /// Whether the pattern writes the later form: a block five bytes longer
-    /// than the earlier form, and a flag byte `01` after the eleven zero
-    /// bytes that follow the fourth `suObList`.
+    /// Whether the pattern writes the later form: a block of 197 bytes for a
+    /// mirror pattern (192 in the earlier form), 233 for a circular pattern
+    /// (228) and 233 for a linear pattern (192), and a flag byte `01` after the
+    /// eleven zero bytes that follow the fourth `suObList`.
     flagged: bool,
 }
 
@@ -2659,10 +2660,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         && objat(reader, reader.p + 40)
     {
         drafted_block(reader)?;
-    } else if !is76(reader, reader.p) && is76(reader, reader.p + 4) && objat(reader, reader.p + 80)
-    {
-        // In files of `swVersion` 20000 four more bytes follow the favourite handle.
-        reader.skip(80);
+    } else if block_after_zero_word(reader) {
+        // In files of `swVersion` 20000 four zero bytes follow the favourite handle. The
+        // 76-byte block is then read as in the branch below, which is only a skip.
+        reader.skip(4);
+        reader.skip(76);
     } else if !is76(reader, reader.p) {
         let mut joined = reader.slice(reader.p, 4).to_vec();
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
@@ -2689,6 +2691,15 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.ptr(None)?;
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
+}
+
+/// Whether four zero bytes, then the 76-byte block of an extrusion and an object, follow at the reader,
+/// with no block at the reader itself.
+fn block_after_zero_word(reader: &Reader<'_>) -> bool {
+    !is76(reader, reader.p)
+        && reader.zeros(reader.p, 4)
+        && is76(reader, reader.p + 4)
+        && objat(reader, reader.p + 80)
 }
 
 /// Length of the short extrusion block of older files.
@@ -3747,9 +3758,12 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         None
     };
     // Files of `swVersion` 20000 write four more zero bytes before the next object.
-    let later =
-        (ver_or(r, 0) >= 20000 && fl & 0x10080 == 0 && !objat(r, r.p + l) && objat(r, r.p + l + 4))
-            .then_some(l + 4);
+    let later = (ver_or(r, 0) >= 20000
+        && fl & 0x10080 == 0
+        && !objat(r, r.p + l)
+        && r.zeros(r.p + l, 4)
+        && objat(r, r.p + l + 4))
+    .then_some(l + 4);
     r.skip(short.or(later).unwrap_or(l));
     if fl & 0x10000 != 0 {
         r.skip(35);
