@@ -654,7 +654,7 @@ fn parse_occurrence_record<'a>(
 ) -> Result<UfrxOccurrence<'a>, CodecError> {
     let start = cursor.position();
     let reference_id = cursor.u32("occurrence reference id")?;
-    let occurrence_id = cursor.u32("occurrence id")?;
+    let header_id = cursor.u32("occurrence id")?;
     let occurrence_key = cursor.u32("occurrence key")?;
     let header_value = cursor.u32("occurrence header value")?;
     let title_count = cursor.count32("occurrence title marker", 65_536)?;
@@ -722,6 +722,13 @@ fn parse_occurrence_record<'a>(
             cursor.u8("occurrence header state")?;
         }
         0
+    };
+    let occurrence_id = if header_name.is_some() {
+        header_id.checked_add(1).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc occurrence name block id overflows".into())
+        })?
+    } else {
+        header_id
     };
     let mut join = OccurrenceJoinProperties::default();
     parse_occurrence_section(ctx, cursor, Some(&mut join))?;
@@ -2139,6 +2146,11 @@ mod tests {
                 .iter()
                 .map(|occurrence| occurrence.header_padding_words)
                 .collect(),
+            ids: table
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.occurrence_id)
+                .collect(),
             stopped: table.stop.is_some(),
             end: cursor.position(),
             len: bytes.len(),
@@ -2149,6 +2161,7 @@ mod tests {
         names: Vec<Option<String>>,
         titles: Vec<Option<String>>,
         padding: Vec<u8>,
+        ids: Vec<u32>,
         stopped: bool,
         end: usize,
         len: usize,
@@ -2176,6 +2189,7 @@ mod tests {
         );
         assert_eq!(table.titles, [None, Some("leaf".to_owned())]);
         assert_eq!(table.padding, [3, 2]);
+        assert_eq!(table.ids, [2, 3], "the block entry takes the next id");
     }
 
     #[test]
