@@ -7,7 +7,7 @@ use super::entity_selections::{
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
 use crate::design::decode::placement_construction::work_planes::{
-    ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    unique_placement, ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
@@ -18,6 +18,7 @@ use crate::records::feature::work_geometry::{
     DesignWorkPointRule, DesignWorkPointSketchPointSelection,
 };
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
@@ -593,6 +594,31 @@ pub(super) fn resolve_sketch_point_selection(
     .map_err(CodecError::Malformed)
 }
 
+/// The construction reference of a `WorkPlane` frame: the reference that the
+/// frame stores, else the local `extraOffset` target of the one placement
+/// construction that the scope names, when that placement is the scope's first
+/// reference. `None` for a scope with no frame.
+pub(crate) fn construction_reference(
+    scope: &DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) -> Option<u32> {
+    let frame = scope.work_plane_frame()?;
+    if let Some(reference) = &frame.reference {
+        return Some(reference.work_plane_reference);
+    }
+    let placement = unique_placement(scope, placements)?;
+    let first = scope.reference_members().values().next()?;
+    if placement.record_index != u64::from(*first) {
+        return None;
+    }
+    placement
+        .fields
+        .extra_offset
+        .as_ref()
+        .and_then(PlacementReference::local_target)
+        .and_then(|target| u32::try_from(target).ok())
+}
+
 /// Bind the exact three-vertex construction carried by a `WorkPlane` scope.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
@@ -601,6 +627,7 @@ pub(crate) fn bind_work_plane_constructions(
     recipes: &[ConstructionRecipe],
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
+    placements: &[DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     let mut header_index = HashMap::new();
     for header in headers {
@@ -631,8 +658,7 @@ pub(crate) fn bind_work_plane_constructions(
         else {
             continue;
         };
-        if scope.work_plane_frame().is_none() || scope.work_plane_reference() != Some(*extra_offset)
-        {
+        if construction_reference(scope, placements) != Some(*extra_offset) {
             continue;
         }
         let Some(owner) = owners.iter().find(|owner| {

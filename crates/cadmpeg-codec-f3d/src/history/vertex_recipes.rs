@@ -101,42 +101,48 @@ pub(crate) fn bind_vertex_recipe_history(
     }) {
         let transform = scope.work_plane_transform();
         let state_id = input_states.get(&scope.id).copied();
+        // A construction that the frame does not name is kept only on a checked resolution.
+        let checked_only = scope.work_plane_reference().is_none();
         let Some(construction) = scope.work_plane_construction_mut() else {
             continue;
         };
         construction.clear_resolution();
-        let Some(state_id) = state_id else {
-            continue;
-        };
-        let Some((history, state)) = unique_history_state(histories, state_id) else {
-            continue;
-        };
-        let Some(topology) = held.topology(history, state) else {
-            continue;
-        };
-        let [first, second, third] = construction.inputs();
-        let (Some(first), Some(second), Some(third)) = (
-            vertex_recipe_candidate(first, topology, &mut topology_queries),
-            vertex_recipe_candidate(second, topology, &mut topology_queries),
-            vertex_recipe_candidate(third, topology, &mut topology_queries),
-        ) else {
-            continue;
-        };
-        let candidates = [first, second, third];
-        if !three_point_plane_matches(
-            transform.map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
-            [first.1, second.1, third.1],
-        ) {
-            continue;
+        let resolution = (|| {
+            let state_id = state_id?;
+            let (history, state) = unique_history_state(histories, state_id)?;
+            let topology = held.topology(history, state)?;
+            let [first, second, third] = construction.inputs();
+            let candidates = [
+                vertex_recipe_candidate(first, topology, &mut topology_queries)?,
+                vertex_recipe_candidate(second, topology, &mut topology_queries)?,
+                vertex_recipe_candidate(third, topology, &mut topology_queries)?,
+            ];
+            if !three_point_plane_matches(
+                transform.map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
+                candidates.map(|(_, position)| position),
+            ) {
+                return None;
+            }
+            let [Some(first), Some(second), Some(third)] = candidates.map(|(vertex, _)| {
+                crate::records::feature::work_geometry::DesignVertexResolution::new(
+                    state_id, vertex,
+                )
+            }) else {
+                return None;
+            };
+            Some([first, second, third])
+        })();
+        match resolution {
+            Some(resolution) => construction
+                .try_set_resolution(resolution)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            None if checked_only => {
+                if let Some(frame) = scope.work_plane_frame_mut() {
+                    frame.work_plane_construction = None;
+                }
+            }
+            None => {}
         }
-        let [Some(first), Some(second), Some(third)] = candidates.map(|(vertex, _)| {
-            crate::records::feature::work_geometry::DesignVertexResolution::new(state_id, vertex)
-        }) else {
-            continue;
-        };
-        construction
-            .try_set_resolution([first, second, third])
-            .map_err(cadmpeg_core::CodecError::malformed)?;
     }
     Ok(())
 }

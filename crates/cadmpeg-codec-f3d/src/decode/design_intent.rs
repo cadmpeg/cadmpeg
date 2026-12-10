@@ -602,6 +602,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
+    let placements = crate::design::decode::placement_construction::decode(ctx, scan)?;
+    design.design_placement_constructions = placements.records;
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
@@ -643,8 +645,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.sketch_surfaces = sketch_surfaces;
     design.sketch_geometry_groups = sketch_geometry_groups;
     losses.extend(sketch_losses);
-    let placements = crate::design::decode::placement_construction::decode(ctx, scan)?;
-    design.design_placement_constructions = placements.records;
     crate::design::decode::placement_construction::coils::bind(
         scan,
         &mut design.design_parameter_scopes,
@@ -2097,6 +2097,7 @@ fn extend_related_design_records(
         &prereqs.construction_recipes,
         &prereqs.design_parameter_owners,
         &prereqs.design_parameters,
+        &design.design_placement_constructions,
     )?;
     bind_work_construction_inputs(
         scan,
