@@ -1095,18 +1095,126 @@ fn band(support: Support, turn: f64) -> CadIr {
     )
 }
 
-/// The loss of the seam edge added to the test band.
-const SEAM_ADDED: &str = "is written with the seam edge test:band:edge#band.seam, the \
-     generator line between its ring vertices test:band:vertex#low and test:band:vertex#high";
+/// The test band with the `kind` record, a curve or an edge, of its ring
+/// `ring` keyed `key`, and each reference to that record renamed with it.
+fn renamed(band: &CadIr, kind: &str, ring: &str, key: &str) -> CadIr {
+    let mut ir = band.clone();
+    let geometry = &mut ir.geometry;
+    match kind {
+        "curve" => {
+            let (from, to) = (id::<CurveId>("curve", ring), id::<CurveId>("curve", key));
+            for curve in geometry.curves.iter_mut().filter(|curve| curve.id == from) {
+                curve.id = to.clone();
+            }
+            for edge in &mut geometry.edges {
+                if edge.carrier.curve() == Some(&from) {
+                    edge.carrier = EdgeCarrier::new(Some(to.clone()), Some([0.0, TAU]))
+                        .expect("a bounded edge");
+                }
+            }
+        }
+        "edge" => {
+            let (from, to) = (id::<EdgeId>("edge", ring), id::<EdgeId>("edge", key));
+            for edge in geometry.edges.iter_mut().filter(|edge| edge.id == from) {
+                edge.id = to.clone();
+            }
+            for coedge in geometry
+                .coedges
+                .iter_mut()
+                .filter(|coedge| coedge.edge == from)
+            {
+                coedge.edge = to.clone();
+            }
+        }
+        _ => panic!("no {kind} records in the test band"),
+    }
+    ir.finalize();
+    ir
+}
 
-fn assert_seamed(label: &str, ir: &CadIr) {
+/// The test band with another face of its body whose one loop is the
+/// coedge keyed `coedge`, along the low ring's edge, with the pcurve keyed
+/// `pcurve` where one is given.
+fn with_other_face(band: &CadIr, coedge: &str, pcurve: Option<&str>) -> CadIr {
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::topology::PcurveUse;
+
+    let mut ir = band.clone();
+    let mut other = ir.geometry.faces[0].clone();
+    other.id = id("face", "other");
+    other.sense = Sense::Reversed;
+    other.loops = FaceLoops::unspecified(vec![id("loop", "other")]);
+    ir.geometry.faces.push(other);
+    let pcurves = pcurve.map_or_else(Vec::new, |key| {
+        ir.geometry.pcurves.push(Pcurve {
+            id: id("pcurve", key),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(
+                    cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    cadmpeg_ir::math::Point2::new(1.0, 0.0),
+                )
+                .expect("a line"),
+            ),
+            metadata: PcurveMetadata::general(
+                None,
+                Some(cadmpeg_ir::units::FiniteVector::new([0.0, TAU]).expect("a range")),
+                None,
+            ),
+        });
+        vec![PcurveUse {
+            pcurve: id("pcurve", key),
+            isoparametric: None,
+            parameter_range: None,
+        }]
+    });
+    ir.geometry.coedges.push(Coedge {
+        id: id("coedge", coedge),
+        owner_loop: id("loop", "other"),
+        edge: id::<EdgeId>("edge", "low"),
+        radial_next: id::<CoedgeId>("coedge", coedge),
+        sense: Sense::Reversed,
+        pcurves,
+        use_curve: None,
+    });
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "other"),
+        face: id("face", "other"),
+        boundary: LoopBoundary::Ring(
+            LoopRing::new(vec![id::<CoedgeId>("coedge", coedge)], Vec::new()).expect("a ring"),
+        ),
+    });
+    ir.finalize();
+    ir
+}
+
+/// The test band as a reversed face: its rings run the other way about the
+/// axis, so the material lies on the other side of the surface.
+fn reversed(mut ir: CadIr) -> CadIr {
+    ir.geometry.faces[0].sense = Sense::Reversed;
+    for coedge in &mut ir.geometry.coedges {
+        coedge.sense = match coedge.sense {
+            Sense::Forward => Sense::Reversed,
+            Sense::Reversed => Sense::Forward,
+        };
+    }
+    ir.finalize();
+    ir
+}
+
+/// Asserts that the test band is written with its seam, which runs from the
+/// vertex `first` to the vertex `second`.
+fn assert_seamed(label: &str, ir: &CadIr, [first, second]: [&str; 2]) {
     assert_round_trip(label, ir);
     let (_, losses) = written(ir);
     let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
+    let added = format!(
+        "is written with the seam edge test:band:edge#band.seam, the generator line between \
+         its ring vertices test:band:vertex#{first} and test:band:vertex#{second}"
+    );
     assert!(
         losses
             .iter()
-            .any(|loss| loss.starts_with(&code) && loss.contains(SEAM_ADDED)),
+            .any(|loss| loss.starts_with(&code) && loss.contains(&added)),
         "{label}: {losses:#?}"
     );
 }
@@ -1123,12 +1231,16 @@ fn assert_unseamed(label: &str, ir: &CadIr, reason: &str) {
 
 #[test]
 fn a_cylinder_band_is_written_with_a_seam_edge() {
-    assert_seamed("cylinder band", &band(Support::CYLINDER, 0.0));
+    assert_seamed(
+        "cylinder band",
+        &band(Support::CYLINDER, 0.0),
+        ["low", "high"],
+    );
 }
 
 #[test]
 fn a_cone_band_is_written_with_a_seam_edge() {
-    assert_seamed("cone band", &band(Support::cone(), 0.0));
+    assert_seamed("cone band", &band(Support::cone(), 0.0), ["low", "high"]);
 }
 
 /// A band whose source classifies its loops is written with its one loop as
@@ -1137,7 +1249,35 @@ fn a_cone_band_is_written_with_a_seam_edge() {
 fn a_classified_band_is_written_with_a_seam_edge() {
     let mut ir = band(Support::CYLINDER, 0.0);
     ir.geometry.faces[0].loops = FaceLoops::classified(id("loop", "low"), vec![id("loop", "high")]);
-    assert_seamed("classified band", &ir);
+    assert_seamed("classified band", &ir, ["low", "high"]);
+}
+
+/// A reversed band, as a bore states it, is written with its seam.
+#[test]
+fn a_reversed_band_is_written_with_a_seam_edge() {
+    for (label, support) in [
+        ("reversed cylinder band", Support::CYLINDER),
+        ("reversed cone band", Support::cone()),
+    ] {
+        assert_seamed(label, &reversed(band(support, 0.0)), ["low", "high"]);
+    }
+}
+
+/// A band whose first loop is the upper ring is written with its seam from
+/// the upper vertex to the lower.
+#[test]
+fn a_band_listed_from_its_upper_ring_is_written_with_a_seam_edge() {
+    for (label, mut ir) in [
+        ("upper ring first", band(Support::CYLINDER, 0.0)),
+        (
+            "reversed, upper ring first",
+            reversed(band(Support::cone(), 0.0)),
+        ),
+    ] {
+        ir.geometry.faces[0].loops =
+            FaceLoops::unspecified(vec![id("loop", "high"), id("loop", "low")]);
+        assert_seamed(label, &ir, ["high", "low"]);
+    }
 }
 
 /// Ring vertices on two generators would need a vertex the source does not
@@ -1182,39 +1322,53 @@ fn a_band_whose_seam_leaves_the_surface_keeps_its_loss() {
     assert_unseamed("seam off the surface", &ir, UNCOVERED);
 }
 
-/// A taken identity of a seam record keeps the band's loss: another face
-/// of the body has a coedge with the identity of the seam's first coedge.
+/// A taken identity of a seam record, or of a pcurve of the joined loop,
+/// keeps the band's loss.
 #[test]
 fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
-    let mut ir = band(Support::CYLINDER, 0.0);
-    let mut other = ir.geometry.faces[0].clone();
-    other.id = id("face", "other");
-    other.sense = Sense::Reversed;
-    other.loops = FaceLoops::unspecified(vec![id("loop", "other")]);
-    ir.geometry.faces.push(other);
-    ir.geometry.coedges.push(Coedge {
-        id: id("coedge", "band.seam-up"),
-        owner_loop: id("loop", "other"),
-        edge: id::<EdgeId>("edge", "low"),
-        radial_next: id::<CoedgeId>("coedge", "band.seam-up"),
-        sense: Sense::Reversed,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "other"),
-        face: id("face", "other"),
-        boundary: LoopBoundary::Ring(
-            LoopRing::new(vec![id::<CoedgeId>("coedge", "band.seam-up")], Vec::new())
-                .expect("a ring"),
+    let band = band(Support::CYLINDER, 0.0);
+    let mut cases = vec![
+        (
+            "curve".to_owned(),
+            renamed(&band, "curve", "low", "band.seam"),
         ),
-    });
-    ir.finalize();
-    assert_unseamed(
-        "taken seam identity",
-        &ir,
-        &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
-    );
+        (
+            "edge".to_owned(),
+            renamed(&band, "edge", "low", "band.seam"),
+        ),
+    ];
+    for key in ["band.seam-forward", "band.seam-reversed"] {
+        cases.push((format!("coedge {key}"), with_other_face(&band, key, None)));
+    }
+    for key in ["band.seam-forward", "band.seam-reversed", "low", "high"] {
+        let pcurve = format!("{key}.analytic");
+        cases.push((
+            format!("pcurve {pcurve}"),
+            with_other_face(&band, "other", Some(&pcurve)),
+        ));
+    }
+    for (label, ir) in cases {
+        assert_unseamed(
+            &format!("taken {label}"),
+            &ir,
+            &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
+        );
+    }
+}
+
+/// Ring vertices at one point give a seam of no length, so the band keeps
+/// its loss.
+#[test]
+fn a_band_whose_seam_has_no_length_keeps_its_loss() {
+    let mut ir = band(Support::CYLINDER, 0.0);
+    let point = ir
+        .geometry
+        .points
+        .iter_mut()
+        .find(|point| point.id == id::<PointId>("point", "high"))
+        .expect("the high vertex point");
+    point.set_position(FinitePoint3::new(Point3::new(RADIUS, 0.0, 0.0)).expect("a point"));
+    assert_unseamed("seam of no length", &ir, UNCOVERED);
 }
 
 /// A band on a torus between its outer equator and its top circle gets no

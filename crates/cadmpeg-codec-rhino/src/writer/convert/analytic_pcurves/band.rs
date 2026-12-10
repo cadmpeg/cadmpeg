@@ -84,13 +84,14 @@ impl Band {
 /// face lies on a cylinder or a cone, states its two loops in full, and each
 /// loop is one closed edge whose trace is a circle about the axis, with no
 /// stated vertex use. The seam is the line between the two vertices: its
-/// edge runs from the first loop's vertex to the second's, and its two
-/// coedges run up after the first ring and down after the second, in the
-/// face's first loop. The face has no seam where the line misses the
+/// edge runs from the first loop's vertex to the second's. Its forward
+/// coedge follows the first ring and its reversed coedge follows the second,
+/// in the face's first loop. The face has no seam where the line misses the
 /// surface at a sample beyond the joint tolerance, where an identity of a
-/// seam record is taken, or where the joined loop does not close in the
-/// parameters, which it does only where both vertices lie on one generator
-/// within the joint tolerance.
+/// seam record or of a pcurve of the joined loop is taken, or where the
+/// joined loop does not close in the parameters. The loop closes only where
+/// both vertices lie on one generator, within the joint tolerance, and the
+/// two rings run opposite ways about the axis.
 pub(super) fn seam(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -157,19 +158,30 @@ pub(super) fn seam(
         let face = face.id.as_str();
         let curve = CurveId::try_from(super::super::derived_id(face, "curve", "seam")?).ok()?;
         let edge = EdgeId::try_from(super::super::derived_id(face, "edge", "seam")?).ok()?;
-        let up = CoedgeId::try_from(super::super::derived_id(face, "coedge", "seam-up")?).ok()?;
-        let down =
-            CoedgeId::try_from(super::super::derived_id(face, "coedge", "seam-down")?).ok()?;
+        let forward =
+            CoedgeId::try_from(super::super::derived_id(face, "coedge", "seam-forward")?).ok()?;
+        let reversed =
+            CoedgeId::try_from(super::super::derived_id(face, "coedge", "seam-reversed")?).ok()?;
+        let pcurves = [&ring_a.id, &forward, &ring_b.id, &reversed]
+            .map(|coedge| super::super::derived_id(coedge.as_str(), "pcurve", "analytic"));
         let geometry = &ir.geometry;
         let taken = geometry.curves.iter().any(|record| record.id == curve)
             || geometry.edges.iter().any(|record| record.id == edge)
             || geometry
                 .coedges
                 .iter()
-                .any(|record| record.id == up || record.id == down);
-        (!taken).then_some((curve, edge, up, down))
+                .any(|record| record.id == forward || record.id == reversed)
+            || pcurves.iter().any(|pcurve| {
+                pcurve.as_deref().is_none_or(|pcurve| {
+                    geometry
+                        .pcurves
+                        .iter()
+                        .any(|record| record.id.as_str() == pcurve)
+                })
+            });
+        (!taken).then_some((curve, edge, forward, reversed))
     };
-    let Some((curve_id, edge_id, up, down)) = ids() else {
+    let Some((curve_id, edge_id, forward, reversed)) = ids() else {
         return Ok(None);
     };
     let (Ok(line), Ok(carrier)) = (
@@ -186,9 +198,9 @@ pub(super) fn seam(
         start: at_a,
         rate: Point2::new(0.0, direction.dot(form.z)),
     };
-    let rising = seam_trace(&up, Sense::Forward);
+    let outward = seam_trace(&forward, Sense::Forward);
     for fraction in SAMPLES {
-        let uv = rising.at(length * fraction);
+        let uv = outward.at(length * fraction);
         let on_line = Point3::new(
             from.x + chord.x * fraction,
             from.y + chord.y * fraction,
@@ -215,9 +227,9 @@ pub(super) fn seam(
     };
     let traced = vec![
         trace_a,
-        Trace::Line(rising),
+        Trace::Line(outward),
         trace_b,
-        Trace::Line(seam_trace(&down, Sense::Reversed)),
+        Trace::Line(seam_trace(&reversed, Sense::Reversed)),
     ];
     let Some(chain) = chained(ir, form, traced) else {
         return Ok(None);
@@ -225,9 +237,9 @@ pub(super) fn seam(
     let Ok(ring) = LoopRing::new(
         vec![
             ring_a.id.clone(),
-            up.clone(),
+            forward.clone(),
             ring_b.id.clone(),
-            down.clone(),
+            reversed.clone(),
         ],
         Vec::new(),
     ) else {
@@ -243,8 +255,8 @@ pub(super) fn seam(
         use_curve: None,
     };
     let coedges = [
-        coedge(&up, &down, Sense::Forward),
-        coedge(&down, &up, Sense::Reversed),
+        coedge(&forward, &reversed, Sense::Forward),
+        coedge(&reversed, &forward, Sense::Reversed),
     ];
     Ok(Some((
         chain,

@@ -546,8 +546,9 @@ fn loop_lines(
     Ok(chained(ir, form, traced).ok_or(Untraced::Uncovered))
 }
 
-/// The tolerance within which two traces meet: in `v`, and in `u` times
-/// the support's radius, at least 1.
+/// The document's linear tolerance, at least the degenerate write bound: the
+/// distance within which two traces meet, and within which a band's seam
+/// lies on its surface.
 fn joint_tolerance(ir: &CadIr) -> f64 {
     super::super::stated_write_tolerance(None, ir).max(f64::EPSILON)
 }
