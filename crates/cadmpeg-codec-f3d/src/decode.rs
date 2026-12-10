@@ -1891,6 +1891,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.joints.clear();
                 }
                 self.note_undecoded_design()?;
+                self.project_scope_images(prereqs)?;
                 return Ok(DesignState::Absent);
             }
             self.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -2028,11 +2029,40 @@ impl<'a> F3dDecodeSession<'a> {
                     && prereqs.design_body_members.is_empty()
             }
         };
-        cuts_design_intent(
-            &self.report_scope,
-            &prereqs.design_parameter_scopes,
-            bodyless_without_body_source,
-        )
+        cuts_design_intent(&self.report_scope, bodyless_without_body_source)
+    }
+
+    /// Add the Canvas and Decal image assets that phase 2 projects into the
+    /// model to a decode that stops before phase 2. Where phase 2 would have
+    /// failed to read them, design intent holds them as undecoded Design
+    /// content, and the model keeps no image.
+    fn project_scope_images(
+        &mut self,
+        prereqs: &prereqs::ProductPrereqs,
+    ) -> Result<(), CodecError> {
+        let Ok(timelines) = &prereqs.design_feature_timelines else {
+            return Ok(());
+        };
+        match design_intent::decode_scope_images(
+            self.ctx,
+            self.scan,
+            prereqs,
+            timelines,
+            &self.ir.model.assets,
+        ) {
+            Ok((assets, losses)) => {
+                self.ir.model.assets.extend(assets);
+                self.report.losses.extend(losses);
+                Ok(())
+            }
+            Err(error)
+                if matches!(error, CodecError::ResourceLimit(_))
+                    || self.ctx.resource_refusal().is_some() =>
+            {
+                Err(error)
+            }
+            Err(_) => Ok(()),
+        }
     }
 
     /// Phase 1: take the geometry body bindings and decode the other product
@@ -2656,27 +2686,19 @@ impl<'a> F3dDecodeSession<'a> {
 }
 
 /// Whether a decode below full depth can stop before phase 2 and still agree
-/// with the full decode on every model arena and loss.
+/// with the full decode on every model arena.
 ///
-/// Phase 2 projects Canvas and Decal images into model assets. A bodyless
+/// Phase 2 projects Canvas and Decal images into model assets; a decode that
+/// stops reads those images alone from the phase-1 scopes. A bodyless
 /// document without a mesh, BREP stream, or declared body classifies itself
 /// by the sketch entities and canvas images phase 2 projects. An F3Z member
 /// merges into one document with the rest of its archive, so no member decides
 /// the archive's depth alone.
 fn cuts_design_intent(
     report_scope: &crate::report::ReportScope,
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
     bodyless_without_body_source: bool,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind;
-    matches!(report_scope, crate::report::ReportScope::Standalone)
-        && !bodyless_without_body_source
-        && !scopes.iter().any(|scope| {
-            matches!(
-                scope.kind(),
-                DesignFeatureKind::Canvas | DesignFeatureKind::Decal
-            )
-        })
+    matches!(report_scope, crate::report::ReportScope::Standalone) && !bodyless_without_body_source
 }
 
 pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
@@ -2775,6 +2797,11 @@ pub(crate) fn decode_scanned(
                     Ok(())
                 },
             )?;
+            if projected.states_omitted {
+                decoded
+                    .body
+                    .omit(cadmpeg_core::decode::Product::StoredStates);
+            }
             geometry_admission::record_projected(
                 &mut decoded.body.coverage,
                 projected.line_endpoints,
@@ -4381,6 +4408,20 @@ fn populate_annotations(
             );
         }};
     }
+    // A history record's annotation key shares the text of its id.
+    macro_rules! note_shared {
+        ($id:expr, $tag:expr $(,)?) => {{
+            let id: &crate::history_records::SharedText = $id;
+            note_source_annotation(
+                &mut annotations,
+                &streams,
+                cadmpeg_ir::ids::Identity::from_shared(id.shared())
+                    .map_err(CodecError::malformed)?,
+                id,
+                $tag,
+            );
+        }};
+    }
     macro_rules! note_projected {
         ($id:expr, $source:expr, $tag:expr $(,)?) => {{
             note_source_annotation(&mut annotations, &streams, $id, $source, $tag);
@@ -4545,13 +4586,13 @@ fn populate_annotations(
             for state in history.states() {
                 note!(&state.id, "delta_state");
                 for board in &state.bulletin_boards {
-                    note!(&board.id, "BulletinBoard");
+                    note_shared!(&board.id, "BulletinBoard");
                     for change in &board.changes {
-                        note!(&change.id, "entity_change");
+                        note_shared!(&change.id, "entity_change");
                     }
                 }
                 for record in &state.records {
-                    note!(&record.id, record.name());
+                    note_shared!(&record.id, record.name());
                 }
             }
         }

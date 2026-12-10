@@ -1684,7 +1684,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** Which surface does a `Split` scope cut with when its role-`0x0000002100000000` tool group has one member that selects a Sketch curve?
 
-**Known.** `f3d.md` §3.1 "A `Split` scope has two nonempty counted construction groups that partition its ordered references" gives the member form: the primary identity names one planar Sketch and the secondary identity names a curve in that Sketch. The decoder projects the member as a Sketch-entity pick of the splitting tool and reports `feature.split-tool-face-unresolved`, because the pick does not state the surface that the split cuts with.
+**Known.** `f3d.md` §3.1 "A `Split` scope has two nonempty counted construction groups that partition its ordered references" gives the member form: the primary identity names one planar Sketch and the secondary identity names a curve in that Sketch. The member selects a Sketch entity. The projection direction has no separately decoded control. The most likely reading projects the curve along its Sketch normal and charges `feature.split-sketch-normal-assumed`.
 
 **Need.** Saves of one Split Body whose tool is a Sketch line, an open Sketch spline, and a closed Sketch profile, each with the stored result bodies and the extension Boolean on and off.
 
@@ -1934,9 +1934,9 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Which face do the `bounded_face` operands of a Hole scope name?
 
-**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references and names no face; `f3d.md` §3.1 "A Through All `Hole` can also store" excludes it from the start-face test.
+**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references. `f3d.md` §3.1 "A Through All `Hole` can also store" gives the form whose face lanes and support contexts are empty. In a second form, the role-`0x0000000400000000` group has one whole-body member, each reference of that member has preceding candidate faces, each of these faces has a numeric slot, and together they are two or more faces. The operand's candidate, unreferenced candidate and preceding candidate lanes each hold exactly these faces, and its changed lane and the active, preceding and changed preceding slots of its support contexts hold only these faces. These lanes do not identify one face. The decoder reads the operand of the second form as no start face and no extent face and reports `feature.hole-through-all-body-face-assumed`. An operand with other face lanes keeps every face operand in the start-face test.
 
-**Need.** A Hole whose start face, end face, and body bottom face are three different faces.
+**Need.** A Hole whose start face, end face, and body bottom face are three different faces. A Through All Hole where that operand's lanes hold only some faces of the body, so that they identify the face that the operand names.
 
 **Conflict.** None.
 
@@ -2745,11 +2745,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-657. Referenced-angle Revolve direction kind 1 and second tail reference
 
-**Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361- or 379-byte referenced-angle frame name?
+**Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361-, 379-, or 383-byte referenced-angle frame name?
 
-**Known.** `f3d.md` §3.1 gives the referenced-angle form direction kind `0` or `1`, and the 361- and 379-byte frames the 88-byte fixed tail. Direction kind `1` occurs with a full turn, where the swept solid is the same for each direction. The decoder reads direction kind `1` only for a full turn and leaves a partial-turn scope with direction kind `1` unresolved. The second tail reference names a record index of the same Design stream that is not an ordered scope reference. The decoder reads the 361-byte frame with the 351-byte fields and the 379-byte frame with the 369-byte fields, and records `feature.revolve-layout-assumed` with the target.
+**Known.** `f3d.md` §3.1 gives the referenced-angle form direction kind `0` or `1`, and the 361-, 379-, and 383-byte frames the 88-byte fixed tail. Direction kind `1` occurs with a full turn, where the swept solid is the same for each direction. The decoder reads direction kind `1` only for a full turn and leaves a partial-turn scope with direction kind `1` unresolved. The second tail reference names a record index of the same Design stream that is not an ordered scope reference. The decoder reads the 361-byte frame with the 351-byte fields, the 379-byte frame with the 369-byte fields, and the 383-byte frame with the 373-byte fields, and records `feature.revolve-layout-assumed` with the target.
 
-**Need.** One referenced-angle `Revolve` saved with a partial turn in each direction, once with direction kind `0` and once with direction kind `1`, and 361- and 379-byte referenced-angle scopes with the records that their second tail references name.
+**Need.** One referenced-angle `Revolve` saved with a partial turn in each direction, once with direction kind `0` and once with direction kind `1`, and 361-, 379-, and 383-byte referenced-angle scopes with the records that their second tail references name.
 
 **Conflict.** None.
 
@@ -3391,9 +3391,9 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Question.** What geometry and ordering does a role-`0x0000004300000000` group select in a surface Extrude, and what does a role-`0x0000000500000000` group select in a distance Extrude?
 
-**Known.** A surface Extrude scope can reference one such group with multiple members. The decoder retains the group and reads it as the profile with `feature.extrude-surface-profile-assumed`. A distance scope can carry a role-`0x0000000500000000` group; its selection stays native with `feature.extrude-auxiliary-selection-native`. A through-all cut uses whole-body groups of this role as its participant selection.
+**Known.** A surface Extrude scope can reference one such group with multiple members. The decoder retains the group and reads it as the profile with `feature.extrude-surface-profile-assumed`. A distance scope can carry a role-`0x0000000500000000` group; its selection stays native with `feature.extrude-auxiliary-selection-native`. A through-all cut uses whole-body groups of this role as its participant selection. A role-`0x0000000500000000` group of a through-all Join, Intersect or New Body is not read and stays native with `feature.extrude-auxiliary-selection-native`.
 
-**Need.** Controlled surface Extrudes that vary the selected curves and their ordering, and distance Extrudes that vary the auxiliary selection.
+**Need.** Controlled surface Extrudes that vary the selected curves and their ordering, and distance Extrudes that vary the auxiliary selection. Through-all Join, Intersect and New Body saves that vary the auxiliary selection; compare the groups and their member records.
 
 **Conflict.** None.
 

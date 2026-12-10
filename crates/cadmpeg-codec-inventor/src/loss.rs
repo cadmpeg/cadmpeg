@@ -160,6 +160,9 @@ pub(crate) enum InventorLossCode {
     FeatureStitchControlsNative,
     /// Shell operations retain construction controls only natively.
     FeatureShellDefinitionPartial,
+    /// A typed Shell assumes the inside and outside polarity of direction values 0 and 1
+    /// and a total wall thickness, split in half per side, for value 2.
+    FeatureShellDirectionAssumed,
     /// Attachment type-9 modes, Boolean controls, and states have no construction map.
     FeatureSheetMetalAttachmentControlsNative,
     /// Separate bends retain unresolved attachment and scalar controls.
@@ -209,6 +212,8 @@ pub(crate) enum InventorLossCode {
     FeatureNativeClassUnrecognized,
     /// A feature's family is assumed from its feature-label class's record form and default label; the note names the feature and the class.
     FeatureClassFamilyAssumed,
+    /// Solid Bend Part operands have no admitted layout.
+    FeatureBendPartOperandsNative,
     /// A sheet-metal style record has a segment version without a field layout; plates that need the style stay native.
     FeatureSheetMetalStyleVersionUnread,
     /// Revolve operands differ from the admitted construction forms.
@@ -245,6 +250,8 @@ pub(crate) enum InventorLossCode {
     FeatureRevolveExtentNative,
     /// Fixed-angle revolutions retain an unresolved direction control.
     FeatureRevolveDirectionNative,
+    /// A fixed-angle revolve applies the most likely reading of its direction control.
+    FeatureRevolveDirectionAssumed,
     /// A projected revolve retains an unresolved Boolean control natively.
     FeatureRevolveControlUnresolved,
     /// Sweep construction controls have no exact neutral interpretation.
@@ -323,6 +330,9 @@ pub(crate) enum InventorLossCode {
     AssemblyPlacementNotTransferred,
     /// Occurrences hidden below a root occurrence stay in native records.
     AssemblyVisibilityNestedNative,
+    /// An occurrence record does not match the known layout, so the table read
+    /// ends and the remaining bytes stay unread.
+    AssemblyOccurrenceRecordUnread,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -470,6 +480,7 @@ impl InventorLossCode {
             Self::FeatureThickenConstructionNative => "feature.thicken-construction-native",
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
+            Self::FeatureShellDirectionAssumed => "feature.shell-direction-assumed",
             Self::FeatureSheetMetalAttachmentControlsNative => {
                 "feature.sheet-metal-attachment-controls-native"
             }
@@ -514,6 +525,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalFaceRefused => "feature.sheet-metal-face-refused",
             Self::FeatureSheetMetalNativeUnexplained => "feature.sheet-metal-native-unexplained",
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
+            Self::FeatureBendPartOperandsNative => "feature.bend-part-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureClassFamilyAssumed => "feature.class-family-assumed",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
@@ -534,6 +546,7 @@ impl InventorLossCode {
             Self::FeatureDeleteFaceOperandsNative => "feature.delete-face-operands-native",
             Self::FeatureRevolveExtentNative => "feature.revolve-extent-native",
             Self::FeatureRevolveDirectionNative => "feature.revolve-direction-native",
+            Self::FeatureRevolveDirectionAssumed => "feature.revolve-direction-assumed",
             Self::FeatureRevolveControlUnresolved => "feature.revolve-control-unresolved",
             Self::FeatureSweepControlsUnresolved => "feature.sweep-controls-unresolved",
             Self::FeatureSweepPathNative => "feature.sweep-path-native",
@@ -573,6 +586,7 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
+            Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -631,6 +645,7 @@ impl InventorLossCode {
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
             | Self::UfrxTableMalformed
+            | Self::AssemblyOccurrenceRecordUnread
             | Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
@@ -669,6 +684,7 @@ impl InventorLossCode {
             | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
+            | Self::FeatureShellDirectionAssumed
             | Self::FeatureSheetMetalAttachmentControlsNative
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureSheetMetalCornerEffectNative
@@ -691,6 +707,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalFaceRefused
             | Self::FeatureSheetMetalNativeUnexplained
             | Self::FeatureEdgeInventoryUnavailable
+            | Self::FeatureBendPartOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureClassFamilyAssumed
             | Self::FeatureSheetMetalStyleVersionUnread
@@ -711,6 +728,7 @@ impl InventorLossCode {
             | Self::FeatureDeleteFaceOperandsNative
             | Self::FeatureRevolveExtentNative
             | Self::FeatureRevolveDirectionNative
+            | Self::FeatureRevolveDirectionAssumed
             | Self::FeatureRevolveControlUnresolved
             | Self::FeatureSweepControlsUnresolved
             | Self::FeatureSweepPathNative
@@ -893,6 +911,7 @@ mod tests {
                 "feature.thicken-construction-native",
                 "feature.stitch-controls-native",
                 "feature.shell-definition-partial",
+                "feature.shell-direction-assumed",
                 "feature.sheet-metal-attachment-controls-native",
                 "feature.sheet-metal-bend-controls-native",
                 "feature.sheet-metal-corner-effect-native",
@@ -917,6 +936,7 @@ mod tests {
                 "feature.edge-inventory-unavailable",
                 "feature.native-class-unrecognized",
                 "feature.class-family-assumed",
+                "feature.bend-part-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
@@ -935,6 +955,7 @@ mod tests {
                 "feature.work-plane-frame-native",
                 "feature.revolve-extent-native",
                 "feature.revolve-direction-native",
+                "feature.revolve-direction-assumed",
                 "feature.revolve-control-unresolved",
                 "feature.sweep-controls-unresolved",
                 "feature.sweep-path-native",
@@ -974,6 +995,7 @@ mod tests {
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
+                "assembly.occurrence-record-unread",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

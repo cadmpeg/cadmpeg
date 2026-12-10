@@ -34,6 +34,7 @@ use result::FeatureResult;
 use sheet_metal::refusal::PlateError;
 
 pub(crate) mod base;
+mod bend_part;
 pub(crate) mod body_selection;
 pub(crate) mod chamfer;
 pub(crate) mod coil;
@@ -61,6 +62,7 @@ pub(crate) mod profile;
 pub(crate) mod result;
 pub(crate) mod revolve;
 pub(crate) mod sheet_metal;
+pub(crate) mod shell;
 pub(crate) mod source_options;
 pub(crate) mod split;
 pub(crate) mod stitch;
@@ -247,6 +249,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Operation records, before the body map resolves their operands.
@@ -415,6 +418,7 @@ pub(crate) enum PmDcFeatureEnumFamily {
     Auxiliary,
     PlateSide,
     Motion,
+    ShellDirection,
     ThickenControl13,
     ThickenControl14,
 }
@@ -1179,6 +1183,9 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         OBJECT_COLLECTION_TYPE => Some(parse_object_collection),
         BODY_SET_TYPE => Some(parse_body_set),
         FILLET_EDGE_SETS_TYPE => Some(parse_fillet_edge_sets),
+        [0xe4, 0x69, 0xa1, 0xb3, 0xd1, 0x11, 0x38, 0x29, 0x60, 0x00, 0x8c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0] => {
+            Some(parse_shell_direction)
+        }
         RDX_VARIABLE_TYPE => Some(parse_rdx_variable),
         SURFACE_BODY_TYPE => Some(parse_surface_body),
         PROFILE_SELECTION_TYPE | PLATE_PROFILE_SELECTION_TYPE => Some(parse_profile_selection),
@@ -1209,6 +1216,14 @@ fn property(
         header,
         kind,
     }
+}
+
+fn parse_shell_direction(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_enumeration(source, version, PmDcFeatureEnumFamily::ShellDirection)
 }
 
 fn parse_enumeration(
@@ -1898,6 +1913,13 @@ const SHELL_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
     (
         [
+            0x07, 0xbf, 0x96, 0xd3, 0x34, 0x4d, 0x47, 0x45, 0xcb, 0x00, 0xa4, 0x85, 0x31, 0x19,
+            0x8c, 0xd7,
+        ],
+        "BendPart",
+    ),
+    (
+        [
             0x08, 0x43, 0xc7, 0xc2, 0x24, 0x4c, 0x2d, 0xee, 0x62, 0xb9, 0x5a, 0xb0, 0x11, 0x18,
             0xd1, 0x08,
         ],
@@ -2251,6 +2273,7 @@ pub(crate) fn project(
             refused_surface_lofts: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             thicken_losses: Vec::new(),
+            bend_part_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
                 .then(|| {
                     crate::loss::InventorLossCode::FeatureSheetMetalNativeUnexplained.note(format!(
@@ -2496,6 +2519,7 @@ pub(crate) fn project(
     let mut refused_surface_lofts = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut thicken_losses = Vec::new();
+    let mut bend_part_losses = Vec::new();
     let mut plate_refusals = sheet_metal::projection::Refusals::default();
     let mut contour_refusals = sheet_metal::contour::Refusals::default();
     let mut fold_refusals = sheet_metal::fold::Refusals::default();
@@ -2508,6 +2532,14 @@ pub(crate) fn project(
             continue;
         }
         let mut label = label_of(feature.identity.record_ordinal);
+        if label.is_some_and(|label| native_kind(Some(label.class_id())) == "BendPart") {
+            match bend_part::options(feature, &index)? {
+                Ok(options) => {
+                    feature_options.insert(history_feature_id(&feature.identity)?, options);
+                }
+                Err(reason) => bend_part_losses.push(bend_part::refusal_note(&reason)),
+            }
+        }
         let revolve_loss_count = revolve_losses.len();
         let contour = contours.take(token, feature.identity.record_ordinal);
         let value = if let Some(outcome) = contour {
@@ -2999,6 +3031,7 @@ pub(crate) fn project(
         refused_surface_lofts,
         split_losses,
         thicken_losses,
+        bend_part_losses,
         plate_losses: plate_refusals
             .losses(read)
             .into_iter()
@@ -3099,6 +3132,15 @@ pub(crate) fn unrecognized_class_losses(
             }
         }
     }
+    let bends = nodes
+        .native()
+        .filter(|(_, family)| *family == "BendPart")
+        .count();
+    let bend_loss = (bends != 0).then(|| {
+        crate::loss::InventorLossCode::FeatureBendPartOperandsNative.note(format!(
+            "Retained {bends} solid Bend Part feature(s) natively: native options retain radius, size mode, size, side, and selection records; model-space bend line, bend plane, fixed region, radius reference surface, and controls 4, 6, and 7 remain unresolved."
+        ))
+    });
     classes
         .into_iter()
         .map(|(class, count)| {
@@ -3106,6 +3148,7 @@ pub(crate) fn unrecognized_class_losses(
                 "Retained {count} feature(s) of unrecognized feature-label class {class} as native."
             ))
         })
+        .chain(bend_loss)
         .collect()
 }
 
@@ -3488,8 +3531,10 @@ fn project_revolve(
     let revolve::Operands {
         axis,
         angle,
+        symmetric,
         op,
         unresolved_control,
+        direction_assumed,
     } = revolve::indexed_operands(source, index).ok()?;
     let boundary = BoundaryProfile::new(source, label, 1, index)?;
     let result = if revolve::is_body_form(source) {
@@ -3520,6 +3565,7 @@ fn project_revolve(
         origin: axis.origin,
         direction: axis.direction,
         angle,
+        symmetric,
         op,
         unread_control: unresolved_control,
     };
@@ -3527,6 +3573,11 @@ fn project_revolve(
     if unresolved_control {
         losses.push(crate::loss::InventorLossCode::FeatureRevolveControlUnresolved.note(
             "Projected Inventor revolve with its true slot-16 control retained natively with unresolved meaning.",
+        ));
+    }
+    if direction_assumed {
+        losses.push(crate::loss::InventorLossCode::FeatureRevolveDirectionAssumed.note(
+            "Projected Inventor revolve with the most likely reading of its slot-5 direction control: value 1 reverses the work-axis span outside segment major version 16, and value 2 spans the slot-4 total angle symmetrically about the profile plane.",
         ));
     }
     Some(Ok(result))
@@ -4199,8 +4250,6 @@ fn project_chamfer(
     Some(Ok(result))
 }
 
-/// Project the ten-slot Shell branch with an empty selection list in slot 2 and null slot 4.
-/// Require distinct non-null removed faces, a positive length, and a resolved body result.
 fn project_shell(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4223,15 +4272,54 @@ fn project_shell(
         .references()
         .iter()
         .all(|reference| reference.index() != 0 && distinct.insert(reference.index()))
-        || !references(source, 2, PmDcFeatureReferenceFamily::SelectionList, index)?
-            .references()
-            .is_empty()
     {
         return None;
     }
     let thickness =
         cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(source, 3, index)?).ok()?;
+    let direction = enum16(source, 0, PmDcFeatureEnumFamily::ShellDirection, index);
+    let mut overrides = Vec::new();
+    for reference in
+        references(source, 2, PmDcFeatureReferenceFamily::SelectionList, index)?.references()
+    {
+        let selection = resolve_property(
+            source.identity.segment_token.as_str(),
+            reference.index(),
+            index,
+        )?;
+        let PmDcFeaturePropertyKind::ThickenSelection { faces, parameter } = selection.kind else {
+            return None;
+        };
+        let collection =
+            resolve_property(source.identity.segment_token.as_str(), faces.index(), index)?;
+        let PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::FaceCollection,
+            items,
+        } = &collection.kind
+        else {
+            return None;
+        };
+        if items.references().is_empty() {
+            return None;
+        }
+        let value = cadmpeg_ir::scalar::PositiveLength::try_from(length_reference(
+            source.identity.segment_token.as_str(),
+            parameter.index(),
+            index,
+        )?)
+        .ok()?;
+        let raw = index
+            .parameters
+            .get(&(
+                source.identity.segment_token.as_str(),
+                parameter.index().checked_sub(1)?,
+            ))?
+            .as_ref()?;
+        overrides.push((FaceRead::Native(collection.id()), value, raw.id()));
+    }
     let operation = Operation::Shell {
+        direction,
+        overrides,
         removed: if items.references().is_empty() {
             FaceRead::Empty
         } else {
@@ -4583,7 +4671,8 @@ fn enum16(
         PmDcFeatureEnumFamily::Fillet
         | PmDcFeatureEnumFamily::Chamfer
         | PmDcFeatureEnumFamily::PlateSide
-        | PmDcFeatureEnumFamily::Motion => 2,
+        | PmDcFeatureEnumFamily::Motion
+        | PmDcFeatureEnumFamily::ShellDirection => 2,
         PmDcFeatureEnumFamily::Auxiliary
         | PmDcFeatureEnumFamily::ThickenControl13
         | PmDcFeatureEnumFamily::ThickenControl14 => return None,
@@ -4736,6 +4825,14 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn solid_bend_part_class_has_a_distinct_native_family() {
+        let class = super::ClassId::try_from("07bf96d3344d4745cb00a48531198cd7".to_owned())
+            .expect("class id");
+        assert_eq!(super::native_kind(Some(class)), "BendPart");
+        assert!(super::FeatureFamily::from_class_id(class).is_none());
+    }
+
     mod holes;
     mod sheet_metal;
     mod surface_extrusion;
