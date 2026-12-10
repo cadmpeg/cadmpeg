@@ -37,7 +37,10 @@ use super::combine_tools::{self, Inserted};
 use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
-use crate::design::decode::meta::{sole_origin, OriginEntity};
+use crate::design::decode::meta::{
+    classify_origin_entity, is_construction_plane_entity, sole_origin, OriginClassification,
+    OriginEntity,
+};
 use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
@@ -45,6 +48,7 @@ use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
+use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
@@ -1446,6 +1450,38 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The pick of the plane that the direct selection `selection` of `scope`
+    /// names, where the selection stores no secondary identity: the origin
+    /// plane of the one origin of the stream whose identity is its primary
+    /// identity, or else the scope at the record after its primary identity,
+    /// where the type table lists that identity as a construction plane and
+    /// as no origin entity.
+    pub(super) fn selected_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignHoleFaceSelection,
+    ) -> Option<Picked> {
+        let stream = native_stream(&scope.id)?;
+        let identity = selection.primary_identity;
+        if selection.secondary.is_some() {
+            return None;
+        }
+        if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
+            return Some(self.origin_pick(scope, selection.record_index, entity));
+        }
+        if classify_origin_entity(self.index.design_types, stream, identity)
+            != OriginClassification::NotOrigin
+            || !is_construction_plane_entity(self.index.design_types, stream, identity)
+        {
+            return None;
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        let plane = self
+            .scope(scope, record)
+            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
+        self.datum(plane)
+    }
+
     /// The work plane that the operand at `record` names.
     pub(super) fn named_work_plane(
         &self,
@@ -1793,7 +1829,7 @@ pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
 /// Whether the records of `scope` name whole bodies by whole-body reference
 /// tails: the body group of a `RemoveBody`, and the seed group of a Mirror or a
 /// body pattern.
-fn takes_body_tails(scope: &DesignParameterScope) -> bool {
+pub(super) fn takes_body_tails(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
         DesignFeatureKind::RemoveBody

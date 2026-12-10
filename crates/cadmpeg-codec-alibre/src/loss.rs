@@ -69,6 +69,8 @@ pub(crate) enum AlibreLossCode {
     HistoryLoftSettingsUnmapped,
     /// Chamfer side and control fields remain native.
     HistoryChamferSettingsUnmapped,
+    /// A sweep holds attributes, or a path condition, that the history does not map.
+    HistorySweepSettingsUnmapped,
     /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
     HistoryDirectionFlagAssumed,
     /// A state of the list is unreadable and gives no feature.
@@ -154,6 +156,7 @@ impl AlibreLossCode {
             Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
             Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
             Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
+            Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
             Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
@@ -210,6 +213,7 @@ impl AlibreLossCode {
             | Self::HistoryFaceSelectionUnresolved
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
@@ -270,6 +274,7 @@ impl AlibreLossCode {
             | Self::HistoryFaceSelectionUnresolved
             | Self::HistoryChamferSettingsUnmapped
             | Self::HistoryLoftSettingsUnmapped
+            | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
@@ -348,6 +353,7 @@ mod tests {
                 "history.face-selection-unresolved",
                 "history.loft-settings-unmapped",
                 "history.chamfer-settings-unmapped",
+                "history.sweep-settings-unmapped",
                 "history.direction-flag-assumed",
                 "history.state-unread",
                 "history.state-index-mismatch",

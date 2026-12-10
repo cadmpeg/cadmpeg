@@ -55,6 +55,8 @@ const CONE: &[u8] = include_bytes!("../../../corpus/alibre/cone.AD_PRT");
 const CYLINDER: &[u8] = include_bytes!("../../../corpus/alibre/cylinder.AD_PRT");
 const CYLINDER_FILLET: &[u8] = include_bytes!("../../../corpus/alibre/cylinder_fillet.AD_PRT");
 const LOFT: &[u8] = include_bytes!("../../../corpus/alibre/loft.AD_PRT");
+const P10A: &[u8] = include_bytes!("../../../corpus/alibre/P10a.AD_PRT");
+const P10B: &[u8] = include_bytes!("../../../corpus/alibre/P10b.AD_PRT");
 const SMP_BOX: &[u8] = include_bytes!("../../../corpus/alibre/smp_box.AD_SMP");
 const T01A: &[u8] = include_bytes!("../../../corpus/alibre/T01a.AD_PRT");
 const T02A: &[u8] = include_bytes!("../../../corpus/alibre/T02a.AD_PRT");
@@ -67,7 +69,7 @@ const T05B: &[u8] = include_bytes!("../../../corpus/alibre/T05b.AD_PRT");
 const T05C: &[u8] = include_bytes!("../../../corpus/alibre/T05c.AD_PRT");
 const LOFT_TWIN: &[u8] = include_bytes!("../../../corpus/alibre/loft.stp");
 
-pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 16] {
+pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 18] {
     [
         ("box", BOX),
         ("box_hole", BOX_HOLE),
@@ -75,6 +77,8 @@ pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 16] {
         ("cylinder", CYLINDER),
         ("cylinder_fillet", CYLINDER_FILLET),
         ("loft", LOFT),
+        ("P10a", P10A),
+        ("P10b", P10B),
         ("smp_box", SMP_BOX),
         ("T01a", T01A),
         ("T02a", T02A),

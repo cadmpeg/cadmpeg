@@ -57,6 +57,18 @@ fn names_are_identifiers_and_unique() {
 }
 
 #[test]
+fn a_suffix_taken_between_calls_is_skipped() {
+    let mut names = Names::default();
+    assert_eq!(names.unique("Body"), "Body");
+    assert_eq!(names.unique("Body_2"), "Body_2");
+    assert_eq!(names.unique("Body"), "Body_1");
+    assert_eq!(names.unique("Body"), "Body_3");
+    names.reserve("Body_4");
+    assert_eq!(names.unique("Body"), "Body_5");
+    assert_eq!(names.unique("Body_1"), "Body_1_1");
+}
+
+#[test]
 fn long_arrays_wrap() {
     let mut emitter = Emitter::default();
     let items: Vec<String> = (0..10).map(|item| item.to_string()).collect();
