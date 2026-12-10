@@ -215,6 +215,42 @@ impl CanalColumn {
             dv: ds,
         }
     }
+
+    /// The rate `(t', s')` at which the foot point of a model point moving
+    /// at `velocity` from `point` follows it, from the foot point's
+    /// `partials` on this column: the foot conditions `(P − B)·B_i = 0`
+    /// differentiated, with the normal `(B − C)/r` whose `t`-derivative
+    /// reads the centre rate. `None` where the conditions are singular.
+    fn foot_velocity(
+        &self,
+        canal: &CanalChart<'_>,
+        partials: &Partials,
+        point: Point3,
+        velocity: Vector3,
+    ) -> Option<[f64; 2]> {
+        let r = canal.radius;
+        let normal = partials
+            .point
+            .vector_from(self.centre.centre)
+            .scale(1.0 / r);
+        let lift = point.vector_from(partials.point).dot(normal) / r;
+        let (bt, bs) = (partials.du, partials.dv);
+        let turn = bt - self.rates.centre;
+        let j = [
+            [bt.dot(bt) + lift * bt.dot(turn), bt.dot(bs) * (1.0 + lift)],
+            [bs.dot(bt) + lift * bs.dot(turn), bs.dot(bs) * (1.0 + lift)],
+        ];
+        let rhs = [velocity.dot(bt), velocity.dot(bs)];
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        if !det.is_finite() || det == 0.0 {
+            return None;
+        }
+        let rate = [
+            (rhs[0] * j[1][1] - j[0][1] * rhs[1]) / det,
+            (j[0][0] * rhs[1] - j[1][0] * rhs[0]) / det,
+        ];
+        rate.iter().all(|value| value.is_finite()).then_some(rate)
+    }
 }
 
 /// A canal at one spine parameter before its rates are read: the column
@@ -658,6 +694,24 @@ impl<'ir> CanalChart<'ir> {
 
     fn point(&self, frame: &Frame, s: f64) -> Point3 {
         offset(frame.centre, frame.direction(s).scale(self.radius))
+    }
+
+    /// The point and first partials at `(t, s)`, the foot point of `point`,
+    /// and the rate at which the foot point follows `point` moving at
+    /// `velocity`.
+    pub(crate) fn foot_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        [t, s]: [f64; 2],
+        point: Point3,
+        velocity: Vector3,
+    ) -> Measure<(Partials, Option<[f64; 2]>)> {
+        let column = self.column(eval, t)?;
+        let partials = column.partials(self, s);
+        Ok((
+            partials,
+            column.foot_velocity(self, &partials, point, velocity),
+        ))
     }
 
     /// The point and first partials at `(t, s)`.
