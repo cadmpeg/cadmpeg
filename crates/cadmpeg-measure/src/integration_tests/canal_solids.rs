@@ -498,45 +498,6 @@ fn fixtures() -> Vec<Fixture> {
     ]
 }
 
-/// Writes every fixture as CADIR JSON into the directory named by
-/// `CANAL_SOLIDS_DIR`, and prints each measured area and volume with its
-/// stated error against the closed form.
-#[test]
-#[ignore = "writes evidence fixtures"]
-fn canal_solid_evidence() {
-    let dir = std::env::var("CANAL_SOLIDS_DIR").ok();
-    if let Some(dir) = &dir {
-        let rods = super::procedural::crossed_rod_round();
-        let bytes = cadmpeg_core::serde_erase::to_json_vec(&rods).unwrap();
-        std::fs::write(format!("{dir}/crossed-rods.cadir.json"), bytes).unwrap();
-    }
-    for (name, (ir, fillet), (area, volume)) in fixtures() {
-        if let Some(dir) = &dir {
-            let bytes = cadmpeg_core::serde_erase::to_json_vec(&ir).unwrap();
-            std::fs::write(format!("{dir}/{name}.cadir.json"), bytes).unwrap();
-        }
-        let (measured_area, measured_volume) = fillet_and_volume(&ir, &fillet);
-        for (what, quantity, truth) in [
-            ("area", measured_area, area),
-            ("volume", measured_volume, volume),
-        ] {
-            if quantity.measured().is_none() {
-                println!("EVIDENCE {name} {what} unavailable {quantity:?}");
-                continue;
-            }
-            let value = crate::test_support::builders::value(&quantity);
-            let error = quantity
-                .measured()
-                .map_or(f64::NAN, |m| m.numeric_error().get());
-            println!(
-                "EVIDENCE {name} {what} value={value:.17e} truth={truth:.17e} rel={:.3e} stated_rel={:.3e}",
-                (value - truth).abs() / truth,
-                error / truth
-            );
-        }
-    }
-}
-
 #[test]
 fn canal_solids_measure_their_closed_form_area_and_volume() {
     for (name, (ir, fillet), (area, volume)) in fixtures() {

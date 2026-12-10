@@ -512,7 +512,7 @@ fn a_rejected_canal_point_computes_no_column() {
 /// `ρ(cos θ, sin θ, cos θ)` with `ρ = RADIUS − BALL`, and the face spans
 /// `θ ∈ [π/2, π]`, where the signed section angle has the opposite sign to
 /// that at `θ = 0`.
-pub(crate) fn crossed_rod_round() -> CadIr {
+fn crossed_rod_round() -> CadIr {
     let rho = RADIUS - BALL;
     let rail_radius = RADIUS.hypot(rho);
     let mut builder = Builder::new();
@@ -614,6 +614,15 @@ fn a_round_whose_section_angle_changes_sign_along_its_spine_takes_the_sense_of_i
     let report = measure(&ir, &faces());
     let face = only_face(&report);
     assert_eq!(*face.orientation().consistent(), Some(true));
+}
+
+#[test]
+fn the_area_of_a_round_between_crossed_rods_is_its_closed_form_quadrature() {
+    // The integral of |B_t × B_s| of the closed-form chart, to 30 digits.
+    const AREA: f64 = 50.458_607_706_934_24;
+    let ir = crossed_rod_round();
+    let report = measure(&ir, &faces());
+    assert_measured(only_face(&report).measures().area(), AREA, AREA);
 }
 
 pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
