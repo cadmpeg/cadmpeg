@@ -1397,8 +1397,9 @@ mod tests {
             bytes.extend(std::iter::repeat_n(0, suffix_len));
             push_u32(&mut bytes, 3);
             let arena = DecodeArena::new();
-            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                .expect("synthetic UFRxDoc fits policy");
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
             let mut cursor = Cursor::new(root);
             let states = super::parse_model_states(&ctx, root, &mut cursor, 1, version, true)
                 .expect("member parameter frames");
@@ -1551,8 +1552,33 @@ mod tests {
             push_u16(&mut bytes, 15);
             push_u16(&mut bytes, 27);
             for value in [
-                31, 19, header_version, 18, 1, 2, 4, 2, 1, 3, 1, 2, 6, 2, 2, 5, 0, 1, 2, 0, 0, 0, 0, 0,
-                0, 0, 0,
+                31,
+                19,
+                header_version,
+                18,
+                1,
+                2,
+                4,
+                2,
+                1,
+                3,
+                1,
+                2,
+                6,
+                2,
+                2,
+                5,
+                0,
+                1,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
             ] {
                 push_u16(&mut bytes, value);
             }
@@ -1608,8 +1634,9 @@ mod tests {
             push_u32(&mut bytes, 0);
             bytes.extend_from_slice(b"tail");
             let arena = DecodeArena::new();
-            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                .expect("synthetic UFRxDoc fits policy");
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
             let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
                 .expect("header section version 17 UFRxDoc parses");
             assert_eq!(document.model_states.len(), 1);
@@ -1617,7 +1644,10 @@ mod tests {
             assert_eq!(document.model_states[0].parameters[0].name, "4");
             assert_eq!(document.model_states[0].parameters[0].tag, 1);
             assert_eq!(document.model_states[0].parameters[0].trailer, 1);
-            assert_eq!(document.model_states[0].suffix.window(), vec![0x5a; suffix_len]);
+            assert_eq!(
+                document.model_states[0].suffix.window(),
+                vec![0x5a; suffix_len]
+            );
             assert_eq!(
                 document.extended_lod_table_entries,
                 if header_version == 16 { 2 } else { 0 }
