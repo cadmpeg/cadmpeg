@@ -16,6 +16,8 @@ use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_bytes::put_vec3;
 use crate::test_support::test_bytes::record;
 use crate::test_support::test_bytes::zlib_compress;
+use crate::test_support::test_deltas::circle_topology_partition_stream;
+use crate::test_support::test_deltas::ellipse_topology_partition_stream;
 use crate::test_support::test_deltas::topology_with_escaped_geometry_envelopes;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_prt::prt_with_named_payloads;
@@ -316,6 +318,60 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
     assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
+}
+
+fn decode_with_null_vertex_fin(mut stream: Vec<u8>) -> cadmpeg_ir::document::CadIr {
+    let fin = stream
+        .windows(4)
+        .position(|window| window == [0, 17, 0, 7])
+        .expect("fin record");
+    put_ref(&mut stream, fin + 12, 1);
+    let mut input = Cursor::new(prt_with_partition(&stream));
+    NxCodec
+        .decode(&mut input, &DecodeOptions::default())
+        .unwrap()
+        .ir()
+        .clone()
+}
+
+#[test]
+fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
+    for stream in [
+        circle_topology_partition_stream(),
+        ellipse_topology_partition_stream(),
+    ] {
+        let ir = decode_with_null_vertex_fin(stream);
+        let edge = ir.geometry.edges.first().expect("closed edge");
+        assert!(edge
+            .start()
+            .is_some_and(|start| start.as_str().contains("closed-edge")));
+        assert_eq!(edge.start(), edge.end());
+        assert_eq!(
+            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            Some([0.0, std::f64::consts::TAU])
+        );
+        assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+            .expect("validate the neutral model")
+            .is_ok());
+    }
+}
+
+#[test]
+fn closed_edges_keep_no_range_outside_the_full_turn_rule() {
+    let on_line = decode_with_null_vertex_fin(topology_partition_stream());
+    let with_vertex = {
+        let mut input = Cursor::new(prt_with_partition(&circle_topology_partition_stream()));
+        NxCodec
+            .decode(&mut input, &DecodeOptions::default())
+            .unwrap()
+            .ir()
+            .clone()
+    };
+    for ir in [on_line, with_vertex] {
+        let edge = ir.geometry.edges.first().expect("closed edge");
+        assert_eq!(edge.start(), edge.end());
+        assert_eq!(edge.param_range(), None);
+    }
 }
 
 #[test]
