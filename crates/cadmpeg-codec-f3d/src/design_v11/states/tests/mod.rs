@@ -110,6 +110,41 @@ fn a_step_between_equal_states_is_empty() {
     assert_eq!(delta, StateDelta::default());
 }
 
+#[test]
+fn a_head_differs_from_the_current_geometry_where_their_records_in_its_space_differ() {
+    let named = |id: &str| {
+        Point::new(
+            PointId::mint(id.to_owned()).expect("identity grammar"),
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("a finite point"),
+            None,
+        )
+    };
+    let current = points(vec![
+        named("f3d:brep/b:entity#1"),
+        named("f3d:brep/a:entity#2"),
+        named("f3d:brep/a:entity#1"),
+        named("f3d:brep/ab:entity#1"),
+        named("f3d:other:entity#1"),
+    ]);
+    let current = Current::new(&current);
+    let names = std::collections::HashSet::new();
+    let differs = |space: &'static str, head: &[&str]| {
+        let mut stepper = Stepper::new(vec![None], false, &current, &names, space);
+        stepper.head(points(head.iter().map(|id| named(id)).collect()), 0);
+        stepper.head_differs()
+    };
+    let a = ["f3d:brep/a:entity#1", "f3d:brep/a:entity#2"];
+    assert!(!differs("f3d:brep/a:", &a));
+    assert!(differs("f3d:brep/a:", &a[..1]));
+    assert!(differs("f3d:brep/a", &a));
+    assert!(!differs(
+        "f3d:brep/a",
+        &[a[0], a[1], "f3d:brep/ab:entity#1"]
+    ));
+    assert!(!differs("f3d:brep/c:", &[]));
+    assert!(differs("f3d:brep/c:", &["f3d:brep/c:entity#1"]));
+}
+
 /// The Design stream of the timeline items of [`design`].
 const STREAM: &str = "f3d:timeline";
 

@@ -14661,6 +14661,18 @@ pub(crate) mod joint_origin_direct_carrier_399 {
     pub(crate) const SCOPE_BACKLINK: usize = 388;
 }
 
+/// Byte offsets for the `joint_origin_direct_carrier_421` record.
+///
+/// Spec §3.1. Record length 421 B.
+pub(crate) mod joint_origin_direct_carrier_421 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 421;
+    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const MATRIX: usize = 69;
+    /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_BACKLINK: usize = 410;
+}
+
 /// Byte offsets for the `assembly_version_four_guid_scope` record.
 ///
 /// Spec §Assembly operands. Record length 810 B.
