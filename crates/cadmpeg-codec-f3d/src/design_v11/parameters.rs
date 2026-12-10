@@ -111,7 +111,8 @@ pub(crate) fn owner_places(
 /// where the owner records of all the feature's parameters belong to one
 /// parameter scope and state distinct local ordinals. A parameter whose owner
 /// is a Thread with no timeline item, where that Thread is the one that names
-/// a Hole of the timeline, belongs to that Hole and takes no position.
+/// a Hole of the timeline and every Thread of its stream is decoded, belongs
+/// to that Hole and takes no position.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
