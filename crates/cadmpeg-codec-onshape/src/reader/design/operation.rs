@@ -52,12 +52,21 @@ mod surface;
 
 use picks::{pick, selection};
 
-/// Whether a one-side split omits `keepFront`, so the kept side is the
-/// one a false flag selects.
-pub(super) fn split_side_assumed(source: &Source<'_>) -> bool {
-    crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
-        && source.peek_flag("keepBothSides").is_ok_and(|both| !both)
-        && crate::reader::features::parameter(source.record, "keepFront").is_err()
+/// The side assumption a one-side split makes, or `None` when the split
+/// keeps both sides.
+pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
+    let one_side = crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
+        && source.peek_flag("keepBothSides").is_ok_and(|both| !both);
+    if !one_side {
+        return None;
+    }
+    Some(
+        if crate::reader::features::parameter(source.record, "keepFront").is_err() {
+            "an absent keepFront is read as false; the front side is read as the side opposite the tool's oriented normal"
+        } else {
+            "the front side is read as the side opposite the tool's oriented normal"
+        },
+    )
 }
 
 pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_>) -> Vec<String> {

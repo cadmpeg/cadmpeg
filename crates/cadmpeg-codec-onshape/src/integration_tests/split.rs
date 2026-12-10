@@ -415,7 +415,7 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
 }
 
 #[test]
-fn split_part_without_keep_front_keeps_the_side_a_false_flag_selects() {
+fn split_part_one_side_charges_the_assumed_front_side() {
     for stated in [false, true] {
         let mut parameters = json!([
             query("targets", "target"), query("tool", "cutter"),
@@ -441,9 +441,25 @@ fn split_part_without_keep_front_keeps_the_side_a_false_flag_selects() {
             .losses
             .iter()
             .any(|loss| crate::loss::OnshapeLossCode::SplitSideAssumed.matches(loss));
-        assert_eq!(assumed, !stated);
+        assert!(assumed);
         review::validate(result);
     }
+    let result = review::decode(&bundle(
+        "splitPart",
+        &json!([
+            query("targets", "target"), query("tool", "cutter"),
+            {"parameterId":"splitType","value":"PART"},
+            {"parameterId":"keepTools","value":true}
+        ]),
+    ));
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["value"]["mode"]["kept"]["kind"], "all");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::SplitSideAssumed.matches(loss)));
+    review::validate(result);
 }
 
 #[test]

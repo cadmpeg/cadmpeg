@@ -661,13 +661,8 @@ pub(super) fn project<'a>(
         let operation = match typed {
             Ok((operation, assumed)) => {
                 if matches!(operation, FeatureOperation::Split(_)) {
-                    if operation::split_side_assumed(source) {
-                        note(
-                            notes,
-                            OnshapeLossCode::SplitSideAssumed,
-                            name,
-                            "an absent keepFront is read as false; the split keeps the side opposite the front",
-                        );
+                    if let Some(assumed) = operation::split_side_assumed(source) {
+                        note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
                     }
                     let tools = operation::retained_split_tools(source, &context);
                     if !tools.is_empty() {
