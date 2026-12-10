@@ -339,7 +339,7 @@ fn an_extension_states_its_edges_distance_and_method() {
 }
 
 #[test]
-fn an_extension_with_a_nonpositive_distance_states_no_limit() {
+fn an_extension_with_a_nonpositive_distance_keeps_it_as_a_native_option() {
     for distance in [-0.5, 0.0] {
         for code in 0..=2 {
             let stated = extension_at(distance, Some(code), &[101]);
@@ -347,7 +347,14 @@ fn an_extension_with_a_nonpositive_distance_states_no_limit() {
                 panic!("expected an extension")
             };
             assert_eq!(extend.limit, None);
-            assert!(stated.lost("the distance"));
+            assert_eq!(
+                extend.native_options[&cadmpeg_ir::codec_name!("f3d:extend_distance")],
+                NativeOption::Length(Dimension::Literal(
+                    Length::new(distance * 10.0).unwrap()
+                ))
+            );
+            assert!(stated.native("f3d:extend_distance"));
+            assert!(!stated.lost("the distance"));
         }
     }
 }

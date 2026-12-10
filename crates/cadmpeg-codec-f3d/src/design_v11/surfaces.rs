@@ -165,20 +165,29 @@ pub(super) fn extend(
         "the extended edges",
     );
     let distance = stored.distance.get() * MM_PER_CM;
-    let limit = (distance > 0.0)
-        .then(|| Length::new(distance))
-        .flatten()
-        .map(|length| {
-            ExtendLimit::Distance(source.owned(
-                length,
-                distance,
-                Quantity::LENGTH,
-                stored.distance_record_index,
-            ))
-        });
-    if limit.is_none() {
-        source.unstated("the distance");
-    }
+    let mut native_options = NativeOptions::new();
+    let dimension = Length::new(distance).map(|length| {
+        source.owned(
+            length,
+            distance,
+            Quantity::LENGTH,
+            stored.distance_record_index,
+        )
+    });
+    let limit = match dimension {
+        Some(dimension) if distance > 0.0 => Some(ExtendLimit::Distance(dimension)),
+        Some(dimension) => {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:extend_distance"),
+                NativeOption::Length(dimension),
+            );
+            None
+        }
+        None => {
+            source.unstated("the distance");
+            None
+        }
+    };
     let method = match stored.method_code {
         Some(0) => Some(ExtendMethod::Perpendicular),
         Some(1) => Some(ExtendMethod::Natural),
@@ -193,7 +202,7 @@ pub(super) fn extend(
         limit,
         method,
         output: None,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
