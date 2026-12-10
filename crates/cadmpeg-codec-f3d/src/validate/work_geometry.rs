@@ -99,6 +99,92 @@ pub(super) fn valid_work_point_construction(
         })
 }
 
+/// Whether the inputs of a `WorkPlane` frame are members of its reference
+/// table in table order and of the one form that its placement `refType`
+/// reads: for `refType` 3 entity selections, each registered as an input
+/// selection, with its identity after its record header and, where the record
+/// headers of its identity record and of the next record are stored, between
+/// them and ending at the next; for `refType` 11 recipe selections, each
+/// registered as a recipe selection, whose face or vertex recipe follows its
+/// record header with no stored header of a record outside its recipe
+/// envelope between.
+fn valid_input_selections(
+    ctx: &Ctx,
+    scope: &records::feature::scope::DesignParameterScope,
+    native_stream: &str,
+    (ref_type, selections): (u32, &[records::feature::scope::DesignWorkPlaneInput]),
+) -> bool {
+    use crate::design::decode::operands::work_constructions as constructions;
+    use crate::design::decode::placement_construction::work_planes::{
+        ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    };
+    use records::feature::scope::DesignWorkPlaneInput;
+    use records::recipes::ConstructionRecipeKind;
+    let Some(bulk_entry_name) = native_stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return false;
+    };
+    let registrations =
+        constructions::stream_registrations(&ctx.native.design_types, &bulk_entry_name);
+    let header = |record: u32| ctx.records_by_index.get(&(native_stream, record));
+    let mut members = scope.reference_members().values();
+    !selections.is_empty()
+        && selections.iter().all(|selection| {
+            let record = selection.record_index();
+            if !members.any(|member| *member == record) {
+                return false;
+            }
+            let Some(start) = header(record).map(|header| header.byte_offset) else {
+                return false;
+            };
+            match (ref_type, selection) {
+                (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
+                    let offset = entity.primary_identity_offset;
+                    constructions::registered_input_selection(&registrations, record)
+                        && start < offset
+                        && record
+                            .checked_add(3)
+                            .and_then(header)
+                            .is_none_or(|identity| identity.byte_offset < offset)
+                        && record
+                            .checked_add(4)
+                            .and_then(header)
+                            .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
+                }
+                (TANGENT_REF_TYPE, DesignWorkPlaneInput::Recipe(input)) => {
+                    let envelope =
+                        |index: u32| (0..=3).any(|delta| record.checked_add(delta) == Some(index));
+                    let mut named = ctx
+                        .native
+                        .construction_recipes
+                        .iter()
+                        .filter(|recipe| design_stream(&recipe.id) == native_stream)
+                        .filter(|recipe| recipe.id == input.recipe_id);
+                    constructions::registered_recipe_selection(&registrations, record)
+                        && matches!(
+                            input.recipe_kind,
+                            ConstructionRecipeKind::Face | ConstructionRecipeKind::Vertex
+                        )
+                        && matches!(
+                            (named.next(), named.next()),
+                            (Some(recipe), None)
+                                if recipe.kind == input.recipe_kind
+                                    && start < recipe.byte_offset
+                                    && !ctx.records_by_index.iter().any(|((stream, index), other)| {
+                                        *stream == native_stream
+                                            && !envelope(*index)
+                                            && start < other.byte_offset
+                                            && other.byte_offset < recipe.byte_offset
+                                    })
+                        )
+                }
+                _ => false,
+            }
+        })
+}
+
 pub(super) fn valid_work_plane_construction(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -111,11 +197,31 @@ pub(super) fn valid_work_plane_construction(
     let typed_operand =
         crate::design::decode::placement_construction::work_planes::has_operand(scope, placements);
     if typed_operand {
+        let solved = records::feature::scope::DesignWorkPlaneTransform {
+            input_selections: None,
+            ..frame.clone()
+        };
         return crate::design::decode::placement_construction::work_planes::solved_frame(
             scope, placements,
         )
         .as_ref()
-            == Some(frame);
+            == Some(&solved)
+            && frame.input_selections.as_ref().is_none_or(|selections| {
+                crate::design::decode::placement_construction::work_planes::unique_placement(
+                    scope, placements,
+                )
+                .is_some_and(|placement| {
+                    valid_input_selections(
+                        ctx,
+                        scope,
+                        native_stream,
+                        (placement.fields.ref_type.value, selections),
+                    )
+                })
+            });
+    }
+    if frame.input_selections.is_some() {
+        return false;
     }
     let Some(construction) = &frame.work_plane_construction else {
         return true;

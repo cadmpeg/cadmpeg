@@ -43,6 +43,8 @@ pub(crate) enum InventorLossCode {
     TopologyFaceBoundaryUnstated,
     /// Structurally paired `RSe` segments have no record semantics.
     RseSegmentPairUntyped,
+    /// Metadata auxiliary payloads retain unresolved item semantics.
+    RseAuxiliarySectionUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
     /// A feature's output bodies or result-topology members are not stated.
@@ -80,6 +82,8 @@ pub(crate) enum InventorLossCode {
     SketchBoxRoleMismatch,
     /// A planar curve member has no resolved curve rule; it stays native.
     SketchMemberCurveNative,
+    /// A planar curve member retains unequal weight and pole lane counts.
+    SketchMemberCurveWeightsNative,
     /// A polygon control relation names two different vertex references; the
     /// repeated-vertex reading does not apply and both references stay native.
     SketchPolygonControlVerticesDiffer,
@@ -109,6 +113,8 @@ pub(crate) enum InventorLossCode {
     FeatureFilletEmptyEdgeSetsOmitted,
     /// A fillet omits edge items with empty index-reference lists beside listed items of an edge set.
     FeatureFilletEmptyEdgeItemsOmitted,
+    /// An edge-treatment input edge assumes that its matched revision belongs to the body before the selecting feature.
+    FeatureEdgeInputStateAssumed,
     /// An edge-treatment input edge has several matched owners of identical geometry.
     FeatureEdgeOwnerIdenticalGeometry,
     /// An input edge rests on the assumption that extra selector generators do not change it.
@@ -154,6 +160,9 @@ pub(crate) enum InventorLossCode {
     FeatureStitchControlsNative,
     /// Shell operations retain construction controls only natively.
     FeatureShellDefinitionPartial,
+    /// A typed Shell assumes the inside and outside polarity of direction values 0 and 1
+    /// and a total wall thickness, split in half per side, for value 2.
+    FeatureShellDirectionAssumed,
     /// Attachment type-9 modes, Boolean controls, and states have no construction map.
     FeatureSheetMetalAttachmentControlsNative,
     /// Separate bends retain unresolved attachment and scalar controls.
@@ -203,6 +212,8 @@ pub(crate) enum InventorLossCode {
     FeatureNativeClassUnrecognized,
     /// A feature's family is assumed from its feature-label class's record form and default label; the note names the feature and the class.
     FeatureClassFamilyAssumed,
+    /// Solid Bend Part operands have no admitted layout.
+    FeatureBendPartOperandsNative,
     /// A sheet-metal style record has a segment version without a field layout; plates that need the style stay native.
     FeatureSheetMetalStyleVersionUnread,
     /// Revolve operands differ from the admitted construction forms.
@@ -227,6 +238,8 @@ pub(crate) enum InventorLossCode {
     FeatureSplitModeTwoNative,
     /// A surface-tool Split retains its unresolved kept side.
     FeatureSplitTrimSideNative,
+    /// A work-plane trim uses the retained-side rule of the settled versions.
+    FeatureSplitPlaneSideAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,
     /// A persistent body wrapper has no exact current-model join.
@@ -237,6 +250,8 @@ pub(crate) enum InventorLossCode {
     FeatureRevolveExtentNative,
     /// Fixed-angle revolutions retain an unresolved direction control.
     FeatureRevolveDirectionNative,
+    /// A fixed-angle revolve applies the most likely reading of its direction control.
+    FeatureRevolveDirectionAssumed,
     /// A projected revolve retains an unresolved Boolean control natively.
     FeatureRevolveControlUnresolved,
     /// Sweep construction controls have no exact neutral interpretation.
@@ -289,6 +304,8 @@ pub(crate) enum InventorLossCode {
     SketchGraphOpen,
     /// OLE property-set streams are malformed.
     PropertySetStreamMalformed,
+    /// Text uses Windows-1252 when its section has no code-page property.
+    PropertySetCodePageAssumed,
     /// Property values have no neutral metadata mapping.
     MetadataPropertyUnmapped,
     /// The Protein package contains no decoded appearance assets.
@@ -301,6 +318,10 @@ pub(crate) enum InventorLossCode {
     MaterialDistanceUnitUntyped,
     /// `PmGraphics` face appearance overrides did not resolve.
     AppearanceFaceOverrideUnresolved,
+    /// The second primary-color vector supplies the diffuse channel by assumption.
+    AppearanceDiffuseSlotAssumed,
+    /// Additional collection members have no neutral presentation channel.
+    AppearanceAdditionalStyleNative,
     /// The `UFRxDoc` external-reference table is malformed.
     UfrxTableMalformed,
     /// External component references remain unresolved.
@@ -309,6 +330,9 @@ pub(crate) enum InventorLossCode {
     AssemblyPlacementNotTransferred,
     /// Occurrences hidden below a root occurrence stay in native records.
     AssemblyVisibilityNestedNative,
+    /// An occurrence record does not match the known layout, so the table read
+    /// ends and the remaining bytes stay unread.
+    AssemblyOccurrenceRecordUnread,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -361,8 +385,21 @@ pub(crate) enum InventorLossCode {
     PmiRecordMalformed,
     /// A feature control frame is outside the established grammar.
     PmiFrameNative,
+    /// A leader annotation has unresolved text and target fields.
+    PmiLeaderNative,
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
+    /// A plain hole note stores an earlier run of bytes, unaligned with its
+    /// hole parameters, that also reads as four parameter references; the
+    /// decoder takes the later run that the plain hole flags follow.
+    PmiHoleParametersAssumed,
+    /// A `PmDc` record of a segment major version with class-offset words has
+    /// no class-offset layout, or does not parse without its words; its
+    /// stored bytes are retained unread.
+    RsePmDcRecordUnread,
+    /// An RSe record selector has no paged index in its type table, and its
+    /// low byte is read as the type index.
+    RseRecordSelectorAssumed,
 }
 }
 
@@ -378,6 +415,7 @@ impl InventorLossCode {
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
+            Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::DesignRecordsNotStated => "design.records-not-stated",
@@ -395,6 +433,7 @@ impl InventorLossCode {
             Self::SketchBoxMemberNative => "sketch.box-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
             Self::SketchMemberCurveNative => "sketch.member-curve-native",
+            Self::SketchMemberCurveWeightsNative => "sketch.member-curve-weights-native",
             Self::SketchPolygonControlVerticesDiffer => "sketch.polygon-control-vertices-differ",
             Self::SketchCircleParameterNative => "sketch.circle-parameter-native",
             Self::SketchSplinePointNative => "sketch.spline-point-native",
@@ -425,6 +464,7 @@ impl InventorLossCode {
             Self::FeatureEdgeSelectionNative => "feature.edge-selection-native",
             Self::FeatureFilletEmptyEdgeSetsOmitted => "feature.fillet-empty-edge-sets-omitted",
             Self::FeatureFilletEmptyEdgeItemsOmitted => "feature.fillet-empty-edge-items-omitted",
+            Self::FeatureEdgeInputStateAssumed => "feature.edge-input-state-assumed",
             Self::FeatureEdgeOwnerIdenticalGeometry => "feature.edge-owner-identical-geometry",
             Self::FeatureEdgeSelectorGeneratorsAssumed => {
                 "feature.edge-selector-generators-assumed"
@@ -444,6 +484,7 @@ impl InventorLossCode {
             Self::FeatureThickenConstructionNative => "feature.thicken-construction-native",
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
+            Self::FeatureShellDirectionAssumed => "feature.shell-direction-assumed",
             Self::FeatureSheetMetalAttachmentControlsNative => {
                 "feature.sheet-metal-attachment-controls-native"
             }
@@ -488,6 +529,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalFaceRefused => "feature.sheet-metal-face-refused",
             Self::FeatureSheetMetalNativeUnexplained => "feature.sheet-metal-native-unexplained",
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
+            Self::FeatureBendPartOperandsNative => "feature.bend-part-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureClassFamilyAssumed => "feature.class-family-assumed",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
@@ -498,6 +540,7 @@ impl InventorLossCode {
             Self::FeatureSplitOperandsNative => "feature.split-operands-native",
             Self::FeatureSplitModeOneNative => "feature.split-mode-one-native",
             Self::FeatureSplitModeTwoNative => "feature.split-mode-two-native",
+            Self::FeatureSplitPlaneSideAssumed => "feature.split-plane-side-assumed",
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureWorkPlaneFrameNative => "feature.work-plane-frame-native",
@@ -507,6 +550,7 @@ impl InventorLossCode {
             Self::FeatureDeleteFaceOperandsNative => "feature.delete-face-operands-native",
             Self::FeatureRevolveExtentNative => "feature.revolve-extent-native",
             Self::FeatureRevolveDirectionNative => "feature.revolve-direction-native",
+            Self::FeatureRevolveDirectionAssumed => "feature.revolve-direction-assumed",
             Self::FeatureRevolveControlUnresolved => "feature.revolve-control-unresolved",
             Self::FeatureSweepControlsUnresolved => "feature.sweep-controls-unresolved",
             Self::FeatureSweepPathNative => "feature.sweep-path-native",
@@ -532,6 +576,7 @@ impl InventorLossCode {
             Self::ParameterUnitLayoutAssumed => "parameter.unit-layout-assumed",
             Self::ParameterScopeUnresolved => "parameter.scope-unresolved",
             Self::SketchGraphOpen => "sketch.graph-open",
+            Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
             Self::MetadataPropertyUnmapped => "metadata.property-unmapped",
             Self::ProteinAppearanceAbsent => "protein.appearance-absent",
@@ -539,10 +584,13 @@ impl InventorLossCode {
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
+            Self::AppearanceDiffuseSlotAssumed => "appearance.diffuse-slot-assumed",
+            Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
+            Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -565,7 +613,11 @@ impl InventorLossCode {
             Self::PmiToleranceUnresolved => "pmi.tolerance-unresolved",
             Self::PmiRecordMalformed => "pmi.record-malformed",
             Self::PmiFrameNative => "pmi.frame-native",
+            Self::PmiLeaderNative => "pmi.leader-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
+            Self::PmiHoleParametersAssumed => "pmi.hole-parameters-assumed",
+            Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
+            Self::RseRecordSelectorAssumed => "rse.record-selector-assumed",
         }
     }
 
@@ -584,27 +636,35 @@ impl InventorLossCode {
             Self::PmiTargetUnresolved
             | Self::PmiToleranceUnresolved
             | Self::PmiRecordMalformed
+            | Self::PmiLeaderNative
             | Self::PmiFrameNative
             | Self::PmiDatumSystemUnresolved => LossTaxonomy::PmiOmitted,
+            Self::PmiHoleParametersAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
-            Self::DrawingNativeOnly | Self::RseSegmentPairUntyped => LossTaxonomy::RecordNotTyped,
+            Self::DrawingNativeOnly
+            | Self::RseSegmentPairUntyped
+            | Self::RseAuxiliarySectionUntyped
+            | Self::RsePmDcRecordUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
             | Self::UfrxTableMalformed
+            | Self::AssemblyOccurrenceRecordUnread
             | Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
-            Self::KernelHeaderMetadataUnresolved | Self::ContainerNoncanonical => {
-                LossTaxonomy::NoncanonicalSourceSyntax
-            }
+            Self::KernelHeaderMetadataUnresolved
+            | Self::ContainerNoncanonical
+            | Self::PropertySetCodePageAssumed
+            | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::FeatureOperationGraphOpen
             | Self::FeatureEdgeSelectionEmptyItemsNative
             | Self::FeatureEdgeSelectionNative
             | Self::FeatureFilletEmptyEdgeSetsOmitted
             | Self::FeatureFilletEmptyEdgeItemsOmitted
+            | Self::FeatureEdgeInputStateAssumed
             | Self::FeatureEdgeOwnerIdenticalGeometry
             | Self::FeatureEdgeSelectorSecondaryAssumed
             | Self::FeatureEdgeSelectorGeneratorsAssumed
@@ -630,6 +690,7 @@ impl InventorLossCode {
             | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
+            | Self::FeatureShellDirectionAssumed
             | Self::FeatureSheetMetalAttachmentControlsNative
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureSheetMetalCornerEffectNative
@@ -652,6 +713,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalFaceRefused
             | Self::FeatureSheetMetalNativeUnexplained
             | Self::FeatureEdgeInventoryUnavailable
+            | Self::FeatureBendPartOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureClassFamilyAssumed
             | Self::FeatureSheetMetalStyleVersionUnread
@@ -662,6 +724,7 @@ impl InventorLossCode {
             | Self::FeatureSplitOperandsNative
             | Self::FeatureSplitModeOneNative
             | Self::FeatureSplitModeTwoNative
+            | Self::FeatureSplitPlaneSideAssumed
             | Self::FeatureSplitTrimSideNative
             | Self::FeatureSplitFaceSelectionNative
             | Self::FeatureWorkPlaneFrameNative
@@ -671,6 +734,7 @@ impl InventorLossCode {
             | Self::FeatureDeleteFaceOperandsNative
             | Self::FeatureRevolveExtentNative
             | Self::FeatureRevolveDirectionNative
+            | Self::FeatureRevolveDirectionAssumed
             | Self::FeatureRevolveControlUnresolved
             | Self::FeatureSweepControlsUnresolved
             | Self::FeatureSweepPathNative
@@ -693,6 +757,7 @@ impl InventorLossCode {
             | Self::SketchTextMemberNative
             | Self::SketchBoxMemberNative
             | Self::SketchBoxRoleMismatch
+            | Self::SketchMemberCurveWeightsNative
             | Self::SketchMemberCurveNative
             | Self::SketchPolygonControlVerticesDiffer
             | Self::SketchCircleParameterNative
@@ -732,6 +797,8 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
+            | Self::AppearanceDiffuseSlotAssumed
+            | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal | Self::AssemblyVisibilityNestedNative => {
                 LossTaxonomy::AssemblyComponentsExternal
@@ -795,6 +862,7 @@ mod tests {
                 "geometry.helix-axis-assumed",
                 "topology.face-boundary-unstated",
                 "rse.segment-pair-untyped",
+                "rse.auxiliary-section-untyped",
                 "feature.record-malformed",
                 "feature.output-not-stated",
                 "design.records-not-stated",
@@ -812,6 +880,7 @@ mod tests {
                 "sketch.box-member-native",
                 "sketch.box-role-mismatch",
                 "sketch.member-curve-native",
+                "sketch.member-curve-weights-native",
                 "sketch.polygon-control-vertices-differ",
                 "sketch.circle-parameter-native",
                 "sketch.spline-point-native",
@@ -825,6 +894,7 @@ mod tests {
                 "feature.edge-selection-native",
                 "feature.fillet-empty-edge-sets-omitted",
                 "feature.fillet-empty-edge-items-omitted",
+                "feature.edge-input-state-assumed",
                 "feature.edge-owner-identical-geometry",
                 "feature.edge-selector-generators-assumed",
                 "feature.edge-selector-secondary-assumed",
@@ -847,6 +917,7 @@ mod tests {
                 "feature.thicken-construction-native",
                 "feature.stitch-controls-native",
                 "feature.shell-definition-partial",
+                "feature.shell-direction-assumed",
                 "feature.sheet-metal-attachment-controls-native",
                 "feature.sheet-metal-bend-controls-native",
                 "feature.sheet-metal-corner-effect-native",
@@ -871,6 +942,7 @@ mod tests {
                 "feature.edge-inventory-unavailable",
                 "feature.native-class-unrecognized",
                 "feature.class-family-assumed",
+                "feature.bend-part-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
@@ -883,11 +955,13 @@ mod tests {
                 "feature.split-mode-one-native",
                 "feature.split-mode-two-native",
                 "feature.split-trim-side-native",
+                "feature.split-plane-side-assumed",
                 "feature.split-face-selection-native",
                 "feature.body-selection-native",
                 "feature.work-plane-frame-native",
                 "feature.revolve-extent-native",
                 "feature.revolve-direction-native",
+                "feature.revolve-direction-assumed",
                 "feature.revolve-control-unresolved",
                 "feature.sweep-controls-unresolved",
                 "feature.sweep-path-native",
@@ -914,16 +988,20 @@ mod tests {
                 "parameter.scope-unresolved",
                 "sketch.graph-open",
                 "property-set.stream-malformed",
+                "property-set.code-page-assumed",
                 "metadata.property-unmapped",
                 "protein.appearance-absent",
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
                 "appearance.face-override-unresolved",
+                "appearance.diffuse-slot-assumed",
+                "appearance.additional-style-native",
                 "ufrx.table-malformed",
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
+                "assembly.occurrence-record-unread",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
@@ -946,7 +1024,11 @@ mod tests {
                 "pmi.tolerance-unresolved",
                 "pmi.record-malformed",
                 "pmi.frame-native",
+                "pmi.leader-native",
                 "pmi.datum-system-unresolved",
+                "pmi.hole-parameters-assumed",
+                "rse.pmdc-record-unread",
+                "rse.record-selector-assumed",
             ]
         );
     }

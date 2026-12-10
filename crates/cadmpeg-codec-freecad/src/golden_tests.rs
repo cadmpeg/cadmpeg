@@ -760,9 +760,60 @@ mod native_elision {
 /// arenas. Every input the codec admits is cut to geometry depth.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
-    let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(
+    let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full_omitting(
         &FcstdCodec,
         &harness().fixture_inputs(),
+        omit_appearances_of_shapes_left_out,
     );
     assert_eq!(summary.cut, summary.inputs - summary.refused, "{summary:?}");
+}
+
+/// A geometry decode builds no shape outside the current geometry, and so no
+/// appearance of one. Removes from the full document each appearance that
+/// the geometry document does not hold, that no other record of the full
+/// document references, and whose object owns no body of the full
+/// document's current geometry.
+fn omit_appearances_of_shapes_left_out(
+    full: &cadmpeg_ir::CadIr,
+    geometry: &cadmpeg_ir::CadIr,
+    full_outside: &mut serde_json::Value,
+) {
+    let held = geometry
+        .model
+        .appearances
+        .iter()
+        .map(|appearance| appearance.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let Some(serde_json::Value::Array(appearances)) = full_outside.pointer("/model/appearances")
+    else {
+        return;
+    };
+    let mut others = full_outside.clone();
+    if let Some(serde_json::Value::Array(entries)) = others.pointer_mut("/model/appearances") {
+        entries.clear();
+    }
+    let others = others.to_string();
+    let left_out = appearances
+        .iter()
+        .filter_map(|appearance| appearance["id"].as_str())
+        .filter(|id| !held.contains(id) && !others.contains(&format!("\"{id}\"")))
+        .filter(|id| {
+            let object = id
+                .split_once('#')
+                .and_then(|(_, key)| key.split(':').next())
+                .unwrap_or_default();
+            let body = format!("fcstd:model:body#{object}:");
+            !object.is_empty()
+                && !full
+                    .geometry
+                    .bodies
+                    .iter()
+                    .any(|candidate| candidate.id.as_str().starts_with(&body))
+        })
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    if let Some(serde_json::Value::Array(entries)) = full_outside.pointer_mut("/model/appearances")
+    {
+        entries.retain(|entry| entry["id"].as_str().is_none_or(|id| !left_out.contains(id)));
+    }
 }

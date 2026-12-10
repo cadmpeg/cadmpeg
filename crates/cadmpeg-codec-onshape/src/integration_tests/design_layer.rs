@@ -378,6 +378,59 @@ fn a_chamfer_states_its_setbacks_and_flip() {
     validate(result);
 }
 
+/// The flip and the side assumption of the first set of a chamfer with the
+/// parameters `parameters`.
+fn chamfer_side(parameters: &Value) -> (Value, bool) {
+    let result = decode(&chamfer(parameters));
+    let operation = design_operation(result.ir(), "Corner round");
+    let flip = operation["value"]["sets"][0]["flip"].clone();
+    let assumed = result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::ChamferSideAssumed.matches(loss));
+    validate(result);
+    (flip, assumed)
+}
+
+#[test]
+fn opposite_direction_exchanges_the_faces_of_each_chamfer_type() {
+    let literal = |flag| json!({"kind":"literal","value":flag});
+    for stored in [None, Some(false), Some(true)] {
+        let flag = |rows: &mut Vec<Value>| {
+            if let Some(value) = stored {
+                rows.push(json!({"parameterId":"oppositeDirection","value":value}));
+            }
+        };
+        let mut two = vec![
+            json!({"parameterId":"chamferType","value":"TWO_OFFSETS"}),
+            json!({"parameterId":"width1","expression":"0.5 mm"}),
+            json!({"parameterId":"width2","expression":"0.25 mm"}),
+        ];
+        flag(&mut two);
+        assert_eq!(
+            chamfer_side(&Value::Array(two)),
+            (literal(stored == Some(true)), true)
+        );
+        let mut angled = vec![
+            json!({"parameterId":"chamferType","value":"OFFSET_ANGLE"}),
+            json!({"parameterId":"width","expression":"0.5 mm"}),
+            json!({"parameterId":"angle","expression":"30 deg"}),
+        ];
+        flag(&mut angled);
+        assert_eq!(
+            chamfer_side(&Value::Array(angled)),
+            (literal(stored == Some(true)), true)
+        );
+        let mut equal = vec![
+            json!({"parameterId":"chamferType","value":"EQUAL_OFFSETS"}),
+            json!({"parameterId":"width","expression":"0.5 mm"}),
+        ];
+        flag(&mut equal);
+        assert_eq!(chamfer_side(&Value::Array(equal)), (literal(false), false));
+    }
+}
+
 #[test]
 fn tangent_propagation_is_a_rule_on_the_selected_edges() {
     for stored in [true, false] {
@@ -605,6 +658,49 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
 }
 
 #[test]
+fn any_numeric_variables_keep_units_and_extrude_references() {
+    for expression in ["#width", "#width * 2"] {
+        let bytes = crate::test_support::projection::with_variables(
+            &fixture("plate-fillet"),
+            &[crate::test_support::projection::variable(
+                "width-variable",
+                "width",
+                "ANY",
+                "anyValue",
+                "3 mm",
+            )],
+            |response| {
+                for parameter in response["features"][1]["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                {
+                    if parameter["parameterId"] == "depth" {
+                        parameter["expression"] = json!(expression);
+                    }
+                }
+            },
+        );
+        let result = decode(&bytes);
+        let serialized = wire(&result);
+        let width = serialized["design"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "width")
+            .unwrap();
+        assert_eq!(width["definition"]["value"]["value"]["text"], "3[mm]");
+        let parameters = serialized["design"]["parameters"].as_array().unwrap();
+        assert!(parameters
+            .iter()
+            .any(|p| p["definition"]["value"]["value"]["refs"]
+                .as_array()
+                .is_some_and(|refs| refs.iter().any(|r| r["target"]["value"] == width["id"]))));
+        assert_eq!(design_operation(result.ir(), "Plate")["kind"], "extrude");
+        validate(result);
+    }
+}
+
+#[test]
 fn linear_and_circular_pattern_seed_kinds() {
     use crate::test_support::review::edit;
     for (kind, seed, expected) in [
@@ -755,4 +851,103 @@ fn a_variable_value_no_parameter_drives_is_a_named_loss() {
         .message
         .starts_with("spacing uses Part Studio variables"));
     validate(result);
+}
+
+#[test]
+fn linear_pattern_directions_and_unprojected_controls() {
+    use crate::test_support::review::edit;
+    for (direction, both, extra) in [
+        ("directionOne", false, None),
+        ("direction", false, None),
+        ("directionOne", true, None),
+        (
+            "directionOne",
+            false,
+            Some(json!({"parameterId":"skipInstances","value":true})),
+        ),
+        (
+            "directionOne",
+            false,
+            Some(json!({"parameterId":"skippedInstances","value":[[1,0]]})),
+        ),
+        (
+            "directionOne",
+            false,
+            Some(json!({"parameterId":"fullFeaturePattern","value":true})),
+        ),
+    ] {
+        let bundle = crate::test_support::review::members(&fixture("revolve"), |members| {
+            let state = members["partstudios/studio/bodydetails/1.json"].clone();
+            members.insert("partstudios/studio/bodydetails/2.json".into(), state);
+        });
+        let bytes = edit(&bundle, |path, value| {
+            if path.ends_with("bodydetails/index.json") {
+                value.as_array_mut().unwrap().push(json!(2));
+            }
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMFeature-134", "featureId":"Pattern", "name":"Pattern",
+            "featureType":"linearPattern", "parameters":[
+                {"parameterId":"patternType","value":"PART"},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"entities","queries":[{"deterministicIds":["body"]}]},
+                {"parameterId":"faces","queries":[{"deterministicIds":["face"]}]},
+                {"parameterId":"instanceFunction","featureIds":["Ring"]},
+                {"parameterId":"axis","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":direction,"queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"hasSecondDir","value":true},
+                {"parameterId":"directionTwo","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"distanceTwo","expression":"12 mm"},
+                {"parameterId":"instanceCountTwo","expression":"2"},
+                {"parameterId":"distance","expression":"8 mm"},
+                {"parameterId":"angle","expression":"360 deg"},
+                {"parameterId":"equalSpace","value":true},
+                {"parameterId":"instanceCount","expression":"3"}
+            ]}));
+            let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+            if both {
+                parameters.push(
+                    json!({"parameterId":"direction","queries":[{"deterministicIds":["missing"]}]}),
+                );
+            }
+            if let Some(parameter) = extra.clone() {
+                parameters.push(parameter);
+            }
+            value["rollbackIndex"] = json!(3);
+        });
+        let result = decode(&bytes);
+        let op = design_operation(result.ir(), "Pattern");
+        assert_eq!(op["kind"], "pattern", "{:?}", result.report().losses);
+        let layout = &op["value"]["layout"]["value"];
+        for (key, count, pitch) in [("first", 3, 8.0), ("second", 2, 12.0)] {
+            assert_eq!(
+                layout[key]["direction"]["resolved"],
+                json!({"x":0.0,"y":1.0,"z":0.0})
+            );
+            assert_eq!(
+                layout[key]["run"]["spacing"],
+                json!({
+                    "kind":"pitch",
+                    "value":{
+                        "count":{"kind":"literal","value":count},
+                        "pitch":{"kind":"literal","value":pitch}
+                    }
+                })
+            );
+        }
+        assert!(!result.report().losses.iter().any(|loss| {
+            crate::loss::OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                && loss.message.starts_with(&format!("parameter {direction} "))
+        }));
+        if let Some(parameter) = extra {
+            let key = parameter["parameterId"].as_str().unwrap();
+            assert!(result.report().losses.iter().any(|loss| {
+                crate::loss::OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                    && loss.message.starts_with(&format!("parameter {key} "))
+            }));
+        }
+        validate(result);
+    }
 }

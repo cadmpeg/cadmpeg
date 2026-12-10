@@ -198,7 +198,7 @@ fn container_only_stops_before_geometry() {
     let f = standard_catpart();
     let mut cur = Cursor::new(f);
     let opts = DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..DecodeOptions::default()
     };
     let result = EditableDecodeResult::from(CatiaCodec.decode(&mut cur, &opts).unwrap());

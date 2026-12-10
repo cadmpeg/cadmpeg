@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level `.sldprt` decoding.
 //!
-//! [`decode`] scans the outer [`crate::container`], groups related Parasolid
+//! [`decode_without_digests`] scans the outer [`crate::container`], groups related Parasolid
 //! `partition` and `deltas` streams, and preserves the native active site when
 //! one is identified. Other sites are merged with qualified identities; when
 //! no active site is identified, every site is merged with qualified
@@ -68,13 +68,29 @@ struct DecodedBrep {
     solves: ReplaySolves,
 }
 
-/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
+/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics,
+/// without the codec digests of the patch path ([`record_digests`]).
 ///
 /// The function reads and retains the complete source image. Container framing
 /// or I/O failures return [`CodecError`]; unsupported model records are reported
 /// through the decode body when a partial result can be represented.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    decode_inner(ctx, root, true)
+pub(crate) fn decode_without_digests(
+    ctx: &DecodeContext<'_>,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    let mut scan = container::scan(ctx, root)?;
+    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan))?;
+    Ok(decoded)
+}
+
+/// Records the codec digests of the patch path (`docs/formats/sldprt.md`
+/// §12) for the document `decoded` holds.
+pub(crate) fn record_digests(
+    ctx: &DecodeContext<'_>,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    stamp_local_digests(ctx, &mut decoded.ir)?;
+    crate::codec_digests::move_to_sidecar(decoded)
 }
 
 /// Decodes a written SLDPRT byte slice under `limits` for read-back
@@ -94,9 +110,9 @@ pub(crate) fn decode_for_read_back(
         &mut cursor,
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     )?;
-    let result = decode_inner(&ctx, root, false)
+    let result = decode_without_digests(&ctx, root)
         .map_err(Into::into)
         .and_then(|decoded| {
             cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
@@ -110,22 +126,12 @@ pub(crate) fn decode_for_read_back(
     result
 }
 
-fn decode_inner(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
-    stamp_digests: bool,
-) -> Result<Decoded, CodecError> {
-    let mut scan = container::scan(ctx, root)?;
-    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan), stamp_digests)?;
-    Ok(decoded)
-}
-
 /// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
     source: &crate::writer::RetainedImage<'_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scanned(ctx, ScannedPart::Retained(source), false)
+    decode_scanned(ctx, ScannedPart::Retained(source))
 }
 
 enum ScannedPart<'s, 'a> {
@@ -156,7 +162,6 @@ impl ScannedPart<'_, '_> {
 fn decode_scanned(
     ctx: &DecodeContext<'_>,
     scan: ScannedPart<'_, '_>,
-    stamp_digests: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
@@ -209,9 +214,6 @@ fn decode_scanned(
         }
         let root = root.id.clone();
         decoded.ir.display_unresolved_meshes(&root);
-    }
-    if stamp_digests {
-        stamp_local_digests(ctx, &mut decoded.ir)?;
     }
     crate::codec_digests::move_to_sidecar(&mut decoded)?;
     Ok((decoded, read))
@@ -1853,6 +1855,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.tolerant_edges_without_curve += source.stats.tolerant_edges_without_curve;
     target.stats.ambiguous_pcurve_parameters += source.stats.ambiguous_pcurve_parameters;
     target.stats.marker_conflict_edges += source.stats.marker_conflict_edges;
+    target.stats.wrapper_contained_ranges += source.stats.wrapper_contained_ranges;
     target.stats.off_surface_nurbs_pcurves += source.stats.off_surface_nurbs_pcurves;
     target
         .stats
@@ -1860,11 +1863,13 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .append(&mut source.stats.surface_solver_capped);
     target.stats.source_entity_records += source.stats.source_entity_records;
     target.stats.unresolved_face_colors += source.stats.unresolved_face_colors;
+    target.stats.unresolved_topology_faces += source.stats.unresolved_topology_faces;
     target.stats.unresolved_topology_points += source.stats.unresolved_topology_points;
     target.stats.unresolved_topology_loops += source.stats.unresolved_topology_loops;
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
     target.stats.unresolved_topology_vertices += source.stats.unresolved_topology_vertices;
     target.stats.withheld_fin_partners += source.stats.withheld_fin_partners;
+    target.stats.unpaired_fin_link_loops += source.stats.unpaired_fin_link_loops;
     target.stats.unclaimed_faces += source.stats.unclaimed_faces;
     target.stats.synthetic_body_grouping |= source.stats.synthetic_body_grouping;
     let (into, from) = (&mut target.stats.derived_kind, source.stats.derived_kind);
@@ -2382,6 +2387,7 @@ fn build_ir(
         mark_spans,
         configuration_maps,
         walked_patterns,
+        mut base_bodies,
         sheet_allowances,
     ) = crate::resolved_features::assembly::lanes(
         ctx,
@@ -2400,15 +2406,47 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
+    let active_history_configuration = container::active_configuration_index(scan).or_else(|| {
+        if container::has_manifest_configuration_rows(scan) {
+            return None;
+        }
+        let mut configurations = histories.iter().flat_map(|history| &history.configurations);
+        let only = configurations.next()?;
+        if configurations.next().is_some() {
+            return None;
+        }
+        only.partition_index()
+            .and_then(|index| usize::try_from(index).ok())
+    });
+    crate::resolved_features::construction_order::assign(
+        &mut histories,
+        &lanes,
+        &mut pmi_losses,
+        active_history_configuration,
+    );
     pmi_losses.extend(crate::resolved_features::wrap::enrich(
         &mut histories,
         &lanes,
+    ));
+    pmi_losses.extend(crate::resolved_features::net_blend::enrich(
+        &mut histories,
+        &lanes,
+        crate::container::declared_sw_version(scan),
     ));
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::imported::recover(
+        ctx,
+        &histories,
+        &lanes,
+        &mut base_bodies,
+        crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+    )?;
+    crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
     crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -3144,18 +3182,11 @@ fn build_ir(
     } else {
         crate::design_v11::Projection::default()
     };
-    crate::resolved_features::projections::note_blend_edge_generators(
-        &ir.design.features,
-        &native.feature_input_lanes,
-        &native.feature_histories,
-        &crate::resolved_features::side_generators::SideGenerators::derive(
-            &read,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        ),
-        &mut pmi_losses,
-    );
     drop(stored_marks);
+    if !geometry_only {
+        pmi_losses.extend(crate::cam::losses(ctx, scan)?);
+        pmi_losses.extend(crate::cam::transfer(ctx, scan, &mut ir)?);
+    }
 
     if solid {
         match scan {
@@ -3492,10 +3523,12 @@ fn source_meta(
     header: Option<&StreamHeader>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     if let Some(site) = container::select_active_parasolid_site(scan) {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -3638,6 +3671,11 @@ fn append_topology_record_losses(
     }
     for (count, code, family) in [
         (
+            stats.unresolved_topology_faces,
+            SldprtLossCode::TopologyFaceRecordAmbiguous,
+            "FACE",
+        ),
+        (
             stats.unresolved_topology_points,
             SldprtLossCode::GeometryPointRecordAmbiguous,
             "POINT",
@@ -3663,6 +3701,12 @@ fn append_topology_record_losses(
         losses.push(SldprtLossCode::TopologyFinPartnerUnresolved.note(format!(
             "{} edge(s) with no edge record were withheld because an unwalked boundary-dummy canonical FIN lacks reciprocal partner corroboration of both ring-order endpoints or a mutual twin FIN contradicts the ring-order endpoint; no dummy enters a public face loop.",
             stats.withheld_fin_partners,
+        )));
+    }
+    if stats.unpaired_fin_link_loops > 0 {
+        losses.push(SldprtLossCode::TopologyFinLinkUnpairedAssumed.note(format!(
+            "{} loop(s) hold a FIN forward link that names no reciprocal same-loop backward link; each ring follows its closed backward links, the loop is forward linked when every FIN stores a forward link, and the unpaired forward link is not read.",
+            stats.unpaired_fin_link_loops,
         )));
     }
 }
@@ -3744,6 +3788,16 @@ pub(crate) fn brep_losses(
              curve attribute disagree on orientation.",
             s.marker_conflict_edges
         )));
+    }
+    if s.wrapper_contained_ranges > 0 {
+        losses.push(
+            SldprtLossCode::GeometryWrapperRangeContainedAssumed.note(format!(
+            "{} edge(s) on a bounded-curve wrapper whose range ends match the edge vertices in \
+             neither order take the range and direction of the part of the curve between their \
+             vertices that the wrapper range holds.",
+            s.wrapper_contained_ranges
+        )),
+        );
     }
     if s.ambiguous_pcurve_parameters > 0 {
         losses.push(SldprtLossCode::GeometryPcurveAmbiguous.note(format!(
@@ -3840,10 +3894,12 @@ fn unprojected_source_meta(
     unknowns: &mut Vec<UnknownRecord>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     add_solidworks_xml_metadata(scan, &mut attributes)?;
 
     if let Some(site) = container::select_active_parasolid_site(scan) {

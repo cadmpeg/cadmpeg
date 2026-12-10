@@ -4624,6 +4624,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
+    let mut fixed_tails = 0usize;
     let mut ellipses = 0usize;
     let mut out = Vec::new();
     for frame in frames {
@@ -4710,7 +4711,14 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
-        if matches!(geometry, Some(SketchCurveGeometry::Ellipse { .. })) {
+        if planar_tail.is_some_and(|tail| tail.fixed) {
+            fixed_tails += 1;
+        }
+        let elliptical_construction = geometry
+            .as_ref()
+            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Ellipse { .. }))
+            .map(|_| elliptical_curve_construction(payload, geometry_offset));
+        if elliptical_construction == Some(None) {
             ellipses += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
@@ -4739,10 +4747,12 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let construction = analytic
-            .then_some(planar_tail)
-            .flatten()
-            .and_then(|tail| tail.construction);
+        let construction = elliptical_construction.unwrap_or_else(|| {
+            analytic
+                .then_some(planar_tail)
+                .flatten()
+                .and_then(|tail| tail.construction)
+        });
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4774,7 +4784,7 @@ fn decode_sketch_curve_identities_with_frames(
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
     if ellipses != 0 {
         losses.push(F3dLossCode::SketchEllipseConstructionAssumed.note(format!(
-            "{ellipses} elliptical sketch curve(s) in {stream} keep their tail unread; each is read as profile geometry."
+            "{ellipses} elliptical sketch curve(s) in {stream} do not store the complete tail form that f3d.md §3.1 gives; each is read as profile geometry."
         )));
     }
     if short_tails != 0 {
@@ -4783,6 +4793,11 @@ fn decode_sketch_curve_identities_with_frames(
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
+        )));
+    }
+    if fixed_tails != 0 {
+        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
+            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does; the reader emits no Fixed relation for them."
         )));
     }
     if conics != 0 {
@@ -5257,17 +5272,20 @@ const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
 /// Bytes of the planar tail that the reference run, pad, and marker occupy.
 const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 
-/// Fields of the planar analytic tail after its reference run and zero pad.
+/// Fields of the planar analytic tail after its reference run and pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
     pub(crate) marker: u8,
     pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
+    /// The third pad byte after two references is `1`, which a fixed line stores.
+    pub(crate) fixed: bool,
 }
 
 /// Read the planar analytic tail that follows the payload at
-/// `geometry_offset`: `N` (1 to 3) marked references, `P` zero pad bytes,
+/// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
+/// except the third after two references, which is `0` or `1`),
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. `None` for a tail of another shape.
@@ -5287,11 +5305,13 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
         return None;
     }
     let pad = if references == 1 { 5 } else { 3 };
-    if tail
-        .get(cursor..cursor + pad)?
-        .iter()
-        .any(|&byte| byte != 0)
-    {
+    let pad_bytes = tail.get(cursor..cursor + pad)?;
+    let (zeros, fixed) = if references == 2 {
+        (&pad_bytes[..2], pad_bytes[2])
+    } else {
+        (pad_bytes, 0)
+    };
+    if zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
         return None;
     }
     let fields = cursor + pad;
@@ -5302,6 +5322,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
             marker: *tail.get(fields + 2)?,
             construction: Some(lane == 1),
             short: true,
+            fixed: fixed == 1,
         });
     }
     Some(PlanarCurveTail {
@@ -5314,7 +5335,45 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
                 _ => None,
             }),
         short: false,
+        fixed: fixed == 1,
     })
+}
+
+/// Bytes of the elliptical analytic payload that precede the slot run.
+const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
+
+/// Whether the elliptical curve whose payload starts at `geometry_offset` is
+/// construction geometry: after its payload, five nullable slots that hold
+/// three marked references to nonzero record indices, seven zero bytes, a u32 lane of `0` or `1`, and a
+/// byte `1`. Lane `1` marks construction geometry. `None` for a tail of
+/// another shape.
+pub(crate) fn elliptical_curve_construction(
+    payload: &[u8],
+    geometry_offset: usize,
+) -> Option<bool> {
+    let tail = payload.get(geometry_offset.checked_add(ELLIPTICAL_ANALYTIC_PAYLOAD_LEN)?..)?;
+    let mut cursor = 0usize;
+    let mut references = 0usize;
+    for _ in 0..5 {
+        match tail.get(cursor)? {
+            0 => cursor += 1,
+            1 if View::u32_le_at(tail, cursor + 1)? != 0
+                && tail.get(cursor + 5..cursor + 11)? == [0; 6] =>
+            {
+                references += 1;
+                cursor += 11;
+            }
+            _ => return None,
+        }
+    }
+    if references != 3 || tail.get(cursor..cursor + 7)? != [0; 7] {
+        return None;
+    }
+    let lane = View::u32_le_at(tail, cursor + 7)?;
+    match (lane, tail.get(cursor + 11)?) {
+        (0 | 1, 1) => Some(lane == 1),
+        _ => None,
+    }
 }
 
 struct DecodedSketchCurveGeometry {

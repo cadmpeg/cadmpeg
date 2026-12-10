@@ -86,6 +86,11 @@ fn isattr(r: &Reader<'_>, p: usize) -> bool {
     r.eq(p, &[0xff, 0xff]) && r.ffs(p + 5, 4) && r.eq(p + 13, &[0x00, 0x00, 0x80, 0xbf])
 }
 
+/// Zero bytes before the u16 1, u16 0, u32 index and u32 1 that precede a
+/// record after a gap in the record list: 10 after a point record, 6 after a
+/// line.
+const SPACED_LEAD_ZEROS: [usize; 2] = [10, 6];
+
 /// `w == 0xffff or w & 0x8000`.
 fn tagword(w: u16) -> bool {
     w == 0xffff || w & 0x8000 != 0
@@ -245,7 +250,26 @@ fn line(reader: &mut Reader<'_>) -> Res<V> {
     let second = reader.u16()?;
     value.set("b", V::from(second));
     let fe = [0xfe, 0xff, 0xff, 0xff];
-    if second == 1 && !reader.eq(reader.p + 4, &fe) && reader.eq(reader.p, &[0, 0]) {
+    if second == 1
+        && reader.eq(reader.p, &[0, 0])
+        && reader.eq(reader.p + 4, &[0, 0])
+        && reader.eq(reader.p + 6, &fe)
+        && reader.eq(reader.p + 10, &fe)
+    {
+        // A parabola: u16 0, the vertex point index, u16 0, two i32 -2, two
+        // f64 and u32 1.
+        reader.u16()?;
+        let vertex = reader.u16()?;
+        reader.u16()?;
+        reader.skip(8);
+        let shape_a = reader.f64()?;
+        let shape_b = reader.f64()?;
+        reader.expect_bytes(&[1, 0, 0, 0], "parabola u32 1")?;
+        value.set(
+            "para",
+            V::List(vec![V::from(vertex), V::from(shape_a), V::from(shape_b)]),
+        );
+    } else if second == 1 && !reader.eq(reader.p + 4, &fe) && reader.eq(reader.p, &[0, 0]) {
         reader.u16()?;
         let centre = reader.u16()?;
         let mut axes = Vec::new();
@@ -490,6 +514,11 @@ fn record(r: &mut Reader<'_>) -> Res<V> {
 /// Whether a curve record's value has an `ell` entry.
 fn has_ell(v: &V) -> bool {
     matches!(v, V::Map(map) if map.contains_key("ell"))
+}
+
+/// Whether a curve record's value is a parabola.
+fn has_para(v: &V) -> bool {
+    matches!(v, V::Map(map) if map.contains_key("para"))
 }
 
 /// `okat` (inside `sketch`).
@@ -867,13 +896,15 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
             reader.skip(12);
             continue;
         }
-        if reader.eq(reader.p, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
-            && reader.eq(reader.p + 12, &[0, 0])
-            && reader.eq(reader.p + 20, &[1, 0, 0, 0])
-            && isattr(reader, reader.p + 24)
-        {
-            reader.pu32(reader.p + 16)?;
-            reader.skip(24);
+        let spaced = SPACED_LEAD_ZEROS.into_iter().find(|&lead| {
+            reader.zeros(reader.p, lead)
+                && reader.eq(reader.p + lead, &[1, 0, 0, 0])
+                && reader.eq(reader.p + lead + 10, &[1, 0, 0, 0])
+                && isattr(reader, reader.p + lead + 14)
+        });
+        if let Some(lead) = spaced {
+            reader.pu32(reader.p + lead + 6)?;
+            reader.skip(lead + 14);
             continue;
         }
         if reader.eq(reader.p, &[0, 0]) && isattr(reader, reader.p + 2) {
@@ -889,7 +920,10 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     }
     let lastarc = matches!(lines.last().map(|v| v.get("b")), Some(V::Int(1 | 0xffff)));
     let lastell = lines.last().is_some_and(has_ell);
-    let order: &[usize] = if lastell {
+    let lastpara = lines.last().is_some_and(has_para);
+    let order: &[usize] = if lastpara {
+        &[14]
+    } else if lastell {
         &[20, 24, 22]
     } else if lastarc {
         &[22, 24, 36, 34]
@@ -1043,18 +1077,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
             reader.ptr(Some(&["sgPGMProfileData_c"]))?;
         }
     }
-    let ver = ver_or(reader, 0);
-    let mut length = if ver >= 19000 { 78 } else { 76 };
-    if !reader.eq(reader.p + length, &CSTRING_MARK) {
-        if reader.eq(reader.p + SETTINGS_BLOCK, &CSTRING_MARK) {
-            length = SETTINGS_BLOCK;
-        } else if reader.zeros(reader.p, 2)
-            && reader.eq(reader.p + SETTINGS_BLOCK_PADDED, &CSTRING_MARK)
-        {
-            // The block leads with two zero bytes in front of its 76 bytes.
-            length = SETTINGS_BLOCK_PADDED;
-        }
-    }
+    let length = settings_block_length(reader);
     reader.skip(length);
     reader.cstring()?;
     reader.skip(42);
@@ -1118,6 +1141,32 @@ const SETTINGS_BLOCK: usize = 76;
 
 /// The bytes of a sketch's settings block with the two zero bytes that can lead it.
 const SETTINGS_BLOCK_PADDED: usize = 78;
+
+/// The bytes of a sketch's settings block with the six zero bytes that lead it in the
+/// later form.
+const SETTINGS_BLOCK_LATE: usize = 82;
+
+/// The length of a sketch's settings block at the reader, told by where its `CString` lies.
+fn settings_block_length(reader: &Reader<'_>) -> usize {
+    let ver = ver_or(reader, 0);
+    let mut length = if ver >= 19000 { 78 } else { 76 };
+    if !reader.eq(reader.p + length, &CSTRING_MARK) {
+        if reader.eq(reader.p + SETTINGS_BLOCK, &CSTRING_MARK) {
+            length = SETTINGS_BLOCK;
+        } else if reader.zeros(reader.p, 2)
+            && reader.eq(reader.p + SETTINGS_BLOCK_PADDED, &CSTRING_MARK)
+        {
+            // The block leads with two zero bytes in front of its 76 bytes.
+            length = SETTINGS_BLOCK_PADDED;
+        } else if reader.zeros(reader.p, 6)
+            && reader.eq(reader.p + SETTINGS_BLOCK_LATE, &CSTRING_MARK)
+        {
+            // The block of the later form leads with six zero bytes.
+            length = SETTINGS_BLOCK_LATE;
+        }
+    }
+    length
+}
 
 /// Whether the four zero bytes in front of a sketch's settings block lie behind the
 /// reader's position: the four bytes before it are zero, the bytes at it are not, and
@@ -2585,15 +2634,13 @@ pub(crate) fn slot(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `sgSlotHandle` (`slothandle`).
+/// `sgSlotHandle` (`slothandle`): a handle's ten bytes in any form `handle` reads, then a cell.
 pub(crate) fn slothandle(r: &mut Reader<'_>) -> Res<V> {
-    let slot = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "slot handle -1")?;
-    r.u32()?;
+    let slot = handle(r)?;
     let sel = r.u16()?;
     let idx = r.u16()?;
     r.expect_bytes(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0], "slot handle cell")?;
-    Ok(V::List(vec![V::from(slot), V::from(sel), V::from(idx)]))
+    Ok(V::List(vec![slot, V::from(sel), V::from(idx)]))
 }
 
 /// `moCompProfile_c`, `moCompReferenceCurve_c` (`compprofile`).
@@ -2953,6 +3000,31 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// How far the squared length of an axis tail's direction can be from one.
+const UNIT_DIRECTION_TOLERANCE: f64 = 1e-9;
+
+/// Whether eight zero bytes, seven finite f64 whose last three are a unit
+/// direction, and a zero byte follow at the read position.
+fn axis_tail_follows(r: &Reader<'_>) -> bool {
+    let values = r.p + 8;
+    if !r.zeros(r.p, 8) || r.zeros(values, 8) || !matches!(r.byte(values + 56), Ok(0)) {
+        return false;
+    }
+    let mut square = 0.0;
+    for index in 0..7 {
+        let Ok(value) = r.pf64(values + 8 * index) else {
+            return false;
+        };
+        if !value.is_finite() {
+            return false;
+        }
+        if index >= 4 {
+            square += value * value;
+        }
+    }
+    (square - 1.0).abs() <= UNIT_DIRECTION_TOLERANCE
+}
+
 /// `moCompRefAxis_c`, `moCompRefPoint_c` (`comprefaxis`).
 pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
@@ -2968,6 +3040,13 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
         r.skip(16);
     } else {
         r.expect_zeros(12, "axis 12 zero")?;
+    }
+    if axis_tail_follows(r) {
+        // The axis tail of a handle block that ends at the version word: no
+        // object lies between the reference and the tail. Stop four bytes
+        // into the eight zero bytes so that `axistail` reads it.
+        r.skip(4);
+        return Ok(V::map([("fid", V::from(fid))]));
     }
     let k = (r.p..r.p + 400).find(|&q| objat(r, q));
     match k {

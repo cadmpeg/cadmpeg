@@ -9,7 +9,7 @@ use cadmpeg_ir::units::FinitePoint3;
 /// At least two finite, spatially distinct chart points with native parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ChartSamples {
-    samples: crate::om::nonempty::NonEmpty<(FinitePoint3, FiniteReal)>,
+    samples: cadmpeg_core::nonempty::NonEmpty<(FinitePoint3, FiniteReal)>,
 }
 
 impl ChartSamples {
@@ -33,7 +33,7 @@ impl ChartSamples {
             samples.push((point, FiniteReal::new(parameter)?));
             previous = Some(point);
         }
-        crate::om::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
+        cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
     #[cfg(test)]
     fn new(points: Vec<FinitePoint3>, parameters: Vec<FiniteReal>) -> Result<Self, &'static str> {
@@ -43,7 +43,7 @@ impl ChartSamples {
         if !points.windows(2).any(|pair| pair[0] != pair[1]) {
             return Err("points: distinct chart points required");
         }
-        let samples = crate::om::nonempty::NonEmpty::new(points.into_iter().zip(parameters))
+        let samples = cadmpeg_core::nonempty::NonEmpty::new(points.into_iter().zip(parameters))
             .filter(|samples| samples.len() >= 2)
             .ok_or("points: at least two points required")?;
         Ok(Self { samples })
@@ -98,7 +98,7 @@ impl ChartSamples {
         for (old, new) in self.samples.iter().zip(other.samples.iter()) {
             replacement.push((old.0, new.1));
         }
-        let Some(samples) = crate::om::nonempty::NonEmpty::from_admitted_vec(replacement) else {
+        let Some(samples) = cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(replacement) else {
             return false;
         };
         self.samples = samples;
@@ -201,7 +201,7 @@ enum SourceEncoding {
         points: Vec<FinitePoint3>,
     },
     Ext11 {
-        samples: crate::om::nonempty::NonEmpty<(FinitePoint3, FiniteReal)>,
+        samples: cadmpeg_core::nonempty::NonEmpty<(FinitePoint3, FiniteReal)>,
         support_uv: super::SupportUv,
     },
 }
@@ -269,7 +269,7 @@ impl SourceChartData {
             }
             samples.push((point, parameter));
         }
-        let samples = crate::om::nonempty::NonEmpty::from_admitted_vec(samples)
+        let samples = cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples)
             .ok_or("points: at least one point required")?;
         Ok(Self {
             count,

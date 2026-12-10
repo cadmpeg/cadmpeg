@@ -25,8 +25,8 @@ pub(super) fn inside_radius_for_scope(
     let current_topology = history.topology(state)?;
     let transition = state.transition.as_ref()?;
     let axes = [
-        historical_edge_axis(edge_slots[0], previous_topology)?.1,
-        historical_edge_axis(edge_slots[1], previous_topology)?.1,
+        historical_edge_axis(edge_slots[0], &previous_topology)?.1,
+        historical_edge_axis(edge_slots[1], &previous_topology)?.1,
     ];
     common_inside_radius(
         current_topology

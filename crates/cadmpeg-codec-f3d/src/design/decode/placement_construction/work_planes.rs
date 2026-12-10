@@ -9,6 +9,11 @@ use crate::records::feature::scope::{
 };
 use crate::records::placement_construction::DesignPlacementConstruction;
 
+/// Placement `refType` of a plane at an angle to a plane about a line.
+pub(crate) const ANGLE_REF_TYPE: u32 = 3;
+/// Placement `refType` of a plane tangent to a face at a point.
+pub(crate) const TANGENT_REF_TYPE: u32 = 11;
+
 pub(crate) fn has_operand(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
@@ -96,6 +101,7 @@ pub(crate) fn solved_frame(
         work_plane_transform_offset: offset,
         reference: None,
         work_plane_construction: None,
+        input_selections: None,
     })
 }
 

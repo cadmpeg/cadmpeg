@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::{finite_or_refusal, EvaluationFailure};
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
@@ -42,69 +42,9 @@ pub(super) fn fit_nurbs_surface_parameter_locally(
     }
     finite_or_refusal(
         EvaluationAdmission::Decode(ctx).within_work_slice(budget, |admission| {
-            // Keep the stored-seed fast path. Newton derivatives are not
-            // needed when the seed already supplies a certified point.
-            if let Some(seed) = seed.and_then(FinitePoint2::new) {
-                let u_degree =
-                    usize::try_from(surface.u_degree()).map_err(|_| EvaluationFailure::NoValue)?;
-                let v_degree =
-                    usize::try_from(surface.v_degree()).map_err(|_| EvaluationFailure::NoValue)?;
-                let u_start = *surface
-                    .u_knots()
-                    .get(u_degree)
-                    .ok_or(EvaluationFailure::NoValue)?;
-                let u_end = *surface
-                    .u_knots()
-                    .get(surface.u_count())
-                    .ok_or(EvaluationFailure::NoValue)?;
-                let v_start = *surface
-                    .v_knots()
-                    .get(v_degree)
-                    .ok_or(EvaluationFailure::NoValue)?;
-                let v_end = *surface
-                    .v_knots()
-                    .get(surface.v_count())
-                    .ok_or(EvaluationFailure::NoValue)?;
-                if ![u_start, u_end, v_start, v_end]
-                    .into_iter()
-                    .all(f64::is_finite)
-                    || u_start >= u_end
-                    || v_start >= v_end
-                {
-                    return Err(EvaluationFailure::NoValue);
-                }
-                let seed = seed.get();
-                let parameters = FinitePoint2::new(Point2::new(
-                    seed.u.clamp(u_start, u_end),
-                    seed.v.clamp(v_start, v_end),
-                ))
-                .ok_or(EvaluationFailure::NoValue)?;
-                let image = cadmpeg_ir::eval::decode::nurbs_surface_point(
-                    admission,
-                    surface,
-                    parameters.u,
-                    parameters.v,
-                )?;
-                if Point3::distance(image.get(), point) <= tolerance {
-                    return Ok(parameters);
-                }
-            }
-            let parameters = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
-                admission, surface, point, seed,
+            cadmpeg_ir::eval::nurbs_surface_parameter_fit_near_point(
+                admission, surface, point, seed, tolerance,
             )
-            .map_err(EvaluationFailure::ResourceLimit)?
-            .ok_or(EvaluationFailure::NoValue)?;
-            let image = cadmpeg_ir::eval::decode::nurbs_surface_point(
-                admission,
-                surface,
-                parameters.u,
-                parameters.v,
-            )?;
-            if Point3::distance(image.get(), point) <= tolerance {
-                Ok(parameters)
-            } else {
-                Err(EvaluationFailure::NoValue)
-            }
         }),
     )
 }

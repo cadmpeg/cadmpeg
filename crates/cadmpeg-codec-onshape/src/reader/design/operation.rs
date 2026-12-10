@@ -40,9 +40,12 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod face_edit;
+mod helix;
 mod patterns;
 pub(in crate::reader::design) mod picks;
 mod planes;
+pub(super) mod sheet_metal;
 mod solid;
 mod split;
 mod surface;
@@ -54,6 +57,7 @@ const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
 /// What the design states before a feature.
 pub(super) struct Context<'c, 'a> {
+    pub(super) sources: &'c super::Sources<'a>,
     /// The sketches the design states.
     pub(super) sketches: &'c BTreeSet<&'c str>,
     /// The sketch of each sketch entity the design states.
@@ -133,6 +137,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "extendSurface" => OperationFamily::Extend,
         "enclose" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
+        kind if kind.starts_with("sheetMetal") => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -182,12 +187,52 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
+/// A reading the decoder applies, and the loss code that names it.
+pub(super) type Assumption = (OnshapeLossCode, &'static str);
+
 /// The design operation of `source` and the assumption it states, or the
 /// operation it falls back to.
-pub(super) fn project(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+pub(super) fn project<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
+) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
+    let mut projected = read(source, context);
+    if let Read::Frozen(snapshot) = &source.read {
+        let operation = match &mut projected {
+            Ok((operation, _)) => operation,
+            Err(fallback) => &mut fallback.operation,
+        };
+        keep_snapshot(operation, snapshot);
+    }
+    projected
+}
+
+/// Add the rollback state a custom feature left to the native options of its
+/// operation, under `onshape:bodydetails`.
+fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
+    let (FeatureOperation::Native { native_options, .. }
+    | FeatureOperation::Unresolved { native_options, .. }) = operation
+    else {
+        return;
+    };
+    if let (Some(key), Some(value)) = (
+        cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+            "bodydetails",
+        ),
+        cadmpeg_core::text::NonBlankString::new(snapshot.to_string()),
+    ) {
+        native_options.insert(
+            key,
+            cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(value)),
+        );
+    }
+}
+
+fn read<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
+) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -195,11 +240,47 @@ pub(super) fn project(
             .map_err(|refusal| unresolved(source, refusal));
     }
     if !features::is_custom(source.record) {
-        if Source::independently_projected(source.record) {
+        if Source::independently_projected(source.record)
+            || kind.is_some_and(|value| value.starts_with("sheetMetal"))
+        {
             distinct_parameters(source.record)
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some(kind) if kind.starts_with("sheetMetal") => {
+                return sheet_metal::project(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| {
+                        if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
+                            unresolved(source, refusal)
+                        } else {
+                            Fallback {
+                                operation: native(source, source.stored()),
+                                refusal: Some(Box::new((
+                                    refusal,
+                                    OnshapeLossCode::SheetMetalNative,
+                                ))),
+                            }
+                        }
+                    });
+            }
+            Some("moveFace") => {
+                return face_edit::move_face(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| Fallback {
+                        operation: native(source, source.stored()),
+                        refusal: Some(Box::new((refusal, OnshapeLossCode::MoveFaceNative))),
+                    });
+            }
+            Some("modifyFillet") => {
+                return Err(Fallback {
+                    operation: native(source, source.stored()),
+                    refusal: Some(Box::new((
+                        Refusal::form("modifying an existing fillet radius or removing a fillet has no exact CADIR fillet operation"),
+                        OnshapeLossCode::ModifyFilletNative,
+                    ))),
+                });
+            }
             Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
                 Some(planes::project(source, context))
             }
@@ -207,13 +288,34 @@ pub(super) fn project(
             Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
-            Some("fillet") => Some(dressup::fillet(source, context)),
+            Some("fillet") => {
+                return dressup::fillet(source, context)
+                    .map(|(operation, filled)| {
+                        (
+                            operation,
+                            filled.then_some((
+                                OnshapeLossCode::FilletEndRadiusAssumed,
+                                dressup::FILLET_END,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("chamfer") => {
                 return dressup::chamfer(source, context)
-                    .map(|(operation, sided)| (operation, sided.then_some(dressup::CHAMFER_SIDE)))
+                    .map(|(operation, sided)| {
+                        (
+                            operation,
+                            sided.then_some((
+                                OnshapeLossCode::ChamferSideAssumed,
+                                dressup::CHAMFER_SIDE,
+                            )),
+                        )
+                    })
                     .map_err(|refusal| unresolved(source, refusal));
             }
             Some("hole") => Some(dressup::hole(source, context)),
+            Some("helix") => Some(helix::standalone(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
@@ -250,7 +352,7 @@ pub(super) fn project(
             operation: native(source, source.unread()),
             refusal: None,
         }),
-        Read::Refused | Read::Thin(_) => Err(Fallback {
+        Read::Refused | Read::Thin(_) | Read::Frozen(_) => Err(Fallback {
             operation: family_operation(source, source.kind().and_then(family)),
             refusal: None,
         }),
@@ -316,6 +418,8 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
+    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+        OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {
@@ -990,6 +1094,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "flipWall",
     ]);
     source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
+    if let Some(operation) = helix::sweep(source, context)? {
+        return Ok(operation);
+    }
     let (profile, mut path) =
         crate::reader::sweep::operands(source.record, "profiles", context.topology)?;
     if source.flag("pathOppositeDirection")? {
