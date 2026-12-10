@@ -956,7 +956,7 @@ impl ProfileGeometryWork {
         let axis_side = self.revolve_axis_side_assumed_selections.get();
         if axis_side != 0 {
             losses.push(F3dLossCode::FeatureProfileRevolveAxisSideAssumed.note(format!(
-                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis, where faces that mirror one another about the axis hold the same named curves. The Revolve turns fully, so a face and its mirror image make one body; the choice of side is not stored (DR-1076)."
+                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis, where, if both sides qualify, their boundary polylines were checked to be mirror images about the axis within the linear tolerance. The Revolve turns fully; the choice of side is not stored (DR-1076)."
             )));
         }
         let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
@@ -2635,6 +2635,28 @@ pub(super) struct MirrorAxis {
 }
 
 impl MirrorAxis {
+    fn mirrors(&self, left: &[Point2], right: &[Point2]) -> bool {
+        let reflected = left
+            .iter()
+            .map(|point| {
+                let u = point.u - self.origin.u;
+                let v = point.v - self.origin.v;
+                let along = u * self.direction.u + v * self.direction.v;
+                Point2::new(
+                    self.origin.u + 2.0 * along * self.direction.u - u,
+                    self.origin.v + 2.0 * along * self.direction.v - v,
+                )
+            })
+            .collect::<Vec<_>>();
+        let matches = |a: &[Point2], b: &[Point2]| {
+            a.iter().all(|point| {
+                b.iter()
+                    .any(|other| sketch_endpoints_close(*point, *other, self.tolerance))
+            })
+        };
+        matches(&reflected, right) && matches(right, &reflected)
+    }
+
     /// Which side of the axis a polyline lies on: `Some(true)` for the left
     /// of the direction. `None` when the polyline crosses the axis or lies on
     /// it.
@@ -2750,9 +2772,6 @@ pub(super) fn arrangement_regions_holding_named_curves(
         let Some(sides) = &sides else {
             return Ok(None);
         };
-        // One face of each ring on one side of the axis. The full turn of a
-        // face and of its mirror image is one body, so the left side is
-        // taken when both sides fit.
         let on = |side: bool| {
             holding
                 .iter()
@@ -2767,7 +2786,18 @@ pub(super) fn arrangement_regions_holding_named_curves(
                 .collect::<Option<Vec<_>>>()
         };
         let (picked, side) = match (on(true), on(false)) {
-            (Some(picked), _) => (picked, true),
+            (Some(left), Some(right)) => {
+                let Some(axis) = mirror_axis else {
+                    return Ok(None);
+                };
+                if !left.iter().zip(&right).all(|(left, right)| {
+                    axis.mirrors(&faces[*left].polyline, &faces[*right].polyline)
+                }) {
+                    return Ok(None);
+                }
+                (left, true)
+            }
+            (Some(picked), None) => (picked, true),
             (None, Some(picked)) => (picked, false),
             (None, None) => return Ok(None),
         };
