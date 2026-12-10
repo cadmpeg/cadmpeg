@@ -54,9 +54,10 @@ pub(super) type BlendMemo<'a, 'ctx> =
 /// Blends a rolling-ball support may nest within one another.
 // resource-cap: MAX_BLEND_NESTING = 4
 const MAX_BLEND_NESTING: usize = 3;
-/// Worker threads that refine the intersection charts of one carrier index.
-// resource-cap: MAX_CHART_WORKERS = N
-const MAX_CHART_WORKERS: usize = 8;
+/// Worker threads that refine the intersection charts, or fit the blend
+/// faces, of one carrier index.
+// resource-cap: MAX_FIT_WORKERS = N
+pub(super) const MAX_FIT_WORKERS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct CarrierIndex {
@@ -385,7 +386,7 @@ impl CarrierIndex {
                         .map(|refined| (attr, refined)),
                 )
             };
-            let workers = cadmpeg_core::parallelism().min(MAX_CHART_WORKERS);
+            let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
             let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
             let committed = forked.len();
             refined_curves.extend(forked.into_iter().flatten());
