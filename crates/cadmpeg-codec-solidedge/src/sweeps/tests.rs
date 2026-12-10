@@ -11,9 +11,8 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::sketches::sketch_id;
-use crate::test_support::{
-    sweep_document, sweep_section_set, sweep_trace_set, Member2d, ProfileFrame,
-};
+use crate::test_support::sweep::{sweep_document, sweep_section_set, sweep_trace_set};
+use crate::test_support::{Member2d, ProfileFrame};
 use crate::SolidEdgeCodec;
 
 /// The path profile: the XY plane with normal +Z.
