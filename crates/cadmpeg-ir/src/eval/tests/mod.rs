@@ -84,6 +84,7 @@ mod helix;
 mod law_sweep;
 mod local_pole_terms;
 mod model_index;
+mod offset_sums;
 mod overflowing_arms;
 mod overflowing_curve_arms;
 mod pcurves;
