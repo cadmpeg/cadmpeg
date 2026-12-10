@@ -237,15 +237,18 @@ impl<const N: usize> Nurbs<N> {
         })
     }
 
-    /// Inserts knot `value` until its multiplicity is the degree.
+    /// Inserts knot `value` until its multiplicity is the degree, each time
+    /// in the last span `[knots[s], knots[s + 1]]` with a control point `s`
+    /// that holds `value`.
     fn saturate(degree: usize, knots: &mut Vec<f64>, rows: &mut Vec<Vec<f64>>, value: f64) {
         let multiplicity = knots.iter().filter(|knot| **knot == value).count();
         for _ in multiplicity..degree {
             let Some(span) = knots
                 .windows(2)
                 .enumerate()
+                .take(rows.len())
                 .rev()
-                .find(|(_, pair)| pair[0] <= value && value < pair[1])
+                .find(|(_, pair)| pair[0] <= value && value <= pair[1])
                 .map(|(index, _)| index)
             else {
                 return;

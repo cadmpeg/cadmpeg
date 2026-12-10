@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -730,7 +730,8 @@ struct Exporter<'t, 'ir> {
     vertices: BTreeMap<VertexId, usize>,
     edges: BTreeMap<EdgeId, usize>,
     /// The IR parameter range of each written edge with a curve record,
-    /// from the IR edge or derived from its vertices.
+    /// from the IR edge or derived from its vertices, and of each point edge
+    /// whose IR edge states one.
     edge_ranges: BTreeMap<EdgeId, [f64; 2]>,
     curves: BTreeMap<CurveId, Option<(Reference, Affine1)>>,
     surfaces: BTreeMap<SurfaceId, Option<(Reference, Chart)>>,
@@ -823,9 +824,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             Some(SurfaceGeometry::Procedural {
                 construction,
                 cache,
-            }) => self
-                .procedural_surface(construction.as_str())
-                .or_else(|| cache.as_ref().and_then(solved_surface)),
+            }) => {
+                let shaped = cache
+                    .as_ref()
+                    .is_some_and(|cache| !matches!(cache, SolvedSurfaceGeometry::Unknown { .. }));
+                self.procedural_surface(construction.as_str(), shaped)
+                    .or_else(|| cache.as_ref().and_then(solved_surface))
+            }
             None => None,
         };
         let out = record.map(|(record, chart)| {
@@ -845,9 +850,15 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         out
     }
 
-    /// The extrusion or revolution record of a linear sweep or an axis
-    /// revolution.
-    fn procedural_surface(&mut self, construction: &str) -> Option<(SurfaceRecord, Chart)> {
+    /// The extrusion or revolution record of a linear sweep, an axis
+    /// revolution, or an extrusion that states no parameter interval and no
+    /// revision form. `shaped` states that the surface has a solved cache of
+    /// known geometry; an extrusion then gets no record here.
+    fn procedural_surface(
+        &mut self,
+        construction: &str,
+        shaped: bool,
+    ) -> Option<(SurfaceRecord, Chart)> {
         let procedural = self
             .ir
             .geometry
@@ -856,30 +867,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .find(|procedural| procedural.id.as_str() == construction)?;
         match procedural.definition() {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                let (profile, map) = self.curve(sweep.directrix())?;
-                let direction = raw(&sweep.direction().get());
-                let length = dot(direction, direction).sqrt();
-                let axis = unit(direction)?;
-                Some((
-                    SurfaceRecord::Analytic(AnalyticSurface {
-                        kind: SurfaceKind::Extrusion,
-                        frame: Frame {
-                            position: [0.0; 3],
-                            axis,
-                            ref_direction: perpendicular(axis),
-                        },
-                        params: Vec::new(),
-                        profile: Some(profile),
-                    }),
-                    Chart {
-                        u: map,
-                        v: Affine1 {
-                            scale: length,
-                            offset: 0.0,
-                        },
-                        normal_flipped: map.scale < 0.0,
-                    },
-                ))
+                self.extrusion(sweep.directrix(), sweep.direction().get())
+            }
+            ProceduralSurfaceDefinition::Extrusion(extrusion)
+                if !shaped
+                    && extrusion.parameter_interval().is_none()
+                    && extrusion.revision_form().is_none() =>
+            {
+                self.extrusion(extrusion.directrix(), extrusion.direction().get())
             }
             ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
                 let (profile, map) = self.curve(revolution.directrix())?;
@@ -906,6 +901,39 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
     }
 
+    /// The extrusion record of the surface `C(u) + v·direction` on the
+    /// directrix `C`.
+    fn extrusion(
+        &mut self,
+        directrix: &CurveId,
+        direction: Vector3,
+    ) -> Option<(SurfaceRecord, Chart)> {
+        let (profile, map) = self.curve(directrix)?;
+        let direction = raw(&direction);
+        let length = dot(direction, direction).sqrt();
+        let axis = unit(direction)?;
+        Some((
+            SurfaceRecord::Analytic(AnalyticSurface {
+                kind: SurfaceKind::Extrusion,
+                frame: Frame {
+                    position: [0.0; 3],
+                    axis,
+                    ref_direction: perpendicular(axis),
+                },
+                params: Vec::new(),
+                profile: Some(profile),
+            }),
+            Chart {
+                u: map,
+                v: Affine1 {
+                    scale: length,
+                    offset: 0.0,
+                },
+                normal_flipped: map.scale < 0.0,
+            },
+        ))
+    }
+
     fn vertex(&mut self, id: &VertexId) -> Option<usize> {
         if let Some(index) = self.vertices.get(id) {
             return Some(*index);
@@ -930,7 +958,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
         let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
-        let curve = edge.curve().and_then(|curve| self.curve(curve));
+        let point_edge = self.point_edge(edge, vertices);
+        let curve = edge
+            .curve()
+            .filter(|_| !point_edge)
+            .and_then(|curve| self.curve(curve));
         let range = edge
             .param_range()
             .map(cadmpeg_ir::units::FiniteVector::finite_components)
@@ -948,6 +980,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.edge_ranges
                 .insert(id.clone(), [to_ir(ends[0]), to_ir(ends[1])]);
         }
+        if let (true, Some(range)) = (point_edge, range) {
+            self.edge_ranges.insert(id.clone(), range);
+        }
         let record = match ends {
             Some((reference, map, ends)) => EdgeRecord {
                 vertices,
@@ -957,7 +992,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 tolerance: None,
             },
             None => {
-                if edge.curve().is_some() {
+                if edge.curve().is_some() && !point_edge {
                     self.unwritten.edges += 1;
                     self.brep.valid = false;
                 }
@@ -981,6 +1016,35 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let index = self.brep.edges.len() - 1;
         self.edges.insert(id.clone(), index);
         Some(index)
+    }
+
+    /// Whether `edge`, whose start and end vertex records are `vertices`,
+    /// has one vertex at both ends and a degenerate curve whose point lies
+    /// within the largest of the linear tolerance of the document, the vertex
+    /// tolerance and the edge tolerance of that vertex. Such an edge gets the
+    /// record of an edge with no curve.
+    fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
+        let Some(SolvedCurveGeometry::Degenerate(degenerate)) = edge
+            .curve()
+            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
+            .and_then(|curve| curve.geometry.solved())
+        else {
+            return false;
+        };
+        let Some(vertex) = self.brep.vertices.get(vertices[0]) else {
+            return false;
+        };
+        let vertex_tolerance = edge
+            .start()
+            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
+            .and_then(|start| start.tolerance);
+        let reach = [edge.tolerance, vertex_tolerance]
+            .into_iter()
+            .flatten()
+            .map(cadmpeg_ir::scalar::PositiveLength::get)
+            .fold(self.brep.tolerance, f64::max);
+        let offset = [0, 1, 2].map(|axis| point(degenerate.point().get())[axis] - vertex[axis]);
+        vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
 
     /// The record parameters at the start and end vertex of an edge with no
@@ -1460,17 +1524,28 @@ fn analytic_pcurve(
     })
 }
 
-/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
-/// face gets a mesh for its derived pcurves.
-pub(super) fn export<'ir>(
+/// The faces of `body` that [`export`] meshes, in the order it meshes
+/// them.
+pub(super) fn export_meshed<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
-    tessellator: &mut Tessellator<'ir>,
-) -> Option<Exported> {
+) -> Vec<&'ir FaceId> {
+    complete_faces(index, body)
+        .map(|complete| meshed_faces(ir, index, &complete))
+        .unwrap_or_default()
+}
+
+/// The faces of each nonempty shell of each region of `body`, or `None`
+/// when the body does not state its regions in full, or a region its
+/// shells.
+fn complete_faces<'a, 'ir>(
+    index: &'a ModelIndex<'ir>,
+    body: &Body,
+) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
     let regions = lists.complete_body_regions(&body.id)?;
-    let complete = regions
+    regions
         .iter()
         .map(|region| {
             lists.complete_shells(region).map(|shells| {
@@ -1479,22 +1554,40 @@ pub(super) fn export<'ir>(
                     .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
                     .map(|shell| lists.stated_shell_faces(&shell.id))
                     .filter(|faces| !faces.is_empty())
-                    .collect::<Vec<_>>()
+                    .collect()
             })
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect()
+}
+
+/// The faces of `complete` whose surfaces export as a mesh, in order.
+fn meshed_faces<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
+) -> Vec<&'ir FaceId> {
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
-    let meshed: Vec<&FaceId> = {
-        let mut scratch = Exporter::new(ir, index);
-        complete
-            .iter()
-            .flatten()
-            .flat_map(|faces| faces.iter())
-            .map(|face| &face.id)
-            .filter(|face| scratch.wants_mesh(face))
-            .collect()
-    };
+    let mut scratch = Exporter::new(ir, index);
+    complete
+        .iter()
+        .flatten()
+        .flat_map(|faces| faces.iter())
+        .map(|face| &face.id)
+        .filter(|face| scratch.wants_mesh(face))
+        .collect()
+}
+
+/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
+/// face gets a mesh for its derived pcurves.
+pub(super) fn export<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    body: &Body,
+    tessellator: &mut Tessellator<'ir>,
+) -> Option<Exported> {
+    let complete = complete_faces(index, body)?;
+    let meshed = meshed_faces(ir, index, &complete);
     let mut exporter = Exporter::new(ir, index);
     exporter.pending = meshed
         .iter()

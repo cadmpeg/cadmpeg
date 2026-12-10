@@ -1521,6 +1521,22 @@ pub(crate) mod scale_axis_owner_prefix {
     pub(crate) const GROUP_REFERENCE: usize = 84;
 }
 
+/// Byte offsets for the `scale_axis_owner_modern_head` record.
+///
+/// Spec §3.1. Record length 33 B.
+pub(crate) mod scale_axis_owner_modern_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 33;
+    /// Offset of `leading_zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const LEADING_ZERO_RUN: usize = 11;
+    /// Offset of `factor_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const FACTOR_KIND: usize = 20;
+    /// Stated value of `factor_kind` (`u32`). Spec §3.1.
+    pub(crate) const FACTOR_KIND_VALUE: u32 = 0x0000_0001;
+    /// Offset of `trailing_zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const TRAILING_ZERO_RUN: usize = 24;
+}
+
 /// Byte offsets for the `scale_legacy_uniform_tail` record.
 ///
 /// Spec §3.1. Record length 78 B.
@@ -12267,6 +12283,18 @@ pub(crate) mod edge_flange_reference_side_wide {
     pub(crate) const RADIUS_ZERO: usize = 23;
 }
 
+/// Byte offsets for the `edge_flange_reference_side_v7` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// Offsets are relative to the reference-side discriminator.
+/// ```
+pub(crate) mod edge_flange_reference_side_v7 {
+    /// Stated value of `radius_control_code` (`u32`). Spec §3.1.
+    pub(crate) const RADIUS_CONTROL_CODE_VALUE: u32 = 0x0000_0002;
+}
+
 /// Byte offsets for the `edge_flange_reference_groups_short` record.
 ///
 /// Spec §3.1. Record length 12 B.
@@ -14639,6 +14667,18 @@ pub(crate) mod joint_origin_direct_carrier_399 {
     pub(crate) const MATRIX: usize = 69;
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_BACKLINK: usize = 388;
+}
+
+/// Byte offsets for the `joint_origin_direct_carrier_421` record.
+///
+/// Spec §3.1. Record length 421 B.
+pub(crate) mod joint_origin_direct_carrier_421 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 421;
+    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const MATRIX: usize = 69;
+    /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_BACKLINK: usize = 410;
 }
 
 /// Byte offsets for the `assembly_version_four_guid_scope` record.

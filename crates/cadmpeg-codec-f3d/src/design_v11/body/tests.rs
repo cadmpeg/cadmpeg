@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
+mod split_sketch_tool;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -383,7 +384,8 @@ impl Document {
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
-        let read = Read::new(&index, &self.sketches, &ids, scope);
+        let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
             id: self.id(),

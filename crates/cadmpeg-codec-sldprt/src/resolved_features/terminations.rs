@@ -23,6 +23,9 @@ use cadmpeg_ir::design::options::BooleanOp;
 use std::collections::{HashMap, HashSet};
 
 const EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9: f64 = 1.0e-9;
+/// The largest departure from `1` of the length of a stored unit travel and
+/// of the cosine between two travels that agree.
+const EPS_DEPTH_DIMENSION_TRAVEL: f64 = 1.0e-9;
 
 /// Where the end spec of an extrusion ends it.
 #[derive(Clone)]
@@ -207,6 +210,7 @@ pub(crate) struct EndSpecAnchor {
 struct EndSpecs {
     terminations: HashMap<String, Vec<Option<Termination>>>,
     anchors: HashMap<String, Vec<Option<EndSpecAnchor>>>,
+    travels: HashMap<String, Vec<Option<[f64; 3]>>>,
     start_conditions: HashMap<String, Vec<super::extrusion_start::StartCondition>>,
 }
 
@@ -237,6 +241,10 @@ pub(crate) struct EndSpec {
     pub(crate) termination: Option<Termination>,
     /// Whether the reversal word is `1`, where the termination has a side.
     pub(crate) reversed: bool,
+    /// The unit travel of the first direction of a blind end spec, in model
+    /// coordinates, that its depth dimension stores in every lane that
+    /// stores one.
+    pub(crate) travel: Option<[f64; 3]>,
 }
 
 impl EndSpec {
@@ -249,6 +257,7 @@ impl EndSpec {
         if unread {
             self.termination.clone_from(&base.termination);
             self.reversed = base.reversed;
+            self.travel = base.travel;
         }
         unread
     }
@@ -263,6 +272,7 @@ pub(crate) fn extrusion_end_specs(
     let EndSpecs {
         terminations,
         anchors,
+        travels,
         start_conditions,
     } = end_specs(ctx, histories, lanes)?;
     Ok(terminations
@@ -281,6 +291,14 @@ pub(crate) fn extrusion_end_specs(
                         .iter()
                         .all(|anchor| anchor.is_some_and(|anchor| anchor.reversed))
                 });
+            let blind = matches!(
+                termination,
+                Some(Termination::Blind { .. } | Termination::BlindTwoDirections { .. })
+            );
+            let travel = travels
+                .get(&record)
+                .filter(|_| blind)
+                .and_then(|travels| common_travel(travels));
             let start = start_conditions
                 .get(&record)
                 .map(|conditions| super::extrusion_start::common_condition(conditions));
@@ -288,6 +306,7 @@ pub(crate) fn extrusion_end_specs(
                 start,
                 termination,
                 reversed,
+                travel,
             };
             (record, spec)
         })
@@ -306,6 +325,7 @@ fn end_specs(
     }
     let mut terminations = HashMap::<String, Vec<Option<Termination>>>::new();
     let mut anchors = HashMap::<String, Vec<Option<EndSpecAnchor>>>::new();
+    let mut travels = HashMap::<String, Vec<Option<[f64; 3]>>>::new();
     let mut start_conditions =
         HashMap::<String, Vec<super::extrusion_start::StartCondition>>::new();
     for (lane_index, lane) in lanes.iter().enumerate() {
@@ -464,6 +484,22 @@ fn end_specs(
                             scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get)
                         })
                 };
+                let stored_travel = |names: &[&str]| {
+                    lane.scalars
+                        .iter()
+                        .filter(|scalar| {
+                            scalar.offset > u64_from_index(offset)
+                                && scalar.offset < u64_from_index(end)
+                        })
+                        .filter(|scalar| {
+                            names_by_id
+                                .get(scalar.name.as_str())
+                                .is_some_and(|name| names.contains(&name.value.as_str()))
+                        })
+                        .min_by_key(|scalar| scalar.offset)
+                        .and_then(|scalar| usize::try_from(scalar.offset).ok())
+                        .and_then(|value| depth_dimension_travel(&lane.native_payload, value))
+                };
                 let candidate = (|| -> Result<Option<Termination>, cadmpeg_core::CodecError> {
                     if compact_extrusion_blind_at(&lane.native_payload, offset) {
                         let depth_m = owned_depth(&["D1", "Depth"]);
@@ -538,6 +574,22 @@ fn end_specs(
                     }))
                 })()?;
                 if let Some(candidate) = candidate {
+                    let travel = match &candidate {
+                        Termination::Blind { .. } => stored_travel(&["D1", "Depth"]),
+                        Termination::BlindTwoDirections { second, .. } => {
+                            let first = stored_travel(&["D1", "Depth"]);
+                            let second = match second {
+                                SecondDirection::Blind { .. } => stored_travel(&["D2"]),
+                                SecondDirection::ThroughAll | SecondDirection::Unresolved => None,
+                            };
+                            first.filter(|first| {
+                                second.is_none_or(|second| {
+                                    dot(*first, second) <= EPS_DEPTH_DIMENSION_TRAVEL - 1.0
+                                })
+                            })
+                        }
+                        _ => None,
+                    };
                     let anchor = EndSpecAnchor {
                         lane: lane_index,
                         offset,
@@ -546,33 +598,92 @@ fn end_specs(
                             offset + end_spec::REVERSAL,
                         ) == Some(1),
                     };
-                    candidates.push((candidate, Some(anchor)));
+                    candidates.push((candidate, Some(anchor), travel));
                 }
             }
-            let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1))
-                .then_some((Termination::Blind { depth_m: None }, None));
-            let (vote, anchor) = if candidates.len() == 1 {
+            let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
+                Termination::Blind { depth_m: None },
+                None,
+                None,
+            ));
+            let chosen = if candidates.len() == 1 {
                 candidates.pop()
             } else {
                 None
             }
-            .or(grouped)
-            .unzip();
+            .or(grouped);
+            let (vote, anchor, travel) = match chosen {
+                Some((vote, anchor, travel)) => (Some(vote), anchor, travel),
+                None => (None, None, None),
+            };
             terminations
                 .entry(feature_id.clone())
                 .or_default()
                 .push(vote);
-            anchors
-                .entry(feature_id.clone())
-                .or_default()
-                .push(anchor.flatten());
+            anchors.entry(feature_id.clone()).or_default().push(anchor);
+            travels.entry(feature_id.clone()).or_default().push(travel);
         }
     }
     Ok(EndSpecs {
         terminations,
         anchors,
+        travels,
         start_conditions,
     })
+}
+
+/// The travel that every lane which stores one states, or none where two
+/// lanes disagree.
+fn common_travel(travels: &[Option<[f64; 3]>]) -> Option<[f64; 3]> {
+    let mut stored = travels.iter().flatten();
+    let first = *stored.next()?;
+    stored
+        .all(|travel| dot(first, *travel) >= 1.0 - EPS_DEPTH_DIMENSION_TRAVEL)
+        .then_some(first)
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The unit travel that an extrusion depth dimension stores after its value
+/// at `value`: the direction from its start point to its end point. An edit
+/// of the value leaves the points of the earlier value.
+pub(super) fn depth_dimension_travel(payload: &[u8], value: usize) -> Option<[f64; 3]> {
+    use crate::layout::extrusion_depth_dimension_travel as dimension;
+    let at = |field: usize| value.checked_add(field);
+    let zero = |start: usize, end: usize| {
+        let bytes = at(start)
+            .zip(at(end))
+            .and_then(|(start, end)| payload.get(start..end));
+        bytes.is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    };
+    let triple = |field: usize| -> Option<[f64; 3]> {
+        let start = at(field)?;
+        let mut out = [0.0; 3];
+        for (index, coordinate) in out.iter_mut().enumerate() {
+            let offset = start.checked_add(index * size_of::<f64>())?;
+            *coordinate = View::f64_le_at(payload, offset).filter(|value| value.is_finite())?;
+        }
+        Some(out)
+    };
+    View::f64_le_at(payload, at(dimension::VALUE)?).filter(|depth| depth.is_finite())?;
+    let framed = zero(dimension::TRAILER_ZERO_PREFIX, dimension::OBJECT_ID)
+        && zero(dimension::ZERO_BEFORE_POINTS, dimension::START_POINT)
+        && zero(dimension::ZERO_AFTER_POINTS, dimension::DIRECTION_MARKER)
+        && View::u16_le_at(payload, at(dimension::DIRECTION_MARKER)?)
+            == Some(dimension::DIRECTION_MARKER_VALUE);
+    if !framed {
+        return None;
+    }
+    let start = triple(dimension::START_POINT)?;
+    let end = triple(dimension::END_POINT)?;
+    let direction = triple(dimension::DIRECTION)?;
+    let span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+    let length = dot(span, span).sqrt();
+    let unit = (dot(direction, direction).sqrt() - 1.0).abs() <= EPS_DEPTH_DIMENSION_TRAVEL;
+    let along = dot(direction, span) >= (1.0 - EPS_DEPTH_DIMENSION_TRAVEL) * length;
+    (length > 0.0 && unit && along).then_some(direction)
 }
 
 pub(crate) fn enrich_history_extrusion_terminations(

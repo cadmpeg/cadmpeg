@@ -122,10 +122,17 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
             profile_work: &work,
             ctx,
         };
-        let selected =
-            resolve_later_curve_boundary(STREAM, &profile, &sketch, &curves, &entities, resolution)
-                .unwrap();
-        work.finish_selection();
+        let (selected, inferred) = work.assuming(|| {
+            let selected = resolve_later_curve_boundary(
+                STREAM, &profile, &sketch, &curves, &entities, resolution,
+            )
+            .unwrap();
+            assert_eq!(work.assumed_flags()[12], selected.is_some());
+            work.finish_selection();
+            selected
+        });
+        assert_eq!(inferred, selected.is_some());
+        assert_eq!(work.assumptions(), usize::from(selected.is_some()));
         let losses = work
             .losses()
             .into_iter()

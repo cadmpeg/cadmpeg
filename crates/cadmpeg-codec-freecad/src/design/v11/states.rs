@@ -325,7 +325,7 @@ pub(crate) fn state(
         }
         return Ok(());
     }
-    let carriers = carrier_index(&ir.geometry);
+    let carriers = Carriers::of(&ir.geometry);
     let mut drained = drain(&mut ir.geometry, &moving);
     close_carriers(ctx, &mut ir.geometry, &carriers)?;
     for records in drained.values_mut() {
@@ -1066,28 +1066,38 @@ impl Base {
     }
 }
 
-fn carrier_index(topology: &Topology) -> Topology {
-    let mut carriers = Topology::default();
-    macro_rules! copy {
-        ($($arena:ident),*) => {$( carriers.$arena = topology.$arena.clone(); )*};
+/// The carriers of a geometry, sorted by id, and the carrier of each of its
+/// constructions.
+struct Carriers {
+    records: Topology,
+    owners: Owners,
+}
+
+impl Carriers {
+    fn of(topology: &Topology) -> Self {
+        let mut records = Topology::default();
+        macro_rules! copy {
+            ($($arena:ident),*) => {$( records.$arena = topology.$arena.clone(); )*};
+        }
+        copy!(
+            points,
+            surfaces,
+            curves,
+            subds,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves
+        );
+        records.finalize();
+        let owners = Owners::of(&records, &str::to_owned);
+        Self { records, owners }
     }
-    copy!(
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
-    carriers.finalize();
-    carriers
 }
 
 fn close_carriers(
     ctx: &DecodeContext<'_>,
     topology: &mut Topology,
-    carriers: &Topology,
+    carriers: &Carriers,
 ) -> Result<(), CodecError> {
     let mut held = record_ids(topology).into_iter().collect::<HashSet<_>>();
     let mut pending = Vec::new();
@@ -1099,15 +1109,14 @@ fn close_carriers(
         )*};
     }
     with_arenas!(names);
-    let owners = Owners::of(carriers, &str::to_owned);
     while let Some(id) = pending.pop() {
         if !held.insert(id.clone()) {
             continue;
         }
         macro_rules! append {
             ($($arena:ident),*) => {$(
-                if let Some((_, record)) = find(&carriers.$arena, &id) {
-                    named(ctx, record, &owners, &mut pending)?;
+                if let Some((_, record)) = find(&carriers.records.$arena, &id) {
+                    named(ctx, record, &carriers.owners, &mut pending)?;
                     topology.$arena.push(record.clone());
                 }
             )*};
@@ -1522,22 +1531,32 @@ fn by_content<'a, T: Carrier>(
 
 /// Pair each unpaired row of `rows` with the first unused base record of
 /// `by_content` whose content its own equals under `map`; whether any pairs.
+/// `missed` holds, for each row keyed before, the strings its key found no
+/// image for in `map`. A row none of whose missed strings `map` has gained an
+/// image for since keeps the key that found no pair, and is not keyed again.
 fn pair_by_content<T: Carrier>(
     rows: &[T],
     side: &Side<'_>,
     by_content: &mut ByContent<'_>,
     map: &mut HashMap<String, String>,
     used: &mut HashSet<String>,
+    missed: &mut [Option<Vec<String>>],
 ) -> Result<bool, CodecError> {
     let mut matched = false;
-    for row in rows {
+    for (row, missed) in rows.iter().zip(missed) {
         let id = row.record_identity();
-        if map.contains_key(id) {
+        if map.contains_key(id)
+            || missed
+                .as_ref()
+                .is_some_and(|names| !names.iter().any(|name| map.contains_key(name)))
+        {
             continue;
         }
-        let mut key = Key::new(map, None);
+        let mut key = Key::recording_misses(map);
         row.content(side, &mut key)?;
-        let Some(old) = by_content.get_mut(&key.finish().0).and_then(|candidates| {
+        let (key, names) = key.finish_with_misses();
+        *missed = Some(names);
+        let Some(old) = by_content.get_mut(&key).and_then(|candidates| {
             while candidates
                 .front()
                 .is_some_and(|candidate| used.contains(*candidate))
@@ -1604,13 +1623,17 @@ fn matches(topology: &Topology, base: &Resolved) -> Result<HashMap<String, Strin
     let old = Side::of(&base.records);
     macro_rules! carriers {
         ($($arena:ident),*) => {
-            let mut by_content = ($(by_content(&old.records.$arena, &old, &used)?,)*);
+            let mut pairing = ($((
+                by_content(&old.records.$arena, &old, &used)?,
+                new.records.$arena.iter().map(|_| None).collect::<Vec<_>>(),
+            ),)*);
             loop {
                 let mut matched = false;
-                let ($($arena,)*) = &mut by_content;
+                let ($($arena,)*) = &mut pairing;
                 $(
-                    if !$arena.is_empty() {
-                        matched |= pair_by_content(&new.records.$arena, &new, $arena, &mut map, &mut used)?;
+                    let (by_content, missed) = $arena;
+                    if !by_content.is_empty() {
+                        matched |= pair_by_content(&new.records.$arena, &new, by_content, &mut map, &mut used, missed)?;
                     }
                 )*
                 if !matched {

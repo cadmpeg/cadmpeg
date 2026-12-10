@@ -171,6 +171,14 @@ from a conformant file.
 
 **Need.** Body presentation variants must establish the encoding for each case or the refusal condition.
 
+### NUR-02. Type 128 closure flags that the boundary controls do not decide
+
+**Question.** What closure flag must the writer state for a Type 128 entity whose boundary curves the decoder's control comparison cannot decide?
+
+**Known.** The writer states `PROP1` and `PROP2` with the decoder rule `surface_boundary_is_closed` (`entities/surfaces.rs`). That rule gives no decision where it cannot form exact homogeneous Bezier controls of both boundary curves over the same spans: for example, where a normalized boundary control has no finite nonzero homogeneous form, where the boundary extraction runs out of evaluation work, or where the stated range or resolution is not usable. The writer then evaluates the two boundary curves at both ends and the midpoint of the other range. It states the surface open if the two points of one sample lie farther apart than the Global minimum resolution, and closed if the points of each sample lie within it (`writer.spline-claim-sampled`). Where no sample parts and a sample has no evaluated finite point, the writer states the periodic flag of that direction (`writer.spline-claim-assumed`). Three meeting samples do not prove that the boundaries coincide (`undecided_closure`, `writer.rs`).
+
+**Need.** An exact comparison that admits these controls, or a decision that the flag of such a surface is informational, must replace the sampled rule.
+
 ### ENC-01. Encode golden target coverage
 
 **Question.** What pins writer output for targets other than IGES 5.3?

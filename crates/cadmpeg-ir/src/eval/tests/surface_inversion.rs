@@ -683,6 +683,37 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
     assert!(charged > 0);
 }
 
+#[test]
+fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
+    let search = |surface: &NurbsSurface, point: Point3| {
+        nurbs_surface_parameter_near_point(
+            crate::eval::admission::EvaluationAdmission::Standard,
+            surface,
+            point,
+            None,
+        )
+        .expect("an unsliced search is not refused")
+        .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
+    };
+    // A thread of its own starts with no kept coarse grid.
+    let alone = |surface: fn() -> NurbsSurface, point: Point3| {
+        std::thread::scope(|scope| scope.spawn(|| search(&surface(), point)).join())
+            .expect("search thread")
+    };
+    for point in [
+        Point3::new(1.3, 1.1, 0.7),
+        Point3::new(2.5, 0.4, 2.0),
+        Point3::new(3.5, 0.5, 1.0),
+    ] {
+        let mut surface = quarter_cylinder();
+        let first = search(&surface, point);
+        surface = cubic_patch();
+        let second = search(&surface, point);
+        assert_eq!(first, alone(quarter_cylinder, point), "{point:?}");
+        assert_eq!(second, alone(cubic_patch, point), "{point:?}");
+    }
+}
+
 /// A rational surface of degree four by three over uneven knots, with an
 /// interior knot of multiplicity two in `u`.
 fn rational_quartic_patch() -> NurbsSurface {

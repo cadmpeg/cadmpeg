@@ -38,7 +38,7 @@ use self::v11::sketches::{
 };
 use crate::brep::ShapePayloadRecord;
 use crate::loss::FreecadLossCode;
-use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
+use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 
 macro_rules! required {
     ($value:expr) => {
@@ -577,7 +577,7 @@ fn read_operation(
 }
 
 pub(crate) fn body_membership_property<'a>(
-    properties: &'a [&PropertyRecord],
+    properties: &[&'a PropertyRecord],
 ) -> Option<&'a PropertyRecord> {
     match (property(properties, "Group"), property(properties, "Model")) {
         (Some(group), None) | (None, Some(group)) if group.type_name == "App::PropertyLinkList" => {
@@ -1431,14 +1431,7 @@ fn append_operation_parameters(
         let Some(value) = scalar_value(ctx, property)? else {
             continue;
         };
-        let binding = expression_binding(properties, &property.name);
-        let (engine, expression) = match binding {
-            Some((engine, expression)) => (Some(engine), expression),
-            None => match scalar_text(ctx, property, str::to_owned)? {
-                Some(text) => (None, text),
-                None => (None, format!("{}", value.get())),
-            },
-        };
+        let (engine, expression) = stored_expression(ctx, properties, property, value)?;
         let mut parameter =
             property_parameter(object, owner.clone(), property, value, expression, engine)?;
         if matches!(
@@ -1453,7 +1446,72 @@ fn append_operation_parameters(
         }
         reads.push(parameter);
     }
+    if is_property_bag(object, properties) {
+        for property in properties.iter().copied().filter(|property| {
+            matches!(
+                property.type_name.as_str(),
+                "App::PropertyLength" | "App::PropertyDistance" | "App::PropertyAngle"
+            ) && matches!(
+                property.body,
+                PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        }) {
+            if reads.iter().any(|parameter| {
+                parameter.owner.as_ref() == Some(&owner) && parameter.name == property.name
+            }) {
+                continue;
+            }
+            let Some(value) = scalar_value(ctx, property)? else {
+                continue;
+            };
+            let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+            reads.push(property_parameter(
+                object,
+                owner.clone(),
+                property,
+                value,
+                expression,
+                engine,
+            )?);
+        }
+    }
     Ok(())
+}
+
+/// The expression of scalar property `property` with stored value `value`:
+/// the `ExpressionEngine` expression that binds it, with that engine's native
+/// reference, or else its stored text.
+fn stored_expression(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    property: &PropertyRecord,
+    value: FiniteReal,
+) -> Result<(Option<String>, String), CodecError> {
+    Ok(match expression_binding(properties, &property.name) {
+        Some((engine, expression)) => (Some(engine), expression),
+        None => match scalar_text(ctx, property, str::to_owned)? {
+            Some(text) => (None, text),
+            None => (None, format!("{}", value.get())),
+        },
+    })
+}
+
+/// Whether `object` is a CAM property bag: an `App::FeaturePython` object
+/// whose `App::PropertyPythonObject` `Proxy` names class `PropertyBag` of
+/// module `Path.Base.PropertyBag`.
+fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    object.type_name == "App::FeaturePython"
+        && property(properties, "Proxy").is_some_and(|proxy| {
+            proxy.type_name == "App::PropertyPythonObject"
+                && proxy.values().iter().any(|value| {
+                    value.attributes.get("class").map(String::as_str) == Some("PropertyBag")
+                        && value.attributes.get("module").map(String::as_str)
+                            == Some("Path.Base.PropertyBag")
+                })
+        })
 }
 
 /// Whether a class stores its `Angle` in degrees in a property that states no
@@ -4001,7 +4059,7 @@ fn vector_list_property(
     .unwrap_or(Ok(None))
 }
 
-fn property<'a>(properties: &'a [&PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
+fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
     properties
         .iter()
         .copied()
@@ -4768,16 +4826,38 @@ pub(crate) fn intermediate_payloads<'a>(
     properties: &'a [PropertyRecord],
     payloads: &'a [ShapePayloadRecord],
 ) -> Vec<IntermediatePayload<'a>> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
+    let members = intermediate_shape_owners(objects, properties);
     let mut property_by_id = HashMap::<&str, &PropertyRecord>::new();
+    for property in properties {
+        property_by_id
+            .entry(property.id.as_str())
+            .or_insert(property);
+    }
+    payloads
+        .iter()
+        .filter_map(|payload| {
+            let property = property_by_id.get(payload.property.as_str())?;
+            holds_intermediate(property, &members).then_some(IntermediatePayload {
+                payload,
+                owner: property.owner.as_str(),
+                property: property.name.as_str(),
+            })
+        })
+        .collect()
+}
+
+/// The objects whose `Shape` is an intermediate payload: every member of a
+/// `PartDesign::Body`, and every datum.
+pub(crate) fn intermediate_shape_owners<'a>(
+    objects: &'a [ObjectRecord],
+    properties: &'a [PropertyRecord],
+) -> HashSet<&'a str> {
+    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
         properties_by_owner
             .entry(property.owner.as_str())
             .or_default()
             .push(property);
-        property_by_id
-            .entry(property.id.as_str())
-            .or_insert(property);
     }
     let mut members = HashSet::new();
     for object in objects {
@@ -4799,19 +4879,13 @@ pub(crate) fn intermediate_payloads<'a>(
             );
         }
     }
-    payloads
-        .iter()
-        .filter_map(|payload| {
-            let property = property_by_id.get(payload.property.as_str())?;
-            (property.name != "Shape" || members.contains(property.owner.as_str())).then_some(
-                IntermediatePayload {
-                    payload,
-                    owner: property.owner.as_str(),
-                    property: property.name.as_str(),
-                },
-            )
-        })
-        .collect()
+    members
+}
+
+/// Whether shape property `property` holds an intermediate payload, where
+/// `owners` are the [`intermediate_shape_owners`].
+pub(crate) fn holds_intermediate(property: &PropertyRecord, owners: &HashSet<&str>) -> bool {
+    property.name != "Shape" || owners.contains(property.owner.as_str())
 }
 
 /// Mark the bodies of the intermediate payloads as not displayed. This runs

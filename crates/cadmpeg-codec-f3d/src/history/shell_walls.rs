@@ -160,8 +160,8 @@ pub(crate) fn losses(
             &members,
             inside * MM_PER_CM,
             state.transition.as_ref()?,
-            history.topology(&history.states()[found.previous])?,
-            history.topology(state)?,
+            &*history.topology(&history.states()[found.previous])?,
+            &*history.topology(state)?,
         )?;
         dispute(&scope.id, &recipes, &walls)
     };

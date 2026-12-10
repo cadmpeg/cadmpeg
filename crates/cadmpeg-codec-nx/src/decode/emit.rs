@@ -3,6 +3,7 @@
 
 use super::geometry_work::GeometryWorkBudget;
 use super::jpeg::jpeg_dimensions;
+use super::lanes::evaluate_in_order;
 use super::pcurves::{
     attach_tolerant_edge_intersections_with_budget,
     complete_exact_boundary_intersection_pcurves_with_budget,
@@ -1151,94 +1152,97 @@ pub(super) fn emit_topology(
     }
     let (valid_pcurve_fins, fallback_pcurves) = {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let valid_pcurve_fins = fin_ids
-            .keys()
-            .map(|fin_xmt| -> Result<Option<u32>, CodecError> {
-                let candidate = (|| {
-                    let fields = graph.get(NodeKind::Fin, *fin_xmt)?.fin_fields()?;
-                    let edge = fields
-                        .edge
-                        .and_then(|target| edges.get(&u32::from(target)))?;
-                    let support = graph
-                        .get_target(NodeKind::Loop, fields.loop_xmt)
-                        .and_then(Node::loop_fields)
-                        .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
-                        .and_then(Node::face_fields)
-                        .and_then(|face| {
-                            face.surface
-                                .and_then(|target| surfaces.get(&u32::from(target)))
-                        })?;
-                    let carrier_xmt = u32::from(fields.curve_xmt?);
-                    if pcurve_supports.get(&carrier_xmt) != Some(support) {
-                        return None;
-                    }
-                    let carrier_id = pcurves.get(&carrier_xmt)?;
-                    let use_range = trim_ranges
-                        .get(&carrier_xmt)
-                        .copied()
-                        .and_then(ordered_parameter_range);
-                    Some((edge, support, carrier_id, use_range))
-                })();
-                let Some((edge, support, carrier_id, use_range)) = candidate else {
-                    return Ok(None);
-                };
-                let Some(carrier) =
-                    index.pcurves(carrier_id.as_str(), cadmpeg_ir::index::StandardIndex)
-                else {
-                    return Ok(None);
-                };
-                let parameter_range = use_range
-                    .or(carrier
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
-                    .or_else(|| pcurve_parameter_range(&carrier.geometry));
-                let Some(endpoints) = pcurve_endpoint_witness_with_index_and_budget(
+        // Each FIN whose serialized pcurve lies on the surface of its face,
+        // with the pcurve and the range it is used over.
+        let mut serialized = Vec::new();
+        for fin_xmt in fin_ids.keys() {
+            let candidate = (|| {
+                let fields = graph.get(NodeKind::Fin, *fin_xmt)?.fin_fields()?;
+                let edge = fields
+                    .edge
+                    .and_then(|target| edges.get(&u32::from(target)))?;
+                let support = graph
+                    .get_target(NodeKind::Loop, fields.loop_xmt)
+                    .and_then(Node::loop_fields)
+                    .and_then(|loop_| graph.get_target(NodeKind::Face, loop_.face))
+                    .and_then(Node::face_fields)
+                    .and_then(|face| {
+                        face.surface
+                            .and_then(|target| surfaces.get(&u32::from(target)))
+                    })?;
+                let carrier_xmt = u32::from(fields.curve_xmt?);
+                if pcurve_supports.get(&carrier_xmt) != Some(support) {
+                    return None;
+                }
+                let carrier_id = pcurves.get(&carrier_xmt)?;
+                let use_range = trim_ranges
+                    .get(&carrier_xmt)
+                    .copied()
+                    .and_then(ordered_parameter_range);
+                Some((edge, support, carrier_id, use_range))
+            })();
+            let Some((edge, support, carrier_id, use_range)) = candidate else {
+                continue;
+            };
+            let Some(carrier) =
+                index.pcurves(carrier_id.as_str(), cadmpeg_ir::index::StandardIndex)
+            else {
+                continue;
+            };
+            let parameter_range = use_range
+                .or(carrier
+                    .parameter_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get))
+                .or_else(|| pcurve_parameter_range(&carrier.geometry));
+            serialized.push((*fin_xmt, edge, support, carrier, parameter_range));
+        }
+        let witnessed = evaluate_in_order(
+            adaptive_geometry_budget,
+            &serialized,
+            |(_, edge, support, carrier, parameter_range), budget| {
+                pcurve_endpoint_witness_with_index_and_budget(
                     &index,
                     edge,
                     support,
                     &carrier.geometry,
-                    parameter_range,
+                    *parameter_range,
                     carrier
                         .fit_tolerance()
                         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-                    adaptive_geometry_budget,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let Some(curve) = index
-                    .edges(edge.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .and_then(|edge| edge.curve())
-                else {
-                    return Ok(None);
-                };
-                let Some(parameter_range) = parameter_range else {
-                    return Ok(None);
-                };
-                let Some((candidate_geometry, candidate_range, _)) =
-                    intersection_pcurves.get(&(curve.clone(), support.clone()))
-                else {
-                    return Ok(Some(*fin_xmt));
-                };
-                if *candidate_geometry != carrier.geometry || *candidate_range != parameter_range {
-                    return Ok(Some(*fin_xmt));
-                }
-                let key = (curve.clone(), support.clone());
-
-                let witnesses = match endpoint_witnesses.entry(key) {
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-                };
-
-                witnesses.push((carrier.geometry.clone(), parameter_range, endpoints));
-                Ok(Some(*fin_xmt))
-            })
-            .try_fold(BTreeSet::new(), |mut values, candidate| {
-                if let Some(fin_xmt) = candidate? {
-                    values.insert(fin_xmt);
-                }
-                Ok::<_, CodecError>(values)
-            })?;
+                    budget,
+                )
+            },
+        )?;
+        let mut valid_pcurve_fins = BTreeSet::new();
+        for ((fin_xmt, edge, support, carrier, parameter_range), endpoints) in
+            serialized.into_iter().zip(witnessed)
+        {
+            let Some(endpoints) = endpoints else {
+                continue;
+            };
+            let Some(curve) = index
+                .edges(edge.as_str(), cadmpeg_ir::index::StandardIndex)
+                .and_then(|edge| edge.curve())
+            else {
+                continue;
+            };
+            let Some(parameter_range) = parameter_range else {
+                continue;
+            };
+            valid_pcurve_fins.insert(fin_xmt);
+            let Some((candidate_geometry, candidate_range, _)) =
+                intersection_pcurves.get(&(curve.clone(), support.clone()))
+            else {
+                continue;
+            };
+            if *candidate_geometry != carrier.geometry || *candidate_range != parameter_range {
+                continue;
+            }
+            endpoint_witnesses
+                .entry((curve.clone(), support.clone()))
+                .or_default()
+                .push((carrier.geometry.clone(), parameter_range, endpoints));
+        }
         let fallback_pcurves = fin_ids
             .keys()
             .map(|fin_xmt| -> Result<Option<_>, CodecError> {

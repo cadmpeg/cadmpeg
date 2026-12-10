@@ -391,7 +391,14 @@ fn prim_of(target: &str) -> &str {
 /// and a line whose targets are all left out is not written. A joint that
 /// names such a prim, and a prim whose composition arc reaches one, needs
 /// it, so it is left out too, as are the links that name it.
-pub(super) fn cut_links(text: &str, left_out: &[String]) -> Cut {
+pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
+    if left_out.is_empty() {
+        return Cut {
+            text,
+            needing: Vec::new(),
+            links: Vec::new(),
+        };
+    }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut prims: Vec<Prim> = Vec::new();
     let mut owners: Vec<Option<usize>> = Vec::with_capacity(lines.len());
@@ -635,26 +642,57 @@ pub(super) fn push_real(out: &mut String, value: f64) {
 
 /// A binary32 value in the shortest text that reads back to it.
 pub(super) fn real32(value: f32) -> String {
+    let mut out = String::new();
+    push_real32(&mut out, value);
+    out
+}
+
+/// Appends [`real32`] of `value` to `out`.
+fn push_real32(out: &mut String, value: f32) {
     if !value.is_finite() {
-        return non_finite(f64::from(value)).to_owned();
+        out.push_str(non_finite(f64::from(value)));
+        return;
     }
     let magnitude = f64::from(value.abs());
     if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
-        format!("{value}")
+        push_formatted(out, format_args!("{value}"));
     } else {
-        format!("{value:e}")
+        push_formatted(out, format_args!("{value:e}"));
     }
+}
+
+/// Whether `value` is finite and past the binary32 range.
+pub(super) fn past_binary32(value: f64) -> bool {
+    value.is_finite() && !crate::text::value::round_f32(value).is_finite()
 }
 
 /// `value` rounded to binary32, or `past_range` for a finite value past
 /// the binary32 range.
 fn binary32(value: f64, past_range: &str) -> String {
-    let rounded = crate::text::value::round_f32(value);
-    if value.is_finite() && !rounded.is_finite() {
-        past_range.to_owned()
+    let mut out = String::new();
+    push_binary32(&mut out, value, past_range);
+    out
+}
+
+/// Appends [`binary32`] of `value` to `out`.
+fn push_binary32(out: &mut String, value: f64, past_range: &str) {
+    if past_binary32(value) {
+        out.push_str(past_range);
     } else {
-        real32(rounded)
+        push_real32(out, crate::text::value::round_f32(value));
     }
+}
+
+/// Appends a tuple of `values`, each as [`binary32`] writes it, to `out`.
+fn push_binary32_tuple(out: &mut String, values: &[f64], past_range: &str) {
+    out.push('(');
+    for (at, value) in values.iter().enumerate() {
+        if at > 0 {
+            out.push_str(", ");
+        }
+        push_binary32(out, *value, past_range);
+    }
+    out.push(')');
 }
 
 /// A `float` attribute value: `value` rounded to binary32. A value past
@@ -666,27 +704,27 @@ pub(super) fn float(value: f64) -> String {
 /// A `float` tuple value, each component rounded to binary32. A component
 /// past the binary32 range leaves its attribute out ([`Emitter`]).
 pub(super) fn floats(values: &[f64]) -> String {
-    format!(
-        "({})",
-        values
-            .iter()
-            .map(|value| binary32(*value, PAST_RANGE_VALUE))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
+    let mut out = String::new();
+    push_floats(&mut out, values);
+    out
+}
+
+/// Appends [`floats`] of `values` to `out`.
+pub(super) fn push_floats(out: &mut String, values: &[f64]) {
+    push_binary32_tuple(out, values, PAST_RANGE_VALUE);
 }
 
 /// A point of a prim's geometry, each coordinate rounded to binary32. A
 /// coordinate past the binary32 range leaves the prim out ([`Emitter`]).
 pub(super) fn point32(values: &[f64]) -> String {
-    format!(
-        "({})",
-        values
-            .iter()
-            .map(|value| binary32(*value, PAST_RANGE_POINT))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
+    let mut out = String::new();
+    push_point32(&mut out, values);
+    out
+}
+
+/// Appends [`point32`] of `values` to `out`.
+pub(super) fn push_point32(out: &mut String, values: &[f64]) {
+    push_binary32_tuple(out, values, PAST_RANGE_POINT);
 }
 
 /// A tuple of binary64 values.

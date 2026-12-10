@@ -53,7 +53,7 @@ pub(crate) fn orient_face_profiles(
             continue;
         };
         revolution.face_against = against(
-            topology,
+            &topology,
             slots.as_slice(),
             axis,
             revolution.stored.reversed,

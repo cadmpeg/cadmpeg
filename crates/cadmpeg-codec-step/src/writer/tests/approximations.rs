@@ -267,6 +267,24 @@ fn sampled_ruled_surface_stays_within_the_residual_limit() {
 }
 
 #[test]
+fn a_surface_fitted_ahead_is_the_surface_fitted_when_asked() {
+    for (top_v, fits) in [(1.0, true), (0.5, false)] {
+        let ir = ruled(top_v);
+        let surface = ir.geometry.surfaces[0].id.as_str();
+        let mut asked = Approximator::new(&ir, crate::test_support::write_context());
+        let mut ahead = Approximator::new(&ir, crate::test_support::write_context());
+        // Two items, so that the fits run on forks; the second names no surface.
+        ahead.fit_ahead(&[surface, "no-surface"]);
+        let fitted = asked.surface(surface);
+        assert_eq!(fitted.is_some(), fits);
+        assert_eq!(ahead.surface(surface), fitted);
+        assert_eq!(ahead.surface(surface), asked.surface(surface));
+        assert_eq!(ahead.surface("no-surface"), None);
+        assert_eq!(ahead.resource_limit(), asked.resource_limit());
+    }
+}
+
+#[test]
 fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
     let ir = ruled(0.5);
     let surface_id = ir.geometry.surfaces[0].id.clone();

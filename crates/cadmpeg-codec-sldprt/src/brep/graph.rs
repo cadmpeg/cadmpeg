@@ -34,15 +34,13 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, FaceBoundary, Loop, Point, Region, Sense, Shell, Unstated,
-    Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Unstated, Vertex,
 };
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::attrib;
-use super::blend::BlendSupportRef;
 use super::blend_surface;
 use super::entity;
 use super::evaluation::{
@@ -60,17 +58,25 @@ use super::typed;
 use super::typed::RegionKind;
 use super::{CurveCarrier, LEN_TO_MM};
 use crate::parasolid::StreamHeader;
+use blend_faces::{BlendFaceCache, BlendFaces};
 
+mod blend_faces;
+mod fin_link;
 mod grouping;
 mod prune;
 mod sampled_minima;
+mod seams;
+mod wrapper_range;
 
+use fin_link::{ring_forward_linked, ring_forward_reciprocal, tolerant_fin_curve};
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
     note_body_precision, region_of, shell_face_components, state_unbuilt_records, stated_face_ids,
     unclassified_body_kind, withheld_counts,
 };
 use prune::{prune_rejected_topology, RingLoss};
+use seams::{synthesize_cylinder_seams, synthesize_sphere_seams};
+use wrapper_range::wrapper_contained_range;
 
 const EPS_NORMAL_NONZERO: f64 = 1.0e-12;
 const EPS_PLANAR_DISTANCE: f64 = 1.0e-6;
@@ -557,6 +563,8 @@ pub(crate) struct Stats {
     pub(crate) source_entity_records: usize,
     /// Face-color bindings withheld because current records conflict.
     pub(crate) unresolved_face_colors: usize,
+    /// FACE identities withheld because complete records conflict.
+    pub(crate) unresolved_topology_faces: usize,
     /// Referenced POINT identities withheld because complete records conflict.
     pub(crate) unresolved_topology_points: usize,
     /// Referenced LOOP identities withheld because complete records conflict.
@@ -567,6 +575,13 @@ pub(crate) struct Stats {
     /// contradicts the ring order or an unwalked boundary-dummy canonical
     /// lacks partner corroboration.
     pub(crate) withheld_fin_partners: usize,
+    /// Emitted loops in which a FIN forward link names no reciprocal
+    /// same-loop backward link. Their rings follow the closed backward links.
+    pub(crate) unpaired_fin_link_loops: usize,
+    /// Edges on a bounded-curve wrapper whose range ends match the edge
+    /// vertices in neither order, ranged on the part of the curve between
+    /// their vertices that the wrapper range holds.
+    pub(crate) wrapper_contained_ranges: usize,
     /// Canonical faces that no explicit body record claims.
     pub(crate) unclaimed_faces: usize,
     /// Faces on a support surface this codec does not type; emitted with an
@@ -814,6 +829,9 @@ struct WalkedFace {
     unresolved_fins: Vec<u32>,
     /// Walked loops that are not forward linked.
     unlinked_loops: HashSet<u32>,
+    /// Walked loops in which a FIN forward link names no reciprocal
+    /// same-loop backward link.
+    unpaired_link_loops: HashSet<u32>,
     /// The loop records of the face whose FIN ring does not close, by cause,
     /// in sibling order.
     lost_loops: Vec<(u32, RingLoss)>,
@@ -1456,6 +1474,7 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
     let mut unresolved_loop = None;
     let mut unresolved_fins = Vec::new();
     let mut unlinked_loops = HashSet::new();
+    let mut unpaired_link_loops = HashSet::new();
     let mut lost_loops = Vec::new();
     let mut chain_cut = None;
     let mut loop_guard = HashSet::new();
@@ -1511,7 +1530,10 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
                 break;
             }
         }
-        if ring_closed && ring_forward_reciprocal(&ring, loop_ref, t) {
+        if ring_closed {
+            if !ring_forward_reciprocal(&ring, loop_ref, t) {
+                unpaired_link_loops.insert(loop_ref);
+            }
             if ring_forward_linked(&ring, t) {
                 if let Some(rest) = ring.get_mut(1..) {
                     rest.reverse();
@@ -1520,8 +1542,6 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
                 unlinked_loops.insert(loop_ref);
             }
             loops.push((loop_ref, ring));
-        } else if ring_closed {
-            lost_loops.push((loop_ref, RingLoss::NonReciprocal));
         } else if ambiguous_fin {
             lost_loops.push((loop_ref, RingLoss::AmbiguousFin));
         } else {
@@ -1538,15 +1558,10 @@ fn walk_face(bridge: &topology::Bridge, t: &topology::Tables) -> WalkedFace {
         unresolved_loop,
         unresolved_fins,
         unlinked_loops,
+        unpaired_link_loops,
         lost_loops,
         chain_cut,
     }
-}
-
-/// Whether every FIN of a ring carries a forward link.
-fn ring_forward_linked(ring: &[u32], t: &topology::Tables) -> bool {
-    ring.iter()
-        .all(|ce_attr| t.coedges().get(ce_attr).is_some_and(|ce| ce.refs[2] > 1))
 }
 
 fn closed_edge_start(
@@ -1850,25 +1865,6 @@ pub(super) fn chart_edge_range(
     })
 }
 
-/// Whether every walked FIN's forward link is reciprocal when present.
-///
-/// A null forward link carries no claim. A present one must name a FIN of
-/// the same loop whose backward link returns. A contradiction drops the ring
-/// on the existing unclosed-ring path.
-fn ring_forward_reciprocal(ring: &[u32], loop_ref: u32, t: &topology::Tables) -> bool {
-    ring.iter().all(|ce_attr| {
-        let Some(forward) = t.coedges().get(ce_attr).map(|ce| ce.refs[2]) else {
-            return false;
-        };
-        if forward <= 1 {
-            return true;
-        }
-        t.coedges()
-            .get(&forward)
-            .is_some_and(|next| next.refs[1] == loop_ref && next.refs[3] == *ce_attr)
-    })
-}
-
 fn edge_parameter_range(
     ctx: &DecodeContext<'_>,
     carrier: &CurveCarrier,
@@ -1944,42 +1940,6 @@ fn edge_parameter_range(
         (false, true) => Ok(Some((range, true))),
         (false, false) => Ok(None),
     }
-}
-
-/// The fin curve (`refs[7]`) a tolerant edge reads its geometry from (spec
-/// §7.6): the canonical fin's, else its partner's, a `decoded` one first.
-fn tolerant_edge_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    decoded: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    let fin = coedges.get(&canonical)?;
-    let partner = coedges
-        .get(&fin.refs[5])
-        .filter(|partner| partner.refs[6] == fin.refs[6]);
-    let curves = [Some(fin), partner]
-        .into_iter()
-        .flatten()
-        .map(|fin| fin.refs[7])
-        .filter(|curve| *curve > 1)
-        .collect::<Vec<_>>();
-    curves
-        .iter()
-        .copied()
-        .find(|curve| decoded(*curve))
-        .or_else(|| curves.first().copied())
-}
-
-/// [`tolerant_edge_curve`], taking a curve on a surface carrier first.
-fn tolerant_fin_curve(
-    canonical: u32,
-    coedges: &HashMap<u32, topology::Coedge>,
-    stated: impl Fn(u32) -> bool,
-    decodes: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    tolerant_edge_curve(canonical, coedges, &stated)
-        .filter(|curve| stated(*curve))
-        .or_else(|| tolerant_edge_curve(canonical, coedges, decodes))
 }
 
 /// Bare `SP_CURVE`s named by edge curve slots and admitted by their vertices
@@ -3756,8 +3716,15 @@ fn decode_graph_inner(
             "Multiple surface carrier categories claim one node index; conflicting typed surfaces remain untransferred.",
         ));
     }
+    let duplicates = carriers.duplicate_identity_count();
+    if duplicates > 0 {
+        out.losses.push(crate::loss::SldprtLossCode::GeometryCarrierDuplicateAssumed.note(format!(
+            "{duplicates} curve or surface identity(ies) have records of differing geometry or sense in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
+        )));
+    }
     let mut annotations = AnnotationBuilder::new();
     let source_stream = StreamHandle::new(stream.clone());
+    out.stats.unresolved_topology_faces = t.ambiguous_bridge_count();
     if t.bridges().is_empty() {
         return Ok(out);
     }
@@ -4108,6 +4075,7 @@ fn decode_graph_inner(
             out.stats.marker_conflict_edges += 1;
         }
         let mut chart_vertex_gap: f64 = 0.0;
+        let mut wrapper_contained = false;
         let parameter_range = match carriers.curve(curve_attr) {
             Some(IndexedCurve::Derived(chart)) if chart.carrier.parameter_range.is_none() => {
                 match edge_endpoint_positions.get(&e) {
@@ -4138,14 +4106,33 @@ fn decode_graph_inner(
                 }
             }
             Some(_) if marker_conflict => None,
-            Some(carrier) => edge_parameter_range(
-                ctx,
-                carrier.carrier(),
-                edge_endpoint_positions.get(&e).copied(),
-                [start_v, end_v].map(vertex_tolerance),
-                start_v == end_v,
-                forward_linked,
-            )?,
+            Some(carrier) => {
+                let endpoints = edge_endpoint_positions.get(&e).copied();
+                let vertex_tolerances = [start_v, end_v].map(vertex_tolerance);
+                match edge_parameter_range(
+                    ctx,
+                    carrier.carrier(),
+                    endpoints,
+                    vertex_tolerances,
+                    start_v == end_v,
+                    forward_linked,
+                )? {
+                    Some(range) => Some(range),
+                    None if start_v == end_v => None,
+                    None => {
+                        let contained = wrapper_contained_range(
+                            carrier.carrier(),
+                            endpoints,
+                            vertex_tolerances,
+                        );
+                        if contained.is_some() {
+                            out.stats.wrapper_contained_ranges += 1;
+                            wrapper_contained = true;
+                        }
+                        contained
+                    }
+                }
+            }
             None => None,
         };
         if let Some((start, _)) = closed_point {
@@ -4291,7 +4278,7 @@ fn decode_graph_inner(
         let stored_range = carriers
             .curve(curve_attr)
             .is_some_and(|carrier| carrier.carrier().parameter_range.is_some());
-        if (parameter_range.is_some() && !stored_range)
+        if (parameter_range.is_some() && (!stored_range || wrapper_contained))
             || (closed_point.is_some() && !marker_conflict)
         {
             annotations
@@ -4601,6 +4588,11 @@ fn decode_graph_inner(
     }
     kept_loops.retain(|loop_attr| !broken_rings.contains(loop_attr));
     let loop_set = kept_loops;
+    out.stats.unpaired_fin_link_loops = faces
+        .iter()
+        .flat_map(|face| face.unpaired_link_loops.iter())
+        .filter(|loop_attr| loop_set.contains(loop_attr))
+        .count();
     let kept_coedges: HashSet<u32> = faces
         .iter()
         .flat_map(|f| f.loops.iter())
@@ -4714,6 +4706,20 @@ fn decode_graph_inner(
                 .and_modify(|bridge| *bridge = (*bridge).min(face.bridge_attr))
                 .or_insert(face.bridge_attr);
         }
+    }
+    let blend_faces = BlendFaces {
+        t,
+        carriers,
+        faces: &faces,
+        emitted_face_surface_by_carrier: &emitted_face_surface_by_carrier,
+        face_edges_by_surface_carrier: &face_edges_by_surface_carrier,
+        edge_curve_spans: &edge_curve_spans,
+        edge_endpoint_positions: &edge_endpoint_positions,
+        closed_edge_starts: &closed_edge_starts,
+        edge_tolerances: &edge_tolerances,
+    };
+    if let Some(solves) = solves {
+        blend_faces.prefit(ctx, solves);
     }
     for f in &faces {
         if !face_admitted(f, t, carriers) {
@@ -4837,79 +4843,7 @@ fn decode_graph_inner(
                     } else {
                         None
                     };
-                let blend_attrs = (|| -> Result<_, cadmpeg_core::CodecError> {
-                    let Some(blend) = carriers.blend(f.surface_attr) else {
-                        return Ok(None);
-                    };
-                    let mut face_edges = HashSet::new();
-                    for (_, ring) in &f.loops {
-                        for coedge in ring {
-                            if let Some(edge) = t.coedges().get(coedge).map(|coedge| coedge.refs[6])
-                            {
-                                if edge != 0 {
-                                    face_edges.insert(edge);
-                                }
-                            }
-                        }
-                    }
-                    let vertices = face_vertex_positions(t, f);
-                    let spine = carriers
-                        .curve(blend.spine)
-                        .map(|spine| &spine.carrier().geometry);
-                    let mut resolved = [None, None];
-                    for (slot, support) in blend.supports.iter().enumerate() {
-                        let attr = match support {
-                            BlendSupportRef::Surface(attr) | BlendSupportRef::Pair(attr) => *attr,
-                        };
-                        resolved[slot] = if let Some(pair) = carriers.blend_support_pair(attr) {
-                            if carriers.curve(pair.intersection).is_none() {
-                                None
-                            } else {
-                                let members = pair.supports.map(|member| carriers.surface(member));
-                                let chosen = match (spine, members) {
-                                    (Some(spine), [Some(first), Some(second)]) => {
-                                        super::blend_fit::pair_member(
-                                            ctx,
-                                            spine,
-                                            [&first.geometry, &second.geometry],
-                                            blend.signed_radius,
-                                            &vertices,
-                                        )?
-                                    }
-                                    _ => None,
-                                };
-                                match chosen {
-                                    Some(member) => Some(pair.supports[member]),
-                                    None => {
-                                        let mut adjacent =
-                                            pair.supports.iter().filter_map(|candidate| {
-                                                face_edges_by_surface_carrier
-                                                    .get(candidate)?
-                                                    .iter()
-                                                    .any(|edges| !face_edges.is_disjoint(edges))
-                                                    .then_some(*candidate)
-                                            });
-                                        match (adjacent.next(), adjacent.next()) {
-                                            (Some(member), None) => Some(member),
-                                            _ => None,
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Some(attr)
-                        };
-                    }
-                    let [Some(first_attr), Some(second_attr)] = resolved else {
-                        return Ok(None);
-                    };
-                    for attr in [first_attr, second_attr] {
-                        if !support_is_acyclic(ctx, attr, carriers, &mut HashSet::new())? {
-                            return Ok(None);
-                        }
-                    }
-                    Ok(Some((blend, first_attr, second_attr)))
-                })()?;
+                let blend_attrs = blend_faces.supports(ctx, f)?;
                 let resolved_blend = if let Some((blend, first_attr, second_attr)) = blend_attrs {
                     if let Some(first) = ensure_surface_support(
                         &mut BrepSink {
@@ -4983,210 +4917,9 @@ fn decode_graph_inner(
                         &cadmpeg_ir::identity_namespace!("sldprt", "brep", "blend-construction"),
                         f.bridge_attr,
                     );
-                    let (vertices, boundary) = blend_boundary(
-                        ctx,
-                        t,
-                        &f.loops,
-                        carriers,
-                        &edge_curve_spans,
-                        &edge_endpoint_positions,
-                        &closed_edge_starts,
-                    )?;
-                    let support_geometry = |attr: u32| {
-                        blend_support_geometry(
-                            ctx,
-                            carriers,
-                            t,
-                            &faces,
-                            &emitted_face_surface_by_carrier,
-                            attr,
-                        )
-                    };
-                    let mut sections = BlendStep::NotRun("the spine curve does not resolve");
-                    let solved = match (
-                        carriers.curve(blend.spine),
-                        support_geometry(support_attrs[0])?,
-                        support_geometry(support_attrs[1])?,
-                    ) {
-                        (Some(spine_carrier), Some(first_geometry), Some(second_geometry)) => {
-                            sections = BlendStep::NoCache(
-                                "no sections fit over the face's spine stretch".into(),
-                            );
-                            ReplaySolves::fit_sections(
-                                solves,
-                                ctx,
-                                &blend_surface::BlendInputs {
-                                    spine: &spine_carrier.carrier().geometry,
-                                    supports: [first_geometry.as_ref(), second_geometry.as_ref()],
-                                    radius: blend.signed_radius.abs(),
-                                    boundary: &boundary,
-                                    vertices: &vertices,
-                                    tolerance: cadmpeg_ir::units::Tolerances::default()
-                                        .linear
-                                        .get(),
-                                },
-                            )?
-                        }
-                        (Some(_), None, _) => {
-                            sections = BlendStep::NotRun("support 0 states no solved surface");
-                            None
-                        }
-                        (Some(_), _, None) => {
-                            sections = BlendStep::NotRun("support 1 states no solved surface");
-                            None
-                        }
-                        (None, _, _) => None,
-                    };
-                    let (cache, off_vertex) = match solved {
-                        Some(solved) if solved.holds => (Some(solved.cache), None),
-                        Some(solved) => {
-                            sections = BlendStep::NoCache(
-                                "its cache does not pass through every face vertex within its fit tolerance"
-                                    .into(),
-                            );
-                            (None, Some(solved.cache))
-                        }
-                        None => (None, None),
-                    };
-                    let mut rolling = BlendStep::NotRun("the spine curve does not resolve");
-                    // The kept cache and the fit tolerance it was fitted to,
-                    // with a fallback for blends `blend_surface::solve` leaves
-                    // without a cache.
-                    let cache = match (cache, carriers.curve(blend.spine)) {
-                        (Some(cache), _) => Some((cache.fit_tolerance, cache)),
-                        (None, Some(spine)) => {
-                            let blend_memo: super::index::BlendMemo<'_, '_> =
-                                std::cell::RefCell::new(HashMap::new());
-                            let mut sides = [None, None];
-                            for (slot, resolved) in support_attrs.into_iter().enumerate() {
-                                let (BlendSupportRef::Surface(reference)
-                                | BlendSupportRef::Pair(reference)) = blend.supports[slot];
-                                sides[slot] = match carriers.support_pair_wedge(
-                                    ctx,
-                                    reference,
-                                    &spine.carrier().geometry,
-                                    &vertices,
-                                )? {
-                                    Some(wedge) => Some(super::blend_fit::Side::Wedge(wedge)),
-                                    None => carriers.blend_side(
-                                        ctx,
-                                        resolved,
-                                        &vertices,
-                                        &blend_memo,
-                                    )?,
-                                };
-                            }
-                            let fitted = match sides {
-                                [Some(first), Some(second)] => match ReplaySolves::fit_rolling(
-                                    solves,
-                                    ctx,
-                                    &spine.carrier().geometry,
-                                    [first, second],
-                                    blend.signed_radius,
-                                    &vertices,
-                                    &carriers.solved_spines,
-                                )? {
-                                    Ok(fit) => Some(blend_surface::BlendCache {
-                                        surface: fit.surface,
-                                        fit_tolerance: fit.fit_tolerance,
-                                    }),
-                                    Err(failure) => {
-                                        rolling = BlendStep::NoCache(failure.to_string());
-                                        None
-                                    }
-                                },
-                                [None, _] => {
-                                    rolling = BlendStep::NotRun(BLEND_SIDE_UNRESOLVED[0]);
-                                    None
-                                }
-                                [_, None] => {
-                                    rolling = BlendStep::NotRun(BLEND_SIDE_UNRESOLVED[1]);
-                                    None
-                                }
-                            };
-                            // The cache states its largest vertex miss; a miss of
-                            // a sizeable share of the radius is another branch.
-                            let step = if fitted.is_some() {
-                                &mut rolling
-                            } else {
-                                &mut sections
-                            };
-                            match fitted.or(off_vertex) {
-                                Some(mut cache) => {
-                                    let branch = blend.signed_radius.abs()
-                                        * BLEND_VERTEX_MISS_RADIUS_FRACTION;
-                                    match ReplaySolves::vertex_miss(
-                                        solves,
-                                        ctx,
-                                        &cache,
-                                        &spine.carrier().geometry,
-                                        &vertices,
-                                    )? {
-                                        Some(miss) if miss <= branch => {
-                                            let fitted = cache.fit_tolerance;
-                                            cache.fit_tolerance = fitted.max(miss);
-                                            Some((fitted, cache))
-                                        }
-                                        Some(miss) => {
-                                            *step = BlendStep::Missed {
-                                                miss,
-                                                allowed: branch,
-                                            };
-                                            None
-                                        }
-                                        None => {
-                                            *step = BlendStep::NoCache(
-                                                "the face's vertices do not invert onto the spine"
-                                                    .into(),
-                                            );
-                                            None
-                                        }
-                                    }
-                                }
-                                None => None,
-                            }
-                        }
-                        (None, None) => None,
-                    };
-                    match (&cache, carriers.curve(blend.spine)) {
-                        (Some((fitted, cache)), Some(spine)) => {
-                            let spine = &spine.carrier().geometry;
-                            let allowed = (blend.signed_radius.abs()
-                                * BLEND_VERTEX_MISS_RADIUS_FRACTION)
-                                .min(blend_vertex_allowance(t, f, &edge_tolerances) + fitted);
-                            if ReplaySolves::covers(solves, ctx, cache, spine, &boundary, allowed)?
-                                == Some(false)
-                            {
-                                let vertex =
-                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &vertices)?
-                                        .unwrap_or(0.0);
-                                let edge =
-                                    ReplaySolves::vertex_miss(solves, ctx, cache, spine, &boundary)?
-                                        .unwrap_or(0.0);
-                                let (miss, at) = if vertex >= edge {
-                                    (vertex, "a face vertex")
-                                } else {
-                                    (edge, "a point sampled on the face's edges")
-                                };
-                                out.losses.push(
-                                    crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                                        "{}: the cache of the rolling-ball blend of radius {} mm misses {at} by {miss} mm, more than the {allowed} mm allowed (its edges' tolerance plus its fit tolerance, at most a quarter of the radius); the face keeps the cache.",
-                                        id_face(f.bridge_attr).as_str(),
-                                        blend.signed_radius.abs(),
-                                    )),
-                                );
-                            }
-                        }
-                        (Some(_), None) => {}
-                        (None, _) => out.losses.push(
-                            crate::loss::SldprtLossCode::GeometryBlendCacheUnsolved.note(format!(
-                                "{}: the rolling-ball blend of radius {} mm has no solved cache and keeps its construction alone; section solve: {sections}; rolling-ball fit: {rolling}",
-                                id_face(f.bridge_attr).as_str(),
-                                blend.signed_radius.abs(),
-                            )),
-                        ),
-                    }
-                    let cache = cache.map(|(_, cache)| cache);
+                    let BlendFaceCache { cache, note } =
+                        blend_faces.cache(ctx, solves, f, blend, support_attrs)?;
+                    out.losses.extend(note);
                     let admitted_payload = BlendRadiusLaw::constant(blend.signed_radius)
                         .and_then(|radius| {
                             cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
@@ -6552,8 +6285,8 @@ pub(super) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = super::inverse_cache::key(&(
-        nurbs,
         [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+        nurbs,
     ));
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
@@ -9204,760 +8937,6 @@ fn ruled_surface_line_pcurve(
     }))
 }
 
-/// One closed circle of a complete cylindrical face and its vertex.
-struct SeamEnd {
-    edge: EdgeId,
-    vertex: VertexId,
-    center: Point3,
-    radius: f64,
-    /// `center - ref_direction * radius` of the cylinder (§6).
-    reference_point: Point3,
-}
-
-/// A complete cylindrical face whose two closed circles a derived seam joins.
-struct SeamCandidate {
-    face: FaceId,
-    loops: [LoopId; 2],
-    circles: [CoedgeId; 2],
-    ends: [SeamEnd; 2],
-    axis: cadmpeg_ir::math::Vector3,
-}
-
-/// The seam's two endpoints, and for each end whether its vertex keeps its
-/// position.
-///
-/// A circle vertex is fixed when the file stores its point or another edge
-/// also ends at it, and a fixed vertex keeps its position. When a fixed vertex
-/// lies off its reference point, the seam is the ruling through it; `None`
-/// when another fixed vertex lies off that ruling.
-fn seam_endpoints(
-    candidate: &SeamCandidate,
-    vertex_edges: &HashMap<VertexId, Vec<EdgeId>>,
-    vertex_position: impl Fn(&VertexId) -> Option<Point3>,
-    stored: impl Fn(&VertexId) -> bool,
-) -> Option<([Point3; 2], [bool; 2])> {
-    let fixed = candidate.ends.each_ref().map(|end| {
-        stored(&end.vertex)
-            || vertex_edges
-                .get(&end.vertex)
-                .is_some_and(|edges| edges.iter().any(|edge| *edge != end.edge))
-    });
-    let positions = candidate
-        .ends
-        .each_ref()
-        .map(|end| vertex_position(&end.vertex));
-    let anchor = candidate
-        .ends
-        .iter()
-        .zip(positions.iter().zip(fixed))
-        .find_map(|(end, (position, fixed))| {
-            let position = (*position).filter(|_| fixed)?;
-            (position.distance(end.reference_point) > LINEAR_RESOLUTION_MM)
-                .then_some((end, position))
-        });
-    let Some((anchor_end, anchor)) = anchor else {
-        return Some((
-            candidate.ends.each_ref().map(|end| end.reference_point),
-            fixed,
-        ));
-    };
-    let offset = anchor.vector_from(anchor_end.center);
-    let ruling = (offset + candidate.axis.scale(-offset.dot(candidate.axis))).unit()?;
-    let seam = candidate
-        .ends
-        .each_ref()
-        .map(|end| end.center.translated(ruling, end.radius));
-    let off_ruling =
-        positions
-            .iter()
-            .zip(seam.iter().zip(fixed))
-            .any(|(position, (point, fixed))| {
-                fixed
-                    && position
-                        .is_some_and(|position| position.distance(*point) > LINEAR_RESOLUTION_MM)
-            });
-    (!off_ruling).then_some((seam, fixed))
-}
-
-/// Whether the annotations state a point's position as read from the file.
-fn position_is_stored(annotations: &Annotations, point: &PointId) -> bool {
-    annotations
-        .exactness()
-        .get(point.as_str())
-        .is_none_or(|note| {
-            note.fields()
-                .get("position")
-                .copied()
-                .unwrap_or_else(|| note.entity())
-                == Exactness::ByteExact
-        })
-}
-
-fn synthesize_cylinder_seams(
-    ctx: &DecodeContext<'_>,
-    out: &mut Brep,
-    annotations: &mut AnnotationBuilder,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let surfaces = out
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<std::collections::HashMap<_, _>>();
-    let loops = out
-        .loops
-        .iter()
-        .map(|lp| (&lp.id, lp))
-        .collect::<std::collections::HashMap<_, _>>();
-    let coedges = out
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<std::collections::HashMap<_, _>>();
-    let edges = out
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<std::collections::HashMap<_, _>>();
-    let curves = out
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut candidates = Vec::new();
-    for face in &out.faces {
-        let Some(surface) = surfaces.get(&face.surface) else {
-            continue;
-        };
-        let Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = surface.geometry.solved()
-        else {
-            continue;
-        };
-        let ref_direction = *cylinder_surface.frame().reference().as_raw();
-        let Some(face_loops) = face.loops.boundary().filter(|loops| loops.len() == 2) else {
-            continue;
-        };
-        let mut members = face_loops.iter();
-        let (Some(a), Some(b)) = (
-            members.next().and_then(|id| loops.get(id)),
-            members.next().and_then(|id| loops.get(id)),
-        ) else {
-            continue;
-        };
-        if a.coedges().len() != 1 || b.coedges().len() != 1 {
-            continue;
-        }
-        let Some(ca) = coedges.get(&a.coedges()[0]) else {
-            continue;
-        };
-        let Some(cb) = coedges.get(&b.coedges()[0]) else {
-            continue;
-        };
-        let Some(ea) = edges.get(&ca.edge) else {
-            continue;
-        };
-        let Some(eb) = edges.get(&cb.edge) else {
-            continue;
-        };
-        let seam_end = |edge: &Edge| {
-            if edge.ends.as_ref().is_none_or(|ends| ends.start != ends.end) {
-                return None;
-            }
-            let curve = curves.get(edge.curve()?)?;
-            let Some(SolvedCurveGeometry::Circle(circle_curve)) = curve.geometry.solved() else {
-                return None;
-            };
-            let center = circle_curve.center().get();
-            let radius = circle_curve.radius().get();
-            Some(SeamEnd {
-                edge: edge.id.clone(),
-                vertex: edge.start()?.clone(),
-                center,
-                radius,
-                reference_point: cadmpeg_ir::math::Point3::new(
-                    center.x - ref_direction.x * radius,
-                    center.y - ref_direction.y * radius,
-                    center.z - ref_direction.z * radius,
-                ),
-            })
-        };
-        if let (Some(end_a), Some(end_b)) = (seam_end(ea), seam_end(eb)) {
-            candidates.push(SeamCandidate {
-                face: face.id.clone(),
-                loops: [a.id.clone(), b.id.clone()],
-                circles: [ca.id.clone(), cb.id.clone()],
-                ends: [end_a, end_b],
-                axis: *cylinder_surface.frame().axis().as_raw(),
-            });
-        }
-    }
-
-    let mut vertex_edges = HashMap::<VertexId, Vec<EdgeId>>::new();
-    for edge in &out.edges {
-        if let Some(ends) = &edge.ends {
-            for vertex in [&ends.start, &ends.end] {
-                vertex_edges
-                    .entry(vertex.clone())
-                    .or_default()
-                    .push(edge.id.clone());
-            }
-        }
-    }
-    let mut point_indices = HashMap::new();
-    for (index, point) in out.points.iter().enumerate() {
-        point_indices.entry(&point.id).or_insert(index);
-    }
-    let mut vertex_points = HashMap::<VertexId, usize>::new();
-    for vertex in &out.vertices {
-        if let Some(&index) = point_indices.get(&vertex.point) {
-            vertex_points.entry(vertex.id.clone()).or_insert(index);
-        }
-    }
-    let mut removed = HashSet::new();
-    let mut coedge_indices = HashMap::new();
-    for (index, coedge) in out.coedges.iter().enumerate() {
-        let id = coedge.id.clone();
-        coedge_indices.insert(id, index);
-    }
-    for candidate in candidates {
-        let vertex_position = |vertex_id: &VertexId| {
-            vertex_points
-                .get(vertex_id)
-                .map(|&index| out.points[index].position().get())
-        };
-        let stored = |vertex_id: &VertexId| {
-            vertex_points.get(vertex_id).is_some_and(|&index| {
-                position_is_stored(annotations.annotations(), &out.points[index].id)
-            })
-        };
-        let Some((seam, kept)) = seam_endpoints(&candidate, &vertex_edges, vertex_position, stored)
-        else {
-            continue;
-        };
-        let SeamCandidate {
-            face: face_id,
-            loops: [loop_a, loop_b],
-            circles: [circle_a, circle_b],
-            ends: [end_a, end_b],
-            ..
-        } = candidate;
-        let (vertex_a, vertex_b) = (end_a.vertex, end_b.vertex);
-        let [pa, pb] = seam;
-        for ((vertex_id, position), kept) in
-            [(&vertex_a, pa), (&vertex_b, pb)].into_iter().zip(kept)
-        {
-            if kept {
-                continue;
-            }
-            if let Some(&index) = vertex_points.get(vertex_id) {
-                out.points[index].set_position(
-                    cadmpeg_ir::units::FinitePoint3::new(position).ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(Point::NON_FINITE_POSITION.into())
-                    })?,
-                );
-            }
-        }
-        let direction = cadmpeg_ir::math::Vector3::new(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
-        let norm = direction.norm();
-        if norm == 0.0 {
-            continue;
-        }
-        let direction = cadmpeg_ir::math::Vector3::new(
-            direction.x / norm,
-            direction.y / norm,
-            direction.z / norm,
-        );
-        let suffix = cadmpeg_ir::identity_key!("seam:").then(face_id.key());
-        let curve_id = CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "curve"),
-            suffix.clone(),
-        );
-        let edge_id = EdgeId::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "edge"),
-            suffix.clone(),
-        );
-        let coedge_namespace = cadmpeg_ir::identity_namespace!("sldprt", "brep", "coedge");
-        let seam_a = CoedgeId::compose(&coedge_namespace, suffix.clone().colon(0_u32));
-        let seam_b = CoedgeId::compose(&coedge_namespace, suffix.colon(1_u32));
-        for key in [
-            AnnotationKey::from(&curve_id),
-            AnnotationKey::from(&edge_id),
-            AnnotationKey::from(&seam_a),
-            AnnotationKey::from(&seam_b),
-        ] {
-            annotations.exactness(key, Exactness::Derived);
-        }
-        admit_brep_entity(ctx)?;
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                match cadmpeg_ir::geometry::analytic::LineCurve::try_new(pa, direction) {
-                    Ok(payload) => payload,
-                    Err(_) => continue,
-                },
-            )),
-        });
-        for vertex in [&vertex_a, &vertex_b] {
-            vertex_edges
-                .entry(vertex.clone())
-                .or_default()
-                .push(edge_id.clone());
-        }
-        admit_brep_entity(ctx)?;
-        out.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, norm]))
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_a, vertex_b)),
-            tolerance: None,
-        });
-        coedge_indices.insert(seam_a.clone(), out.coedges.len());
-        admit_brep_entity(ctx)?;
-        out.coedges.push(Coedge {
-            id: seam_a.clone(),
-            owner_loop: loop_a.clone(),
-            edge: edge_id.clone(),
-            radial_next: seam_b.clone(),
-            sense: Sense::Forward,
-            use_curve: None,
-            pcurves: Vec::new(),
-        });
-        coedge_indices.insert(seam_b.clone(), out.coedges.len());
-        admit_brep_entity(ctx)?;
-        out.coedges.push(Coedge {
-            id: seam_b.clone(),
-            owner_loop: loop_a.clone(),
-            edge: edge_id,
-            radial_next: seam_a.clone(),
-            sense: Sense::Reversed,
-            use_curve: None,
-            pcurves: Vec::new(),
-        });
-        let ring_ids = [circle_a.clone(), seam_a, circle_b.clone(), seam_b];
-        let mut ring_members = Vec::new();
-        for id in &ring_ids {
-            ring_members.push(id.clone());
-        }
-        let ring =
-            cadmpeg_ir::topology::LoopRing::new(ring_members, Vec::new()).map_err(|error| {
-                cadmpeg_core::CodecError::malformed(format_args!(
-                    "generated periodic seam ring is invalid: {error}"
-                ))
-            })?;
-        for id in &ring_ids {
-            if let Some(coedge_index) = coedge_indices.get(id) {
-                out.coedges[*coedge_index].owner_loop = loop_a.clone();
-            }
-        }
-        if let Some(lp) = out.loops.iter_mut().find(|lp| lp.id == loop_a) {
-            lp.boundary = cadmpeg_ir::topology::LoopBoundary::Ring(ring);
-        }
-        if let Some(face) = out.faces.iter_mut().find(|face| face.id == face_id) {
-            face.loops = cadmpeg_ir::topology::FaceLoops::unspecified(ctx.alloc_filled(
-                1,
-                loop_a,
-                "bind Parasolid cylinder seam loop",
-            )?);
-        }
-        removed.insert(loop_b);
-    }
-    out.loops.retain(|lp| !removed.contains(&lp.id));
-    Ok(())
-}
-
-fn synthesize_sphere_seams(
-    ctx: &DecodeContext<'_>,
-    out: &mut Brep,
-    annotations: &mut AnnotationBuilder,
-) -> Result<(), cadmpeg_core::CodecError> {
-    if !has_sphere_surface(&out.surfaces) {
-        return Ok(());
-    }
-    let surface_geometry = out
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect::<std::collections::HashMap<_, _>>();
-    let loop_coedges = out
-        .loops
-        .iter()
-        .map(|lp| (&lp.id, lp.coedges()))
-        .collect::<std::collections::HashMap<_, _>>();
-    let coedge_edges = out
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, &coedge.edge))
-        .collect::<std::collections::HashMap<_, _>>();
-    let edge_indices = out
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(index, edge)| (&edge.id, index))
-        .collect::<std::collections::HashMap<_, _>>();
-    let curve_geometry = out
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, &curve.geometry))
-        .collect::<std::collections::HashMap<_, _>>();
-    let vertex_points = vertex_positions(&out.vertices, &out.points);
-    let mut existing = Vec::new();
-    for face in &out.faces {
-        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) =
-            surface_geometry.get(&face.surface).copied()
-        else {
-            continue;
-        };
-        let center = sphere_surface.center().get();
-        let axis = sphere_surface.frame().axis().as_raw();
-        let radius = sphere_surface.radius().get();
-        let Some(mut face_loops) = face.loops.boundary().map(FaceBoundary::iter) else {
-            continue;
-        };
-        let (Some(loop_id), None) = (face_loops.next(), face_loops.next()) else {
-            continue;
-        };
-        let Some(coedge_ids) = loop_coedges.get(loop_id).copied() else {
-            continue;
-        };
-        if coedge_ids.len() != 4 {
-            continue;
-        }
-        let mut seam_edges = Vec::new();
-        for coedge in coedge_ids {
-            if let Some(index) = coedge_edges
-                .get(coedge)
-                .and_then(|edge| edge_indices.get(*edge))
-            {
-                if out.edges[*index].curve().is_none() {
-                    seam_edges.push(*index);
-                }
-            }
-        }
-        let circle_count = coedge_ids
-            .iter()
-            .filter_map(|coedge| coedge_edges.get(coedge).copied())
-            .filter_map(|edge| edge_indices.get(edge).copied())
-            .filter(|index| {
-                out.edges[*index]
-                    .curve()
-                    .and_then(|curve| curve_geometry.get(curve))
-                    .is_some_and(|geometry| {
-                        matches!(
-                            geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-                        )
-                    })
-            })
-            .count();
-        if let [edge_index] = seam_edges.as_slice() {
-            if circle_count != 3 {
-                continue;
-            }
-            let north = cadmpeg_ir::math::Point3::new(
-                center.x + radius * axis.x,
-                center.y + radius * axis.y,
-                center.z + radius * axis.z,
-            );
-            // The analytic sphere axis fixes the seam pole. An existing
-            // endpoint is a topology carrier, not a pole selector; choosing
-            // the nearer pole lets a stale or reversed endpoint change the
-            // sphere parameterization.
-            let point = north;
-            existing.push((*edge_index, point));
-        }
-    }
-    for (edge_index, point) in existing {
-        let Ok(degenerate) = cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(point) else {
-            continue;
-        };
-
-        for vertex_id in out.edges[edge_index].vertices() {
-            let Some(point_id) = out
-                .vertices
-                .iter()
-                .find(|vertex| &vertex.id == vertex_id)
-                .map(|vertex| &vertex.point)
-            else {
-                continue;
-            };
-            if let Some(vertex_point) = out.points.iter_mut().find(|item| item.id == *point_id) {
-                vertex_point.set_position(degenerate.point());
-            }
-        }
-        let curve_id = CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "curve"),
-            cadmpeg_ir::identity_key!("sphere-seam:").then(out.edges[edge_index].id.key()),
-        );
-        annotations.exactness(&curve_id, Exactness::Derived);
-        admit_brep_entity(ctx)?;
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate)),
-        });
-        out.edges[edge_index]
-            .set_curve(Some(curve_id))
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-    }
-
-    let surfaces = out
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<std::collections::HashMap<_, _>>();
-    let loops = out
-        .loops
-        .iter()
-        .map(|lp| (&lp.id, lp))
-        .collect::<std::collections::HashMap<_, _>>();
-    let coedges = out
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<std::collections::HashMap<_, _>>();
-    let edges = out
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<std::collections::HashMap<_, _>>();
-    let curves = out
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut candidates = Vec::new();
-    for (face_index, face) in out.faces.iter().enumerate() {
-        let Some(surface) = surfaces.get(&face.surface) else {
-            continue;
-        };
-        let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface.geometry.solved() else {
-            continue;
-        };
-        let center = sphere_surface.center().get();
-        let radius = sphere_surface.radius().get();
-        let Some(lp) = face
-            .loops
-            .boundary()
-            .filter(|loops| loops.len() == 1)
-            .and_then(|face_loops| face_loops.iter().next())
-            .and_then(|id| loops.get(id))
-        else {
-            continue;
-        };
-        if lp.coedges().len() != 3 {
-            continue;
-        }
-        let all_circles = lp.coedges().iter().all(|id| {
-            coedges
-                .get(id)
-                .and_then(|coedge| edges.get(&coedge.edge))
-                .and_then(|edge| edge.curve())
-                .is_some_and(|curve_id| {
-                    curves.get(curve_id).is_some_and(|curve| {
-                        matches!(
-                            curve.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-                        )
-                    })
-                })
-        });
-        let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface.geometry.solved() else {
-            continue;
-        };
-        let axis = *sphere_surface.frame().axis().as_raw();
-        if all_circles {
-            let seam_point = cadmpeg_ir::math::Point3::new(
-                center.x + radius * axis.x,
-                center.y + radius * axis.y,
-                center.z + radius * axis.z,
-            );
-            let pole_candidates = lp
-                .coedges()
-                .iter()
-                .filter_map(|id| coedges.get(id))
-                .filter_map(|coedge| edges.get(&coedge.edge))
-                .flat_map(|edge| edge.vertices())
-                .filter(|vertex| {
-                    vertex_points.get(vertex).is_some_and(|point| {
-                        let dx = point.x - seam_point.x;
-                        let dy = point.y - seam_point.y;
-                        let dz = point.z - seam_point.z;
-                        dx * dx + dy * dy + dz * dz <= EPS_POINT_DISTANCE
-                    })
-                });
-            let mut pole_vertices = Vec::new();
-            for vertex in pole_candidates {
-                pole_vertices.push(vertex);
-            }
-            pole_vertices.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-            pole_vertices.dedup();
-            let mut ring = Vec::new();
-            for id in lp.coedges() {
-                ring.push(id.clone());
-            }
-            candidates.push((
-                face_index,
-                face.id.clone(),
-                lp.id.clone(),
-                ring,
-                seam_point,
-                pole_vertices.first().copied().cloned(),
-            ));
-        }
-    }
-    let mut coedge_indices = HashMap::new();
-    for (index, coedge) in out.coedges.iter().enumerate() {
-        let id = coedge.id.clone();
-        coedge_indices.insert(id, index);
-    }
-    for (face_index, _face, loop_id, mut ring, seam_point, pole_vertex) in candidates {
-        let Ok(degenerate) = cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(seam_point)
-        else {
-            continue;
-        };
-        let Ok(pcurve) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            cadmpeg_ir::math::Point2::new(0.0, std::f64::consts::FRAC_PI_2),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        ) else {
-            continue;
-        };
-
-        let seam_face_key = cadmpeg_ir::identity_key!("sphere-seam-face:").then(face_index);
-        let curve_id = CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "curve"),
-            seam_face_key.clone(),
-        );
-        let edge_id = EdgeId::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "edge"),
-            seam_face_key.clone(),
-        );
-        let coedge_id = CoedgeId::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "brep", "coedge"),
-            seam_face_key.clone(),
-        );
-        let pcurve_id = PcurveId::compose(&pcurve_namespace(), seam_face_key.clone());
-        let pole_vertex = match pole_vertex {
-            Some(vertex) => vertex,
-            None => {
-                let point_id = PointId::compose(
-                    &cadmpeg_ir::identity_namespace!("sldprt", "brep", "point"),
-                    seam_face_key.clone(),
-                );
-                let vertex_id = VertexId::compose(
-                    &cadmpeg_ir::identity_namespace!("sldprt", "brep", "vertex"),
-                    seam_face_key.clone(),
-                );
-                for key in [
-                    AnnotationKey::from(&point_id),
-                    AnnotationKey::from(&vertex_id),
-                ] {
-                    annotations.exactness(key, Exactness::Derived);
-                }
-                admit_brep_entity(ctx)?;
-                out.points
-                    .push(Point::new(point_id.clone(), degenerate.point(), None));
-                admit_brep_entity(ctx)?;
-                out.vertices.push(Vertex {
-                    id: vertex_id.clone(),
-                    point: point_id,
-                    tolerance: None,
-                });
-                vertex_id
-            }
-        };
-        // The seam follows the coedge that ends at the pole.
-        let after_pole = ring
-            .iter()
-            .position(|id| {
-                coedge_indices
-                    .get(id)
-                    .and_then(|&index| out.coedges.get(index))
-                    .and_then(|coedge| {
-                        let edge = out.edges.iter().find(|edge| edge.id == coedge.edge)?;
-                        Some(match coedge.sense {
-                            Sense::Forward => edge.end() == Some(&pole_vertex),
-                            Sense::Reversed => edge.start() == Some(&pole_vertex),
-                        })
-                    })
-                    .unwrap_or(false)
-            })
-            .map_or(ring.len(), |index| index + 1);
-        for key in [
-            AnnotationKey::from(&curve_id),
-            AnnotationKey::from(&edge_id),
-            AnnotationKey::from(&coedge_id),
-            AnnotationKey::from(&pcurve_id),
-        ] {
-            annotations.exactness(key, Exactness::Derived);
-        }
-        admit_brep_entity(ctx)?;
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate)),
-        });
-        admit_brep_entity(ctx)?;
-        out.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                pole_vertex.clone(),
-                pole_vertex,
-            )),
-            tolerance: None,
-        });
-        let Some(full_turn) = cadmpeg_ir::units::FiniteVector::new([0.0, std::f64::consts::TAU])
-        else {
-            continue;
-        };
-        admit_brep_entity(ctx)?;
-        out.pcurves.push(Pcurve {
-            id: pcurve_id.clone(),
-            geometry: PcurveGeometry::Line(pcurve),
-            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                None,
-                Some(full_turn),
-                None,
-            ),
-        });
-        ring.insert(after_pole, coedge_id.clone());
-        coedge_indices.insert(coedge_id.clone(), out.coedges.len());
-        let pcurve_uses = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: pcurve_id,
-            isoparametric: None,
-            parameter_range: Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                    0.0,
-                    std::f64::consts::TAU,
-                ])
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            ),
-        }];
-        admit_brep_entity(ctx)?;
-        out.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: Sense::Forward,
-            use_curve: None,
-            pcurves: pcurve_uses,
-        });
-        let ring = cadmpeg_ir::topology::LoopRing::new(ring, Vec::new()).map_err(|error| {
-            cadmpeg_core::CodecError::malformed(format_args!(
-                "generated sphere seam ring is invalid: {error}"
-            ))
-        })?;
-        if let Some(lp) = out.loops.iter_mut().find(|lp| lp.id == loop_id) {
-            lp.boundary = cadmpeg_ir::topology::LoopBoundary::Ring(ring);
-        }
-    }
-    Ok(())
-}
-
 fn emit_curve(
     ctx: &DecodeContext<'_>,
     out: &mut Brep,
@@ -10748,38 +9727,9 @@ mod tests {
         );
     }
 
-    /// The FIN slot proof: `refs[2]` is the forward link and `refs[4]` the
-    /// coedge's end. Every FIN carries both links. The plane faces +z and the
-    /// bridge is forward, so the ring runs counter-clockwise and each edge
-    /// ends at its own vertex-use. A slot swap reverses the ring or shifts
-    /// every edge by one.
-    fn doubly_linked_triangle_body() -> Vec<u8> {
-        let mut body = crate::test_support::parasolid::triangle_body();
-        for (attr, forward, backward, end) in [
-            (30u16, 31u16, 32u16, 51u16),
-            (31, 32, 30, 52),
-            (32, 30, 31, 50),
-        ] {
-            let id = attr.to_be_bytes();
-            let at = body
-                .windows(4)
-                .position(|window| {
-                    window[0] == 0x00
-                        && window[1] == 0x11
-                        && window[2] == id[0]
-                        && window[3] == id[1]
-                })
-                .expect("synthetic triangle FIN");
-            body[at + 8..at + 10].copy_from_slice(&forward.to_be_bytes());
-            body[at + 10..at + 12].copy_from_slice(&backward.to_be_bytes());
-            body[at + 12..at + 14].copy_from_slice(&end.to_be_bytes());
-        }
-        body
-    }
-
     #[test]
     fn forward_fin_chain_walks_the_face_on_left_ring() {
-        let body = doubly_linked_triangle_body();
+        let body = crate::test_support::parasolid::doubly_linked_triangle_body();
         with_test_context(|ctx| {
             let decoded = super::decode_body(
                 ctx,
@@ -10899,17 +9849,17 @@ mod tests {
         });
     }
 
-    /// FIN 30 names FIN 31 as its forward link, and FIN 31 does not name it
-    /// back, so the only loop of the face is given up and the face keeps a
+    /// FIN 32 has a null backward link, so the ring of the only loop of the
+    /// face does not close. The loop is given up and the face keeps a
     /// partial loop list.
     #[test]
     fn a_face_whose_only_loop_is_given_up_keeps_a_partial_loop_list() {
         let mut body = crate::test_support::parasolid::triangle_body();
         let at = body
             .windows(4)
-            .position(|window| window == [0x00, 0x11, 0x00, 30])
+            .position(|window| window == [0x00, 0x11, 0x00, 32])
             .expect("synthetic triangle FIN");
-        body[at + 8..at + 10].copy_from_slice(&31u16.to_be_bytes());
+        body[at + 10..at + 12].copy_from_slice(&0u16.to_be_bytes());
         with_test_context(|ctx| {
             let decoded = super::decode_body(
                 ctx,
@@ -11889,3 +10839,6 @@ mod spherical_meridian_tests;
 
 #[cfg(test)]
 mod ring_admission_tests;
+
+#[cfg(test)]
+mod fin_link_tests;
