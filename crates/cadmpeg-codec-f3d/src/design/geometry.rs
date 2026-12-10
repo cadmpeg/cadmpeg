@@ -5190,7 +5190,7 @@ pub(super) fn profile_nesting(
                 .collect(),
             ProfileBoundary::CircularArcLoop(segments) => segments.clone(),
             ProfileBoundary::CertifiedLoop(_) => Vec::new(),
-            _ => Vec::new(),
+            ProfileBoundary::Circle { .. } => Vec::new(),
         };
         if segments.iter().any(|segment| {
             let (start, end) = boundary_segment_endpoints(segment);
@@ -5274,7 +5274,7 @@ fn nesting_spline_loop(
             let weights = lifted.weights().map(|weights| {
                 weights
                     .into_iter()
-                    .map(|weight| weight.get())
+                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
                     .collect::<Vec<_>>()
             });
             let controls = positive_controls(&lifted.control_points(), weights.as_deref())?;
