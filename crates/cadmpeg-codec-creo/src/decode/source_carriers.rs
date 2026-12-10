@@ -886,6 +886,7 @@ mod tests {
             Operation::Chamfer(Chamfer {
                 edges: crate::decode::operation::Edges::Unread,
                 distance: Some(length(unit)),
+                distance_from_dimension: false,
             }),
             Operation::Thicken(Thicken {
                 faces: Faces::Unread,
