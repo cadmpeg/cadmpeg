@@ -835,6 +835,39 @@ pub struct BlendCaches {
     pub dropped_support_pcurves: usize,
 }
 
+/// The stored degree-one chart of each blend spine, by curve, before the
+/// chart refinement replaces it.
+pub type StoredSpineCharts = HashMap<cadmpeg_ir::ids::CurveId, cadmpeg_ir::geometry::CurveGeometry>;
+
+/// The stored degree-one chart of each blend spine of `brep` that a chart
+/// refinement can replace.
+pub fn stored_spine_charts(brep: &ProjectedBrep) -> StoredSpineCharts {
+    use cadmpeg_ir::geometry::{
+        procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
+    };
+    let spines: std::collections::HashSet<_> = brep
+        .procedural_surfaces
+        .iter()
+        .filter_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::Blend(blend) => blend.spine().as_ref(),
+            _ => None,
+        })
+        .collect();
+    brep.curves
+        .iter()
+        .filter(|curve| spines.contains(&curve.id))
+        .filter_map(|curve| match &curve.geometry {
+            CurveGeometry::Procedural {
+                cache: Some(cache @ SolvedCurveGeometry::Nurbs(nurbs)),
+                ..
+            } if nurbs.degree() == 1 => {
+                Some((curve.id.clone(), CurveGeometry::Solved(cache.clone())))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Solve the cache of every constant-radius rolling-ball blend surface that
 /// states a spine but no cache, over the boundary of the faces it carries:
 /// by sections between two solved supports, else by a rolling-ball fit whose
@@ -853,13 +886,181 @@ pub fn complete_blend_surface_caches(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
     brep: &mut ProjectedBrep,
+    stored_spines: &StoredSpineCharts,
 ) -> Result<BlendCaches, CodecError> {
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    let charted: std::collections::HashSet<_> = brep
+        .procedural_curves
+        .iter()
+        .filter_map(|procedural| match procedural.definition() {
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+                context,
+                ..
+            } => Some(context),
+            _ => None,
+        })
+        .flat_map(|context| context.sides().iter())
+        .filter(|side| side.pcurve.is_some())
+        .filter_map(|side| side.surface.clone())
+        .collect();
+    let mut issues = Vec::new();
+    let mut solved = Vec::new();
+    let mut recharted = std::collections::HashSet::new();
+    // A blend that rolls on another blend solves after it, so that its
+    // section solve reads the support's cache.
+    for level in blend_support_levels(brep) {
+        let caches = solve_blend_faces(ctx, solves, brep, stored_spines, &level, &mut issues)?;
+        for (position, surface, construction, cache, fit_tolerance) in caches {
+            let id = &brep.surfaces[surface].id;
+            if charted.contains(id) {
+                recharted.insert(id.clone());
+            }
+            if let Some(procedural) = brep
+                .procedural_surfaces
+                .iter_mut()
+                .find(|procedural| procedural.id == construction)
+            {
+                procedural
+                    .set_cache_fit_tolerance(Some(fit_tolerance))
+                    .map_err(CodecError::malformed)?;
+            }
+            if let SurfaceGeometry::Procedural { cache: slot, .. } =
+                &mut brep.surfaces[surface].geometry
+            {
+                *slot = Some(cache);
+            }
+            solved.push((position, fit_tolerance));
+        }
+    }
+    issues.sort_by_key(|(position, _)| *position);
+    solved.sort_by_key(|(position, _)| *position);
+    brep.approximations.extend(
+        solved
+            .into_iter()
+            .map(|(_, fit_tolerance)| super::ApproximationEvent::Blend(fit_tolerance)),
+    );
+    let dropped_support_pcurves = transfer_charted_blend_pcurves(ctx, brep, &recharted)?;
+    Ok(BlendCaches {
+        issues: issues.into_iter().map(|(_, issue)| issue).collect(),
+        dropped_support_pcurves,
+    })
+}
+
+/// A cache that [`solve_blend_faces`] solves: the position of its face, the
+/// position of its surface, its construction, the cache and its fit
+/// tolerance.
+type SolvedBlendCache = (
+    usize,
+    usize,
+    cadmpeg_ir::ids::ProceduralSurfaceId,
+    cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    f64,
+);
+
+/// The positions of the faces on an uncached constant-radius blend, in
+/// solve levels: a blend whose support is another such blend is one level
+/// after that support. A support cycle, or nesting deeper than
+/// [`MAX_BLEND_NESTING`], stays in the last level.
+pub(super) fn blend_support_levels(brep: &ProjectedBrep) -> Vec<Vec<usize>> {
+    use cadmpeg_ir::geometry::{
+        blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition, SurfaceGeometry,
+    };
+    let blends: HashMap<_, _> = brep
+        .procedural_surfaces
+        .iter()
+        .filter_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::Blend(blend) => match blend.radius() {
+                BlendRadiusLaw::Constant { signed_radius }
+                    if signed_radius.magnitude().get() != 0.0 =>
+                {
+                    Some((&procedural.id, blend))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let uncached: HashMap<_, _> = brep
+        .surfaces
+        .iter()
+        .filter_map(|surface| match &surface.geometry {
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } if blends.contains_key(construction) => Some((&surface.id, construction)),
+            _ => None,
+        })
+        .collect();
+    let last = MAX_BLEND_NESTING + 1;
+    let mut levels: HashMap<&cadmpeg_ir::ids::ProceduralSurfaceId, usize> = HashMap::new();
+    let mut level_of = |construction| {
+        let mut pending = vec![(construction, false)];
+        let mut visiting = std::collections::HashSet::new();
+        while let Some((current, expanded)) = pending.pop() {
+            if levels.contains_key(current) {
+                continue;
+            }
+            let supports: Vec<_> = blends
+                .get(current)
+                .map(|blend| {
+                    blend
+                        .supports()
+                        .iter()
+                        .flatten()
+                        .filter_map(|support| uncached.get(&support.surface).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if expanded {
+                let level = supports
+                    .iter()
+                    .map(|support| levels.get(support).map_or(last, |level| level + 1))
+                    .max()
+                    .unwrap_or(0)
+                    .min(last);
+                levels.insert(current, level);
+                continue;
+            }
+            visiting.insert(current);
+            pending.push((current, true));
+            for support in supports {
+                if !visiting.contains(support) && !levels.contains_key(support) {
+                    pending.push((support, false));
+                }
+            }
+        }
+        levels.get(construction).copied().unwrap_or(last)
+    };
+    let mut grouped = vec![Vec::new(); last + 1];
+    for (position, face) in brep.faces.iter().enumerate() {
+        if let Some(construction) = uncached.get(&face.surface) {
+            grouped[level_of(construction)].push(position);
+        }
+    }
+    grouped.retain(|level| !level.is_empty());
+    grouped
+}
+
+/// Solve the cache of each blend face at `positions` in `brep.faces`, and
+/// push what the solve states about each face, with its position, to
+/// `issues`.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn solve_blend_faces(
+    ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
+    brep: &ProjectedBrep,
+    stored_spines: &StoredSpineCharts,
+    positions: &[usize],
+    issues: &mut Vec<(usize, BlendCacheIssue)>,
+) -> Result<Vec<SolvedBlendCache>, CodecError> {
     use cadmpeg_ir::geometry::{
         blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry,
         SolvedSurfaceGeometry, SurfaceGeometry,
     };
     use std::cell::RefCell;
-    use std::collections::HashMap;
     let curves: HashMap<_, _> = brep
         .curves
         .iter()
@@ -927,20 +1128,6 @@ pub fn complete_blend_surface_caches(
             Some((&surface.id, patch))
         })
         .collect();
-    let charted: std::collections::HashSet<_> = brep
-        .procedural_curves
-        .iter()
-        .filter_map(|procedural| match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-                context,
-                ..
-            } => Some(context),
-            _ => None,
-        })
-        .flat_map(|context| context.sides().iter())
-        .filter(|side| side.pcurve.is_some())
-        .filter_map(|side| side.surface.as_ref())
-        .collect();
     let surface_positions: HashMap<_, _> = brep
         .surfaces
         .iter()
@@ -948,7 +1135,7 @@ pub fn complete_blend_surface_caches(
         .rev()
         .map(|(position, surface)| (&surface.id, position))
         .collect();
-    let index = RollingIndex::new(brep);
+    let index = RollingIndex::new(brep).with_stored_spines(stored_spines);
     let solved_spines = super::super::blend_fit::SolvedSpines::default();
     let rolling = RollingSides {
         ctx,
@@ -956,8 +1143,8 @@ pub fn complete_blend_surface_caches(
         solved_spines: &solved_spines,
     };
     let mut caches = Vec::new();
-    let mut issues = Vec::new();
-    for face in &brep.faces {
+    for &position in positions {
+        let face = &brep.faces[position];
         let Some(&surface) = surface_positions.get(&face.surface) else {
             continue;
         };
@@ -982,7 +1169,7 @@ pub fn complete_blend_surface_caches(
             why,
         };
         let Some(spine) = index.spines.get(construction) else {
-            issues.push(unsolved(BlendUnsolved::NoSpine));
+            issues.push((position, unsolved(BlendUnsolved::NoSpine)));
             continue;
         };
         let spine: &CurveGeometry = spine;
@@ -1118,20 +1305,23 @@ pub fn complete_blend_surface_caches(
                             Some((fitted, cache))
                         }
                         Some(miss) => {
-                            issues.push(unsolved(BlendUnsolved::Missed {
-                                miss,
-                                allowed: branch,
-                            }));
+                            issues.push((
+                                position,
+                                unsolved(BlendUnsolved::Missed {
+                                    miss,
+                                    allowed: branch,
+                                }),
+                            ));
                             None
                         }
                         None => {
-                            issues.push(unsolved(BlendUnsolved::VerticesOffSpine));
+                            issues.push((position, unsolved(BlendUnsolved::VerticesOffSpine)));
                             None
                         }
                     }
                 }
                 None => {
-                    issues.push(unsolved(sections));
+                    issues.push((position, unsolved(sections)));
                     None
                 }
             }
@@ -1146,49 +1336,26 @@ pub fn complete_blend_surface_caches(
                 ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &vertices)?.unwrap_or(0.0);
             let edge =
                 ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &covered)?.unwrap_or(0.0);
-            issues.push(BlendCacheIssue::Approximate {
-                face: face.id.clone(),
-                radius,
-                miss: vertex.max(edge),
-                at_vertex: vertex >= edge,
-                allowed,
-            });
+            issues.push((
+                position,
+                BlendCacheIssue::Approximate {
+                    face: face.id.clone(),
+                    radius,
+                    miss: vertex.max(edge),
+                    at_vertex: vertex >= edge,
+                    allowed,
+                },
+            ));
         }
         caches.push((
+            position,
             surface,
             (*construction).clone(),
             SolvedSurfaceGeometry::Nurbs(cache.surface),
             cache.fit_tolerance,
         ));
     }
-    let recharted: std::collections::HashSet<_> = caches
-        .iter()
-        .map(|(surface, ..)| brep.surfaces[*surface].id.clone())
-        .filter(|surface| charted.contains(surface))
-        .collect();
-    for (surface, construction, cache, fit_tolerance) in caches {
-        brep.approximations
-            .push(super::ApproximationEvent::Blend(fit_tolerance));
-        if let Some(procedural) = brep
-            .procedural_surfaces
-            .iter_mut()
-            .find(|procedural| procedural.id == construction)
-        {
-            procedural
-                .set_cache_fit_tolerance(Some(fit_tolerance))
-                .map_err(CodecError::malformed)?;
-        }
-        if let SurfaceGeometry::Procedural { cache: slot, .. } =
-            &mut brep.surfaces[surface].geometry
-        {
-            *slot = Some(cache);
-        }
-    }
-    let dropped_support_pcurves = transfer_charted_blend_pcurves(ctx, brep, &recharted)?;
-    Ok(BlendCaches {
-        issues,
-        dropped_support_pcurves,
-    })
+    Ok(caches)
 }
 
 /// Restate in the parameters of its new cache each pcurve on a blend surface
@@ -1390,6 +1557,12 @@ struct RollingIndex<'a> {
     >,
     /// The solved cache of each procedural surface, as a solved surface.
     cached: HashMap<&'a cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
+    /// The spine of each blend construction as a support blend rolls its
+    /// ball on it: its stored chart where a refinement replaced it.
+    nested_spines: HashMap<
+        &'a cadmpeg_ir::ids::ProceduralSurfaceId,
+        std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
+    >,
 }
 
 impl<'a> RollingIndex<'a> {
@@ -1408,7 +1581,7 @@ impl<'a> RollingIndex<'a> {
                 _ => None,
             })
             .collect();
-        let spines = blends
+        let spines: HashMap<_, _> = blends
             .iter()
             .filter_map(|(&id, blend)| {
                 Some((id, solved_spine(curves.get(blend.spine().as_ref()?)?)))
@@ -1434,9 +1607,23 @@ impl<'a> RollingIndex<'a> {
                 .map(|surface| (&surface.id, &surface.geometry))
                 .collect(),
             blends,
+            nested_spines: spines.clone(),
             spines,
             cached,
         }
+    }
+
+    /// The index whose support blends roll on the stored chart of each spine
+    /// in `stored`. The centre solve of a support blend reproduces its spine
+    /// chart.
+    fn with_stored_spines(mut self, stored: &'a StoredSpineCharts) -> Self {
+        for (&id, blend) in &self.blends {
+            if let Some(chart) = blend.spine().as_ref().and_then(|spine| stored.get(spine)) {
+                self.nested_spines
+                    .insert(id, std::borrow::Cow::Borrowed(chart));
+            }
+        }
+        self
     }
 }
 
@@ -1564,7 +1751,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         let geometry = (|| -> Result<Option<std::rc::Rc<_>>, CodecError> {
             let (Some(spine), BlendRadiusLaw::Constant { signed_radius }) = (
                 self.index
-                    .spines
+                    .nested_spines
                     .get(id)
                     .filter(|spine| spine.solved().is_some()),
                 blend.radius(),
@@ -2062,11 +2249,12 @@ pub fn complete_boundaries(
         procedural_surfaces: take(&mut model.procedural_surfaces),
         ..ProjectedBrep::default()
     };
+    let stored_spines = stored_spine_charts(&brep);
     let refined = refine_intersection_charts(ctx, solves, &mut brep).and_then(|refined| {
         restate_refined_chart_edges(ctx, &mut brep, &refined, &decode.chart_edges)?;
         Ok(refined.len())
     });
-    let blends = complete_blend_surface_caches(ctx, solves, &mut brep);
+    let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines);
     let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep);
     let mut annotations = AnnotationBuilder::resume(take(&mut decode.annotations));
     let held: std::collections::BTreeMap<_, _> = brep

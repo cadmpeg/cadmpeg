@@ -13,6 +13,8 @@ mod refined_chart;
 
 mod charted_blend;
 
+mod blend_levels;
+
 mod periodic_loop;
 
 mod curve_orientation;
