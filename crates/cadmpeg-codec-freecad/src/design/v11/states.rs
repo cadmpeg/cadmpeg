@@ -1625,7 +1625,7 @@ fn matches(topology: &Topology, base: &Resolved) -> Result<HashMap<String, Strin
         ($($arena:ident),*) => {
             let mut pairing = ($((
                 by_content(&old.records.$arena, &old, &used)?,
-                vec![None; new.records.$arena.len()],
+                new.records.$arena.iter().map(|_| None).collect::<Vec<_>>(),
             ),)*);
             loop {
                 let mut matched = false;
