@@ -141,8 +141,9 @@ impl Sink for Stepper<'_> {
 
     fn head(&mut self, records: Topology, sequence: u64) {
         self.head_sequence = sequence;
-        self.differs =
-            super::ids(&records, None) != super::ids(self.current.records, Some(self.space));
+        self.differs = !super::ids(&records)
+            .into_iter()
+            .eq(self.current.ids_in(self.space));
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
@@ -580,7 +581,22 @@ macro_rules! versions {
                         firsts.$field.entry(record.record_identity()).or_insert(at);
                     }
                 )*
-                Self { records, firsts }
+                Self {
+                    records,
+                    firsts,
+                    sorted: std::cell::OnceCell::new(),
+                }
+            }
+
+            /// The ids of its records, sorted, each once.
+            fn sorted(&self) -> &[&'c str] {
+                self.sorted.get_or_init(|| {
+                    let mut ids = Vec::new();
+                    $(ids.extend(self.firsts.$field.keys().copied());)*
+                    ids.sort_unstable();
+                    ids.dedup();
+                    ids
+                })
             }
         }
     };
@@ -592,6 +608,18 @@ topology_arenas!(versions);
 pub(super) struct Current<'c> {
     pub(super) records: &'c Topology,
     firsts: Firsts<'c>,
+    sorted: std::cell::OnceCell<Vec<&'c str>>,
+}
+
+impl<'c> Current<'c> {
+    /// The ids of its records that start with `space`, sorted, each once.
+    fn ids_in<'s>(&'s self, space: &'s str) -> impl Iterator<Item = &'c str> + 's {
+        let sorted = self.sorted();
+        sorted[sorted.partition_point(|id| *id < space)..]
+            .iter()
+            .take_while(move |id| id.starts_with(space))
+            .copied()
+    }
 }
 
 /// The version of `record` that a delta states: the current geometry's
