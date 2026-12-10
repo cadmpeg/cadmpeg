@@ -359,6 +359,17 @@ fn a_short_prologue_with_a_nonpositive_distance_reports_only_the_distance_loss()
     }
 }
 
+#[test]
+fn a_short_prologue_with_an_unnamed_method_code_reports_the_unresolved_method() {
+    let operation = decode(&fixture_after_distance(short_prologue(3), 2.54)).unwrap();
+    assert_eq!(
+        surface_extend_loss("scope", &operation)
+            .map(|loss| loss.code.local_code().to_owned())
+            .as_deref(),
+        Some("feature.surface-extend-method-unresolved")
+    );
+}
+
 fn loss_code(distance: f64, code: Option<u32>) -> Option<String> {
     let bytes = match code {
         Some(code) => fixture_after_distance(prologue(code), distance),

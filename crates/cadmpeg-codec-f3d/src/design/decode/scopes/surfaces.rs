@@ -128,8 +128,10 @@ fn surface_extend_method(
         && names_distance(at(extend::DISTANCE_REFERENCE))
     {
         at(extend::EXTENSION_METHOD)?
-    } else if all_zero(at(short_extend::ZERO_RUN_14), at(short_extend::EXTENSION_METHOD))
-        && names_distance(at(short_extend::DISTANCE_REFERENCE))
+    } else if all_zero(
+        at(short_extend::ZERO_RUN_14),
+        at(short_extend::EXTENSION_METHOD),
+    ) && names_distance(at(short_extend::DISTANCE_REFERENCE))
     {
         at(short_extend::EXTENSION_METHOD)?
     } else {
