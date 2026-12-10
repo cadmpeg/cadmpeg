@@ -1427,8 +1427,9 @@ fn on_edge(
 /// The pcurve of an oriented edge on a NURBS surface: the projection of
 /// its edge curve, from the points of the pcurve `guide`, traced within
 /// `tolerance`. In a direction where the surface is closed or periodic, a
-/// guide whose middle lies outside the domain is moved into it by whole
-/// periods.
+/// guide that lies outside the domain, farther than a seam guide, is moved
+/// by the whole periods that put its middle in the domain, where that shift
+/// leaves more of it in the domain.
 fn projected_nurbs_pcurve(
     surface: &NurbsSurfaceRecord,
     guide: &NurbsCurveRecord<2>,
@@ -1449,11 +1450,16 @@ fn projected_nurbs_pcurve(
             (f64::INFINITY, f64::NEG_INFINITY),
             |(least, most), point| (least.min(point[axis]), most.max(point[axis])),
         );
-        let center = f64::midpoint(least, most);
-        if forms[axis] == Form::Open || high <= low || (low..=high).contains(&center) {
-            0.0
+        if forms[axis] == Form::Open || high <= low {
+            return 0.0;
+        }
+        let period = high - low;
+        let shift = -((f64::midpoint(least, most) - low) / period).floor() * period;
+        let overlap = |shift: f64| (most + shift).min(high) - (least + shift).max(low);
+        if overlap(0.0) < -BOX_MARGIN * period && overlap(shift) > overlap(0.0) {
+            shift
         } else {
-            -((center - low) / (high - low)).floor() * (high - low)
+            0.0
         }
     });
     let in_domain = |uv: [f64; 2]| -> [f64; 2] {
