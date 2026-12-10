@@ -631,7 +631,7 @@ impl<'a> Reader<'a> {
                 .map_err(|_| "a control point is not a CARTESIAN_POINT".to_owned())?;
         }
         let [p0, p1, p2] = points;
-        let mid = [(p0[0] + p2[0]) / 2.0, (p0[1] + p2[1]) / 2.0];
+        let mid = [f64::midpoint(p0[0], p2[0]), f64::midpoint(p0[1], p2[1])];
         let half = ((p2[0] - p0[0]).powi(2) + (p2[1] - p0[1]).powi(2)).sqrt() / 2.0;
         let lift = [mid[0] - p1[0], mid[1] - p1[1]];
         let height = (lift[0] * lift[0] + lift[1] * lift[1]).sqrt();
