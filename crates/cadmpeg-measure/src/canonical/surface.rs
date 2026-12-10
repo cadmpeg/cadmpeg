@@ -684,6 +684,22 @@ impl Chart<'_> {
         }
     }
 
+    /// The point and first partials at `(u, v)`, unless `rejected` rejects
+    /// the point there. A canal then skips the rates of its section.
+    pub(crate) fn partials_unless(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        rejected: impl FnOnce(Point3) -> bool,
+    ) -> Measure<Option<Partials>> {
+        if let Self::Canal(canal) = self {
+            return canal.partials_unless(eval, u, v, rejected);
+        }
+        let partials = self.partials(eval, u, v)?;
+        Ok((!rejected(partials.point)).then_some(partials))
+    }
+
     /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         match self {
