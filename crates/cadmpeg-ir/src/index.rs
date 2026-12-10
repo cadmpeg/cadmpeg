@@ -105,10 +105,11 @@ const UNIVERSE_SHARDS: usize = 4;
 /// multiplication so that the shards hold about as many identities each.
 fn shard_of(identity: &str, count: usize) -> usize {
     let bytes = identity.as_bytes();
-    let tail = &bytes[bytes.len().saturating_sub(8)..];
+    let tail = bytes.len().checked_sub(8).map_or(bytes, |at| &bytes[at..]);
     let mut word = [0_u8; 8];
     word[8 - tail.len()..].copy_from_slice(tail);
-    let mixed = u64::from_le_bytes(word).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+    // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
+    let mixed = u64::from_ne_bytes(word).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
     let shard = u64::try_from(count).map_or(0, |count| (mixed * count) >> 32);
     usize::try_from(shard).unwrap_or(0)
 }
