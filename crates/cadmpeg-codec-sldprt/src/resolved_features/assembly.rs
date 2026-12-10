@@ -128,48 +128,13 @@ pub(crate) fn lanes(
                 body
             }));
             sheet_allowances.extend(allowances);
-            for scale in tails.scales {
+            let scales = super::scale_tail::lane_scales(tails.scales, &lane);
+            for (name, [x, y, z]) in scales {
                 let mut features = histories
                     .iter_mut()
                     .flat_map(|history| &mut history.features)
-                    .filter(|feature| {
-                        feature.input_class.as_deref() == Some("moScale_c")
-                            && scale.name.as_deref() == Some(feature.name.as_str())
-                    });
+                    .filter(|feature| feature.name == name);
                 if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
-                    let [x, y, z] = scale.factors;
-                    feature.properties.insert(
-                        cadmpeg_core::nonblank_literal!("ScaleFactors"),
-                        format!("{x},{y},{z}"),
-                    );
-                }
-            }
-            for history_feature in histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .filter(|feature| feature.input_class.as_deref() == Some("moScale_c"))
-                .map(|feature| feature.name.clone())
-                .collect::<Vec<_>>()
-            {
-                let mut features = histories
-                    .iter_mut()
-                    .flat_map(|history| &mut history.features)
-                    .filter(|feature| {
-                        feature.input_class.as_deref() == Some("moScale_c")
-                            && feature.name == history_feature
-                    });
-                let Some(feature) = features.next().filter(|_| features.next().is_none()) else {
-                    continue;
-                };
-                if feature.properties.contains_key("ScaleFactors") {
-                    continue;
-                }
-                if let Some([x, y, z]) = super::scale_tail::final_factors(
-                    &lane.native_payload,
-                    &lane.classes,
-                    &lane.names,
-                    &feature.name,
-                ) {
                     feature.properties.insert(
                         cadmpeg_core::nonblank_literal!("ScaleFactors"),
                         format!("{x},{y},{z}"),

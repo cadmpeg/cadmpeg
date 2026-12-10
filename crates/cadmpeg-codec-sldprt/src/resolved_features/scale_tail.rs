@@ -4,7 +4,8 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::records::{FeatureInputClass, FeatureInputName};
+use crate::carchive::reader::ScaleTail;
+use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 
 /// The class of the scale feature.
 const SCALE_CLASS: &str = "moScale_c";
@@ -60,6 +61,30 @@ pub(crate) fn final_factors(
     });
     let first = fits.next()?;
     fits.next().is_none().then_some(first)
+}
+
+/// The scale factors of `lane` by feature name: those the archive walk read,
+/// and those of the scale that ends the stream where the walk read none.
+pub(crate) fn lane_scales(
+    walked: Vec<ScaleTail>,
+    lane: &FeatureInputLane,
+) -> Vec<(String, [f64; 3])> {
+    let mut scales = walked
+        .into_iter()
+        .filter_map(|scale| Some((scale.name?, scale.factors)))
+        .collect::<Vec<_>>();
+    if let Some(last) = lane.names.iter().max_by_key(|name| name.offset) {
+        if !scales.iter().any(|(name, _)| *name == last.value) {
+            let tail = final_factors(
+                &lane.native_payload,
+                &lane.classes,
+                &lane.names,
+                &last.value,
+            );
+            scales.extend(tail.map(|factors| (last.value.clone(), factors)));
+        }
+    }
+    scales
 }
 
 #[cfg(test)]

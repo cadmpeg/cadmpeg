@@ -1,4 +1,5 @@
-use super::final_factors;
+use super::{final_factors, lane_scales};
+use crate::carchive::reader::ScaleTail;
 use crate::records::{FeatureInputClass, FeatureInputName};
 
 fn class(name: &str, offset: u64) -> FeatureInputClass {
@@ -90,4 +91,36 @@ fn a_scale_that_is_not_the_last_object_gives_no_factors() {
 fn a_stream_shorter_than_the_tail_gives_no_factors() {
     assert_eq!(read(&[0; 20]), None);
     assert_eq!(read(&[]), None);
+}
+
+fn lane(bytes: Vec<u8>) -> crate::records::FeatureInputLane {
+    let mut lane = crate::test_support::hops::EdgeLane::new().lane();
+    lane.native_payload = bytes.into();
+    lane.classes = vec![class("moExtrusion_c", 3), class("moScale_c", 10)];
+    lane.names = vec![name("Boss", 5), name("Scale1", 20)];
+    lane
+}
+
+#[test]
+fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
+    let lane = lane(stream([0.5, 2.0, 0.5], &[]));
+    assert_eq!(
+        lane_scales(Vec::new(), &lane),
+        vec![("Scale1".to_owned(), [0.5, 2.0, 0.5])]
+    );
+    let walked = ScaleTail {
+        name: Some("Scale1".into()),
+        factors: [3.0; 3],
+    };
+    assert_eq!(
+        lane_scales(vec![walked], &lane),
+        vec![("Scale1".to_owned(), [3.0; 3])]
+    );
+}
+
+#[test]
+fn a_lane_without_a_scale_at_its_end_gives_no_factors() {
+    let mut lane = lane(stream([0.5, 2.0, 0.5], &[]));
+    lane.classes[1] = class("moExtrusion_c", 10);
+    assert_eq!(lane_scales(Vec::new(), &lane), Vec::new());
 }
