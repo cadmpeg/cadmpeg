@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
@@ -122,17 +123,48 @@ fn annotation_after_parameter_uses_its_physical_interval() {
         },
     )
     .unwrap();
-    for (source, parameter_offset, expected) in [
-        ("User Parameter", 0, 0),
-        ("Linear Dimension-2", 0, 0),
-        ("User Parameter", 150, 1),
-        ("User Parameter", 200, 1),
+    let mut later_scope = DesignParameterScope::empty(
+        &format!(
+            "{}:design-parameter-scope#800",
+            crate::ids::native_scope(STREAM)
+        ),
+        DesignFeatureKind::Sketch,
+        9,
+    );
+    later_scope
+        .try_edit(|draft| {
+            draft.byte_offset += 800;
+            draft.kind_offset += 800;
+            draft.feature_ordinal_offset += 800;
+            draft.reference_count_offset += 800;
+            draft.reference_members = crate::records::identity::ReferenceRun::located(vec![
+                crate::records::identity::Located {
+                    value: 9,
+                    offset: 814,
+                },
+            ]);
+            draft.paired_byte_offset += 800;
+        })
+        .unwrap();
+    for (source, parameter_offset, has_later_scope, expected) in [
+        ("User Parameter", 0, false, 0),
+        ("Linear Dimension-2", 0, false, 0),
+        ("User Parameter", 150, false, 1),
+        ("User Parameter", 200, false, 1),
+        ("User Parameter", 0, true, 0),
+        ("Linear Dimension-2", 0, true, 0),
+        ("User Parameter", 150, true, 1),
+        ("User Parameter", 200, true, 1),
     ] {
         let preceding_owner = (source != "User Parameter").then_some(90);
         let mut preceding = parameter(preceding_owner, source, parameter_offset);
         preceding.record_index = 5;
         let native = crate::native::F3dNative {
             design_parameters: vec![preceding, dimension.clone()],
+            design_parameter_scopes: has_later_scope
+                .then(|| later_scope.clone())
+                .into_iter()
+                .collect(),
             design_parameter_owners: vec![owner.clone()],
             design_parameter_companions: vec![companion.clone()],
             design_entity_headers: vec![entity.clone()],
@@ -144,7 +176,11 @@ fn annotation_after_parameter_uses_its_physical_interval() {
             let ctx = crate::validate::Ctx::new(&ir, &native, decode);
             let mut findings = Vec::new();
             super::validate_dimension_annotation_frames(&ctx, &mut findings);
-            assert_eq!(findings.len(), expected, "{source} at {parameter_offset}");
+            assert_eq!(
+                findings.len(),
+                expected,
+                "{source} at {parameter_offset}, later scope: {has_later_scope}"
+            );
         });
     }
 }
