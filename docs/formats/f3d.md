@@ -2381,12 +2381,11 @@ A version-2 `JointOrigin` scope can store its solved frame in a separate placeme
 | 6 | 369 | 60 | 358 |
 | 6 | 391 | 60 | 380 |
 | 8 | 412 | 61 | 401 |
-| 16 | 399 | 69 | 388 |
-| 16 | 421 | 69 | 410 |
+| 16 | 377 + 11·C, `C` from 1 to 4 | 69 | length − 11 |
 
 The 369- and 391-byte carriers store 34 zero bytes after the indexed header, a marked construction-record reference at offset 45, and four zero bytes after that reference. The 412-byte carrier stores 35 zero bytes after the indexed header, a marked construction-record reference at offset 46, and the bytes `00 00 01 00` after that reference. The matrix columns give the axes and the origin in centimetres.
 
-The version-16 placement carrier stores 37 zero bytes after the indexed header, byte `1` at offset 48, a marked construction-record reference at offset 49, and nine zero bytes at offset 60. The 399- and 421-byte forms differ by two 11-byte marked references and store the matrix at offset 69. Their solved matrix includes the Joint Origin offsets and rotation; its origin is in centimetres. A version-16 carrier of another length supplies no solved frame.
+The version-16 placement carrier stores 37 zero bytes after the indexed header, byte `1` at offset 48, a marked construction-record reference at offset 49, nine zero bytes at offset 60, and the matrix at offset 69. It stores a u32 input count `C` at offset 285, and `C` 11-byte marked input references follow the count at offset 289. The carrier length is 377 + 11·C, and the scope backlink is at the carrier length minus 11. `C` is 1 for an origin at a vertex, 2 for an origin at the middle of an edge, the centre of a face or the centre of a circle, 3 for an origin at the intersection of two edges, and 4 for an origin between two planes. The solved matrix includes the Joint Origin offsets and rotation; its origin is in centimetres. A version-16 carrier with `C` outside 1 to 4, or with a length other than 377 + 11·C, supplies no solved frame.
 
 The marked scope reference in an `Assemble` datum envelope identifies its `JointOrigin`. For a carrier-backed `JointOrigin`, the carrier matrix is the solved frame even when the datum envelope stores a different matrix at offset 36.
 

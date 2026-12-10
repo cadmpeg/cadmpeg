@@ -22,12 +22,15 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
         [0.0, 0.0, 1.0, 0.25],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    for (scope_length, carrier_length, construction_reference, suffix, version) in [
-        (315, 369, 45, &[0, 0, 0, 0][..], 6),
-        (398, 391, 45, &[0, 0, 0, 0][..], 6),
-        (403, 412, 46, &[0, 0, 1, 0][..], 8),
-        (355, 399, 49, &[0; 9][..], 16),
-        (403, 421, 49, &[0; 9][..], 16),
+    for (scope_length, carrier_length, construction_reference, suffix, version, admitted) in [
+        (315, 369, 45, &[0, 0, 0, 0][..], 6, true),
+        (398, 391, 45, &[0, 0, 0, 0][..], 6, true),
+        (403, 412, 46, &[0, 0, 1, 0][..], 8, true),
+        (355, 388, 49, &[0; 9][..], 16, true),
+        (355, 399, 49, &[0; 9][..], 16, true),
+        (403, 410, 49, &[0; 9][..], 16, true),
+        (403, 421, 49, &[0; 9][..], 16, true),
+        (403, 432, 49, &[0; 9][..], 16, false),
     ] {
         for (source_kind, label) in [
             ("JointOrigin", None),
@@ -96,8 +99,10 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
                 bytes[at] = 1;
                 bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
             }
+            let inputs = u32::try_from(carrier_length.saturating_sub(377) / 11).unwrap();
             if version == 16 {
                 bytes[start + 48] = 1;
+                bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
             }
             bytes[start + suffix_offset..start + matrix_offset].copy_from_slice(suffix);
             for (index, value) in matrix.into_iter().flatten().enumerate() {
@@ -106,6 +111,10 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
             }
             let records = indexed_record_offsets_for_test(&bytes);
             assert!(direct_joint_origin_frame(&bytes, &records, &scope, &HashMap::new()).is_none());
+            if !admitted {
+                assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
+                continue;
+            }
             let (frame, carrier) =
                 direct_joint_origin_frame(&bytes, &records, &scope, &types).unwrap();
             assert_eq!(carrier.frame_length, u64_from_index(carrier_length));
@@ -137,10 +146,21 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
             assert!(
                 direct_joint_origin_frame(&malformed, &malformed_records, &scope, &types).is_none()
             );
+            let mut unpaired = bytes.clone();
+            unpaired[end..end + 11].fill(0);
+            let unpaired_records = indexed_record_offsets_for_test(&unpaired);
+            assert!(
+                direct_joint_origin_frame(&unpaired, &unpaired_records, &scope, &types).is_none()
+            );
             if version == 16 {
                 bytes[start + 48] = 0;
                 assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
                 bytes[start + 48] = 1;
+                for count in [0, inputs - 1, inputs + 1] {
+                    bytes[start + 285..start + 289].copy_from_slice(&count.to_le_bytes());
+                    assert!(direct_joint_origin_frame(&bytes, &records, &scope, &types).is_none());
+                }
+                bytes[start + 285..start + 289].copy_from_slice(&inputs.to_le_bytes());
             }
             for invalid_byte in [
                 start + 11,
