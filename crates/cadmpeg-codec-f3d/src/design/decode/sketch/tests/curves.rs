@@ -260,9 +260,10 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
         .collect::<Vec<_>>();
     assert_eq!(fixed_losses.len(), 1, "{losses:?}");
+    let scope = crate::ids::native_scope("Design/BulkStream.dat");
     assert!(fixed_losses[0]
         .message
-        .starts_with("1 planar sketch curve(s) in Design/BulkStream.dat"));
+        .starts_with(&format!("1 planar sketch curve(s) in {scope} store")));
 }
 
 #[test]
