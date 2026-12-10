@@ -706,6 +706,7 @@ fn hole_face_selection_reads_the_direct_persistent_identity_envelope() {
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &scope,
         &HashMap::from([(100_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1))]),
+        None,
     )
     .expect("direct Hole face selection");
 
@@ -732,6 +733,52 @@ fn hole_face_selection_reads_the_direct_persistent_identity_envelope() {
     assert_eq!(selection.next_record_index, 104);
     assert_eq!(selection.next_byte_offset, u64_from_index(next_at));
     assert!(selection.historical_face_candidates.is_empty());
+}
+
+#[test]
+fn a_plane_point_carrier_keeps_the_selection_that_its_one_input_names() {
+    let read = |reference_type: u32, input: u64| {
+        let (mut bytes, mut scope, position_at, input_reference_at) = hole_point_stream();
+        let reference_type_at = position_at + 64;
+        bytes[reference_type_at..reference_type_at + 4]
+            .copy_from_slice(&reference_type.to_le_bytes());
+        bytes[input_reference_at + 1..input_reference_at + 9].copy_from_slice(&input.to_le_bytes());
+        push_face_selection(&mut bytes, 100, 246);
+        push_face_selection(&mut bytes, 110, 246);
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = {
+                    let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
+                    values.extend([100, 110]);
+                    crate::records::identity::ReferenceRun::unlocated(values)
+                };
+                draft.layout_fixture_references();
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let construction = exact_hole_construction(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &scope,
+            &HashMap::from([
+                (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+                (100_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
+                (110_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
+            ]),
+        )
+        .expect("hole carrier");
+        let record = |selection: Option<crate::records::feature::hole::DesignHoleFaceSelection>| {
+            selection.map(|selection| selection.record_index)
+        };
+        (
+            record(construction.face_selection),
+            record(construction.plane_selection),
+        )
+    };
+    assert_eq!(read(14, 110), (None, Some(110)));
+    assert_eq!(read(14, 100), (None, Some(100)));
+    assert_eq!(read(19, 110), (None, None));
+    assert_eq!(read(14, 120), (None, None));
 }
 
 const LEGACY: super::ExtentLayout = super::ExtentLayout {

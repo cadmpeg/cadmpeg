@@ -25,6 +25,11 @@ cadmpeg_core::named_optional_field!(
     DesignHoleFaceSelection,
     "face_selection"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_plane_selection,
+    DesignHoleFaceSelection,
+    "plane_selection"
+);
 cadmpeg_core::named_optional_field!(deserialize_secondary_identity, u64, "secondary_identity");
 cadmpeg_core::named_optional_field!(
     deserialize_secondary_identity_offset,
@@ -325,6 +330,10 @@ pub(crate) struct DesignHoleConstruction {
     /// Direct persistent face selection carried by the Hole scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) face_selection: Option<DesignHoleFaceSelection>,
+    /// Direct persistent selection that the one input of a plane-point
+    /// carrier names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plane_selection: Option<DesignHoleFaceSelection>,
     /// Point-data records of the Hole scope, in reference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) locations: Vec<DesignHoleLocation>,
@@ -406,6 +415,11 @@ impl DesignHoleConstruction {
         self.reference_type == HOLE_CARRIER_FACE_POINT
     }
 
+    /// Whether the carrier places the Hole at a point on a construction plane.
+    pub(crate) fn placed_on_plane(&self) -> bool {
+        self.reference_type == HOLE_CARRIER_PLANE_POINT
+    }
+
     /// Drilling vector in model space under the scope's direction control.
     pub(crate) fn drilling_direction(&self, direction_control: u8) -> Option<[f64; 3]> {
         match direction_control {
@@ -470,6 +484,14 @@ struct DesignHoleConstructionWire {
         deserialize_with = "deserialize_face_selection"
     )]
     face_selection: Option<DesignHoleFaceSelection>,
+    /// Direct persistent selection that the one input of a plane-point
+    /// carrier names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_plane_selection"
+    )]
+    plane_selection: Option<DesignHoleFaceSelection>,
     /// Point-data records of the Hole scope, in reference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     locations: Vec<DesignHoleLocation>,
@@ -501,6 +523,7 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
             },
             input_records: wire.input_record_indices.into_iter().zip(wire.input_record_offsets).map(|(value, offset)| Located { value, offset }).collect(),
             face_selection: wire.face_selection,
+            plane_selection: wire.plane_selection,
             locations: wire.locations,
         })
     }
@@ -552,6 +575,8 @@ struct HoleConstructionView<'a> {
     input_record_offsets: InputRecordOffsets<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     face_selection: Option<&'a DesignHoleFaceSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plane_selection: Option<&'a DesignHoleFaceSelection>,
     #[serde(skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
     locations: &'a [DesignHoleLocation],
 }
@@ -576,6 +601,7 @@ impl Serialize for DesignHoleConstruction {
             input_record_indices: InputRecordIndices(&self.input_records),
             input_record_offsets: InputRecordOffsets(&self.input_records),
             face_selection: self.face_selection.as_ref(),
+            plane_selection: self.plane_selection.as_ref(),
             locations: &self.locations,
         }
         .serialize(serializer)
