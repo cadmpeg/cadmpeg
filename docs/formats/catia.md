@@ -1294,8 +1294,8 @@ Increasing allocation references are followed by `00`, exactly
 bit `4+i` is the member orientation, with one denoting forward in the native
 rolling-ball chart. In this group, owned-child and tagged references count
 forward from the end of their frame's allocation. Width-coded and compact
-backward references count backward from its start. A reference must select
-an allocation start.
+backward references count backward from its start. In the forward-only
+partition form, each roster member reference selects an allocation start.
 
 A governing sheet root belongs to its complete logical record source. Its
 allocation header and payload can span physical extents. Allocation counts
