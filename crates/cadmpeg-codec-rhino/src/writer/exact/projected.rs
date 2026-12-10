@@ -37,11 +37,13 @@ const MAX_WEIGHT_HALVINGS: usize = 16;
 /// spans.
 const PIECE_SWEEP: f64 = FRAC_PI_2;
 /// Most halvings of a piece whose control polygon spans more than
-/// [`PIECE_SWEEP`] about the axis.
+/// [`PIECE_SWEEP`] about the axis, or has a control point at or past the
+/// apex of a cone.
 // resource-cap: MAX_SWEEP_HALVINGS = N
 const MAX_SWEEP_HALVINGS: usize = 16;
-/// The distance from the axis, as a fraction of the radius, within which a
-/// control point has no angle about the axis.
+/// The distance from the axis, as a fraction of the support's radius at the
+/// control point, within which the control point has no angle about the
+/// axis.
 const AXIS_CLEARANCE: f64 = 1e-6;
 /// The relative slack within which a piece's pcurve stays in its arc.
 const SPAN_SLACK: f64 = 1e-9;
@@ -262,12 +264,6 @@ impl Projection {
                 .collect(),
             rational: true,
         };
-        if local.poles.iter().any(|pole| {
-            (support.radius * pole[3] + support.slope * pole[2]).partial_cmp(&0.0)
-                != Some(Ordering::Greater)
-        }) {
-            return Err("the edge has a control point at or past the apex of its cone".into());
-        }
         let [lo, hi] = local.domain();
         let mut breaks = vec![lo];
         for knot in &local.knots[local.degree + 1..local.poles.len()] {
@@ -302,8 +298,9 @@ impl Projection {
     }
 
     /// Adds the Bézier piece `poles` over `domain`, starting at the angle
-    /// `start`, halved until each part spans at most [`PIECE_SWEEP`]; the
-    /// angle at its end.
+    /// `start`, halved until each part spans at most [`PIECE_SWEEP`] and has
+    /// each control point on the near side of the apex; the angle at its
+    /// end.
     fn fit(
         &mut self,
         poles: Vec<[f64; 4]>,
@@ -311,12 +308,14 @@ impl Projection {
         start: f64,
         depth: usize,
     ) -> Result<f64, String> {
-        let clearance = AXIS_CLEARANCE * self.radius;
+        let local = |pole: &[f64; 4]| self.radius * pole[3] + self.slope * pole[2];
+        let past_apex = poles
+            .iter()
+            .any(|pole| local(pole).partial_cmp(&0.0) != Some(Ordering::Greater));
         let relative = poles
             .iter()
             .map(|pole| {
-                (pole[0].hypot(pole[1])
-                    > clearance * pole[3] + AXIS_CLEARANCE * self.slope * pole[2])
+                (!past_apex && pole[0].hypot(pole[1]) > AXIS_CLEARANCE * local(pole))
                     .then(|| wrapped(pole[1].atan2(pole[0]) - start))
             })
             .collect::<Option<Vec<_>>>();
@@ -345,10 +344,12 @@ impl Projection {
             }
         }
         if depth >= MAX_SWEEP_HALVINGS {
-            return Err(
+            return Err(if past_apex {
+                "the edge has a piece that keeps a control point at or past the apex of its cone"
+            } else {
                 "the edge has a piece that keeps a control polygon about or through the axis"
-                    .into(),
-            );
+            }
+            .into());
         }
         let (left, right) = split(&poles, 0.5);
         let middle = f64::midpoint(domain[0], domain[1]);

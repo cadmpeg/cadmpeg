@@ -15,6 +15,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, Pcurv
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
@@ -75,7 +76,7 @@ impl Revolved {
                     y: z.cross(x),
                     z,
                     radius: cone.radius().get(),
-                    slope: cone.half_angle().get().tan(),
+                    slope: cone.half_angle().get().portable_tan(),
                     ratio: cone.ratio().get(),
                 })
             }
@@ -299,10 +300,10 @@ fn turns_to(u: f64, target: f64) -> f64 {
 /// Adds to `ir` a degree-1 pcurve for each coedge of each cylinder or cone
 /// face whose coedges carry none, where each coedge runs on a line along a
 /// generator or a circle about the axis at one height, or, on a cylinder or
-/// a cone of circular section, on a NURBS curve. Each pcurve is the parameter line of its edge over the
-/// edge's own range; within a loop each is moved by whole turns of `u` to
-/// start where the previous one ends, and each later loop of the face is
-/// moved by whole turns toward the first. A NURBS edge gets no pcurve in
+/// a cone of circular section, on a NURBS curve. Each pcurve is the
+/// parameter line of its edge over the edge's own range; within a loop each
+/// is moved by whole turns of `u` to start where the previous one ends, and
+/// each later loop of the face is moved by whole turns toward the first. A NURBS edge gets no pcurve in
 /// `ir`: the result holds its exact pcurve in the parameters of the face's
 /// NURBS patch, and the parameter box of that patch. A face with another
 /// edge, an edge without a range, a loop whose traces do not meet or do not
@@ -558,7 +559,8 @@ fn loop_lines(
 /// The trace of `coedge`'s edge: the parameter line where the edge is a
 /// line along a generator or a circle about the axis at one height, checked
 /// against the edge at [`SAMPLES`], or the projection of a NURBS edge onto a
-/// cylinder, which names its reason where it is refused.
+/// cylinder or a cone of circular section, which names its reason where it
+/// is refused.
 fn coedge_trace(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
