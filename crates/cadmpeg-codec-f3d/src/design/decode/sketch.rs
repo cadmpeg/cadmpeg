@@ -4548,6 +4548,9 @@ const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
+/// Base type of the sketch line, the circular curve, and the conic.
+const SKETCH_CURVE_BASE_TYPE: (&str, u32, &str) =
+    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", 9, "Geometry");
 
 /// Geometry grammar selected by a sketch curve's stable type identity and
 /// record version. Dynamic class tags are segment-local table ordinals and do
@@ -4707,7 +4710,6 @@ fn decode_sketch_curve_identities_with_frames(
                 )
             })
             .and_then(|_| planar_curve_tail(payload, geometry_offset));
-        conics += usize::from(matches!(geometry, Some(SketchCurveGeometry::Conic { .. })));
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
@@ -4721,6 +4723,14 @@ fn decode_sketch_curve_identities_with_frames(
         if elliptical_construction == Some(None) {
             ellipses += 1;
         }
+        let conic_construction = geometry
+            .as_ref()
+            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Conic { .. }))
+            .map(|_| conic_curve_construction(bytes, meta, frame));
+        if conic_construction == Some(None) {
+            conics += 1;
+        }
+        let elliptical_construction = elliptical_construction.or(conic_construction);
         let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Conic { .. }) => false,
@@ -4802,7 +4812,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if conics != 0 {
         losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
-            "{conics} conic sketch curve(s) in {stream} keep their construction state unread; each is read as profile geometry."
+            "{conics} conic sketch curve(s) in {stream} do not end with the nested sketch-curve sequence in the form that DR-1243 gives, so they keep their construction state unread and each is read as profile geometry."
         )));
     }
     Ok(out)
@@ -5372,6 +5382,64 @@ pub(crate) fn elliptical_curve_construction(
     let lane = View::u32_le_at(tail, cursor + 7)?;
     match (lane, tail.get(cursor + 11)?) {
         (0 | 1, 1) => Some(lane == 1),
+        _ => None,
+    }
+}
+
+/// Whether the conic in `frame` is construction geometry. The frame ends with
+/// a nested class-member sequence of the sketch-curve base type: the indexed
+/// header with the conic's record index, eight zero bytes, the 42-byte curve
+/// tail of a sketch curve with two point references, and the marked sketch
+/// container reference. The reader admits that sequence with zero pad bytes,
+/// curve and reference flags `0`, the stated values of the tail's other
+/// fields, and a construction flag of `0` or `1`; flag `1` marks construction
+/// geometry. `None` for a frame of another shape.
+fn conic_curve_construction(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    frame: &super::meta::DesignPrimaryFrame<'_>,
+) -> Option<bool> {
+    use crate::layout::sketch_conic_curve_members_head as head;
+    use crate::layout::sketch_item_curve_tail_points as tail;
+
+    if frame.member_end >= frame.end {
+        return None;
+    }
+    let class_tag =
+        super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
+    let (_, base_type) = super::meta::dynamic_type(meta, &class_tag)?;
+    if !base_type
+        .type_guid
+        .as_str()
+        .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
+        || base_type.version != SKETCH_CURVE_BASE_TYPE.1
+        || base_type.module != SKETCH_CURVE_BASE_TYPE.2
+    {
+        return None;
+    }
+    let members = bytes.get(frame.member_end..frame.end)?;
+    let tail_fields = members.get(head::LEN..head::LEN + tail::LEN)?;
+    let container = members.get(head::LEN + tail::LEN..)?;
+    let zero = |run: Option<&[u8]>| run.is_some_and(|run| run.iter().all(|byte| *byte == 0));
+    if !zero(members.get(head::ZERO_RUN..head::LEN))
+        || !zero(tail_fields.get(tail::PAD..tail::CURVE_FLAG_A))
+        || tail_fields.get(tail::CURVE_FLAG_A) != Some(&0)
+        || tail_fields.get(tail::REFERENCE_FLAG_B) != Some(&0)
+        || !zero(tail_fields.get(tail::ZERO_PAIR..tail::CONSTRUCTION_FLAG))
+        || tail_fields.get(tail::MARKER) != Some(&tail::MARKER_VALUE)
+        || !zero(tail_fields.get(tail::ZERO_RUN_4..tail::PROJECTED_MARKER))
+        || tail_fields.get(tail::PROJECTED_MARKER) != Some(&1)
+        || View::f32_le_at(tail_fields, tail::SCALE_A) != Some(tail::SCALE_A_VALUE)
+        || View::f32_le_at(tail_fields, tail::SCALE_B) != Some(tail::SCALE_B_VALUE)
+        || !zero(tail_fields.get(tail::ZERO_RUN_5..))
+        || !marked_u32(container, 0).is_some_and(|(sketch_container, after)| {
+            sketch_container != 0 && container.get(after..) == Some(&[0; 6][..])
+        })
+    {
+        return None;
+    }
+    match View::u32_le_at(tail_fields, tail::CONSTRUCTION_FLAG)? {
+        flag @ (0 | 1) => Some(flag == 1),
         _ => None,
     }
 }
