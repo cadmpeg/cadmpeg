@@ -68,9 +68,9 @@ fn straight(start: [f64; 3], end: [f64; 3]) -> ProfileEdge {
         start: Point3::new(start[0], start[1], start[2]),
         end: Point3::new(end[0], end[1], end[2]),
         middle: Some(Point3::new(
-            (start[0] + end[0]) / 2.0,
-            (start[1] + end[1]) / 2.0,
-            (start[2] + end[2]) / 2.0,
+            f64::midpoint(start[0], end[0]),
+            f64::midpoint(start[1], end[1]),
+            f64::midpoint(start[2], end[2]),
         )),
         spline: None,
     }

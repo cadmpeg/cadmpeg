@@ -129,7 +129,7 @@ fn wire_path_keeps_its_edges_in_chain_order_with_their_witnesses() {
         geometry: EdgeGeometry {
             start: point(from),
             end: point(to),
-            interior: point((from + to) / 2.0),
+            interior: point(f64::midpoint(from, to)),
             tangent: UnitVector3::X_AXIS,
         },
     };
