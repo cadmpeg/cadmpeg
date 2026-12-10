@@ -152,14 +152,21 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
     let mut sketch: Option<SketchId> = None;
     let mut regions = Vec::new();
     let mut picks = BTreeSet::new();
+    let mut faces = Vec::new();
     for source in queries {
         recovery.budget.work(1)?;
-        let [pick] = rows(source, "deterministicIds")? else {
+        let ids = rows(source, "deterministicIds")?;
+        let leaves = query::resolved_leaves(source)?;
+        if ids.is_empty() || ids.len() != leaves.len() {
             return Err(
                 "a sketch-region query needs one boundary description per deterministic region"
                     .into(),
             );
-        };
+        }
+        faces.extend(ids.iter().zip(leaves));
+    }
+    for (pick, resolved) in faces {
+        recovery.budget.work(1)?;
         let pick = pick
             .as_str()
             .filter(|s| !s.is_empty())
@@ -167,7 +174,6 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         if !picks.insert(pick) {
             return Err("the sketch-region selection repeats a deterministic id".into());
         }
-        let resolved = query::resolved(source)?;
         kind(&resolved, "FACE", "IMPRINT")?;
         let native = operation(&resolved, ".imprint")?;
         let sketch_id = id("sketch", native);

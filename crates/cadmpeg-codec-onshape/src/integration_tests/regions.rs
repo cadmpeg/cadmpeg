@@ -2,6 +2,8 @@
 //! Sketch-region boundaries resolved by exact conic intersection and stored tangency.
 #![allow(clippy::indexing_slicing, clippy::panic)]
 use cadmpeg_core::json;
+use cadmpeg_ir::codec::DecodeResult;
+use serde_json::Value;
 
 use super::projection::replace_query;
 use crate::reader::query;
@@ -184,10 +186,11 @@ fn an_arc_whose_end_angle_is_below_its_start_bounds_a_region() {
     review::validate(result);
 }
 
-// Two overlapping squares of 4 mm side. The second is offset by 2 mm along both axes, and the
-// selected region is the square where they overlap. Each boundary edge of that region is a line
-// of one square that the other square trims at an `INTERSECT` vertex.
-fn overlap_square(response: &mut serde_json::Value, reach: f64) {
+// Two overlapping squares of 4 mm side. The second is offset by 2 mm along both axes. The
+// faces are the square where they overlap and the part of the first square outside it. Each
+// boundary edge on a line that the other square cuts carries `INTERSECT` vertices; `reach` is
+// the length of the first square's right side.
+fn overlap_faces(response: &mut Value, reach: f64) -> [Value; 2] {
     let line = |name: &str, point: [f64; 2], direction: [f64; 2], length: f64| {
         json!({"btType":"BTMSketchCurveSegment-155","entityId":name,"startParam":0.0,"endParam":length,
         "geometry":{"btType":"BTCurveGeometryLine-117","pntX":point[0],"pntY":point[1],
@@ -204,8 +207,8 @@ fn overlap_square(response: &mut serde_json::Value, reach: f64) {
         line("b_top", [0.006, 0.006], [-1.0, 0.0], 0.004),
         line("b_left", [0.002, 0.006], [0.0, -1.0], 0.004),
     ]);
-    let mut query = query::resolved(selected(response)).unwrap();
-    let operation = query["operationId"][0]
+    let template = query::resolved(selected(response)).unwrap();
+    let operation = template["operationId"][0]
         .as_str()
         .unwrap()
         .strip_suffix(".imprint")
@@ -220,25 +223,39 @@ fn overlap_square(response: &mut serde_json::Value, reach: f64) {
         "operationId":[format!("{operation}.imprint")],
         "derivedFrom":[source(own),source(other)]},side])
     };
-    let edge = |own: &str, first: &str, second: &str| {
-        json!([{"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
-        "operationId":[format!("{operation}.imprint")],"derivedFrom":source(own),
-        "disambiguationData":[{"disambiguationType":"TOPOLOGY",
-        "entities":[vertex(own, first, -1), vertex(own, second, 1)]}]},1])
+    let edge = |own: &str, ends: Option<[&str; 2]>, side: i64| {
+        let mut edge = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
+        "operationId":[format!("{operation}.imprint")],"derivedFrom":source(own)});
+        if let Some([first, second]) = ends {
+            edge["disambiguationData"] = json!([{"disambiguationType":"TOPOLOGY",
+            "entities":[vertex(own, first, -1), vertex(own, second, 1)]}]);
+        }
+        json!([edge, side])
     };
-    query["disambiguationData"][0]["entities"] = json!([
-        edge("b_bottom", "b_left", "a_right"),
-        edge("a_right", "b_bottom", "a_top"),
-        edge("a_top", "a_right", "b_left"),
-        edge("b_left", "a_top", "b_bottom"),
-    ]);
-    replace_query(selected(response), &query);
+    let face = |edges: Vec<Value>| {
+        let mut face = template.clone();
+        face["disambiguationData"][0]["entities"] = json!(edges);
+        face
+    };
+    [
+        face(vec![
+            edge("b_bottom", Some(["b_left", "a_right"]), 1),
+            edge("a_right", Some(["b_bottom", "a_top"]), 1),
+            edge("a_top", Some(["a_right", "b_left"]), 1),
+            edge("b_left", Some(["a_top", "b_bottom"]), 1),
+        ]),
+        face(vec![
+            edge("a_bottom", None, 1),
+            edge("a_right", Some(["a_bottom", "b_bottom"]), 1),
+            edge("b_bottom", Some(["b_left", "a_right"]), -1),
+            edge("b_left", Some(["a_top", "b_bottom"]), -1),
+            edge("a_top", Some(["b_left", "a_left"]), 1),
+            edge("a_left", None, 1),
+        ]),
+    ]
 }
 
-#[test]
-fn lines_trimmed_at_intersections_bound_a_region_of_whole_pieces() {
-    let bytes = changed(|response| overlap_square(response, 0.004));
-    let result = review::decode(&bytes);
+fn assert_region_picks(result: &DecodeResult, outer_lengths: &[usize]) {
     assert!(
         !result
             .report()
@@ -249,21 +266,38 @@ fn lines_trimmed_at_intersections_bound_a_region_of_whole_pieces() {
         result.report().losses
     );
     let pad = review::design_operation(result.ir(), "raised-plate");
-    let target = &pad["value"]["profile"]["picks"]["value"][0]["target"];
-    assert_eq!(
-        target["kind"],
-        "sketch_region",
-        "{pad} {:?}",
-        result.report().losses
-    );
-    let outer = target["value"]["region"]["outer"].as_array().unwrap();
-    assert_eq!(outer.len(), 4);
-    for usage in outer {
-        assert_eq!(usage["fragment"]["count"], 2, "{usage}");
-    }
-    let mut entities: Vec<_> = outer
+    let picks = pad["value"]["profile"]["picks"]["value"]
+        .as_array()
+        .unwrap();
+    let lengths: Vec<_> = picks
+        .iter()
+        .map(|pick| {
+            assert_eq!(pick["target"]["kind"], "sketch_region", "{pad}");
+            pick["target"]["value"]["region"]["outer"]
+                .as_array()
+                .unwrap()
+                .len()
+        })
+        .collect();
+    assert_eq!(lengths, outer_lengths, "{pad}");
+}
+
+#[test]
+fn lines_trimmed_at_intersections_bound_a_region_of_whole_pieces() {
+    let bytes = changed(|response| {
+        let [overlap, _] = overlap_faces(response, 0.004);
+        replace_query(selected(response), &overlap);
+    });
+    let result = review::decode(&bytes);
+    assert_region_picks(&result, &[4]);
+    let pad = review::design_operation(result.ir(), "raised-plate");
+    let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+    let mut entities: Vec<_> = region["outer"]
+        .as_array()
+        .unwrap()
         .iter()
         .map(|usage| {
+            assert_eq!(usage["fragment"]["count"], 2, "{usage}");
             usage["entity"]
                 .as_str()
                 .unwrap()
@@ -274,16 +308,53 @@ fn lines_trimmed_at_intersections_bound_a_region_of_whole_pieces() {
         .collect();
     entities.sort_unstable();
     assert_eq!(entities, ["a_right", "a_top", "b_bottom", "b_left"]);
-    assert!(target["value"]["region"]["holes"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
+    assert!(region["holes"].as_array().is_none_or(Vec::is_empty));
+    review::validate(result);
+}
+
+#[test]
+fn one_query_that_unions_trimmed_regions_selects_each_of_them() {
+    let bytes = changed(|response| {
+        let faces = overlap_faces(response, 0.004);
+        let query = selected(response);
+        query["deterministicIds"] = json!(["first", "second"]);
+        replace_query(query, &json!({"queryType":"UNION","subqueries":faces}));
+    });
+    let result = review::decode(&bytes);
+    assert_region_picks(&result, &[4, 6]);
+    review::validate(result);
+}
+
+#[test]
+fn a_union_with_fewer_deterministic_ids_than_regions_refuses_the_selection() {
+    let bytes = changed(|response| {
+        let faces = overlap_faces(response, 0.004);
+        let query = selected(response);
+        query["deterministicIds"] = json!(["first"]);
+        replace_query(query, &json!({"queryType":"UNION","subqueries":faces}));
+    });
+    let result = review::decode(&bytes);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(
+                |loss| loss.code.to_string() == "onshape/history.not-supported"
+                    && loss.message.contains("one boundary description")
+            ),
+        "{:?}",
+        result.report().losses
+    );
     review::validate(result);
 }
 
 #[test]
 fn a_line_trim_vertex_that_misses_its_partner_segment_refuses_the_region() {
-    // The first square's right side stops short of the line that trims the second square.
-    let bytes = changed(|response| overlap_square(response, 0.001));
+    let bytes = changed(|response| {
+        let [overlap, _] = overlap_faces(response, 0.001);
+        replace_query(selected(response), &overlap);
+    });
     let result = review::decode(&bytes);
     assert!(
         result
@@ -296,6 +367,74 @@ fn a_line_trim_vertex_that_misses_its_partner_segment_refuses_the_region() {
             ),
         "{:?}",
         result.report().losses
+    );
+    review::validate(result);
+}
+
+// A square plate with a round hole. One query unions the plate face, which keeps the hole, and
+// the face of the disc that fills it.
+#[test]
+fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
+    let bytes = changed(|response| {
+        response["features"][0]["constraints"] = json!([]);
+        response["features"][0]["entities"] = json!([
+            {"btType":"BTMSketchCurveSegment-155","entityId":"bottom","startParam":0.0,"endParam":0.01,
+                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}},
+            {"btType":"BTMSketchCurveSegment-155","entityId":"right","startParam":0.0,"endParam":0.01,
+                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.0,"dirX":0.0,"dirY":1.0}},
+            {"btType":"BTMSketchCurveSegment-155","entityId":"top","startParam":0.0,"endParam":0.01,
+                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.01,"dirX":-1.0,"dirY":0.0}},
+            {"btType":"BTMSketchCurveSegment-155","entityId":"left","startParam":0.0,"endParam":0.01,
+                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.01,"dirX":0.0,"dirY":-1.0}},
+            {"btType":"BTMSketchCurve-4","entityId":"hole","geometry":{
+                "btType":"BTCurveGeometryCircle-115","xCenter":0.005,"yCenter":0.005,
+                "radius":0.002,"xDir":1.0,"yDir":0.0}},
+        ]);
+        let template = query::resolved(selected(response)).unwrap();
+        let operation = template["operationId"][0]
+            .as_str()
+            .unwrap()
+            .strip_suffix(".imprint")
+            .unwrap()
+            .to_owned();
+        let edge = |name: &str, side: i64| {
+            json!([{"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
+            "operationId":[format!("{operation}.imprint")],
+            "derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
+            "operationId":[format!("{operation}.wireOp")],"sketchEntityId":name}},side])
+        };
+        let face = |edges: Vec<Value>| {
+            let mut face = template.clone();
+            face["disambiguationData"][0]["entities"] = json!(edges);
+            face
+        };
+        let faces = [
+            face(vec![
+                edge("bottom", 1),
+                edge("right", 1),
+                edge("top", 1),
+                edge("left", 1),
+                edge("hole", -1),
+            ]),
+            face(vec![edge("hole", 1)]),
+        ];
+        let query = selected(response);
+        query["deterministicIds"] = json!(["plate", "disc"]);
+        replace_query(query, &json!({"queryType":"UNION","subqueries":faces}));
+    });
+    let result = review::decode(&bytes);
+    let pad = review::design_operation(result.ir(), "raised-plate");
+    assert_region_picks(&result, &[4, 1]);
+    let picks = pad["value"]["profile"]["picks"]["value"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        picks[0]["target"]["value"]["region"]["holes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{pad}"
     );
     review::validate(result);
 }
