@@ -1006,14 +1006,14 @@ fn mixed_current_and_absent_edges_of_one_producer_are_generated_references() {
     );
 }
 
-fn partial_45_46() -> Option<Edges> {
-    Some(Edges::Partial {
+fn partial_45_46() -> Edges {
+    Edges::Partial {
         ids: vec![45, 46],
         native: cadmpeg_core::text::NonBlankString::new(
             "creo:allfeatur:edgs_affected#10:45,46".to_owned(),
         )
         .expect("record"),
-    })
+    }
 }
 
 #[test]
@@ -1022,7 +1022,7 @@ fn mixed_edges_with_no_curve_row_for_the_absent_one_keep_the_edges_the_body_hold
     scan.curves.topology_rows.truncate(1);
     assert_eq!(
         feature_edge_selection_with_service(&scan, &edge_45_only(), 10),
-        partial_45_46()
+        Some(partial_45_46())
     );
 }
 
