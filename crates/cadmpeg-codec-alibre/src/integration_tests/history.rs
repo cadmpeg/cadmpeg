@@ -356,7 +356,10 @@ fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
             "{name}"
         );
         assert!(
-            has_loss(&result, AlibreLossCode::HistoryVariableFilletDirectionAssumed),
+            has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
             "{name}"
         );
         let stations = variable_fillet_stations(ir);
