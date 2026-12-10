@@ -110,6 +110,10 @@ pub(crate) enum F3dLossCode {
     WorkPlaneInferredAxisAssumed,
     /// A work plane states no relation for its construction.
     WorkPlaneConstructionUnread,
+    /// A work plane withholds the three-point construction of its placement
+    /// because no checked resolution of its three vertices or no solved frame
+    /// of its placement holds it.
+    WorkPlaneThreePointUnchecked,
     /// An offset work plane states its offset but not the plane it offsets.
     WorkPlaneOffsetParentUnread,
     /// A work plane states the roles of its inputs from its placement rule
@@ -1373,6 +1377,7 @@ impl F3dLossCode {
             Self::WorkPlaneFrameUnbound => "work-plane.frame-unbound",
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
+            Self::WorkPlaneThreePointUnchecked => "work-plane.three-point-unchecked",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
@@ -2315,6 +2320,7 @@ impl F3dLossCode {
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
+            | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
@@ -3046,6 +3052,7 @@ impl F3dLossCode {
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
+            | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
@@ -3601,6 +3608,7 @@ mod tests {
                 "work-plane.frame-unbound",
                 "work-plane.inferred-axis-assumed",
                 "work-plane.construction-unread",
+                "work-plane.three-point-unchecked",
                 "work-plane.offset-parent-unread",
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",

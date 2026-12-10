@@ -135,8 +135,9 @@ impl Writer<'_> {
     /// meshed on the way.
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
         self.mesh_ahead(body);
+        let display = self.mesh_options(body);
         self.tessellator
-            .set_options(super::brep::pcurve_options(&self.index, body));
+            .set_options(super::brep::pcurve_options(&self.index, display));
         let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
         else {
             return (None, FaceMeshes::new());
@@ -183,12 +184,23 @@ impl Writer<'_> {
             if total > 0 && total >= target {
                 break;
             }
-            let faces = records::export_meshed(self.ir, &self.index, next);
+            let meshed = records::export_meshed(self.ir, &self.index, next);
+            let faces: Vec<_> = meshed.iter().map(|(face, _)| *face).collect();
             let fallback = self.fallback_meshed(next, &faces);
             total += faces.len();
             bodies.insert(&next.id, faces.len());
-            batches.push((faces, super::brep::pcurve_options(&self.index, next)));
-            batches.push((fallback, super::brep::mesh_options(&self.index, next)));
+            let used = |use_: records::DerivedUse| -> Vec<_> {
+                meshed
+                    .iter()
+                    .filter(|(_, derived)| *derived == use_)
+                    .map(|(face, _)| *face)
+                    .collect()
+            };
+            let display = self.mesh_options(next);
+            let pcurves = super::brep::pcurve_options(&self.index, display);
+            batches.push((used(records::DerivedUse::Trim), pcurves));
+            batches.push((used(records::DerivedUse::Guide), display));
+            batches.push((fallback, display));
         }
         let taken = bodies.remove(&body.id).unwrap_or_default();
         self.ahead = Ahead { bodies, taken };
