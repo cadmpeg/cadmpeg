@@ -905,7 +905,7 @@ pub(super) fn emit_topology(
                 }
             }
         }
-        if param_range.is_none() && synthesized_start && !stored_trim {
+        if param_range.is_none() && synthesized_start && !stored_trim && start == end {
             param_range = curve
                 .as_ref()
                 .and_then(|carrier| curve_indices.get(carrier).copied())

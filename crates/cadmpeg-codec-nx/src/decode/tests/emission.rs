@@ -395,9 +395,67 @@ fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
     stream.extend(trim);
     let ir = decode_with_null_vertex_fin(stream);
     let edge = ir.geometry.edges.first().expect("closed edge");
-    assert!(edge
-        .start()
-        .is_some_and(|start| start.as_str().contains("closed-edge")));
+    let start = edge.start().expect("closed edge start");
+    assert!(start.as_str().contains("closed-edge"));
+    assert_eq!(edge.end(), Some(start));
+    let position = vertex_position(&ir, start);
+    assert!(position.x.abs() < 1e-9 && (position.y - 10.0).abs() < 1e-9 && position.z.abs() < 1e-9);
+    assert_ne!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, std::f64::consts::TAU])
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+fn vertex_position(
+    ir: &cadmpeg_ir::document::CadIr,
+    vertex: &cadmpeg_ir::ids::VertexId,
+) -> cadmpeg_ir::math::Point3 {
+    let point = &ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|candidate| &candidate.id == vertex)
+        .expect("vertex")
+        .point;
+    ir.geometry
+        .points
+        .iter()
+        .find(|candidate| &candidate.id == point)
+        .expect("vertex point")
+        .position()
+        .get()
+}
+
+#[test]
+fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
+    let mut stream = circle_topology_partition_stream();
+    let fin = stream
+        .windows(4)
+        .position(|window| window == [0, 17, 0, 7])
+        .expect("fin record");
+    put_ref(&mut stream, fin + 14, 20);
+    let point = stream
+        .windows(4)
+        .position(|window| window == [0, 29, 0, 11])
+        .expect("vertex point");
+    put_vec3(&mut stream, point + 16, [-0.01, 0.0, 0.0]);
+    let mut partner = record(17, 23);
+    put_ref(&mut partner, 2, 20);
+    put_ref(&mut partner, 6, 1);
+    put_ref(&mut partner, 8, 1);
+    put_ref(&mut partner, 10, 1);
+    put_ref(&mut partner, 12, 10);
+    put_ref(&mut partner, 14, 7);
+    put_ref(&mut partner, 16, 8);
+    put_ref(&mut partner, 18, 12);
+    partner[22] = b'-';
+    stream.extend(partner);
+    let ir = decode_with_null_vertex_fin(stream);
+    let edge = ir.geometry.edges.first().expect("closed edge");
+    assert_ne!(edge.start(), edge.end());
     assert_ne!(
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
