@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::*;
+use super::NativeReason;
+use crate::design::ParameterValue;
+use crate::feature::operation::{operands::FaceRead, Operation};
+use crate::feature::{
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily,
+};
+use crate::pmdc::PmDcReference;
+use cadmpeg_ir::scalar::Length;
 
 pub(super) fn operation<'a>(
     source: &PmDcFeature,
