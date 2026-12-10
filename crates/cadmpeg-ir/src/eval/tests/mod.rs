@@ -86,6 +86,7 @@ mod local_pole_terms;
 mod model_index;
 mod overflowing_arms;
 mod overflowing_curve_arms;
+mod partial_orders;
 mod pcurves;
 mod procedural_curves;
 mod ruled_sum;
