@@ -52,6 +52,12 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+/// A hash map of the decode's own tables, under the fast deterministic
+/// hasher of [`cadmpeg_ir::index`].
+pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+/// A hash set of the decode's own tables; see [`FastMap`].
+pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 use self::annotations::{
     charge_annotation_records, emit_annotation_records, emit_unknown_annotation_records,
     AnnotationRecord,
@@ -404,12 +410,12 @@ struct Carriers {
     procedural_support_sources: Vec<(i64, SurfaceId)>,
     /// Source record indices of synthetic procedural surface curves.
     procedural_curve_child_sources: Vec<(i64, CurveId)>,
-    surface_geo: HashMap<i64, SurfaceGeometry>,
-    procedural_surface_defs: HashMap<i64, DecodedProceduralSurface>,
-    curve_geo: HashMap<i64, CurveGeometry>,
-    procedural_curve_defs: HashMap<i64, ProceduralCurveSource>,
-    pcurve_geo: HashMap<PcurveRecordIndex, PcurveGeometry>,
-    pcurve_parameter_ranges: HashMap<CoedgeRecordIndex, [f64; 2]>,
+    surface_geo: FastMap<i64, SurfaceGeometry>,
+    procedural_surface_defs: FastMap<i64, DecodedProceduralSurface>,
+    curve_geo: FastMap<i64, CurveGeometry>,
+    procedural_curve_defs: FastMap<i64, ProceduralCurveSource>,
+    pcurve_geo: FastMap<PcurveRecordIndex, PcurveGeometry>,
+    pcurve_parameter_ranges: FastMap<CoedgeRecordIndex, [f64; 2]>,
 }
 
 /// Record indices reached from kept faces by the shell/loop/coedge walk,
@@ -418,28 +424,28 @@ struct Carriers {
 #[derive(Default)]
 pub struct Reachable {
     /// Face slots admitted by the face pass.
-    pub faces: HashSet<i64>,
-    loops: HashSet<i64>,
-    coedges: HashSet<i64>,
-    edges: HashSet<i64>,
-    vertices: HashSet<i64>,
-    points: HashSet<i64>,
-    surfaces: HashSet<i64>,
-    curves: HashSet<i64>,
-    pcurves: HashSet<i64>,
-    unknown_surface_records: HashSet<i64>,
+    pub faces: FastSet<i64>,
+    loops: FastSet<i64>,
+    coedges: FastSet<i64>,
+    edges: FastSet<i64>,
+    vertices: FastSet<i64>,
+    points: FastSet<i64>,
+    surfaces: FastSet<i64>,
+    curves: FastSet<i64>,
+    pcurves: FastSet<i64>,
+    unknown_surface_records: FastSet<i64>,
     /// Cached spline surfaces whose construction is undecoded, with the fit
     /// tolerance stored after the cache in millimetres.
-    cached_unknown_procedural_surfaces: HashMap<i64, Option<f64>>,
-    undecoded_carriers: HashSet<i64>,
+    cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
+    undecoded_carriers: FastSet<i64>,
 }
 
 /// Wire-edge and free-vertex reachability collected per shell during the
 /// topology walk, consumed when emitting shell containers.
 #[derive(Default)]
 pub struct WireShellTopology {
-    wire_edges_by_shell: HashMap<i64, Vec<i64>>,
-    free_vertices_by_shell: HashMap<i64, Vec<i64>>,
+    wire_edges_by_shell: FastMap<i64, Vec<i64>>,
+    free_vertices_by_shell: FastMap<i64, Vec<i64>>,
     saved_free_edges: Vec<i64>,
 }
 
@@ -885,10 +891,10 @@ fn decode_graph(
     Ok(out)
 }
 
-fn inherited_attribute_target(
+fn inherited_attribute_target<S: std::hash::BuildHasher>(
     mut owner: i64,
     by_index: &HashMap<i64, &Record>,
-    targets: &HashMap<i64, AttributeTarget>,
+    targets: &HashMap<i64, AttributeTarget, S>,
 ) -> Option<AttributeTarget> {
     for _ in 0..=by_index.len() {
         if let Some(target) = targets.get(&owner) {
