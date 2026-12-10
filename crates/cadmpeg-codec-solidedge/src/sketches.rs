@@ -53,10 +53,60 @@ pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
 pub(crate) const PROFILE_AFTER_NAME: usize = 72;
 /// The same offset for a hole, a flange and a fast pattern.
 pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = 68;
-/// Bytes from the end of a function name to the section profile identifier of
-/// a swept protrusion (§5.3). The profile at [`PROFILE_AFTER_NAME`] is its
-/// path.
-pub(crate) const SWEEP_SECTION_AFTER_NAME: usize = 104;
+/// Bytes of the header that precedes each list of profile identifiers of a
+/// swept protrusion: a flag word, the entry count, and a flag word (§5.3).
+const SWEEP_LIST_HEADER: usize = 12;
+/// Bytes from the start of a list header to its entry count.
+const SWEEP_LIST_COUNT_AT: usize = 4;
+/// Bytes of one list entry: the profile identifier and the 16-byte class
+/// identifier of the profile.
+const SWEEP_LIST_ENTRY: usize = 20;
+
+/// The profile identifiers of a swept protrusion: the trace curves, which are
+/// the path and then its guide curves, and the section profiles.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SweepProfiles {
+    pub(crate) traces: Vec<u32>,
+    pub(crate) sections: Vec<u32>,
+}
+
+/// The entries of the list whose header starts at `at`, and the offset after
+/// the list. `None` where the stored block is too short to hold the list.
+fn sweep_list(bytes: &[u8], at: usize) -> Option<(Vec<u32>, usize)> {
+    let count = usize::try_from(View::u32_le_at(
+        bytes,
+        at.checked_add(SWEEP_LIST_COUNT_AT)?,
+    )?)
+    .ok()?;
+    let first = at.checked_add(SWEEP_LIST_HEADER)?;
+    let next = first.checked_add(count.checked_mul(SWEEP_LIST_ENTRY)?)?;
+    if next > bytes.len() {
+        return None;
+    }
+    let mut ids = Vec::new();
+    for index in 0..count {
+        ids.push(View::u32_le_at(
+            bytes,
+            first.checked_add(index.checked_mul(SWEEP_LIST_ENTRY)?)?,
+        )?);
+    }
+    Some((ids, next))
+}
+
+/// The profile lists of a swept protrusion whose function name ends at `end`
+/// (§5.3). `None` where the stored block is too short to hold them.
+pub(crate) fn sweep_profiles(object: &Object<'_>, end: usize) -> Option<SweepProfiles> {
+    let header = end
+        .checked_add(PROFILE_AFTER_NAME)?
+        .checked_sub(SWEEP_LIST_HEADER)?;
+    let (traces, next) = sweep_list(object.bytes, header)?;
+    let (sections, _) = sweep_list(object.bytes, next)?;
+    Some(SweepProfiles { traces, sections })
+}
+
+/// The function of a swept protrusion, whose profiles are two lists (§5.3).
+pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
+
 /// The function of a lofted protrusion.
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 /// Bytes between the section profile identifiers of a lofted protrusion
@@ -91,7 +141,6 @@ fn profile_offsets(function: &str) -> &'static [usize] {
         | "JMCutoutFunction"
         | "JMRevolvedProtrusionFunction"
         | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
-        "JMMultiSweepProtrusionFunction" => &[PROFILE_AFTER_NAME, SWEEP_SECTION_AFTER_NAME],
         "JMHoleFunction" | "JMFlangeFunction" | "JMFastPatternFunction" => {
             &[PROFILE_AFTER_NAME_SHORT]
         }
@@ -435,6 +484,17 @@ fn profile_words(
     let Some((function, end)) = function_span(object) else {
         return Vec::new();
     };
+    if function == SWEEP_FUNCTION {
+        return match sweep_profiles(object, end) {
+            Some(lists) => lists
+                .traces
+                .into_iter()
+                .chain(lists.sections)
+                .map(Ok)
+                .collect(),
+            None => vec![Err(())],
+        };
+    }
     if function == LOFT_FUNCTION {
         let mut words = loft_section_words(cluster, types, object, end);
         let sections = words.iter().filter(|word| word.is_ok()).count();
