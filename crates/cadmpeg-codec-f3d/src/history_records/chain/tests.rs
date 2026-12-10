@@ -1552,22 +1552,42 @@ fn linear_history(len: usize) -> AsmHistory {
 }
 
 #[test]
-fn a_long_history_keeps_held_and_latest_materializations() {
+fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
     let short = linear_history(8);
     for state in short.states() {
         assert!(short.topology(state).is_some());
     }
     assert_eq!(short.materialized_state_count(), 8);
 
-    let long = linear_history(crate::history::KEEP_MATERIALIZED_MAX_STATES + 8);
+    let len = crate::history::KEEP_MATERIALIZED_MAX_STATES + 8;
+    let checkpoints = len.div_ceil(CHECKPOINT_SPACING);
+    let long = linear_history(len);
     let first = long.topology(&long.states()[0]).unwrap();
     for (index, state) in long.states().iter().enumerate() {
         assert_eq!(long.topology(state).unwrap().bodies.len(), index + 1);
     }
-    // The held first state and the four latest stay materialized.
-    assert_eq!(long.materialized_state_count(), 5);
+    // The checkpoints, among them the held first state, and the four latest
+    // stay materialized.
+    assert_eq!(
+        long.materialized_state_count(),
+        checkpoints + RECENT_TOPOLOGIES
+    );
     assert!(Arc::ptr_eq(
         &first,
         &long.topology(&long.states()[0]).unwrap()
     ));
+
+    // Building the newest state first keeps the checkpoints it passes.
+    let fresh = linear_history(len);
+    assert_eq!(
+        fresh
+            .topology(&fresh.states()[len - 1])
+            .unwrap()
+            .bodies
+            .len(),
+        len
+    );
+    assert_eq!(fresh.materialized_state_count(), checkpoints + 1);
+    let middle = fresh.topology(&fresh.states()[len / 2]).unwrap();
+    assert_eq!(middle.bodies.len(), len / 2 + 1);
 }
