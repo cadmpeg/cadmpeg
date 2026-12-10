@@ -1225,11 +1225,7 @@ fn entries<'a>(
                 .get(name.as_str())
                 .and_then(|properties| properties.get("EquationId"))
                 .map(String::as_str);
-            let text = if owner.is_none() {
-                without_own_name(text, &[Some(name.as_str()), alias])
-            } else {
-                text
-            };
+            let text = without_own_name(text, &[Some(name.as_str()), alias]);
             let Some(key) = NonBlankString::new(name) else {
                 continue;
             };
@@ -1266,7 +1262,7 @@ fn entries<'a>(
     Ok((entries, outside))
 }
 
-/// A global variable's text that is one literal followed by its own name
+/// A dimension's text that is one literal followed by its own name
 /// (`0.13Port1 C`, `15°"Lg (E)"`) is that literal: the name states the
 /// dimension, not a reference to it. `names` are the names the dimension
 /// answers to, compared in any letter case, bare or double-quoted. A text
@@ -1550,9 +1546,17 @@ fn read(
                 } else if let Some(kind) = bound {
                     (kind.clone(), None)
                 } else {
+                    // A stored text is the dimension's raw text; where that
+                    // text ended in the dimension's own name, it is not its value.
+                    let named = feature
+                        .parameters
+                        .get(name)
+                        .is_some_and(|raw| raw.trim() != text.trim());
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-                        decoded.native_cache(&entry.id, name, bare),
+                        decoded
+                            .native_cache(&entry.id, name, bare)
+                            .filter(|value| !(named && matches!(value, ParameterValue::Text(_)))),
                     )
                 }
             }

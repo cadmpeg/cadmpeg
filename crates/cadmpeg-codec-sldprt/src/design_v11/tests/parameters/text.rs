@@ -3,27 +3,31 @@
 
 use super::*;
 
+/// A sketch dimension's text that is its value followed by its own name is
+/// that value; the name is no reference.
 #[test]
-fn plain_text_containing_a_parameter_name_is_not_a_reference() {
-    use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::design::units::ValueKind;
-
+fn a_sketch_dimension_text_that_ends_in_its_own_name_is_its_value() {
     let ir = part_with_history(
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature" id="7">
             <Dimension Name="Dia">4Dia</Dimension>
             <Dimension Name="Head Dia">8Head Dia</Dimension>
+            <Dimension Name="Four">4</Dimension>
+            <Dimension Name="Eight">8</Dimension>
         </Sketch></Keywords>"#,
         &[],
     );
-    let parameter = parameter_named(&ir, "Head Dia");
-    assert_eq!(parameter.kind, Some(ValueKind::Text));
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Text("8Head Dia".into()))
-    );
-    let expression = expression_json(parameter);
-    assert_eq!(expression["value"]["text"], "\"8Head Dia\"");
-    assert_eq!(expression["value"]["refs"], cadmpeg_core::json!([]));
+    for (name, plain) in [("Dia", "Four"), ("Head Dia", "Eight")] {
+        let parameter = parameter_named(&ir, name);
+        let expected = parameter_named(&ir, plain);
+        assert_eq!(parameter.kind, expected.kind, "{name}");
+        assert_eq!(parameter.value, expected.value, "{name}");
+        assert!(
+            !expression_json(parameter)
+                .to_string()
+                .contains("\"target\""),
+            "{name}"
+        );
+    }
     assert_no_design_findings(&ir);
 }
 
