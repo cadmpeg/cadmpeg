@@ -7023,6 +7023,18 @@ pub(crate) mod surface_extend_scope_prologue {
     pub(crate) const DISTANCE_REFERENCE: usize = 33;
 }
 
+/// Byte offsets for the `surface_extend_short_prologue` record.
+///
+/// Spec §3.1. Record length 40 B.
+pub(crate) mod surface_extend_short_prologue {
+    /// Offset of `zero_run_14` (`bytes[14]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_14: usize = 11;
+    /// Offset of `extension_method` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENSION_METHOD: usize = 25;
+    /// Offset of `distance_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const DISTANCE_REFERENCE: usize = 29;
+}
+
 /// Byte offsets for the `surface_untrim_prologue` record.
 ///
 /// Spec §3.1. Record length 25 B.

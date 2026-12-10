@@ -128,7 +128,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Save a Sketch and a Revolve that selects its closed region. Add a curve that divides the region after the Revolve. Save again, then edit the Revolve and select both resulting faces. Compare the counted member lists and persistent curve identities across the three saves.
 
-**Note.** The arc-bridge reading precedes the later-curve boundary reading. A Revolve whose counted list matches no walk, and which no certificate settles, takes the one atomic face that holds every named curve, when every other boundary curve has an identity above every named identity or has tail marker `1`, at least one such curve has the higher identity, and the face has no island. A neighbouring face across a higher-identity curve that holds a named curve joins the selection as a further region when named curves, higher-identity curves and tail marker `1` curves bound it and it has no island; any other such neighbour leaves the selection native. The reading carries `feature.profile-later-curve-boundary-assumed`.
+**Note.** The arc-bridge reading precedes the later-curve boundary reading. A Revolve whose counted list matches no walk, and which no certificate settles, takes the one atomic face that holds every named curve, when every other boundary curve has an identity above every named identity or has tail marker `1`, at least one such curve has the higher identity, and the face has no island. A neighbouring face across a higher-identity curve that holds a named curve joins the selection as a further region when named curves, higher-identity curves and tail marker `1` curves bound it and it has no island; any other such neighbour leaves the selection native. The reading carries `feature.profile-later-curve-boundary-assumed`. A ring can also take a face that only its curves bound, when another selected face holds a higher-identity curve. When faces that mirror one another about the axis of a Revolve with a full turn hold the same named curves, the selection takes one face of each ring on one side of the axis. A neighbour across a higher-identity curve on the other side of the axis joins no face. The full turn of a face and of its mirror image is one body. The left of the axis is taken when both sides fit, and the Revolve stores no word for the side. A selection that no side of the axis satisfies, and a Revolve with a partial turn, stay native. This tie-break carries `feature.profile-revolve-axis-side-assumed`.
 
 ### DR-500. Counted profile incidence ordinals and curve partitions
 
@@ -3275,29 +3275,29 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** Partial Shell projection retains both selections and reports `feature.shell-group-roles-assumed`. The wall-selection solver uses the admitted complete construction; partial wall assumptions remain separate from its geometry proof.
 
-### DR-311. Trailing reference of a surface boundary carrier and other SurfaceExtend prologues
+### DR-311. Trailing reference of a surface boundary carrier
 
-**Question.** Which records can the trailing reference of a `SurfaceExtend` or boundary-carrier `SurfaceOffset` group name, what does the boolean of a compact flag record state, and where does a `SurfaceExtend` scope with another prologue store its extension method?
+**Question.** Which records can the trailing reference of a `SurfaceExtend` or boundary-carrier `SurfaceOffset` group name, and what does the boolean of a compact flag record state?
 
-**Known.** `f3d.md` §3.1 "A `SurfaceExtend` scope has at least three ordered references" defines the distance owner, the boundary carrier, and the scope prologue with the extension method. The perpendicular extension in DR-312 has a shorter prologue: eighteen zero bytes follow its indexed header, then the marked distance-owner reference. The boundary carrier is a counted construction-operand group with role `0x0000000800000000`, `trailing_count` 1, and one trailing reference. A compact flag record has an indexed header followed by ten zero bytes, marker byte `01`, a boolean byte, and terminator byte `00`. The boolean is `1` for each extension method with edge chaining on.
+**Known.** `f3d.md` §3.1 "A `SurfaceExtend` scope has at least three ordered references" defines the distance owner, the boundary carrier, and the fixed and short scope prologues with the extension method. The boundary carrier is a counted construction-operand group with role `0x0000000800000000`, `trailing_count` 1, and one trailing reference. A compact flag record has an indexed header followed by ten zero bytes, marker byte `01`, a boolean byte, and terminator byte `00`. The boolean is `1` for each extension method with edge chaining on.
 
-**Need.** Two saves of one extension that differ only in the edge-chaining option, compared byte for byte. Controlled saves and record comparisons that establish the trailing reference target forms and their effect on the operation. Controlled saves with the shorter prologue and different extension methods.
-
-**Conflict.** None.
-
-**Note.** The decoder reads the extension method from the fixed scope prologue. With a positive distance, a scope with another prologue or a method code above `2` projects with `SurfaceExtension::Unresolved` and reports `feature.surface-extend-method-unresolved`. The decoder selects input-state faces for the boundary when each boundary edge has one edge-recipe operand, all operands name one input state, and each operand has one candidate face in that state with a boundary edge that the feature changes. The edge choice stays native. Another boundary keeps its native reference. The decoder retains each boundary operation and reports `feature.surface-boundary-flag-record-assumed` when its trailing reference does not name a compact flag record.
-
-### DR-312. Negative SurfaceExtend distance
-
-**Question.** Which saved fields distinguish a completed negative `SurfaceExtend` operation from a failed extension?
-
-**Known.** The distance owner's evaluated scalar is a finite signed value in centimetres. The linked parameter's expression states the same signed value, for example `-0.2 mm`. The neutral `ExtendSurface` distance is positive. A natural extension with a negative distance is a failed feature in Fusion: the scope keeps its frame, its signed distance and a history state, and the body keeps its unextended boundary. A shorter-prologue scope stores `-3 mm`. Its ASM transition adds a planar face perpendicular to the source patch. The new face extends 3 mm along the negative normal of the patch.
-
-**Need.** Paired saves of one perpendicular extension and one tangent extension at a positive distance and its negation, with the feature health and result body of each save. Compare the scope and ASM transition of each pair.
+**Need.** Two saves of one extension that differ only in the edge-chaining option, compared byte for byte. Controlled saves and record comparisons that establish the trailing reference target forms and their effect on the operation.
 
 **Conflict.** None.
 
-**Note.** The decoder keeps the signed distance in the native operation, keeps the scope native, and reports `feature.surface-extend-distance-nonpositive`.
+**Note.** The decoder reads the extension method from the fixed or the short scope prologue. With a positive distance, a scope whose prologue has neither form or whose method code is above `2` projects with `SurfaceExtension::Unresolved` and reports `feature.surface-extend-method-unresolved`. The decoder selects input-state faces for the boundary when each boundary edge has one edge-recipe operand, all operands name one input state, and each operand has one candidate face in that state with a boundary edge that the feature changes. The edge choice stays native. Another boundary keeps its native reference. The decoder retains each boundary operation and reports `feature.surface-boundary-flag-record-assumed` when its trailing reference does not name a compact flag record.
+
+### DR-312. Zero SurfaceExtend distance
+
+**Question.** What does a `SurfaceExtend` operation with a zero distance store and build?
+
+**Known.** `f3d.md` §3.1 "A `SurfaceExtend` scope has at least three ordered references" defines the distance owner as a finite signed value in centimetres, the failure of a natural extension with a negative distance, and the opposite-side extension of a perpendicular or tangent extension with a negative distance. The neutral `ExtendLimit::Distance` is positive.
+
+**Need.** Saves, or the API refusal, of one perpendicular, one natural, and one tangent extension at distance zero, with the feature health and result body of each.
+
+**Conflict.** None.
+
+**Note.** The design projection keeps a nonpositive distance in the native option `f3d:extend_distance`, marks the limit unstated, and reports `feature.design-operand-omitted` for the distance. A zero distance, and a negative distance with a natural or unresolved method, report `feature.surface-extend-distance-nonpositive`.
 
 ### DR-323. Suppression columns that name no feature
 

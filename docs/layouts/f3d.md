@@ -8225,6 +8225,20 @@ Parsed by:
 | 29 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 29 |
 | 33 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 33 |
 
+## `surface_extend_short_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surfaces.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The short `SurfaceExtend` scope prologue |
+| 11 | 14 | `zero_run_14` | `bytes[14]` | little | spec | fourteen zero bytes at offsets 11 through 24 |
+| 25 | 4 | `extension_method` | `u32` | little | spec | the u32 extension method at offset 25 |
+| 29 | 11 | `distance_reference` | `bytes[11]` | little | spec | the marked reference to the distance owner at offset 29 |
+
 ## `surface_untrim_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 25 B
