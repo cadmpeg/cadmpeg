@@ -888,6 +888,7 @@ mod synthetic {
                 ),
             ],
             indexed: std::collections::BTreeMap::new(),
+            first_unread: None,
             losses: Vec::new(),
         }
     }
