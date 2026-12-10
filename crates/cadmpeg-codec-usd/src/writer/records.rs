@@ -7,7 +7,7 @@
 //! counted and the B-rep is written with `brep:valid = false`.
 
 use cadmpeg_ir::math::portable::Portable;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -1218,13 +1218,28 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane)
     }
 
-    /// The face has a surface record that is not a plane, so its derived
-    /// pcurves come from its mesh.
-    fn wants_mesh(&mut self, face_id: &FaceId) -> bool {
-        self.index
+    /// What the derived pcurves of a face become, when the face has a
+    /// surface record that is not a plane, so that they come from its mesh.
+    fn derived_use(&mut self, face_id: &FaceId) -> Option<DerivedUse> {
+        let (surface, _) = self
+            .index
             .faces(face_id.as_str(), StandardIndex)
-            .and_then(|face| self.surface(&face.surface))
-            .is_some_and(|(surface, _)| !self.planar(surface))
+            .and_then(|face| self.surface(&face.surface))?;
+        match surface {
+            _ if self.planar(surface) => None,
+            (Catalog::Analytic, index)
+                if matches!(
+                    self.brep.analytic_surfaces[index].kind,
+                    SurfaceKind::Cylinder
+                        | SurfaceKind::Cone
+                        | SurfaceKind::Sphere
+                        | SurfaceKind::Torus
+                ) =>
+            {
+                Some(DerivedUse::Guide)
+            }
+            _ => Some(DerivedUse::Trim),
+        }
     }
 
     fn face(&mut self, face_id: &FaceId) {
@@ -1543,12 +1558,12 @@ fn analytic_pcurve(
 }
 
 /// The faces of `body` that [`export`] meshes, in the order it meshes
-/// them.
+/// them, with what their derived pcurves become.
 pub(super) fn export_meshed<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
-) -> Vec<&'ir FaceId> {
+) -> Vec<(&'ir FaceId, DerivedUse)> {
     complete_faces(index, body)
         .map(|complete| meshed_faces(ir, index, &complete))
         .unwrap_or_default()
@@ -1578,12 +1593,26 @@ fn complete_faces<'a, 'ir>(
         .collect()
 }
 
-/// The faces of `complete` whose surfaces export as a mesh, in order.
+/// What the derived pcurves of a face become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DerivedUse {
+    /// The trim curves of the face, or the guides of trim curves projected
+    /// onto a NURBS surface, which can keep a guide that lies on its edge:
+    /// derived to the pcurve tolerance.
+    Trim,
+    /// Guides of the trim curves projected onto an analytic surface of
+    /// revolution, which take only the angle branches of the guide, and its
+    /// angle on the axis: traced at the display accuracy.
+    Guide,
+}
+
+/// The faces of `complete` whose surfaces export as a mesh, in order, with
+/// what their derived pcurves become.
 fn meshed_faces<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
-) -> Vec<&'ir FaceId> {
+) -> Vec<(&'ir FaceId, DerivedUse)> {
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
     let mut scratch = Exporter::new(ir, index);
@@ -1592,7 +1621,7 @@ fn meshed_faces<'ir>(
         .flatten()
         .flat_map(|faces| faces.iter())
         .map(|face| &face.id)
-        .filter(|face| scratch.wants_mesh(face))
+        .filter_map(|face| Some((face, scratch.derived_use(face)?)))
         .collect()
 }
 
@@ -1607,10 +1636,16 @@ pub(super) fn export<'ir>(
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
     let meshed = meshed_faces(ir, index, &complete);
-    let pending = meshed
+    let faces: Vec<&FaceId> = meshed.iter().map(|(face, _)| *face).collect();
+    let trims: BTreeSet<&FaceId> = meshed
+        .iter()
+        .filter(|(_, derived)| *derived == DerivedUse::Trim)
+        .map(|(face, _)| *face)
+        .collect();
+    let pending = faces
         .iter()
         .map(|face| (*face).clone())
-        .zip(tessellator.faces(&meshed))
+        .zip(tessellator.faces_deriving(&faces, |face| trims.contains(face)))
         .collect();
     export_from(ir, index, body, complete, pending, false)
 }
