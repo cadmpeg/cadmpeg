@@ -105,6 +105,14 @@ pub(crate) fn solved_frame(
     })
 }
 
+/// Whether `bound` is `frame` with only a three-point construction added.
+fn same_frame(bound: &DesignWorkPlaneTransform, frame: &DesignWorkPlaneTransform) -> bool {
+    &DesignWorkPlaneTransform {
+        work_plane_construction: None,
+        ..bound.clone()
+    } == frame
+}
+
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     placements: &[DesignPlacementConstruction],
@@ -130,7 +138,14 @@ pub(crate) fn bind(
                 )));
             }
             if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-                *slot = frame;
+                let construction = slot
+                    .as_mut()
+                    .filter(|bound| frame.as_ref().is_some_and(|frame| same_frame(bound, frame)))
+                    .and_then(|bound| bound.work_plane_construction.take());
+                *slot = frame.map(|frame| DesignWorkPlaneTransform {
+                    work_plane_construction: construction,
+                    ..frame
+                });
             }
         }
         if scope.work_plane_frame().is_none() {

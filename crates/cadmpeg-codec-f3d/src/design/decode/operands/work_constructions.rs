@@ -7,12 +7,14 @@ use super::entity_selections::{
 use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
 use crate::design::decode::placement_construction::work_planes::{
-    unique_placement, ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    has_operand, solved_frame, unique_placement, ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{
+    DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
+};
 use crate::records::feature::work_geometry::{
     DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointPlaneSelection,
     DesignWorkPointRule, DesignWorkPointSketchPointSelection,
@@ -594,18 +596,14 @@ pub(super) fn resolve_sketch_point_selection(
     .map_err(CodecError::Malformed)
 }
 
-/// The construction reference of a `WorkPlane` frame: the reference that the
-/// frame stores, else the local `extraOffset` target of the one placement
+/// The construction reference of a `WorkPlane` whose frame comes from its
+/// placement construction: the local `extraOffset` target of the one placement
 /// construction that the scope names, when that placement is the scope's first
-/// reference. `None` for a scope with no frame.
-pub(crate) fn construction_reference(
+/// reference.
+pub(crate) fn placement_reference(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
 ) -> Option<u32> {
-    let frame = scope.work_plane_frame()?;
-    if let Some(reference) = &frame.reference {
-        return Some(reference.work_plane_reference);
-    }
     let placement = unique_placement(scope, placements)?;
     let first = scope.reference_members().values().next()?;
     if placement.record_index != u64::from(*first) {
@@ -619,7 +617,9 @@ pub(crate) fn construction_reference(
         .and_then(|target| u32::try_from(target).ok())
 }
 
-/// Bind the exact three-vertex construction carried by a `WorkPlane` scope.
+/// Bind the exact three-vertex construction carried by a `WorkPlane` scope. A
+/// scope whose frame comes from its placement construction takes that solved
+/// frame with the construction.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -658,7 +658,13 @@ pub(crate) fn bind_work_plane_constructions(
         else {
             continue;
         };
-        if construction_reference(scope, placements) != Some(*extra_offset) {
+        let typed = has_operand(scope, placements);
+        let reference = if typed {
+            placement_reference(scope, placements)
+        } else {
+            scope.work_plane_reference()
+        };
+        if (!typed && scope.work_plane_frame().is_none()) || reference != Some(*extra_offset) {
             continue;
         }
         let Some(owner) = owners.iter().find(|owner| {
@@ -692,12 +698,21 @@ pub(crate) fn bind_work_plane_constructions(
             continue;
         };
         let inputs = [first_input, second_input, third_input];
-        let placement_record_index = *placement_record_index;
-        if let Some(frame) = scope.work_plane_frame_mut() {
-            frame.work_plane_construction = Some(
-                DesignWorkPlaneConstruction::try_new(placement_record_index, Box::new(inputs))
-                    .map_err(CodecError::malformed)?,
-            );
+        let construction =
+            DesignWorkPlaneConstruction::try_new(*placement_record_index, Box::new(inputs))
+                .map_err(CodecError::malformed)?;
+        if typed {
+            let Some(frame) = solved_frame(scope, placements) else {
+                continue;
+            };
+            if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
+                *slot = Some(DesignWorkPlaneTransform {
+                    work_plane_construction: Some(construction),
+                    ..frame
+                });
+            }
+        } else if let Some(frame) = scope.work_plane_frame_mut() {
+            frame.work_plane_construction = Some(construction);
         }
     }
     Ok(())

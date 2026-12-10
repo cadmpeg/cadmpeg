@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::operands::work_constructions::construction_reference;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneReference,
-    DesignWorkPlaneTransform,
-};
+use crate::design::decode::operands::work_constructions::placement_reference;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
 use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-fn plane(members: Vec<u32>, frame_reference: Option<u32>) -> DesignParameterScope {
+fn plane(members: Vec<u32>) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#406"),
         DesignFeatureKind::WorkPlane,
@@ -27,25 +24,6 @@ fn plane(members: Vec<u32>, frame_reference: Option<u32>) -> DesignParameterScop
             draft.layout_fixture_tail();
         })
         .unwrap();
-    if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-        *slot = Some(DesignWorkPlaneTransform {
-            work_plane_transform: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-            work_plane_transform_offset: 0,
-            reference: frame_reference.map(|work_plane_reference| DesignWorkPlaneReference {
-                work_plane_reference,
-                work_plane_reference_offset: 0,
-            }),
-            work_plane_construction: None,
-            input_selections: None,
-        });
-    }
     scope
 }
 
@@ -71,44 +49,31 @@ fn placement(record_index: u64, extra_offset: Option<u32>) -> DesignPlacementCon
 }
 
 #[test]
-fn a_frame_without_a_reference_takes_the_extra_offset_of_its_first_placement() {
-    let scope = plane(vec![407, 410, 415, 420, 429], None);
+fn a_scope_takes_the_extra_offset_of_its_one_first_placement() {
+    let scope = plane(vec![407, 410, 415, 420, 429]);
     assert_eq!(
-        construction_reference(&scope, &[placement(407, Some(429))]),
+        placement_reference(&scope, &[placement(407, Some(429))]),
         Some(429)
     );
 }
 
 #[test]
-fn a_frame_reference_wins_over_the_placement() {
-    let scope = plane(vec![407, 410, 415, 420, 429], Some(429));
+fn a_scope_without_one_first_placement_has_no_placement_reference() {
+    let scope = plane(vec![407, 410, 415, 420, 429]);
+    assert_eq!(placement_reference(&scope, &[]), None);
     assert_eq!(
-        construction_reference(&scope, &[placement(407, Some(500))]),
-        Some(429)
-    );
-    assert_eq!(construction_reference(&scope, &[]), Some(429));
-}
-
-#[test]
-fn a_frame_without_a_reference_and_without_one_first_placement_has_none() {
-    let scope = plane(vec![407, 410, 415, 420, 429], None);
-    assert_eq!(construction_reference(&scope, &[]), None);
-    assert_eq!(
-        construction_reference(
+        placement_reference(
             &scope,
             &[placement(407, Some(429)), placement(410, Some(429))]
         ),
         None
     );
     assert_eq!(
-        construction_reference(&scope, &[placement(410, Some(429))]),
+        placement_reference(&scope, &[placement(410, Some(429))]),
         None
     );
-    assert_eq!(
-        construction_reference(&scope, &[placement(407, None)]),
-        None
-    );
+    assert_eq!(placement_reference(&scope, &[placement(407, None)]), None);
     let mut foreign = placement(407, Some(429));
     foreign.id = "f3d:Other/BulkStream.dat:design-placement-construction#407".to_owned();
-    assert_eq!(construction_reference(&scope, &[foreign]), None);
+    assert_eq!(placement_reference(&scope, &[foreign]), None);
 }
