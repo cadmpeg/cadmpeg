@@ -824,9 +824,13 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             Some(SurfaceGeometry::Procedural {
                 construction,
                 cache,
-            }) => self
-                .procedural_surface(construction.as_str())
-                .or_else(|| cache.as_ref().and_then(solved_surface)),
+            }) => {
+                let shaped = cache
+                    .as_ref()
+                    .is_some_and(|cache| !matches!(cache, SolvedSurfaceGeometry::Unknown { .. }));
+                self.procedural_surface(construction.as_str(), shaped)
+                    .or_else(|| cache.as_ref().and_then(solved_surface))
+            }
             None => None,
         };
         let out = record.map(|(record, chart)| {
@@ -846,9 +850,15 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         out
     }
 
-    /// The extrusion or revolution record of a linear sweep or an axis
-    /// revolution.
-    fn procedural_surface(&mut self, construction: &str) -> Option<(SurfaceRecord, Chart)> {
+    /// The extrusion or revolution record of a linear sweep, an axis
+    /// revolution, or an extrusion that states no parameter interval and no
+    /// revision form. `shaped` states that the surface has a solved cache of
+    /// known geometry; an extrusion then gets no record here.
+    fn procedural_surface(
+        &mut self,
+        construction: &str,
+        shaped: bool,
+    ) -> Option<(SurfaceRecord, Chart)> {
         let procedural = self
             .ir
             .geometry
@@ -857,30 +867,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .find(|procedural| procedural.id.as_str() == construction)?;
         match procedural.definition() {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                let (profile, map) = self.curve(sweep.directrix())?;
-                let direction = raw(&sweep.direction().get());
-                let length = dot(direction, direction).sqrt();
-                let axis = unit(direction)?;
-                Some((
-                    SurfaceRecord::Analytic(AnalyticSurface {
-                        kind: SurfaceKind::Extrusion,
-                        frame: Frame {
-                            position: [0.0; 3],
-                            axis,
-                            ref_direction: perpendicular(axis),
-                        },
-                        params: Vec::new(),
-                        profile: Some(profile),
-                    }),
-                    Chart {
-                        u: map,
-                        v: Affine1 {
-                            scale: length,
-                            offset: 0.0,
-                        },
-                        normal_flipped: map.scale < 0.0,
-                    },
-                ))
+                self.extrusion(sweep.directrix(), sweep.direction().get())
+            }
+            ProceduralSurfaceDefinition::Extrusion(extrusion)
+                if !shaped
+                    && extrusion.parameter_interval().is_none()
+                    && extrusion.revision_form().is_none() =>
+            {
+                self.extrusion(extrusion.directrix(), extrusion.direction().get())
             }
             ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
                 let (profile, map) = self.curve(revolution.directrix())?;
@@ -905,6 +899,39 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             }
             _ => None,
         }
+    }
+
+    /// The extrusion record of the surface `C(u) + v·direction` on the
+    /// directrix `C`.
+    fn extrusion(
+        &mut self,
+        directrix: &CurveId,
+        direction: Vector3,
+    ) -> Option<(SurfaceRecord, Chart)> {
+        let (profile, map) = self.curve(directrix)?;
+        let direction = raw(&direction);
+        let length = dot(direction, direction).sqrt();
+        let axis = unit(direction)?;
+        Some((
+            SurfaceRecord::Analytic(AnalyticSurface {
+                kind: SurfaceKind::Extrusion,
+                frame: Frame {
+                    position: [0.0; 3],
+                    axis,
+                    ref_direction: perpendicular(axis),
+                },
+                params: Vec::new(),
+                profile: Some(profile),
+            }),
+            Chart {
+                u: map,
+                v: Affine1 {
+                    scale: length,
+                    offset: 0.0,
+                },
+                normal_flipped: map.scale < 0.0,
+            },
+        ))
     }
 
     fn vertex(&mut self, id: &VertexId) -> Option<usize> {
