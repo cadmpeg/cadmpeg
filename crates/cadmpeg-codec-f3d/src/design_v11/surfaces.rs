@@ -181,6 +181,7 @@ pub(super) fn extend(
                 cadmpeg_ir::codec_name!("f3d:extend_distance"),
                 NativeOption::Length(dimension),
             );
+            source.unstated("the distance");
             None
         }
         None => {

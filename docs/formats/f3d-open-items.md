@@ -3297,7 +3297,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The design projection keeps a nonpositive distance in the native option `f3d:extend_distance` and states no limit. A zero distance, and a negative distance with a natural or unresolved method, report `feature.surface-extend-distance-nonpositive`.
+**Note.** The design projection keeps a nonpositive distance in the native option `f3d:extend_distance`, marks the limit unstated, and reports `feature.design-operand-omitted` for the distance. A zero distance, and a negative distance with a natural or unresolved method, report `feature.surface-extend-distance-nonpositive`.
 
 ### DR-323. Suppression columns that name no feature
 

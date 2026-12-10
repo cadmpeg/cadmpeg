@@ -359,7 +359,8 @@ fn an_extension_with_a_nonpositive_distance_keeps_it_as_a_native_option() {
                 NativeOption::Length(Dimension::Literal(Length::new(distance * 10.0).unwrap()))
             );
             assert!(stated.native("f3d:extend_distance"));
-            assert!(!stated.lost("the distance"));
+            assert!(stated.marked);
+            assert!(stated.lost("the distance"));
         }
     }
 }
