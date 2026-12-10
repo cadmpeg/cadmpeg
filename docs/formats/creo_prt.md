@@ -4589,9 +4589,10 @@ generated edge selection. The selection requires that every identifier occurs
 once in the roster and in the topology rows, that each row's `feat_id` is a
 model feature, and that the rows of that feature list the identifier. Without
 that proof, a roster whose identifiers occur once and that has at least one edge
-in the body is a partial edge selection: it keeps its source order, names the
-members that the body holds through their unique topology rows, and leaves
-each other member as a native pick of its identifier. A roster that has a
+in the body is a partial edge selection: it keeps its source order, names each
+member through its unique topology row when that row's `feat_id` feature
+precedes the selecting feature, whether or not the body holds the edge, and
+leaves each other member as a native pick of its identifier. A roster that has a
 repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
 The bodies containing those selected edges are the feature's modified outputs.
