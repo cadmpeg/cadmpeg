@@ -62,6 +62,13 @@ pub struct Ordered<R, P> {
 }
 
 impl Schedule {
+    /// Whether every item runs on the calling thread. Such a schedule reads
+    /// no clock, so it runs where the target has none.
+    #[must_use]
+    pub fn runs_serially(self) -> bool {
+        self.workers < 2
+    }
+
     /// Runs each item below `count` once and returns the results in item
     /// order.
     ///
@@ -77,6 +84,12 @@ impl Schedule {
         start: impl FnOnce() -> Option<S>,
         parallel: impl Fn(&S, usize) -> P + Sync,
     ) -> Ordered<R, P> {
+        if self.runs_serially() {
+            return Ordered {
+                serial: (0..count).map(serial).collect(),
+                parallel: Vec::new(),
+            };
+        }
         let started = Instant::now();
         let mut done = Vec::with_capacity(count);
         while done.len() < count && started.elapsed() < self.serial_span {
@@ -298,6 +311,17 @@ mod tests {
         let indices: Vec<usize> = ordered.parallel.iter().map(|(at, _)| *at).collect();
         assert_eq!(indices, (0..64).collect::<Vec<_>>());
         assert!(ordered.parallel.iter().all(|(_, on_worker)| *on_worker));
+    }
+
+    #[test]
+    fn only_a_schedule_of_fewer_than_two_workers_runs_serially() {
+        let with = |workers| Schedule {
+            serial_span: SERIAL_SPAN,
+            workers,
+        };
+        assert!(with(0).runs_serially());
+        assert!(with(1).runs_serially());
+        assert!(!with(2).runs_serially());
     }
 
     #[test]
