@@ -250,6 +250,75 @@ fn a_clearance_hole_states_its_standard_and_a_tapped_one_marks_its_thread() {
 }
 
 #[test]
+fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
+    let names = [
+        cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
+        cadmpeg_ir::codec_name!("f3d:external"),
+    ];
+    let options = |stated: &Stated| {
+        names
+            .each_ref()
+            .map(|name| hole(stated).native_options.contains_key(name))
+    };
+    let m4 = || hole_thread(0.41095, 0.3645, 0.3332);
+    let internal = tapped(HOLE_TAP_TAPPED, Some(m4()));
+    assert!(hole(&internal).thread.is_some());
+    assert_eq!(options(&internal), [false, false]);
+    assert!(!internal.native("f3d:hole_tap_type") && !internal.native("f3d:external"));
+
+    let mut external = m4();
+    external.extended.as_mut().unwrap().external = true;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPPED, Some(external))),
+        [false, true]
+    );
+
+    let mut unread_side = m4();
+    unread_side.extended = None;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPPED, Some(unread_side))),
+        [false, false]
+    );
+
+    assert_eq!(options(&tapped(HOLE_TAP_TAPPED, None)), [true, false]);
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(m4()))),
+        [true, false]
+    );
+    assert_eq!(options(&tapped(HOLE_TAP_CLEARANCE, None)), [false, false]);
+    for tap in [HOLE_TAP_SIMPLE, HOLE_TAP_CLEARANCE, 4] {
+        assert_eq!(options(&tapped(tap, Some(m4()))), [true, false], "{tap}");
+    }
+
+    let mut external = m4();
+    external.extended.as_mut().unwrap().external = true;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(external))),
+        [true, true]
+    );
+
+    let threaded = |word: Option<u32>, records: &[u32]| {
+        let mut document = document(DesignHoleExtent {
+            leading_word: word.map(located),
+            ..extent()
+        });
+        for &record in records {
+            document.records.design_parameter_scopes.push(scope_at(
+                crate::records::feature::scope::DesignScopePayload::Thread(Some(m4())),
+                record,
+            ));
+        }
+        document.stated()
+    };
+    let unworded = threaded(None, &[40]);
+    assert!(hole(&unworded).thread.is_some());
+    assert_eq!(options(&unworded), [false, false]);
+    let two = threaded(Some(HOLE_TAP_TAPPED), &[40, 50]);
+    assert!(hole(&two).thread.is_none());
+    assert_eq!(options(&two), [true, false]);
+}
+
+#[test]
 fn a_reference_edge_fixes_the_point_by_its_distance() {
     let edge = |record: u32| group(record, record, &[record + 1], DesignOperandRole::ROLE_0X21);
     let one = document(extent())
