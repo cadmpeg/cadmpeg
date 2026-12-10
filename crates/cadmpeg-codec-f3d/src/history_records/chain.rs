@@ -65,25 +65,41 @@ impl std::fmt::Debug for MaterializedTopologies {
 /// them, so that the next request can build on a recent state.
 const RECENT_TOPOLOGIES: usize = 4;
 
+/// A long history keeps every state it materializes whose position in the
+/// chain, counted from the oldest state, is a multiple of this spacing. A
+/// request then applies at most this many transitions.
+const CHECKPOINT_SPACING: usize = 32;
+
 /// The materialized member states. A state stays materialized while a caller
-/// holds it or while it is among the latest materializations. A history of at
-/// most [`crate::history::KEEP_MATERIALIZED_MAX_STATES`] states keeps every
+/// holds it, while it is among the latest materializations, or while it is a
+/// checkpoint of a long history. A history of at most
+/// [`crate::history::KEEP_MATERIALIZED_MAX_STATES`] states keeps every
 /// materialization.
 #[derive(Default)]
 struct StateCache {
     held: Vec<Weak<AsmHistoricalTopology>>,
     failed: Vec<bool>,
     recent: VecDeque<(usize, Arc<AsmHistoricalTopology>)>,
+    checkpoints: BTreeMap<usize, Arc<AsmHistoricalTopology>>,
 }
 
 impl StateCache {
     fn sized(&mut self, states: usize) -> &mut Self {
         if self.held.len() != states {
             self.held = std::iter::repeat_with(Weak::new).take(states).collect();
-            self.failed = vec![false; states];
+            self.failed = vec![false; self.held.len()];
             self.recent.clear();
+            self.checkpoints.clear();
         }
         self
+    }
+
+    /// Keep `topology` as the checkpoint at `index`.
+    fn checkpoint(&mut self, index: usize, topology: &Arc<AsmHistoricalTopology>) {
+        if let Some(held) = self.held.get_mut(index) {
+            *held = Arc::downgrade(topology);
+        }
+        self.checkpoints.insert(index, Arc::clone(topology));
     }
 
     fn get(&self, index: usize) -> Option<Arc<AsmHistoricalTopology>> {
@@ -116,6 +132,7 @@ impl StateCache {
             *failed = false;
         }
         self.recent.retain(|&(recent, _)| recent != index);
+        self.checkpoints.remove(&index);
     }
 }
 
@@ -1522,25 +1539,39 @@ impl AsmHistory {
                 .find_map(|(older, &ordinal)| Some((Some(cache.get(ordinal)?), older)))
                 .unwrap_or((None, order.len()))
         };
+        let checkpointed = |at: usize| {
+            self.states.len() > crate::history::KEEP_MATERIALIZED_MAX_STATES
+                && (order.len() - 1 - at).is_multiple_of(CHECKPOINT_SPACING)
+        };
+        let mut checkpoints = Vec::new();
         let built = (|| {
             let mut materialized =
                 base.map_or_else(AsmHistoricalTopology::default, |base| base.as_ref().clone());
             let slice = order.get(position..older)?;
             reserve_topology_prefix(&self.states, slice, &mut materialized);
-            for &ordinal in slice.iter().rev() {
+            for (offset, &ordinal) in slice.iter().enumerate().rev() {
                 let transition = self.states.get(ordinal)?.transition.as_ref()?;
                 transition.apply_topology_sorted(&mut materialized).ok()?;
+                if offset != 0 && checkpointed(position + offset) {
+                    checkpoints.push((ordinal, Arc::new(materialized.clone())));
+                }
             }
             Some(Arc::new(materialized))
         })();
         let mut cache = lock();
         let cache = cache.sized(self.states.len());
+        for (ordinal, checkpoint) in &checkpoints {
+            cache.checkpoint(*ordinal, checkpoint);
+        }
         let Some(built) = built else {
             cache.failed[index] = true;
             return None;
         };
         let topology = cache.get(index).unwrap_or(built);
         cache.keep(index, &topology);
+        if checkpointed(position) {
+            cache.checkpoint(index, &topology);
+        }
         self.in_scope(topology)
     }
 
