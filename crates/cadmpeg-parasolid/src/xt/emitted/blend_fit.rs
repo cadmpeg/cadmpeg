@@ -1067,6 +1067,33 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         Some((foot, normal))
     }
 
+    /// The point of the contact track of side `side` nearest `point`, and the
+    /// track's unit tangent there in the spine's direction.
+    pub(crate) fn track_point(
+        &self,
+        side: usize,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let track = |s: f64| {
+            let members = self.members_at(s)?;
+            let center = self.center_with(s, members)?;
+            self.side_normal(self.candidates(members)?.get(side).copied()?, center)
+                .map(|(foot, _)| foot)
+        };
+        let (_, contact, tangent) = self.nearest_on(point, track)?;
+        let length = tangent.norm();
+        (length > 0.0 && length.is_finite()).then(|| {
+            (
+                contact,
+                cadmpeg_ir::math::Vector3::new(
+                    tangent.x / length,
+                    tangent.y / length,
+                    tangent.z / length,
+                ),
+            )
+        })
+    }
+
     /// The candidate index of each side the ball at spine parameter `s` rolls on.
     fn members_at(&self, s: f64) -> Option<[usize; 2]> {
         let point = self.spine_point(s)?;
@@ -1114,7 +1141,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         point: Point3,
     ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
         match candidate {
-            Side::Surface(surface) => super::evaluate::analytic_surface_foot(surface, point),
+            Side::Surface(surface) => super::evaluate::analytic_surface_foot(surface, point)
+                .or_else(|| self.nurbs_foot(surface, point)),
             Side::Blend(blend) => {
                 let foot = blend.pipe_foot(point);
                 if let Some(limit) = blend.take_refusal() {
@@ -1124,6 +1152,48 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             }
             Side::Wedge(wedge) => Self::wedge_foot(wedge, point),
         }
+    }
+
+    /// `result`'s value, with a refusal kept as the first refusal and read as
+    /// no value.
+    fn held<T>(&self, result: Result<Option<T>, CodecError>) -> Option<T> {
+        result.unwrap_or_else(|limit| {
+            self.refusal.borrow_mut().get_or_insert(limit);
+            None
+        })
+    }
+
+    /// The point of a B-spline side nearest `point` and the unit normal there.
+    fn nurbs_foot(
+        &self,
+        surface: &SurfaceGeometry,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs)) =
+            surface
+        else {
+            return None;
+        };
+        let uv = self
+            .held(super::evaluate::nurbs_surface_parameter_near_point(
+                self.ctx, nurbs, point, None,
+            ))?
+            .get();
+        let partials = self.held(super::evaluate::nurbs_surface_partials(
+            self.ctx, nurbs, uv.u, uv.v,
+        ))?;
+        let normal = partials.du.get().cross(partials.dv.get());
+        let length = normal.norm();
+        (length > 0.0 && length.is_finite()).then(|| {
+            (
+                partials.point.get(),
+                cadmpeg_ir::math::Vector3::new(
+                    normal.x / length,
+                    normal.y / length,
+                    normal.z / length,
+                ),
+            )
+        })
     }
 
     /// The point of a wedge nearest `point` and the unit normal there: a
@@ -2754,5 +2824,62 @@ mod tests {
             matches!(failure, super::FitFailure::Center { .. }),
             "{failure:?}"
         );
+    }
+
+    /// A ball of radius 2 in the corner of the floor `z = 0` and the wall
+    /// `x = 0`: its centres lie on the line `x = z = 2`, which the stored
+    /// spine charts 0.01 above.
+    fn corner_feet(point: Point3, side: Option<usize>) -> (Point3, Vector3) {
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let spine = polyline(
+            &[0.0, 10.0],
+            &[Point3::new(2.0, 0.0, 2.01), Point3::new(2.0, 10.0, 2.01)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::new(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            2.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let found = match side {
+            Some(side) => geometry.track_point(side, point),
+            None => geometry.pipe_foot(point),
+        };
+        assert!(geometry.take_refusal().is_none());
+        found.unwrap()
+    }
+
+    #[test]
+    fn a_pipe_foot_lies_at_the_radius_from_the_exact_centre() {
+        let (foot, normal) = corner_feet(Point3::new(7.0, 3.0, 3.0), None);
+        let length = 26.0_f64.sqrt();
+        let expected = Point3::new(2.0 + 10.0 / length, 3.0, 2.0 + 2.0 / length);
+        assert!(foot.distance(expected) <= EPS_SAME_POINT_E9, "{foot:?}");
+        assert!((normal.x - 5.0 / length).abs() <= EPS_ORTHO, "{normal:?}");
+    }
+
+    #[test]
+    fn a_track_point_is_the_contact_on_its_support() {
+        let (contact, tangent) = corner_feet(Point3::new(2.2, 4.0, 0.3), Some(0));
+        assert!(
+            contact.distance(Point3::new(2.0, 4.0, 0.0)) <= EPS_SAME_POINT_E9,
+            "{contact:?}"
+        );
+        assert!((tangent.y - 1.0).abs() <= EPS_ORTHO, "{tangent:?}");
     }
 }

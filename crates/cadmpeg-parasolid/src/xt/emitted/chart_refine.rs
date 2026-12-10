@@ -16,7 +16,7 @@
 //! the tolerance stays where it is stored and takes the tangent of the
 //! circular arc through its neighbour.
 
-use crate::xt::emitted::blend_surface::ball::Ball;
+use crate::xt::emitted::blend_fit::BlendGeometry;
 use crate::xt::emitted::evaluate;
 use std::cell::RefCell;
 
@@ -34,7 +34,6 @@ pub(crate) const REFINED_CHORD_TOLERANCE_MM: f64 =
 /// Departure a piece at the split depth limit may keep; the chart's edges
 /// carry it as their tolerance.
 const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
-/// Points a trace may hold.
 /// Distance between successive Newton iterates at which a point has converged.
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 /// Newton iterations allowed for one point.
@@ -83,7 +82,7 @@ struct Node {
 /// Propagates an evaluator's resource refusal.
 pub(crate) fn refine(
     chart: &CurveGeometry,
-    supports: [Support<'_, '_>; 2],
+    supports: [Support<'_, '_, '_>; 2],
 ) -> Result<Option<RefinedChart>, CodecError> {
     let refiner = Refiner {
         supports,
@@ -99,8 +98,8 @@ fn finish(
     result: Option<RefinedChart>,
 ) -> Result<Option<RefinedChart>, CodecError> {
     for support in refiner.supports {
-        if let Support::Pipe(ball) | Support::Track(ball, _) = support {
-            if let Some(error) = ball.take_refusal() {
+        if let Support::Pipe(blend) | Support::Track(blend, _) = support {
+            if let Some(error) = blend.take_refusal() {
                 refiner.refusal.borrow_mut().get_or_insert(error);
             }
         }
@@ -113,8 +112,8 @@ fn finish(
 
 /// The evaluation context and supports of one refinement, and the first
 /// resource refusal an evaluation met.
-struct Refiner<'a, 'c> {
-    supports: [Support<'a, 'c>; 2],
+struct Refiner<'a, 'ctx> {
+    supports: [Support<'a, 'a, 'ctx>; 2],
     refusal: RefCell<Option<CodecError>>,
 }
 
@@ -122,13 +121,13 @@ struct Refiner<'a, 'c> {
 /// rolling-ball blend, or the contact track a rolling ball leaves on one of
 /// its supports, where the chart meets that support.
 #[derive(Clone, Copy)]
-pub(crate) enum Support<'a, 'c> {
+pub(crate) enum Support<'a, 'g, 'ctx> {
     /// An analytic surface.
     Analytic(&'a SurfaceGeometry),
     /// The pipe surface of a rolling ball.
-    Pipe(&'a Ball<'a, 'c>),
+    Pipe(&'a BlendGeometry<'g, 'ctx>),
     /// The contact track of a rolling ball on its support of this index.
-    Track(&'a Ball<'a, 'c>, usize),
+    Track(&'a BlendGeometry<'g, 'ctx>, usize),
 }
 
 fn refine_with(refiner: &Refiner<'_, '_>, chart: &CurveGeometry) -> Option<RefinedChart> {
@@ -320,7 +319,7 @@ fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     for support in refiner.supports {
         let (foot, _) = match support {
             Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point)?,
-            Support::Pipe(ball) | Support::Track(ball, _) => ball.pipe_foot(point)?,
+            Support::Pipe(blend) | Support::Track(blend, _) => blend.pipe_foot(point)?,
         };
         distance = distance.max(foot.distance(point));
     }
@@ -449,8 +448,8 @@ const fn analytic(surface: &SurfaceGeometry) -> bool {
 /// tangent of the intersection there.
 fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
     for support in refiner.supports {
-        if let Support::Track(ball, side) = support {
-            return ball.track_point(side, point);
+        if let Support::Track(blend, side) = support {
+            return blend.track_point(side, point);
         }
     }
     let mut current = point;
@@ -491,10 +490,10 @@ fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)
 }
 
 /// The point of `support` at or nearest `point` and its unit normal there.
-fn support_foot(support: Support<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn support_foot(support: Support<'_, '_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
     match support {
         Support::Analytic(surface) => evaluate::analytic_surface_foot(surface, point),
-        Support::Pipe(ball) => ball.pipe_foot(point),
+        Support::Pipe(blend) => blend.pipe_foot(point),
         Support::Track(..) => None,
     }
 }

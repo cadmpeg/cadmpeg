@@ -302,6 +302,12 @@ fn completion_messages(
             ),
         }
     }));
+    if completion.blends.dropped_support_pcurves > 0 {
+        messages.push(format!(
+            "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
+            completion.blends.dropped_support_pcurves
+        ));
+    }
     if completion.fitted > 0 {
         messages.push(format!(
             "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",

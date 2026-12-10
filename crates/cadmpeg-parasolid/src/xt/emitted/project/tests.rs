@@ -11,6 +11,10 @@ mod intersection;
 
 mod refined_chart;
 
+mod charted_blend;
+
+mod periodic_loop;
+
 mod curve_orientation;
 mod cylindrical_pcurve;
 

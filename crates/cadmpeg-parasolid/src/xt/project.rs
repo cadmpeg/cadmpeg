@@ -341,7 +341,11 @@ pub(crate) fn emit_topology(
                     if !omitted.insert(loop_xmt) {
                         break;
                     }
-                    match graph.face_loop_rings_omitting(*face_xmt, &omitted, host.unpaired_fin_link) {
+                    match graph.face_loop_rings_omitting(
+                        *face_xmt,
+                        &omitted,
+                        host.unpaired_fin_link,
+                    ) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
                             break;
