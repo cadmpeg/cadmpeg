@@ -184,7 +184,7 @@ impl Members {
     pub(super) fn into_record(
         mut self,
         out: &mut Vec<u8>,
-    ) -> Result<(crate::ids::Identity, Box<str>), NativeConvertError> {
+    ) -> Result<(crate::ids::Identity, &str), NativeConvertError> {
         self.sort();
         let id_pos = self
             .entries
@@ -224,7 +224,7 @@ impl Members {
         let slice = std::str::from_utf8(&out[self.start..]).map_err(|_| {
             NativeConvertError::ConversionMessage("canonical native text is not UTF-8".to_owned())
         })?;
-        Ok((id, Box::from(slice)))
+        Ok((id, slice))
     }
 }
 

@@ -74,32 +74,112 @@ pub(crate) fn admit_noted(
     ir: &mut CadIr,
     notes: &mut Vec<Note>,
 ) -> Result<usize, CodecError> {
-    let projected = project_line_endpoints(ir, notes)?;
-    for curve in &ir.geometry.procedural_curves {
-        let context = match curve.definition() {
-            ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
-            ProceduralCurveDefinition::SurfaceOffset(offset) => offset.context(),
-            ProceduralCurveDefinition::Deformable(deformable) => deformable.context(),
-            ProceduralCurveDefinition::Spring(spring) => spring.support_context(),
-            _ => continue,
-        };
-        for (side, support) in context.sides().iter().enumerate() {
-            if support.surface.is_none() && support.pcurve.is_some() {
-                notes.push(Note::SupportChart {
-                    curve: curve.id.as_str().to_owned(),
-                    side,
-                });
-            }
+    let admission = admit_parts(ctx, ir)?;
+    let mut projected = 0;
+    for edge in admission.edges {
+        projected += edge.projected;
+        notes.extend(edge.notes);
+    }
+    notes.extend(admission.supports.into_iter().flatten());
+    notes.extend(
+        admission
+            .replaced
+            .into_iter()
+            .map(|slot| Note::SpringPcurve {
+                curve: ir.geometry.procedural_curves[slot].id.as_str().to_owned(),
+            }),
+    );
+    Ok(projected)
+}
+
+/// What the admission of the geometry of a model gives: the projection of
+/// each edge, in edge order, the support notes of each procedural curve, in
+/// order, and the procedural curves whose spring definition a support check
+/// replaces.
+pub(crate) struct Admission {
+    pub(crate) edges: Vec<Projection>,
+    pub(crate) supports: Vec<Vec<Note>>,
+    /// The slots of the replaced spring definitions, in order.
+    pub(crate) replaced: Vec<usize>,
+}
+
+/// What the projection of the endpoints of one edge onto its line gives.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Projection {
+    /// The number of its endpoints that the projection moves.
+    pub(crate) projected: usize,
+    pub(crate) notes: Vec<Note>,
+}
+
+/// Admits the geometry of `ir`, as [`admit_noted`] does, by part.
+pub(crate) fn admit_parts(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<Admission, CodecError> {
+    let edges = project_edges(ir)?;
+    let supports = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .map(|curve| {
+            let mut notes = Vec::new();
+            support_notes(curve, &mut notes);
+            notes
+        })
+        .collect();
+    if !ir.geometry.procedural_curves.iter().any(cache_first) {
+        return Ok(Admission {
+            edges,
+            supports,
+            replaced: Vec::new(),
+        });
+    }
+    let mut replaced = Vec::new();
+    for (slot, replacement) in spring_supports(ctx, ir)? {
+        ir.geometry.procedural_curves[slot]
+            .replace_definition(ProceduralCurveDefinition::Spring(replacement));
+        replaced.push(slot);
+    }
+    Ok(Admission {
+        edges,
+        supports,
+        replaced,
+    })
+}
+
+/// Whether `curve` is a spring whose cache comes first.
+pub(crate) fn cache_first(curve: &cadmpeg_ir::geometry::ProceduralCurve) -> bool {
+    matches!(curve.definition(), ProceduralCurveDefinition::Spring(spring)
+        if matches!(spring.layout(), SpringLayout::CacheFirst { .. }))
+}
+
+/// Pushes to `notes` each support side of `curve` that keeps its native
+/// support fields without a neutral surface chart.
+pub(crate) fn support_notes(curve: &cadmpeg_ir::geometry::ProceduralCurve, notes: &mut Vec<Note>) {
+    let context = match curve.definition() {
+        ProceduralCurveDefinition::Intersection { context, .. } => context,
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
+        ProceduralCurveDefinition::SurfaceOffset(offset) => offset.context(),
+        ProceduralCurveDefinition::Deformable(deformable) => deformable.context(),
+        ProceduralCurveDefinition::Spring(spring) => spring.support_context(),
+        _ => return,
+    };
+    for (side, support) in context.sides().iter().enumerate() {
+        if support.surface.is_none() && support.pcurve.is_some() {
+            notes.push(Note::SupportChart {
+                curve: curve.id.as_str().to_owned(),
+                side,
+            });
         }
     }
+}
 
-    if !ir.geometry.procedural_curves.iter().any(|curve| {
-        matches!(curve.definition(), ProceduralCurveDefinition::Spring(spring)
-            if matches!(spring.layout(), SpringLayout::CacheFirst { .. }))
-    }) {
-        return Ok(projected);
-    }
+/// The slot and the replacement definition of each cache-first spring of
+/// `ir` whose support pcurves do not meet its cache endpoints.
+pub(crate) fn spring_supports(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> Result<Vec<(usize, SpringCurvePayload)>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
     let mut owners = HashMap::new();
     for curve in &ir.geometry.curves {
@@ -144,14 +224,7 @@ pub(crate) fn admit_noted(
             .map_err(CodecError::malformed)?;
         replacements.push((slot, replacement));
     }
-    for (slot, replacement) in replacements {
-        let curve = &mut ir.geometry.procedural_curves[slot];
-        curve.replace_definition(ProceduralCurveDefinition::Spring(replacement));
-        notes.push(Note::SpringPcurve {
-            curve: curve.id.as_str().to_owned(),
-        });
-    }
-    Ok(projected)
+    Ok(replacements)
 }
 
 #[cfg(test)]
@@ -161,19 +234,22 @@ pub(crate) fn project_line_endpoints(
     ir: &mut CadIr,
     notes: &mut Vec<Note>,
 ) -> Result<usize, CodecError> {
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::PositiveLength;
+    let mut projected = 0;
+    for edge in project_edges(ir)? {
+        projected += edge.projected;
+        notes.extend(edge.notes);
+    }
+    Ok(projected)
+}
+
+/// Projects the endpoints of each edge of `ir` onto its line carrier, and
+/// gives the projection of each edge, in edge order.
+fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
     let curves = ir
         .geometry
         .curves
         .iter()
-        .filter_map(|curve| match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
-                Some((curve.id.as_str(), line))
-            }
-            _ => None,
-        })
+        .filter_map(|curve| line(curve).map(|line| (curve.id.as_str(), line)))
         .collect::<HashMap<_, _>>();
     let vertices = ir
         .geometry
@@ -185,54 +261,92 @@ pub(crate) fn project_line_endpoints(
         .geometry
         .points
         .iter()
-        .map(|point| (point.id.as_str(), point.position().get()))
+        .map(|point| (point.id.as_str(), point))
         .collect::<HashMap<_, _>>();
-    let mut projected = 0;
-    for edge in &mut ir.geometry.edges {
-        let (Some(line), Some(range), Some(ends)) = (
-            edge.curve().and_then(|id| curves.get(id.as_str())),
-            edge.param_range(),
-            edge.ends.as_ref(),
-        ) else {
+    let linear = ir.tolerances.linear.get();
+    ir.geometry
+        .edges
+        .iter_mut()
+        .map(|edge| {
+            let line = edge.curve().and_then(|id| curves.get(id.as_str()).copied());
+            let ends = edge.ends.as_ref().map(|ends| {
+                [&ends.start, &ends.end].map(|id| {
+                    vertices
+                        .get(id.as_str())
+                        .map(|vertex| (*vertex, points.get(vertex.point.as_str()).copied()))
+                })
+            });
+            project_edge(edge, linear, line, ends.unwrap_or_default())
+        })
+        .collect()
+}
+
+/// The line of `curve`, where it is a solved line.
+pub(crate) fn line(
+    curve: &cadmpeg_ir::geometry::Curve,
+) -> Option<&cadmpeg_ir::geometry::analytic::LineCurve> {
+    match &curve.geometry {
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line),
+        ) => Some(line),
+        _ => None,
+    }
+}
+
+/// An end of an edge: its vertex, and the point of the vertex.
+pub(crate) type End<'a> = Option<(
+    &'a cadmpeg_ir::topology::Vertex,
+    Option<&'a cadmpeg_ir::topology::Point>,
+)>;
+
+/// Projects the endpoints of `edge` onto `line`, the line of its curve,
+/// where `ends` holds its start and end and `linear` is the linear
+/// tolerance of the model.
+pub(crate) fn project_edge(
+    edge: &mut cadmpeg_ir::topology::Edge,
+    linear: f64,
+    line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
+    ends: [End<'_>; 2],
+) -> Result<Projection, CodecError> {
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::PositiveLength;
+    let mut out = Projection::default();
+    let (Some(line), Some(range), Some(_)) = (line, edge.param_range(), edge.ends.as_ref()) else {
+        return Ok(out);
+    };
+    let origin = line.origin().get();
+    let d = *line.direction().as_raw();
+    let at = |t: f64| Point3::new(origin.x + t * d.x, origin.y + t * d.y, origin.z + t * d.z);
+    let mut parameters = range.get();
+    for (end, found) in ends.into_iter().enumerate() {
+        let Some((vertex, point)) = found else {
             continue;
         };
-        let origin = line.origin().get();
-        let d = *line.direction().as_raw();
-        let at = |t: f64| Point3::new(origin.x + t * d.x, origin.y + t * d.y, origin.z + t * d.z);
-        let mut parameters = range.get();
-        for (end, id) in [&ends.start, &ends.end].into_iter().enumerate() {
-            let Some(vertex) = vertices.get(id.as_str()) else {
-                continue;
-            };
-            let Some(point) = points.get(vertex.point.as_str()) else {
-                continue;
-            };
-            let linear = ir.tolerances.linear.get();
-            let tolerance = edge
-                .tolerance
-                .map_or(linear, PositiveLength::get)
-                .max(vertex.tolerance.map_or(linear, PositiveLength::get));
-            if point.distance(at(parameters[end])) <= tolerance {
-                continue;
-            }
-            let t = (point.x - origin.x) * d.x
-                + (point.y - origin.y) * d.y
-                + (point.z - origin.z) * d.z;
-            if !t.is_finite() || point.distance(at(t)) > tolerance {
-                notes.push(Note::LineEndpointOffCarrier {
-                    edge: edge.id.as_str().to_owned(),
-                    end,
-                });
-                continue;
-            }
-            parameters[end] = t;
-            projected += 1;
+        let Some(point) = point.map(|point| point.position().get()) else {
+            continue;
+        };
+        let tolerance = edge
+            .tolerance
+            .map_or(linear, PositiveLength::get)
+            .max(vertex.tolerance.map_or(linear, PositiveLength::get));
+        if point.distance(at(parameters[end])) <= tolerance {
+            continue;
         }
-        edge.carrier =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
-                .map_err(CodecError::malformed)?;
+        let t =
+            (point.x - origin.x) * d.x + (point.y - origin.y) * d.y + (point.z - origin.z) * d.z;
+        if !t.is_finite() || point.distance(at(t)) > tolerance {
+            out.notes.push(Note::LineEndpointOffCarrier {
+                edge: edge.id.as_str().to_owned(),
+                end,
+            });
+            continue;
+        }
+        parameters[end] = t;
+        out.projected += 1;
     }
-    Ok(projected)
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
+        .map_err(CodecError::malformed)?;
+    Ok(out)
 }
 
 pub(crate) fn record_projected(coverage: &mut cadmpeg_ir::report::decode::Coverage, count: usize) {
