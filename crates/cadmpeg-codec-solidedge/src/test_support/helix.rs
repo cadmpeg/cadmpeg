@@ -2,7 +2,7 @@
 //! Synthetic helical protrusion documents (`docs/formats/solidedge.md` §6.5).
 
 use super::{
-    feature_with_groups, part_body_with_profile, profile_group, slot_object, Member2d,
+    feature_with_groups, part_body_with_profile, profile_group, put_reals, slot_object, Member2d,
     ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
 };
 
@@ -25,7 +25,12 @@ pub(crate) struct HelixSpec {
     pub(crate) hand: f64,
     pub(crate) taper_angle: f64,
     pub(crate) radii: [f64; 2],
+    pub(crate) thin_wall_options: Option<[f64; 5]>,
     pub(crate) pitch_options: [f64; 2],
+    /// The object the taper-side field names.
+    pub(crate) taper_side: Slot,
+    /// The `f64` at offset 21 of the first limit object of extent kind 15.
+    pub(crate) first_limit_stored: f64,
 }
 
 impl Default for HelixSpec {
@@ -41,7 +46,10 @@ impl Default for HelixSpec {
             hand: 2.0,
             taper_angle: 0.0,
             radii: [0.0; 2],
+            thin_wall_options: None,
             pitch_options: [0.0; 2],
+            taper_side: Slot::Empty,
+            first_limit_stored: 0.0,
         }
     }
 }
@@ -58,6 +66,43 @@ pub(crate) fn helix_document(
     let end = body.len() - 128 - 4;
     body.resize(end + 520 + 4, 0);
     let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    if spec.kind == 15.0 {
+        for (after, id) in [(296, 900_u32), (324, 901_u32)] {
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            let mut limit = vec![0; 1004];
+            if after == 296 {
+                put_reals(&mut limit, 21, &[spec.first_limit_stored]);
+            }
+            extra.push(super::Object {
+                id,
+                form: 0,
+                flags: 0,
+                body: limit,
+            });
+        }
+    }
+    if let Some(values) = spec.thin_wall_options {
+        body.resize(end + 720, 0);
+        for (index, (after, value)) in [636, 656, 676, 696, 716]
+            .into_iter()
+            .zip(values)
+            .enumerate()
+        {
+            let id = 950 + u32::try_from(index).expect("thin-wall option index");
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(
+                slot_object(
+                    id,
+                    if after == 696 && values[0] != 0.0 {
+                        Slot::Dim(value)
+                    } else {
+                        Slot::Double(value)
+                    },
+                )
+                .expect("thin-wall scalar"),
+            );
+        }
+    }
     let table = [
         (
             68,
@@ -73,6 +118,7 @@ pub(crate) fn helix_document(
         (240, Slot::Double(spec.turns)),
         (268, Slot::Double(spec.hand)),
         (352, Slot::Double(spec.taper_angle)),
+        (380, spec.taper_side),
         (408, Slot::Double(spec.pitch_options[0])),
         (436, Slot::Double(spec.pitch_options[1])),
         (464, Slot::Double(spec.radii[0])),

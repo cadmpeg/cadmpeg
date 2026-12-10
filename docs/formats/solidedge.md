@@ -511,27 +511,94 @@ these object identifiers after the end of its function name (§4.2):
 | 212 | `Double Value Object` pitch |
 | 240 | `Double Value Object` revolution count |
 | 268 | `Double Value Object` hand |
+| 296 | `ReferencePlaneObject` first limit |
+| 324 | `ReferencePlaneObject` second limit |
 | 352 | `Double Value Object` taper angle |
+| 380 | `Double Value Object` taper side |
 | 408 | `Double Value Object` end pitch |
 | 436 | `Double Value Object` pitch increment |
 | 464 | `Double Value Object` start radius |
 | 492 | `Double Value Object` end radius |
 | 520 | `Double Value Object`, `1` |
+| 636 | thin-wall enabled object |
+| 656 | thin-wall end-cap object |
+| 676 | thin-wall remove-inside object |
+| 696 | thin-wall thickness object |
+| 716 | thin-wall side object |
 
-A positive taper angle decreases the radius along the advance direction.
-The angle is in radians. A radius taper stores its start and end radii in
+Taper side `4` and an absent side apply the angle inward. Side `5`
+applies the angle outward. A positive inward angle decreases the radius
+along the advance direction. A negative inward angle increases it.
+A radius taper uses its radii for either side `4` or `5`.
+The angle is in radians. At axial distance `z`, the radius decreases by
+`z*tan(angle)`. A radius taper stores its start and end radii in
 metres and varies the radius linearly along the advance. Zero radii select
-the angle taper; a zero angle gives a constant radius. The end pitch and
-pitch increment are lengths in metres.
+the angle taper; a zero angle gives a constant radius. The end pitch is a length in metres. The pitch increment is the
+`DeltaPitch` argument of `Models.AddFiniteBaseHelix`.
+For axial distance `z` and turns `t`, end pitch selects
+`z(t) = p*t + (e-p)*t²/(2*N)`, where `p` is start pitch,
+`e` is end pitch and `N` is the revolution count. Zero end pitch
+selects `e = p`. The total height is `(p+e)*N/2`.
+The native law retains the expression and the stored height remains
+`stored_height`. DeltaPitch is a dimensionless pitch ratio per turn. Its axial law is quadratic in turns: `z(t) = p*t + a*t²/2`.
+`a = p*r/(1-r*N/2)`, where `r` is the stored ratio and `N` is the
+stored revolution count. The ratio is valid when `r*N/2 < 1`.
+Start pitch is `p`, mean pitch is `p/(1-r*N/2)`, and end pitch is
+`p*(1+r*N/2)/(1-r*N/2)`. Nonzero end pitch with nonzero DeltaPitch selects
+constant start pitch; the height is start pitch times revolution count.
+
+The source API exposes the thin-wall thickness dimension. Pitch, turns,
+height, taper and DeltaPitch field meanings follow the body controls.
+
+The `HelixProtrusions` add-method arguments write these slots:
+`TaperAngle` the object at 352, `TaperSide` the object at 380, `EndPitch`
+the object at 408, `PitchRatio` the object at 436, `TaperStartRadius` the
+object at 464 and `TaperEndRadius` the object at 492. The taper side is a
+`Double Value Object` whose value is the `TaperSide` argument, with or
+without a taper. Identifier `0` at 380 names no object and states no taper
+side. A save with a `TaperSide` argument also names new objects in the
+slots from 408 to 520.
 
 The extent kind is `13` for a finite helix and `15` for a helix limited
-by two planes.
+by two planes. A reverse-side parallel plane gives a body; a normal-side
+parallel plane gives no body. The pitch stays fixed and the turn count follows
+the extent: 20 mm at pitch 5 mm gives four turns and a -1440 degree sweep;
+15 mm gives three turns and a -1080 degree sweep. The limiting objects are 1012 bytes long. Each slot names
+the plane object directly. The first limit is the `FromPlane` argument of
+`AddFromTo` and the second limit is its `ToPlane` argument. The first limit
+object stores the `f64` at offset 21, the offset distance of the plane in
+metres, negated. Offset 21 is the second coordinate of the plane point that
+§8.2 states. A displaced plane also changes its object in five runs at a
+24-byte stride in `[102, 221)`. Both limit objects change at 924,
+`[926, 928)` and 966 also when only the first plane moves.
 
-The helix starts at the profile and turns about the axis. The profile is
+The thin-wall enabled, end-cap and remove-inside objects store scalar flags:
+`0` clears the control and `1` sets it. The thickness object is a `CLSID_JDim`
+with a length in metres when enabled, and a zero `Double Value Object` when
+disabled. The side object stores `1` or `2` for the thickness side; the disabled
+value is `4`. Side `2` and remove-inside `1` give the same body as side `1`
+and remove-inside `0` for the rectangular section. The side codes retain the
+source selection. Thin wall changes the profile length from 790 to 796 bytes.
+For the rectangular section, the solid has volume 3015.42 mm³ and six faces.
+Thickness 0.5 mm gives 1510.59 mm³ and ten faces; end caps give 1516.38 mm³
+and twelve faces. Thickness 1 mm gives 2516.13 mm³.
+
+The helix starts at the profile and turns about the axis. The profile
+frame stores the start rotation through its plane normal (§5.1). The
+radial direction from the axis to the profile centre sets the helix
+frame x axis. The scalar at 520 is `1` in a 52-byte object.
+The scalar remains `1` for either hand, either start-end value,
+and changes to height, pitch, revolution count, end pitch, radius taper
+and thin-wall controls. Height writes the scalar at 184, pitch at 212,
+revolution count at 240, end pitch at 408, and radius taper at 464 and 492. `ProfileSide` leaves the option
+scalars unchanged and has no geometric effect for own profiles, profiles
+offset on either side of the axis plane, and YZ profiles. The native value
+remains retained without a geometry loss. An open-line thin wall gives no body. The profile is
 the swept section. The start-end value `29` advances the helix along the axis
-direction and `30` advances it against the axis direction. The hand is `1` for
-a left-hand helix and `2` for a right-hand helix. The height is the
-advance along the axis, equal to the pitch times the revolution count. The
+direction and `30` advances it against the axis direction. Hand `2` turns opposite to the right-hand rule along the advance
+direction; hand `1` turns with that rule. For hand `2`, four turns about
+axis +Y give -1440 degrees from the start and +1440 degrees from the end. The height is the
+advance along the axis. For constant pitch it equals pitch times revolution count. The
 file stores all three values and does not state which two the user entered.
 The initial helix radius is the distance from the axis to the section.
 

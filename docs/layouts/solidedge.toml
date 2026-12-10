@@ -1289,13 +1289,133 @@ name = "helix_options"
 kind = "byte"
 section = "6.5"
 anchor = "these object identifiers after the end of its function name"
-size = 524
+size = 720
 parsed_by = "crates/cadmpeg-codec-solidedge/src/helix.rs"
 note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 352
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "axis"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | `CLSID_JMRefAxis` helix axis (§6.4) |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "start_end"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | `Double Value Object` start-end |"
+
+[[record.gap]]
+offset = 100
+size = 28
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | the profile (§5.3) |"
+
+[[record.gap]]
+offset = 132
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "extent_kind"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "| 156 | `Double Value Object` extent kind |"
+
+[[record.gap]]
+offset = 160
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "height"
+offset = 184
+type = "u32"
+source = "spec"
+anchor = "| 184 | `Double Value Object` height |"
+
+[[record.gap]]
+offset = 188
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "pitch"
+offset = 212
+type = "u32"
+source = "spec"
+anchor = "| 212 | `Double Value Object` pitch |"
+
+[[record.gap]]
+offset = 216
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "turns"
+offset = 240
+type = "u32"
+source = "spec"
+anchor = "| 240 | `Double Value Object` revolution count |"
+
+[[record.gap]]
+offset = 244
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "hand"
+offset = 268
+type = "u32"
+source = "spec"
+anchor = "| 268 | `Double Value Object` hand |"
+
+[[record.gap]]
+offset = 272
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "first_limit"
+offset = 296
+type = "u32"
+source = "spec"
+anchor = "| 296 | `ReferencePlaneObject` first limit |"
+
+[[record.gap]]
+offset = 300
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "second_limit"
+offset = 324
+type = "u32"
+source = "spec"
+anchor = "| 324 | `ReferencePlaneObject` second limit |"
+
+[[record.gap]]
+offset = 328
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
@@ -1307,7 +1427,19 @@ anchor = "| 352 | `Double Value Object`"
 
 [[record.gap]]
 offset = 356
-size = 52
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "taper_side"
+offset = 380
+type = "u32"
+source = "spec"
+anchor = "| 380 | `Double Value Object` taper side |"
+
+[[record.gap]]
+offset = 384
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
@@ -1328,6 +1460,7 @@ offset = 436
 type = "u32"
 source = "spec"
 anchor = "| 436 | `Double Value Object`"
+note = "DeltaPitch is a dimensionless pitch ratio per turn. Axial distance is quadratic in turns."
 
 [[record.gap]]
 offset = 440
@@ -1364,3 +1497,83 @@ offset = 520
 type = "u32"
 source = "spec"
 anchor = "| 520 | `Double Value Object`"
+
+[[record.gap]]
+offset = 524
+size = 112
+note = "Other feature fields."
+
+[[record.field]]
+name = "thin_wall_enabled"
+offset = 636
+type = "u32"
+source = "spec"
+anchor = "| 636 | thin-wall enabled object |"
+
+[[record.gap]]
+offset = 640
+size = 16
+note = "Other feature fields."
+
+[[record.field]]
+name = "thin_wall_end_caps"
+offset = 656
+type = "u32"
+source = "spec"
+anchor = "| 656 | thin-wall end-cap object |"
+
+[[record.gap]]
+offset = 660
+size = 16
+note = "Other feature fields."
+
+[[record.field]]
+name = "thin_wall_remove_inside"
+offset = 676
+type = "u32"
+source = "spec"
+anchor = "| 676 | thin-wall remove-inside object |"
+
+[[record.gap]]
+offset = 680
+size = 16
+note = "Other feature fields."
+
+[[record.field]]
+name = "thin_wall_thickness"
+offset = 696
+type = "u32"
+source = "spec"
+anchor = "| 696 | thin-wall thickness object |"
+
+[[record.gap]]
+offset = 700
+size = 16
+note = "Other feature fields."
+
+[[record.field]]
+name = "thin_wall_side"
+offset = 716
+type = "u32"
+source = "spec"
+anchor = "| 716 | thin-wall side object |"
+
+[[record]]
+name = "helix_first_limit"
+kind = "byte"
+section = "6.5"
+anchor = "The first limit object stores the `f64` at offset 21"
+size = 29
+parsed_by = "crates/cadmpeg-codec-solidedge/src/helix.rs"
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "§6.5 states no field before the offset distance."
+
+[[record.field]]
+name = "offset"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "The first limit object stores the `f64` at offset 21"

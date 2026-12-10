@@ -440,3 +440,63 @@ pub(crate) mod parts_lite_body_entry {
     /// Offset of `name_count` (`u32`, little-endian). Spec §13.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }
+
+/// Byte offsets for the `helix_options` record.
+///
+/// Spec §6.5. Record length 720 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod helix_options {
+    /// Offset of `axis` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const AXIS: usize = 68;
+    /// Offset of `start_end` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const START_END: usize = 96;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const EXTENT_KIND: usize = 156;
+    /// Offset of `height` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const HEIGHT: usize = 184;
+    /// Offset of `pitch` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const PITCH: usize = 212;
+    /// Offset of `turns` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const TURNS: usize = 240;
+    /// Offset of `hand` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const HAND: usize = 268;
+    /// Offset of `first_limit` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const FIRST_LIMIT: usize = 296;
+    /// Offset of `second_limit` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const SECOND_LIMIT: usize = 324;
+    /// Offset of `taper_angle` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const TAPER_ANGLE: usize = 352;
+    /// Offset of `taper_side` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const TAPER_SIDE: usize = 380;
+    /// Offset of `end_pitch` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const END_PITCH: usize = 408;
+    /// Offset of `pitch_increment` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const PITCH_INCREMENT: usize = 436;
+    /// Offset of `start_radius` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const START_RADIUS: usize = 464;
+    /// Offset of `end_radius` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const END_RADIUS: usize = 492;
+    /// Offset of `option_selector` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const OPTION_SELECTOR: usize = 520;
+    /// Offset of `thin_wall_enabled` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const THIN_WALL_ENABLED: usize = 636;
+    /// Offset of `thin_wall_end_caps` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const THIN_WALL_END_CAPS: usize = 656;
+    /// Offset of `thin_wall_remove_inside` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const THIN_WALL_REMOVE_INSIDE: usize = 676;
+    /// Offset of `thin_wall_thickness` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const THIN_WALL_THICKNESS: usize = 696;
+    /// Offset of `thin_wall_side` (`u32`, little-endian). Spec §6.5.
+    pub(crate) const THIN_WALL_SIDE: usize = 716;
+}
+
+/// Byte offsets for the `helix_first_limit` record.
+///
+/// Spec §6.5. Record length 29 B.
+pub(crate) mod helix_first_limit {
+    /// Offset of `offset` (`f64`, little-endian). Spec §6.5.
+    pub(crate) const OFFSET: usize = 21;
+}

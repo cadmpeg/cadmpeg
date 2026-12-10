@@ -92,16 +92,6 @@
 
 **Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
 
-### DR-1103. Helical protrusion start and option selectors
-
-**Question.** What selects the taper side and the slot at 520, how do end pitch and pitch increment define the pitch law, and where are the start angle and start plane stored?
-
-**Known.** After the function name, the double slots at 352, 408, 436, 464 and 492 store the taper angle, end pitch, pitch increment, start radius and end radius. The slot at 520 holds `1`. A plane-limited helix uses extent kind `15`; a finite helix uses `13`. A profile on either side of the axis leaves these option slots unchanged.
-
-**Need.** A helix with each taper side, two end pitches, two pitch increments, a start angle, and a start plane away from the profile. Compare each with a constant-pitch finite helix and with its option cleared.
-
-**Note.** The automation interface has no writable taper-angle member on the helical protrusion. A start plane alone is rejected. A pair of limiting planes selects kind `15`.
-
 ### DR-1258. Type declaration relation word
 
 **Question.** Which class relationship does the finite declaration relation word select?

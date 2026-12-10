@@ -562,7 +562,7 @@ Parsed by:
 
 ## `helix_options`
 
-Spec §6.5 · layout: byte offsets · size: 524 B
+Spec §6.5 · layout: byte offsets · size: 720 B
 
 Offsets are relative to the end of the function name.
 
@@ -571,18 +571,65 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `axis` | `u32` | little | spec | \| 68 \| `CLSID_JMRefAxis` helix axis (§6.4) \| |
+| 96 | 4 | `start_end` | `u32` | little | spec | \| 96 \| `Double Value Object` start-end \| |
+| 128 | 4 | `profile` | `u32` | little | spec | \| 128 \| the profile (§5.3) \| |
+| 156 | 4 | `extent_kind` | `u32` | little | spec | \| 156 \| `Double Value Object` extent kind \| |
+| 184 | 4 | `height` | `u32` | little | spec | \| 184 \| `Double Value Object` height \| |
+| 212 | 4 | `pitch` | `u32` | little | spec | \| 212 \| `Double Value Object` pitch \| |
+| 240 | 4 | `turns` | `u32` | little | spec | \| 240 \| `Double Value Object` revolution count \| |
+| 268 | 4 | `hand` | `u32` | little | spec | \| 268 \| `Double Value Object` hand \| |
+| 296 | 4 | `first_limit` | `u32` | little | spec | \| 296 \| `ReferencePlaneObject` first limit \| |
+| 324 | 4 | `second_limit` | `u32` | little | spec | \| 324 \| `ReferencePlaneObject` second limit \| |
 | 352 | 4 | `taper_angle` | `u32` | little | spec | \| 352 \| `Double Value Object` |
+| 380 | 4 | `taper_side` | `u32` | little | spec | \| 380 \| `Double Value Object` taper side \| |
 | 408 | 4 | `end_pitch` | `u32` | little | spec | \| 408 \| `Double Value Object` |
-| 436 | 4 | `pitch_increment` | `u32` | little | spec | \| 436 \| `Double Value Object` |
+| 436 | 4 | `pitch_increment` | `u32` | little | spec | DeltaPitch is a dimensionless pitch ratio per turn. Axial distance is quadratic in turns. |
 | 464 | 4 | `start_radius` | `u32` | little | spec | \| 464 \| `Double Value Object` |
 | 492 | 4 | `end_radius` | `u32` | little | spec | \| 492 \| `Double Value Object` |
 | 520 | 4 | `option_selector` | `u32` | little | spec | \| 520 \| `Double Value Object` |
+| 636 | 4 | `thin_wall_enabled` | `u32` | little | spec | \| 636 \| thin-wall enabled object \| |
+| 656 | 4 | `thin_wall_end_caps` | `u32` | little | spec | \| 656 \| thin-wall end-cap object \| |
+| 676 | 4 | `thin_wall_remove_inside` | `u32` | little | spec | \| 676 \| thin-wall remove-inside object \| |
+| 696 | 4 | `thin_wall_thickness` | `u32` | little | spec | \| 696 \| thin-wall thickness object \| |
+| 716 | 4 | `thin_wall_side` | `u32` | little | spec | \| 716 \| thin-wall side object \| |
 
 Unstated regions:
 
-- `0..352` (352 B): Other feature fields.
-- `356..408` (52 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..128` (28 B): Other feature fields.
+- `132..156` (24 B): Other feature fields.
+- `160..184` (24 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+- `216..240` (24 B): Other feature fields.
+- `244..268` (24 B): Other feature fields.
+- `272..296` (24 B): Other feature fields.
+- `300..324` (24 B): Other feature fields.
+- `328..352` (24 B): Other feature fields.
+- `356..380` (24 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
 - `412..436` (24 B): Other feature fields.
 - `440..464` (24 B): Other feature fields.
 - `468..492` (24 B): Other feature fields.
 - `496..520` (24 B): Other feature fields.
+- `524..636` (112 B): Other feature fields.
+- `640..656` (16 B): Other feature fields.
+- `660..676` (16 B): Other feature fields.
+- `680..696` (16 B): Other feature fields.
+- `700..716` (16 B): Other feature fields.
+
+## `helix_first_limit`
+
+Spec §6.5 · layout: byte offsets · size: 29 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/helix.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 8 | `offset` | `f64` | little | spec | The first limit object stores the `f64` at offset 21 |
+
+Unstated regions:
+
+- `0..21` (21 B): §6.5 states no field before the offset distance.
