@@ -87,6 +87,7 @@ mod model_index;
 mod offset_sums;
 mod overflowing_arms;
 mod overflowing_curve_arms;
+mod partial_orders;
 mod pcurves;
 mod procedural_curves;
 mod ruled_sum;
