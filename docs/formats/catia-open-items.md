@@ -599,9 +599,14 @@ the lower transverse trim's V coordinate?
 an empty scalar lane. Control `12` stores two U endpoints with V equal to
 zero. A cylinder support separately stores ordered V limits. These support
 limits do not establish the endpoint parameters of an operand-only side.
+Scalar controls `0d` and `0e` store only the constant coordinate. On a bounded
+plane or cylinder, the decoder uses the carrier limits as the varying
+interval and reports `topology.trim-interval-from-carrier-bounds` with the
+record position and substituted limits. The loop joints restrict the
+resulting trim interval; the carrier limits remain an inferred search domain.
 
-**Need.** Save a trimmed cylinder with a nonzero lower V limit and axial
-sides. Change the lower trim, save again, and compare the side operands,
+**Need.** Save a bounded plane and a trimmed cylinder with a nonzero lower
+V limit and axial sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
 
