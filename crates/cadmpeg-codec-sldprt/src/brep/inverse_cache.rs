@@ -350,12 +350,16 @@ impl ser::SerializeStructVariant for &mut Bits {
     }
 }
 
+/// The result of `solve`, reused from an earlier query with the same key.
+/// `key` runs only on a thread whose decode holds a cache, so a query
+/// elsewhere does not serialize its inputs.
 fn reuse<V: Copy>(
-    key: Option<Vec<u8>>,
+    key: impl FnOnce() -> Option<Vec<u8>>,
     select: impl Fn(&mut Cache) -> &mut Memo<V>,
     solve: impl FnOnce() -> Result<V, CodecError>,
 ) -> Result<V, CodecError> {
-    let Some(key) = key else {
+    let cached = CACHE.with(|cache| cache.borrow().is_some());
+    let Some(key) = cached.then(key).flatten() else {
         return solve();
     };
     let hit = CACHE.with(|cache| {
@@ -377,14 +381,14 @@ fn reuse<V: Copy>(
 }
 
 pub(super) fn curve(
-    key: Option<Vec<u8>>,
+    key: impl FnOnce() -> Option<Vec<u8>>,
     solve: impl FnOnce() -> Result<InverseResolution<f64>, CodecError>,
 ) -> Result<InverseResolution<f64>, CodecError> {
     reuse(key, |cache| &mut cache.curves, solve)
 }
 
 pub(super) fn surface(
-    key: Option<Vec<u8>>,
+    key: impl FnOnce() -> Option<Vec<u8>>,
     solve: impl FnOnce() -> Result<Option<FinitePoint2>, CodecError>,
 ) -> Result<Option<FinitePoint2>, CodecError> {
     reuse(key, |cache| &mut cache.surfaces, solve)
@@ -399,20 +403,32 @@ mod tests {
         let _scope = Scope::new();
         let key = || Some(vec![1, 2, 3]);
         let expected = InverseResolution::Unique(0.375);
-        assert_eq!(curve(key(), || Ok(expected)).unwrap(), expected);
+        assert_eq!(curve(key, || Ok(expected)).unwrap(), expected);
         {
             let _nested = Scope::new();
             assert_eq!(
-                curve(key(), || Ok(InverseResolution::NoMatch)).unwrap(),
+                curve(key, || Ok(InverseResolution::NoMatch)).unwrap(),
                 InverseResolution::NoMatch
             );
         }
         assert_eq!(
-            curve(key(), || panic!("repeated query evaluated")).unwrap(),
+            curve(key, || panic!("repeated query evaluated")).unwrap(),
             expected
         );
-        assert!(surface(key(), || Ok(None)).unwrap().is_none());
-        assert!(surface(key(), || panic!("repeated surface evaluated"))
+        assert!(surface(key, || Ok(None)).unwrap().is_none());
+        assert!(surface(key, || panic!("repeated surface evaluated"))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_thread_without_a_cache_builds_no_key() {
+        let expected = InverseResolution::Unique(0.5);
+        assert_eq!(
+            curve(|| panic!("key built without a cache"), || Ok(expected)).unwrap(),
+            expected
+        );
+        assert!(surface(|| panic!("key built without a cache"), || Ok(None))
             .unwrap()
             .is_none());
     }
