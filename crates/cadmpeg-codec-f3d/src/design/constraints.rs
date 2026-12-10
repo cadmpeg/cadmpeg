@@ -265,6 +265,22 @@ pub(crate) fn project_sketch_constraints(
             constraints.push(constraint);
         }
     }
+    for curve in curves.iter().filter(|curve| curve.fixed == Some(true)) {
+        let Some(entity) =
+            native_stream(&curve.id).and_then(|scope| projected.get(&(scope, curve.record_index)))
+        else {
+            continue;
+        };
+        constraints.push(SketchConstraint {
+            id: crate::ids::neutral_sketch_constraint_id(&curve.id, curve.record_index),
+            sketch: entity.sketch.clone(),
+            definition: Definition::Fixed {
+                entity: entity.id().clone(),
+            },
+            driving: None,
+            native_ref: Some(curve.id.clone()),
+        });
+    }
     constraints.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(constraints)
 }
