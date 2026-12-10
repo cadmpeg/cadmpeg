@@ -263,6 +263,7 @@ impl<'ir> Carrier<'ir> {
             return Err("a blend support is absent");
         };
         Ok(CanalChart {
+            blend: std::ptr::from_ref(blend).addr(),
             spine,
             supports: [first, second],
             radius: radius * body.scale,

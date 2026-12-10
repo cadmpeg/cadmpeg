@@ -13,14 +13,14 @@ use std::hash::{Hash, Hasher};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::{records, Arena, Located};
+use super::{records, Arena, Located, Records};
 use crate::design::evaluation::StateDelta;
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::ModelIndex;
+use crate::index::{FastBuildHasher, ModelIndex};
 use crate::report::check::Finding;
 use crate::transform::Transform;
 
@@ -51,7 +51,7 @@ impl Checks<'_, '_, '_> {
         &self,
         ctx: &DecodeContext<'_>,
         located: Located<'_>,
-        records: &BTreeMap<&str, Located<'_>>,
+        records: &Records<'_>,
     ) -> Result<Option<String>, CodecError> {
         let mut outside = None;
         located.visit_references(ctx, &mut |target| {
@@ -99,7 +99,7 @@ enum Entry<'a> {
 pub(super) struct Applied<'a> {
     /// The ids whose record the delta replaces or removes, with the base's
     /// record of each.
-    pub(super) base: BTreeMap<&'a str, Option<Located<'a>>>,
+    pub(super) base: HashMap<&'a str, Option<Located<'a>>, FastBuildHasher>,
     /// The ids that the base's records of `base` reference and the records of
     /// the base that reference them; empty in a walk without
     /// [`Closure::checks`].
@@ -116,7 +116,7 @@ enum Node<'a> {
 
 #[derive(Default)]
 pub(super) struct State<'a> {
-    pub(super) records: BTreeMap<&'a str, Located<'a>>,
+    pub(super) records: Records<'a>,
     /// The records that reference each id, by the id's key, once per
     /// reference.
     referrers: HashMap<u64, Vec<&'a str>>,
@@ -138,7 +138,7 @@ impl<'a> State<'a> {
     /// The state of `records`, their name entries `names`, and `poses`.
     pub(super) fn bottom(
         closure: &Closure<'_, 'a, '_, '_>,
-        records: BTreeMap<&'a str, Located<'a>>,
+        records: Records<'a>,
         names: BTreeMap<&'a EntityRef, &'a NameEntry>,
         poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
     ) -> Result<Self, CodecError> {
@@ -202,7 +202,7 @@ impl<'a> State<'a> {
         let inserted = records(&delta.records);
         changed.extend(inserted.iter().map(|&(_, id, _)| id));
         let mut seeds = Vec::new();
-        let mut base = BTreeMap::new();
+        let mut base = HashMap::with_hasher(FastBuildHasher::default());
         for &id in &changed {
             let located = self.records.get(id).copied();
             if base.insert(id, located).is_some() || closure.checks.is_none() {
@@ -288,7 +288,7 @@ impl<'a> State<'a> {
         checks: &Checks<'_, 'a, '_>,
         changed: impl Iterator<Item = &'a str>,
     ) -> Result<(), CodecError> {
-        let mut affected = BTreeSet::new();
+        let mut affected: HashSet<&'a str, FastBuildHasher> = HashSet::default();
         for id in changed {
             affected.insert(id);
             affected.extend(self.referrers.get(&key(id)).into_iter().flatten().copied());
@@ -505,13 +505,23 @@ impl<'a> State<'a> {
                 None => base.remove(id),
             };
         }
-        (topology(base.into_values()), self.topology())
+        (topology(in_id_order(&base)), self.topology())
     }
 
     /// The state as a `Topology` with its records in id order.
     pub(super) fn topology(&self) -> Topology {
-        topology(self.records.values().copied())
+        topology(in_id_order(&self.records))
     }
+}
+
+/// The records of `records` in id order.
+fn in_id_order<'a>(records: &Records<'a>) -> impl Iterator<Item = Located<'a>> {
+    let mut ordered: Vec<(&'a str, Located<'a>)> = records
+        .iter()
+        .map(|(&id, &located)| (id, located))
+        .collect();
+    ordered.sort_unstable_by_key(|&(id, _)| id);
+    ordered.into_iter().map(|(_, located)| located)
 }
 
 /// `records`, in their order, as a `Topology` of their own.

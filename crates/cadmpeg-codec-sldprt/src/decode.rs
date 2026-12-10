@@ -1855,6 +1855,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.tolerant_edges_without_curve += source.stats.tolerant_edges_without_curve;
     target.stats.ambiguous_pcurve_parameters += source.stats.ambiguous_pcurve_parameters;
     target.stats.marker_conflict_edges += source.stats.marker_conflict_edges;
+    target.stats.wrapper_contained_ranges += source.stats.wrapper_contained_ranges;
     target.stats.off_surface_nurbs_pcurves += source.stats.off_surface_nurbs_pcurves;
     target
         .stats
@@ -1862,6 +1863,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
         .append(&mut source.stats.surface_solver_capped);
     target.stats.source_entity_records += source.stats.source_entity_records;
     target.stats.unresolved_face_colors += source.stats.unresolved_face_colors;
+    target.stats.unresolved_topology_faces += source.stats.unresolved_topology_faces;
     target.stats.unresolved_topology_points += source.stats.unresolved_topology_points;
     target.stats.unresolved_topology_loops += source.stats.unresolved_topology_loops;
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
@@ -3520,10 +3522,12 @@ fn source_meta(
     header: Option<&StreamHeader>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     if let Some(site) = container::select_active_parasolid_site(scan) {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -3666,6 +3670,11 @@ fn append_topology_record_losses(
     }
     for (count, code, family) in [
         (
+            stats.unresolved_topology_faces,
+            SldprtLossCode::TopologyFaceRecordAmbiguous,
+            "FACE",
+        ),
+        (
             stats.unresolved_topology_points,
             SldprtLossCode::GeometryPointRecordAmbiguous,
             "POINT",
@@ -3773,6 +3782,16 @@ pub(crate) fn brep_losses(
             s.marker_conflict_edges
         )));
     }
+    if s.wrapper_contained_ranges > 0 {
+        losses.push(
+            SldprtLossCode::GeometryWrapperRangeContainedAssumed.note(format!(
+            "{} edge(s) on a bounded-curve wrapper whose range ends match the edge vertices in \
+             neither order take the range and direction of the part of the curve between their \
+             vertices that the wrapper range holds.",
+            s.wrapper_contained_ranges
+        )),
+        );
+    }
     if s.ambiguous_pcurve_parameters > 0 {
         losses.push(SldprtLossCode::GeometryPcurveAmbiguous.note(format!(
             "{} pcurve(s) were withheld because more than one geometric parameter satisfies the \
@@ -3868,10 +3887,12 @@ fn unprojected_source_meta(
     unknowns: &mut Vec<UnknownRecord>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     add_solidworks_xml_metadata(scan, &mut attributes)?;
 
     if let Some(site) = container::select_active_parasolid_site(scan) {

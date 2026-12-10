@@ -126,6 +126,32 @@ fn face_conflict_new_history_bridge_requires_existing_typed_selection() {
 }
 
 #[test]
+fn face_conflict_count_names_only_withheld_identities() {
+    let frame = topology_bridge(10, 20);
+    let changed = topology_bridge(10, 21);
+    let p = crate::brep::topology::body_start(&face_conflict_tripled(11), 0, 0x0e).unwrap();
+    let prefix = face_conflict_tripled(11)[..=p + crate::layout::face_tripled::SENSE].to_vec();
+
+    let conflict = face_conflict_scan(&[frame.clone(), changed.clone()].concat(), false);
+    assert_eq!(conflict.ambiguous_bridge_count(), 1);
+
+    let repeated = face_conflict_scan(&[frame.clone(), frame.clone()].concat(), false);
+    assert_eq!(repeated.ambiguous_bridge_count(), 0);
+
+    let unframed = face_conflict_scan(&prefix, true);
+    assert!(unframed.bridges().contains_key(&11));
+    assert_eq!(unframed.ambiguous_bridge_count(), 0);
+
+    let mut partition = face_conflict_scan(&frame, false);
+    partition.merge_deltas(
+        face_conflict_scan(&changed, true),
+        Some(&HashSet::from([10])),
+    );
+    assert!(partition.bridges().contains_key(&10));
+    assert_eq!(partition.ambiguous_bridge_count(), 0);
+}
+
+#[test]
 fn face_frames_preserve_each_stored_sense() {
     use cadmpeg_ir::topology::Sense;
 

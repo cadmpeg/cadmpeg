@@ -407,6 +407,23 @@ fn explicit_reference_axis_requires_redundant_collinear_witnesses() {
 }
 
 #[test]
+fn explicit_reference_axis_ignores_shifted_window_of_axis_along_z() {
+    // A line from the origin along +Z: the zeros around the scalars let a window one scalar
+    // later read a second unit-direction frame along +Y. Only the first agrees with its
+    // parameters, which are the end-point coordinates along the direction.
+    let mut payload = vec![0xaa; 24];
+    for value in [
+        0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.01, -0.0, 0.01, 0.0, 0.0, 1.0, 0.0, 0.0,
+    ] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(
+        explicit_reference_axis_frame(&payload),
+        Some((Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)))
+    );
+}
+
+#[test]
 fn explicit_reference_axis_does_not_rank_unanchored_candidates() {
     let frame = |origin_x: f64, first_scalar: f64, second_scalar: f64| {
         let mut record = vec![0; 88];

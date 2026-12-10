@@ -890,6 +890,22 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
 
+    if extrude_face_role
+        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
+        && operand.resolved_face_slots.is_empty()
+        && operand.resolved_active_face.is_none()
+    {
+        if let Some(face) =
+            crate::design::face_resolve::extrude_termination_changed_support(operand)
+                .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
+        {
+            operand.resolved_face_slots = vec![face];
+            withdrawals.losses.push(crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(
+                format!("Face operand {} assumes that the single-node header counts its two side clauses and that the sole transition-changed predecessor in the first reference's complete support lane is the termination face.", operand.id)
+            ));
+        }
+    }
+
     Ok(())
 }
 

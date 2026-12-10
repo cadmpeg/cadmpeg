@@ -167,6 +167,9 @@ pub(crate) struct EnvelopeDeclarations {
     /// The `RSe` metadata stream version word.
     pub(crate) meta_version: u16,
     pub(crate) design_version: u8,
+    /// The selector that every B-rep segment record stores, in place of its
+    /// paged index.
+    pub(crate) brep_selector: Option<u32>,
 }
 
 impl Default for EnvelopeDeclarations {
@@ -176,6 +179,7 @@ impl Default for EnvelopeDeclarations {
             meta_marker: "RSe Meta Stream Version 8",
             meta_version: 8,
             design_version: 18,
+            brep_selector: None,
         }
     }
 }
@@ -480,7 +484,15 @@ fn primary_envelope_fixture_with_carrier_and_failures(
     if break_metadata_body {
         meta.push(0xff);
     }
-    let bulk = bulk_stream_fixture(&brep_payloads, methods[1]);
+    let bulk = match declarations.brep_selector {
+        Some(selector) => bulk_stream_fixture_with_selectors(
+            &brep_payloads,
+            &vec![selector; brep_payloads.len()],
+            methods[1],
+            18,
+        ),
+        None => bulk_stream_fixture(&brep_payloads, methods[1]),
+    };
     let mut database = database_fixture(declarations.schema);
     if break_database_body {
         database.truncate(20);
@@ -884,18 +896,29 @@ fn meta_table_body(records: &[([u8; 16], usize)], base: Option<&BaseEnvelopeReco
     body
 }
 
-/// One segment's bulk stream; record `n` selects type index `n`.
+/// One segment's bulk stream; record `n` selects type index `n` through its
+/// paged selector `0x100 + n`.
 fn bulk_stream_fixture(payloads: &[&[u8]], method: u8) -> Vec<u8> {
     bulk_stream_fixture_at_version(payloads, method, 18)
 }
 
 fn bulk_stream_fixture_at_version(payloads: &[&[u8]], method: u8, version: u8) -> Vec<u8> {
+    let selectors = (0..payloads.len())
+        .map(|index| 0x100 + u32::try_from(index).expect("fixture value fits u32"))
+        .collect::<Vec<_>>();
+    bulk_stream_fixture_with_selectors(payloads, &selectors, method, version)
+}
+
+/// One segment's bulk stream whose record `n` stores selector `selectors[n]`.
+fn bulk_stream_fixture_with_selectors(
+    payloads: &[&[u8]],
+    selectors: &[u32],
+    method: u8,
+    version: u8,
+) -> Vec<u8> {
     let mut expanded = Vec::new();
-    for (selector, payload) in payloads.iter().enumerate() {
-        push_u32(
-            &mut expanded,
-            u32::try_from(selector).expect("fixture value fits u32"),
-        );
+    for (selector, payload) in selectors.iter().zip(payloads) {
+        push_u32(&mut expanded, *selector);
         expanded.extend_from_slice(payload);
         push_u32(
             &mut expanded,

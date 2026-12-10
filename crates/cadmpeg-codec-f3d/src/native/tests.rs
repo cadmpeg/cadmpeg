@@ -1727,20 +1727,20 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
     .unwrap();
     let changes = [
         AsmEntityChange {
-            id: "f3d:brep:change#0".to_owned(),
-            parent: "f3d:brep:board#0".to_owned(),
+            id: "f3d:brep:change#0".to_owned().into(),
+            parent: "f3d:brep:board#0".to_owned().into(),
             byte_offset: 42,
             kind: AsmEntityChangeKind::Insert { new: 7 },
         },
         AsmEntityChange {
-            id: "f3d:brep:change#1".to_owned(),
-            parent: "f3d:brep:board#0".to_owned(),
+            id: "f3d:brep:change#1".to_owned().into(),
+            parent: "f3d:brep:board#0".to_owned().into(),
             byte_offset: 99,
             kind: AsmEntityChangeKind::Delete { old: -1 },
         },
         AsmEntityChange {
-            id: "f3d:brep:change#2".to_owned(),
-            parent: "f3d:brep:board#0".to_owned(),
+            id: "f3d:brep:change#2".to_owned().into(),
+            parent: "f3d:brep:board#0".to_owned().into(),
             byte_offset: 123_456,
             kind: AsmEntityChangeKind::Update { old: 100, new: 12 },
         },
@@ -1760,8 +1760,8 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
 
     let records = [
         AsmHistoryRecord {
-            id: "f3d:brep:rec#0".to_owned(),
-            parent: "f3d:brep:state#0".to_owned(),
+            id: "f3d:brep:rec#0".to_owned().into(),
+            parent: "f3d:brep:state#0".to_owned().into(),
             revision_id: Some(15),
             byte_offset: 512,
             framing: AsmHistoryRecordFraming::Framed {
@@ -1772,8 +1772,8 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
             raw_bytes: vec![0x00, 0xab, 0xcd, 0xff].into(),
         },
         AsmHistoryRecord {
-            id: "f3d:brep:rec#1".to_owned(),
-            parent: "f3d:brep:state#0".to_owned(),
+            id: "f3d:brep:rec#1".to_owned().into(),
+            parent: "f3d:brep:state#0".to_owned().into(),
             revision_id: None,
             byte_offset: 0,
             framing: AsmHistoryRecordFraming::Framed {
