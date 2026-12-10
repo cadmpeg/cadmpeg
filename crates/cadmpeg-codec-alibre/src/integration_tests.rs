@@ -76,7 +76,7 @@ const T05B: &[u8] = include_bytes!("../../../corpus/alibre/T05b.AD_PRT");
 const T05C: &[u8] = include_bytes!("../../../corpus/alibre/T05c.AD_PRT");
 const LOFT_TWIN: &[u8] = include_bytes!("../../../corpus/alibre/loft.stp");
 
-pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 18] {
+pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 20] {
     [
         ("box", BOX),
         ("box_hole", BOX_HOLE),

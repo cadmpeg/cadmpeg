@@ -25,8 +25,8 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::Severity;
 
 use super::{
-    decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P04D, P04E, P10A, P10B,
-    SMP_BOX,
+    decode, BOX, BOX_HEIGHT, BOX_HOLE, CONE, CYLINDER, CYLINDER_FILLET, LOFT, P04D, P04E, P10A,
+    P10B, SMP_BOX,
 };
 use crate::loss::AlibreLossCode;
 
