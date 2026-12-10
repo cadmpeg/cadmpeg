@@ -1830,7 +1830,7 @@ impl<'r> Reader<'r, '_> {
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>();
-        let unstepped = ids(current.records(), None)
+        let unstepped = ids(current.records())
             .into_iter()
             .filter(|id| {
                 !chain
@@ -2159,7 +2159,7 @@ impl<'r> Reader<'r, '_> {
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        let changed = ids(&delta.records, None);
+        let changed = ids(&delta.records);
         for (entity, entry) in current.names() {
             let held = holds(entity.id());
             if held && !named.contains(entity) {
@@ -2215,7 +2215,7 @@ impl<'r, 'c> Carrying<'r, 'c> {
     /// The record ids of the document's geometry.
     fn document(&mut self) -> &BTreeSet<&'r str> {
         let ir = self.ir;
-        self.document.get_or_insert_with(|| ids(&ir.geometry, None))
+        self.document.get_or_insert_with(|| ids(&ir.geometry))
     }
 }
 
@@ -2479,15 +2479,11 @@ fn evaluation_id(stream: &str, record: u64) -> Result<EvaluationId, CodecError> 
 }
 
 /// The record ids of `topology` that begin with `space`, or all of them.
-fn ids<'t>(topology: &'t Topology, space: Option<&str>) -> BTreeSet<&'t str> {
+fn ids(topology: &Topology) -> BTreeSet<&str> {
     let mut found = BTreeSet::new();
     macro_rules! collect {
         ($($field:ident $arm:ident),*) => {
-            $(found.extend(
-                topology.$field.iter()
-                    .map(ArenaRecord::record_identity)
-                    .filter(|id| space.is_none_or(|space| id.starts_with(space))),
-            );)*
+            $(found.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
         };
     }
     topology_arenas!(collect);
