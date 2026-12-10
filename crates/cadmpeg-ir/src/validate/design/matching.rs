@@ -642,7 +642,7 @@ fn index_places(name: &TopoName) -> BTreeMap<Place, BTreeSet<u32>> {
 enum StatesRef<'a> {
     #[cfg(test)]
     Borrowed(&'a States<'a>),
-    Owned(Rc<States<'a>>),
+    Owned(std::sync::Arc<States<'a>>),
 }
 
 impl<'a> std::ops::Deref for StatesRef<'a> {
@@ -672,7 +672,7 @@ impl<'a> Matchers<'a> {
         }
     }
 
-    pub(in crate::validate) fn shared(states: Rc<States<'a>>) -> Self {
+    pub(in crate::validate) fn shared(states: std::sync::Arc<States<'a>>) -> Self {
         Self {
             states: StatesRef::Owned(states),
             built: std::cell::RefCell::new(BTreeMap::new()),

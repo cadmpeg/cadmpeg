@@ -222,12 +222,16 @@ A declaration has this layout:
 | 0 | 16-byte class GUID |
 | 16 | `u32` declaration index, from `0` through `N` − 1 |
 | 20 | `u16` `1` |
-| 22 | `u16` `0xFFFF` |
+| 22 | `u16` relation word |
 | 24 | `u32` metadata word |
 | 28 | `u16` class-name byte count `n` |
 | 30 | ASCII class name of `n` bytes, ending with one zero byte |
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
+
+The relation word is `0xFFFF` or a finite code. It has the same suffix
+boundaries in both forms. The meaning of a finite code is open (DR-1258);
+the decoder reads the declaration and charges `feature.type-relation-unread`.
 
 The next declaration starts at offset 32 + `n` + `m`. The second section
 starts after the last declaration. It holds `K` compact records of 26 bytes,
@@ -456,8 +460,11 @@ states. Lengths are metres and angles are radians.
 
 ### 6.2 Extent kind and side
 
-The extent kind is a `Double Value Object`. Value `13` is a finite extent
-and value `16` is an extent through all material.
+The extent kind is a `Double Value Object`. Value `13` is a finite extent,
+value `14` ends at the next face, value `15` runs between two limiting
+planes, and value `16` is an extent through all material. A feature of kind
+`15` names no side and no depth object; the decoder does not read its
+limiting planes and charges `feature.extent-unread`.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -475,7 +482,8 @@ not change the extent, the side or the geometry of the feature.
 The depth of a finite extruded feature is a `CLSID_JDim` or a
 `Double Value Object`. A one-sided feature extends by the depth from the
 profile plane. A feature extended to both sides extends by half the depth to
-each side. A feature through all material stores no depth.
+each side. A feature of kind `14` or `16` keeps the depth object of its
+last finite state; the extent does not use it.
 
 ### 6.4 Revolve axis and angle
 

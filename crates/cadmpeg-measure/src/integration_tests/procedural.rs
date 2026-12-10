@@ -390,6 +390,72 @@ fn a_rolling_ball_blend_along_a_circular_spine_measures_a_torus_quarter_tube() {
     assert_measured(measures.area(), expected, expected);
 }
 
+#[test]
+fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let ir = floor_wall_fillet();
+    let owners = Owners::new(&ir);
+    let face = &ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let Chart::Canal(canal) = carrier.chart().unwrap() else {
+        panic!("a canal chart");
+    };
+    let ctx = crate::test_support::builders::service_context();
+    let spine = [0.3, 0.3, 0.9, 0.3, 0.9, 1.2];
+    let recorder = PassAllowance::new(1 << 30);
+    let slice = recorder.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let mut boundaries = vec![0];
+    for t in spine {
+        canal.computed_column(&eval, t).unwrap();
+        boundaries.push(recorder.used());
+    }
+    let total = recorder.used();
+    let stride = (total / 512).max(1);
+    let mut allowances: Vec<usize> = (0..=total + 1).step_by(stride).collect();
+    for boundary in boundaries {
+        allowances.extend(boundary.saturating_sub(1)..=boundary + 1);
+    }
+    let mut reuses = 0;
+    for allowance in allowances {
+        let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
+        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+        let at = |work| Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work,
+        };
+        for t in spine {
+            let expected = canal.computed_column(&at(&fresh_slice), t);
+            let mut ran = false;
+            let got = reused_slice.canal_column(&ctx, (canal.blend, canal.placement), t, || {
+                ran = true;
+                canal.computed_column(&at(&reused_slice), t)
+            });
+            reuses += usize::from(!ran);
+            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
+            assert_eq!(
+                (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
+                (reused.used(), reused_slice.exhausted(), reused.exhausted()),
+                "{allowance}"
+            );
+        }
+    }
+    assert!(reuses > 0);
+    ctx.finish_session().expect("session stays unrefused");
+}
+
 /// The round of radius `BALL` on the convex edge where the rods of radius
 /// `RADIUS` about `+z` and `+x` meet, over the spine quarter from the apex
 /// `(0, RADIUS, 0)`, where the contact directions turn parallel, to the

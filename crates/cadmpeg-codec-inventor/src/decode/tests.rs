@@ -17,8 +17,9 @@ use crate::native::{DatabaseIssueRecord, DatabaseRecord, VersionTupleRecord};
 use crate::property_set::PropertyValue;
 use crate::test_support::test_fixtures::{
     acis_kernel_stream, acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
-    primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing,
-    primary_envelope_fixture_with_kernel, EnvelopeDeclarations,
+    primary_envelope_fixture_with, primary_envelope_fixture_with_design,
+    primary_envelope_fixture_with_drawing, primary_envelope_fixture_with_kernel,
+    EnvelopeDeclarations,
 };
 use crate::InventorCodec;
 
@@ -755,5 +756,53 @@ fn each_history_state_with_assumed_helix_axes_is_charged() {
             .starts_with("history state 5: 3 helix curve record(s) "),
         "{}",
         loss.message
+    );
+}
+
+/// The messages of the selector losses that a decode of the primary fixture
+/// charges when its B-rep record stores `selector`.
+fn selector_loss_messages(brep_selector: Option<u32>) -> Vec<String> {
+    let source = primary_envelope_fixture_with(EnvelopeDeclarations {
+        brep_selector,
+        ..EnvelopeDeclarations::default()
+    });
+    InventorCodec
+        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
+        .expect("primary fixture decodes")
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == InventorLossCode::RseRecordSelectorAssumed.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_paged_selector_charges_no_selector_loss() {
+    assert!(selector_loss_messages(None).is_empty());
+    assert!(selector_loss_messages(Some(0x100)).is_empty());
+}
+
+#[test]
+fn a_page_zero_selector_reads_its_low_byte_with_a_loss() {
+    assert_eq!(
+        selector_loss_messages(Some(0)),
+        ["Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."]
+    );
+}
+
+#[test]
+fn a_selector_with_high_bits_reads_its_low_byte_with_a_loss() {
+    assert_eq!(
+        selector_loss_messages(Some(0x0001_0100)),
+        ["Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."]
+    );
+}
+
+#[test]
+fn a_paged_index_past_the_type_table_reads_its_low_byte_with_a_loss() {
+    assert_eq!(
+        selector_loss_messages(Some(0x200)),
+        ["Read the type of 1 RSe record(s) from the selector low byte: the paged index is past the type table."]
     );
 }
