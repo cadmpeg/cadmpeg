@@ -11,6 +11,7 @@ use crate::entities::geometry::{
     classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
     ControlPointPlane,
 };
+use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -24,7 +25,9 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
+};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{GeometryLayoutError, PolylineCurve};
@@ -917,7 +920,7 @@ fn synthesize(
     if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
         losses.push(loss);
     }
-    state_spline_claims(&mut entities, minimum_resolution)?;
+    state_spline_claims(ctx, &mut entities, minimum_resolution, &mut losses)?;
     let counts = entity_counts(&entities);
     let bytes = encode_file(
         &entities,
@@ -5205,10 +5208,12 @@ fn reference_marker(index: usize) -> String {
     format!("@R{index}@")
 }
 
-fn resolve_entity_references(entities: &mut [Entity]) -> Result<(), CodecError> {
+/// The Directory Entry sequence number of each entity, after the Type 124
+/// entity that precedes each placed entity.
+fn directory_sequences(entities: &[Entity]) -> Result<Vec<u32>, CodecError> {
     let mut directory_sequences = Vec::new();
     let mut expanded_index = 0_u32;
-    for entity in entities.iter() {
+    for entity in entities {
         if entity.transform.is_some() {
             expanded_index = expanded_index
                 .checked_add(1)
@@ -5223,6 +5228,11 @@ fn resolve_entity_references(entities: &mut [Entity]) -> Result<(), CodecError> 
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("IGES entity sequence overflows".into()))?;
     }
+    Ok(directory_sequences)
+}
+
+fn resolve_entity_references(entities: &mut [Entity]) -> Result<(), CodecError> {
+    let directory_sequences = directory_sequences(entities)?;
     for entity in entities {
         let mut resolved = Vec::new();
         let mut index = 0;
@@ -6851,29 +6861,16 @@ fn encode_nurbs_surface(
         }
         None => ctx.alloc_filled(pole_count, FiniteReal::ONE, "iges NURBS surface weights")?,
     };
-    let closed_u = nurbs.u_periodic()
-        || nurbs_surface_closed_u(
-            ctx,
-            nurbs,
-            u_range.map(FiniteReal::get),
-            v_range.map(FiniteReal::get),
-        )?;
-    let closed_v = nurbs.v_periodic()
-        || nurbs_surface_closed_v(
-            ctx,
-            nurbs,
-            u_range.map(FiniteReal::get),
-            v_range.map(FiniteReal::get),
-        )?;
+    let polynomial = weights
+        .first()
+        .is_some_and(|first| weights.iter().all(|weight| weight == first));
     let mut parameters = format!(
-        "{},{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{CLOSED_U_CLAIM},{CLOSED_V_CLAIM},{},{},{}",
         u_count - 1,
         v_count - 1,
         nurbs.u_degree(),
         nurbs.v_degree(),
-        i32::from(closed_u),
-        i32::from(closed_v),
-        i32::from(nurbs.weights().is_none()),
+        i32::from(polynomial),
         i32::from(nurbs.u_periodic()),
         i32::from(nurbs.v_periodic())
     );
@@ -6908,72 +6905,79 @@ fn encode_nurbs_surface(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
-        spline_claims: None,
+        spline_claims: Some(SplineClaims::Surface {
+            surface: surface_as_read(nurbs, polynomial)?,
+            ranges: [u_range.map(FiniteReal::get), v_range.map(FiniteReal::get)],
+        }),
     })
 }
 
-fn nurbs_surface_closed_u(
-    ctx: &DecodeContext<'_>,
-    nurbs: &NurbsSurface,
-    u_range: [f64; 2],
-    v_range: [f64; 2],
-) -> Result<bool, CodecError> {
-    for v in [v_range[0], v_range[0].midpoint(v_range[1]), v_range[1]] {
-        let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-            nurbs,
-            u_range[0],
-            v,
-        ))?
-        else {
-            return Ok(false);
-        };
-        let Some(end) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-            nurbs,
-            u_range[1],
-            v,
-        ))?
-        else {
-            return Ok(false);
-        };
-        if !close_point(start.get(), end.get()) {
-            return Ok(false);
-        }
+/// The surface that the reader builds from the Type 128 entity of `nurbs`:
+/// without weights when they are equal.
+fn surface_as_read(nurbs: &NurbsSurface, polynomial: bool) -> Result<NurbsSurface, CodecError> {
+    if !polynomial || nurbs.weights().is_none() {
+        return Ok(nurbs.clone());
     }
-    Ok(true)
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(
+            nurbs.u_degree(),
+            nurbs.u_knots().clone(),
+            nurbs.u_periodic(),
+        ),
+        NurbsSurfaceAxis::new(
+            nurbs.v_degree(),
+            nurbs.v_knots().clone(),
+            nurbs.v_periodic(),
+        ),
+        NurbsSurfaceLanes::<FinitePoint3, f64>::new(nurbs.control_grid(), None),
+        false,
+    )
+    .map_err(|error| CodecError::malformed(format_args!("IGES NURBS surface: {error}")))
 }
 
-fn nurbs_surface_closed_v(
+/// Whether the boundaries at the ends of `fixed_range` lie within the
+/// distance `tolerance` of each other at both ends and the midpoint of
+/// `varying_range`; `None` where no sample parts and a sample has no
+/// evaluated finite point.
+fn nurbs_surface_boundaries_meet_at_samples(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsSurface,
-    u_range: [f64; 2],
-    v_range: [f64; 2],
-) -> Result<bool, CodecError> {
-    for u in [u_range[0], u_range[0].midpoint(u_range[1]), u_range[1]] {
-        let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
+    fixed_axis: SurfaceParameterAxis,
+    fixed_range: [f64; 2],
+    varying_range: [f64; 2],
+    tolerance: f64,
+) -> Result<Option<bool>, CodecError> {
+    let point = |fixed: f64, varying: f64| {
+        let (u, v) = match fixed_axis {
+            SurfaceParameterAxis::U => (fixed, varying),
+            SurfaceParameterAxis::V => (varying, fixed),
+        };
+        finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
             nurbs,
             u,
-            v_range[0],
-        ))?
-        else {
-            return Ok(false);
-        };
-        let Some(end) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-            nurbs,
-            u,
-            v_range[1],
-        ))?
-        else {
-            return Ok(false);
-        };
-        if !close_point(start.get(), end.get()) {
-            return Ok(false);
+            v,
+        ))
+    };
+    let mut unsampled = false;
+    for varying in [
+        varying_range[0],
+        varying_range[0].midpoint(varying_range[1]),
+        varying_range[1],
+    ] {
+        match (
+            point(fixed_range[0], varying)?,
+            point(fixed_range[1], varying)?,
+        ) {
+            (Some(start), Some(end)) => {
+                if start.get().distance(end.get()) > tolerance {
+                    return Ok(Some(false));
+                }
+            }
+            _ => unsampled = true,
         }
     }
-    Ok(true)
+    Ok((!unsampled).then_some(true))
 }
 
 fn vertex_point_id(
@@ -8332,62 +8336,143 @@ fn encode_nurbs(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
-        spline_claims: Some(SplineClaims {
+        spline_claims: Some(SplineClaims::Curve {
             control_points: nurbs.pole_rows().raw_points(),
             endpoint_distance,
         }),
     })
 }
 
-/// States the planarity and closure claims of each Type 126 entity by the
-/// rules the reader checks them with, under the Global minimum resolution of
-/// the file.
-fn state_spline_claims(entities: &mut [Entity], minimum_resolution: f64) -> Result<(), CodecError> {
-    for entity in entities.iter_mut() {
+/// States the planarity and closure claims of each Type 126 entity and the
+/// closure claims of each Type 128 entity by the rules the reader checks them
+/// with, under the Global minimum resolution of the file.
+fn state_spline_claims(
+    ctx: &DecodeContext<'_>,
+    entities: &mut [Entity],
+    minimum_resolution: f64,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let sequences = directory_sequences(entities)?;
+    for (entity, sequence) in entities.iter_mut().zip(sequences) {
         let Some(claims) = entity.spline_claims.take() else {
             continue;
         };
-        let normal = spline_plane_tolerance(&claims.control_points, minimum_resolution).and_then(
-            |tolerance| match classify_control_point_plane(&claims.control_points, tolerance) {
-                ControlPointPlane::Unique(normal) => Some(normal),
-                ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
-            },
-        );
-        let closed = claims
-            .endpoint_distance
-            .is_some_and(|distance| spline_endpoints_coincide(distance, minimum_resolution));
-        let normal_fields = normal
-            .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
-            .into_iter()
-            .map(|value| finite(value, "NURBS plane normal component").map(number))
-            .collect::<Result<Vec<_>, _>>()?
-            .join(",");
-        let mut body = std::str::from_utf8(&entity.parameter_body)
-            .map_err(|_| CodecError::Malformed("IGES Type 126 parameters are not ASCII".into()))?
-            .to_owned();
-        for (claim, value) in [
-            (PLANAR_CLAIM, if normal.is_some() { "1" } else { "0" }),
-            (CLOSED_CLAIM, if closed { "1" } else { "0" }),
-            (PLANE_NORMAL_CLAIM, normal_fields.as_str()),
-        ] {
-            if body.matches(claim).count() != 1 {
-                return Err(CodecError::Malformed(
-                    "IGES Type 126 parameters do not hold each spline claim once".into(),
-                ));
+        let stated = match claims {
+            SplineClaims::Curve {
+                control_points,
+                endpoint_distance,
+            } => {
+                let normal = spline_plane_tolerance(&control_points, minimum_resolution).and_then(
+                    |tolerance| match classify_control_point_plane(&control_points, tolerance) {
+                        ControlPointPlane::Unique(normal) => Some(normal),
+                        ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
+                    },
+                );
+                let closed = endpoint_distance.is_some_and(|distance| {
+                    spline_endpoints_coincide(distance, minimum_resolution)
+                });
+                let normal_fields = normal
+                    .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
+                    .into_iter()
+                    .map(|value| finite(value, "NURBS plane normal component").map(number))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(",");
+                vec![
+                    (PLANAR_CLAIM, flag(normal.is_some())),
+                    (CLOSED_CLAIM, flag(closed)),
+                    (PLANE_NORMAL_CLAIM, normal_fields),
+                ]
             }
-            body = body.replacen(claim, value, 1);
+            SplineClaims::Surface {
+                surface,
+                ranges: [u_range, v_range],
+            } => {
+                let mut stated = Vec::new();
+                for (claim, direction, fixed_axis, fixed_range, varying_range) in [
+                    (
+                        CLOSED_U_CLAIM,
+                        "U",
+                        SurfaceParameterAxis::U,
+                        u_range,
+                        v_range,
+                    ),
+                    (
+                        CLOSED_V_CLAIM,
+                        "V",
+                        SurfaceParameterAxis::V,
+                        v_range,
+                        u_range,
+                    ),
+                ] {
+                    let closed = match surface_boundary_is_closed(
+                        ctx,
+                        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
+                        &surface,
+                        fixed_axis,
+                        fixed_range,
+                        varying_range,
+                        minimum_resolution,
+                    )? {
+                        Some(closed) => closed,
+                        None => {
+                            let sampled = nurbs_surface_boundaries_meet_at_samples(
+                                ctx,
+                                &surface,
+                                fixed_axis,
+                                fixed_range,
+                                varying_range,
+                                minimum_resolution,
+                            )?;
+                            let (closed, code, basis) =
+                                undecided_closure(sampled, &surface, fixed_axis);
+                            losses.push(code.note(format!(
+                                "IGES Type 128 entity at Directory Entry {sequence}: the \
+                                 boundary controls do not decide the {direction}-closed flag; \
+                                 it is stated {} {basis}",
+                                if closed { "closed" } else { "open" }
+                            )));
+                            closed
+                        }
+                    };
+                    stated.push((claim, flag(closed)));
+                }
+                stated
+            }
+        };
+        let mut body = std::str::from_utf8(&entity.parameter_body)
+            .map_err(|_| {
+                CodecError::malformed(format_args!(
+                    "IGES Type {} parameters are not ASCII",
+                    entity.type_code
+                ))
+            })?
+            .to_owned();
+        for (claim, value) in stated {
+            if body.matches(claim).count() != 1 {
+                return Err(CodecError::malformed(format_args!(
+                    "IGES Type {} parameters do not hold each spline claim once",
+                    entity.type_code
+                )));
+            }
+            body = body.replacen(claim, &value, 1);
         }
         entity.parameter_body = body.into_bytes();
     }
     let claim_left = |entity: &Entity| {
-        [PLANAR_CLAIM, CLOSED_CLAIM, PLANE_NORMAL_CLAIM]
-            .iter()
-            .any(|claim| {
-                entity
-                    .parameter_body
-                    .windows(claim.len())
-                    .any(|window| window == claim.as_bytes())
-            })
+        [
+            PLANAR_CLAIM,
+            CLOSED_CLAIM,
+            PLANE_NORMAL_CLAIM,
+            CLOSED_U_CLAIM,
+            CLOSED_V_CLAIM,
+        ]
+        .iter()
+        .any(|claim| {
+            entity
+                .parameter_body
+                .windows(claim.len())
+                .any(|window| window == claim.as_bytes())
+        })
     };
     if entities.iter().any(claim_left) {
         return Err(CodecError::Malformed(
@@ -8823,10 +8908,6 @@ fn polyline_knots(parameters: &PolylineParameters) -> Vec<f64> {
     knots
 }
 
-fn close_point(left: Point3, right: Point3) -> bool {
-    close_point_with_tolerance(left, right, 0.0)
-}
-
 fn close_point_with_tolerance(left: Point3, right: Point3, explicit_tolerance: f64) -> bool {
     let scale = left
         .x
@@ -8864,23 +8945,64 @@ struct Entity {
     transform: Option<Placement>,
     /// The ids of the neutral records this entity states.
     restates: Vec<String>,
-    /// What the planarity and closure claims of a Type 126 entity rest on,
-    /// until [`state_spline_claims`] states them.
+    /// What the planarity and closure claims of a Type 126 or Type 128
+    /// entity rest on, until [`state_spline_claims`] states them.
     spline_claims: Option<SplineClaims>,
 }
 
-/// The control points and the active-range endpoint distance of a Type 126
-/// entity. Its `PROP1`, `PROP2` and plane normal depend on the Global minimum
-/// resolution, which the writer fixes after it encodes the entities.
+/// What the claims of a spline entity rest on. They depend on the Global
+/// minimum resolution, which the writer fixes after it encodes the entities.
 #[derive(Clone)]
-struct SplineClaims {
-    control_points: Vec<Point3>,
-    endpoint_distance: Option<f64>,
+enum SplineClaims {
+    /// The control points and the active-range endpoint distance of a Type
+    /// 126 entity, for its `PROP1`, `PROP2` and plane normal.
+    Curve {
+        control_points: Vec<Point3>,
+        endpoint_distance: Option<f64>,
+    },
+    /// The surface that the reader builds from a Type 128 entity and its
+    /// stated `[u, v]` ranges, for `PROP1` and `PROP2`.
+    Surface {
+        surface: NurbsSurface,
+        ranges: [[f64; 2]; 2],
+    },
 }
 
 const PLANAR_CLAIM: &str = "@PLANAR@";
 const CLOSED_CLAIM: &str = "@CLOSED@";
 const PLANE_NORMAL_CLAIM: &str = "@NORMAL@";
+const CLOSED_U_CLAIM: &str = "@CLOSED-U@";
+const CLOSED_V_CLAIM: &str = "@CLOSED-V@";
+
+/// The Type 128 closure flag across `fixed_axis` where the boundary controls
+/// do not decide it: the three boundary samples where one parts or each has
+/// a finite point, else the periodic flag of `surface` along `fixed_axis`.
+fn undecided_closure(
+    sampled: Option<bool>,
+    surface: &NurbsSurface,
+    fixed_axis: SurfaceParameterAxis,
+) -> (bool, IgesLossCode, &'static str) {
+    let periodic = match fixed_axis {
+        SurfaceParameterAxis::U => surface.u_periodic(),
+        SurfaceParameterAxis::V => surface.v_periodic(),
+    };
+    match sampled {
+        Some(closed) => (
+            closed,
+            IgesLossCode::WriterSplineClaimSampled,
+            "from three boundary samples within the Global minimum resolution",
+        ),
+        None => (
+            periodic,
+            IgesLossCode::WriterSplineClaimAssumed,
+            "from the periodic flag: a boundary sample has no evaluated finite point",
+        ),
+    }
+}
+
+fn flag(value: bool) -> String {
+    String::from(if value { "1" } else { "0" })
+}
 
 impl Entity {
     fn parameter_text(&self) -> Vec<u8> {

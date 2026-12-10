@@ -27,6 +27,7 @@ fn standalone_joint_origin_requires_the_typed_placement_and_scope_backlink() {
         (398, 391, 45, &[0, 0, 0, 0][..], 6),
         (403, 412, 46, &[0, 0, 1, 0][..], 8),
         (355, 399, 49, &[0; 9][..], 16),
+        (403, 421, 49, &[0; 9][..], 16),
     ] {
         for (source_kind, label) in [
             ("JointOrigin", None),
