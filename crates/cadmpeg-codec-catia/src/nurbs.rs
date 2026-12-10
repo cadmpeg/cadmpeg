@@ -276,6 +276,18 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_trim_interval_from_carrier_bounds(
+        &mut self,
+        record: usize,
+        bounds: [f64; 2],
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds.note(format!(
+                "For scalar trim record at byte {record}, inferred the varying interval [{}, {}] from the carrier bounds.", bounds[0], bounds[1]
+            )),
+        );
+    }
+
     pub(crate) fn push_endpoint_station_reading_inferred(
         &mut self,
         record: usize,
@@ -291,6 +303,19 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
                 "For incidence allocation {record} and curve allocation {curve}, chose the {reading} reading of an ambiguous three-lane endpoint station; native parameter {parameter}."
+            )),
+        );
+    }
+
+    pub(crate) fn push_sampled_endpoint_station_inferred(
+        &mut self,
+        incidence: usize,
+        map: usize,
+        parameter: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
+                "For incidence allocation {incidence} and map allocation {map}, interpolated endpoint parameter {parameter} between adjacent native map samples."
             )),
         );
     }

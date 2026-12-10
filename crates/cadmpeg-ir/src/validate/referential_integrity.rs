@@ -65,20 +65,23 @@ pub(super) fn check_typed_references(
     index: &dyn IdentitySet,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let states = std::cell::OnceCell::new();
     check_typed_references_with(
         ctx,
         ir,
         index,
-        &super::design::states::States::new(ir),
+        || states.get_or_init(|| super::design::states::States::new(ir)),
         findings,
     )
 }
 
-pub(super) fn check_typed_references_with(
+/// [`check_typed_references`] with the stored states that `states` builds,
+/// which it asks for only when a reference names a record in a state.
+pub(super) fn check_typed_references_with<'s, 'a: 's>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
+    ir: &'a CadIr,
     index: &dyn IdentitySet,
-    states: &super::design::states::States<'_>,
+    states: impl FnOnce() -> &'s super::design::states::States<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let design = design_identities(ir);
@@ -120,6 +123,7 @@ pub(super) fn check_typed_references_with(
     let mut resolved: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     if !state_targets.is_empty() {
+        let states = states();
         let mut evaluations = std::collections::HashMap::new();
         for evaluation in ir
             .design

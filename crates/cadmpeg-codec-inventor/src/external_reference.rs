@@ -37,7 +37,29 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) references: Vec<InventorExternalReference>,
     pub(crate) embedded_references: Vec<InventorEmbeddedReference<'a>>,
     pub(crate) occurrences: Vec<UfrxOccurrence<'a>>,
+    /// Set when an occurrence record did not match the known layout; the
+    /// unparsed tail then starts at that record.
+    pub(crate) occurrence_stop: Option<UfrxOccurrenceStop>,
     pub(crate) unparsed_tail: View<'a>,
+}
+
+/// The occurrence record at which the table read ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UfrxOccurrenceStop {
+    /// Zero-based index of the record that did not parse.
+    pub(crate) index: usize,
+    /// Record count that the table declares.
+    pub(crate) count: usize,
+    /// Offset of the record's first byte in the stream.
+    pub(crate) offset: usize,
+    pub(crate) detail: String,
+}
+
+/// The occurrences read before the table ended, and the reason it ended early.
+#[derive(Debug)]
+struct OccurrenceTable<'a> {
+    occurrences: Vec<UfrxOccurrence<'a>>,
+    stop: Option<UfrxOccurrenceStop>,
 }
 
 #[derive(Debug)]
@@ -434,7 +456,10 @@ fn parse_stream_grammar<'a>(
         &mut cursor,
         section_versions.get(15).copied().unwrap_or_default(),
     )?;
-    let occurrences = parse_occurrences(
+    let OccurrenceTable {
+        occurrences,
+        stop: occurrence_stop,
+    } = parse_occurrences(
         ctx,
         source,
         &mut cursor,
@@ -457,6 +482,7 @@ fn parse_stream_grammar<'a>(
         references,
         embedded_references,
         occurrences,
+        occurrence_stop,
         unparsed_tail,
     })
 }
@@ -529,93 +555,120 @@ fn parse_occurrences<'a>(
     section_version: u16,
     save_year: u16,
     schema: u16,
-) -> Result<Vec<UfrxOccurrence<'a>>, CodecError> {
+) -> Result<OccurrenceTable<'a>, CodecError> {
     let count = cursor.count32("occurrence count", 1_000_000)?;
     let mut occurrences = Vec::new();
     let table_state = cursor.u32("occurrence table reserved value")?;
     if save_year < 2026 || table_state > 1 {
         require_u32(table_state, 0, "occurrence table reserved value")?;
     }
-    for _ in 0..count {
+    let mut stop = None;
+    for index in 0..count {
+        let checkpoint = cursor.view;
         let start = cursor.position();
-        let reference_id = cursor.u32("occurrence reference id")?;
-        let occurrence_id = cursor.u32("occurrence id")?;
-        let occurrence_key = cursor.u32("occurrence key")?;
-        let header_value = cursor.u32("occurrence header value")?;
-        let title_count = cursor.count32("occurrence title marker", 65_536)?;
-        let title = if title_count == 0 {
-            None
-        } else if section_version >= 28 && save_year < 2026 {
-            Some(cursor.utf16(ctx, "occurrence title", 65_536)?)
-        } else {
-            Some(cursor.utf16_counted(ctx, "occurrence title", title_count)?)
-        };
-        let header_padding_words = if section_version >= 28 {
-            let mut padding_words = 0_u8;
-            while cursor.peek_u16("occurrence extended-header padding")? == 0 {
-                if padding_words == 8 {
-                    return Err(CodecError::Malformed(
-                        "UFRxDoc occurrence extended-header padding exceeds eight words".into(),
-                    ));
-                }
-                cursor.u16("occurrence extended-header padding")?;
-                padding_words += 1;
+        match parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema) {
+            Ok(occurrence) => occurrences.push(occurrence),
+            Err(error) => {
+                let detail = crate::issue_detail(error)?;
+                cursor.view = checkpoint;
+                stop = Some(UfrxOccurrenceStop {
+                    index,
+                    count,
+                    offset: start,
+                    detail,
+                });
+                break;
             }
-            let marker_offset = cursor.position();
-            let marker = cursor.u16("occurrence extended-header marker")?;
-            if marker != 0x2080 {
-                return Err(CodecError::malformed(format_args!(
-                    "UFRxDoc occurrence extended-header marker at offset {marker_offset} is {marker:#06x}, expected 0x2080"
-                )));
-            }
-            let first_state_mask = if save_year >= 2026 { !2 } else { !0 };
-            require_u32(
-                cursor.u32("occurrence extended-header state")? & first_state_mask,
-                0,
-                "occurrence extended-header state",
-            )?;
-            require_u32(
-                cursor.u32("occurrence extended-header state")?,
-                1,
-                "occurrence extended-header state",
-            )?;
-            require_u32(
-                cursor.u32("occurrence extended-header state")?,
-                0,
-                "occurrence extended-header state",
-            )?;
-            padding_words
-        } else {
-            cursor.take(5, "occurrence header state")?;
-            if section_version >= 20 {
-                cursor.u8("occurrence header state")?;
-            }
-            if section_version >= 21 {
-                cursor.u8("occurrence header state")?;
-            }
-            0
-        };
-        let mut join = OccurrenceJoinProperties::default();
-        parse_occurrence_section(ctx, cursor, Some(&mut join))?;
-        parse_occurrence_section(ctx, cursor, None)?;
-        parse_occurrence_settings(ctx, cursor)?;
-        parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
-        let record = source
-            .child(source.start() + start, source.start() + cursor.position())
-            .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
-        occurrences.push(UfrxOccurrence {
-            reference_id,
-            occurrence_id,
-            occurrence_key,
-            header_value,
-            title,
-            header_padding_words,
-            prototype_document_id: join.document_id.into_value(),
-            component_name: join.component_name.into_value(),
-            source: record,
-        });
+        }
     }
-    Ok(occurrences)
+    Ok(OccurrenceTable { occurrences, stop })
+}
+
+fn parse_occurrence_record<'a>(
+    ctx: &DecodeContext<'a>,
+    source: View<'a>,
+    cursor: &mut Cursor<'_>,
+    section_version: u16,
+    save_year: u16,
+    schema: u16,
+) -> Result<UfrxOccurrence<'a>, CodecError> {
+    let start = cursor.position();
+    let reference_id = cursor.u32("occurrence reference id")?;
+    let occurrence_id = cursor.u32("occurrence id")?;
+    let occurrence_key = cursor.u32("occurrence key")?;
+    let header_value = cursor.u32("occurrence header value")?;
+    let title_count = cursor.count32("occurrence title marker", 65_536)?;
+    let title = if title_count == 0 {
+        None
+    } else if section_version >= 28 && save_year < 2026 {
+        Some(cursor.utf16(ctx, "occurrence title", 65_536)?)
+    } else {
+        Some(cursor.utf16_counted(ctx, "occurrence title", title_count)?)
+    };
+    let header_padding_words = if section_version >= 28 {
+        let mut padding_words = 0_u8;
+        while cursor.peek_u16("occurrence extended-header padding")? == 0 {
+            if padding_words == 8 {
+                return Err(CodecError::Malformed(
+                    "UFRxDoc occurrence extended-header padding exceeds eight words".into(),
+                ));
+            }
+            cursor.u16("occurrence extended-header padding")?;
+            padding_words += 1;
+        }
+        let marker_offset = cursor.position();
+        let marker = cursor.u16("occurrence extended-header marker")?;
+        if marker != 0x2080 {
+            return Err(CodecError::malformed(format_args!(
+                "UFRxDoc occurrence extended-header marker at offset {marker_offset} is {marker:#06x}, expected 0x2080"
+            )));
+        }
+        let first_state_mask = if save_year >= 2026 { !2 } else { !0 };
+        require_u32(
+            cursor.u32("occurrence extended-header state")? & first_state_mask,
+            0,
+            "occurrence extended-header state",
+        )?;
+        require_u32(
+            cursor.u32("occurrence extended-header state")?,
+            1,
+            "occurrence extended-header state",
+        )?;
+        require_u32(
+            cursor.u32("occurrence extended-header state")?,
+            0,
+            "occurrence extended-header state",
+        )?;
+        padding_words
+    } else {
+        cursor.take(5, "occurrence header state")?;
+        if section_version >= 20 {
+            cursor.u8("occurrence header state")?;
+        }
+        if section_version >= 21 {
+            cursor.u8("occurrence header state")?;
+        }
+        0
+    };
+    let mut join = OccurrenceJoinProperties::default();
+    parse_occurrence_section(ctx, cursor, Some(&mut join))?;
+    parse_occurrence_section(ctx, cursor, None)?;
+    parse_occurrence_settings(ctx, cursor)?;
+    parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
+    let record = source
+        .child(source.start() + start, source.start() + cursor.position())
+        .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
+    Ok(UfrxOccurrence {
+        reference_id,
+        occurrence_id,
+        occurrence_key,
+        header_value,
+        title,
+        header_padding_words,
+        prototype_document_id: join.document_id.into_value(),
+        component_name: join.component_name.into_value(),
+        source: record,
+    })
 }
 
 fn parse_occurrence_section(
@@ -1489,7 +1542,8 @@ mod tests {
         let mut cursor = Cursor::new(root);
 
         let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2020, 15)
-            .expect("extended occurrence parses");
+            .expect("extended occurrence parses")
+            .occurrences;
 
         assert_eq!(occurrences.len(), 1);
         assert_eq!(occurrences[0].occurrence_id, 9);
@@ -1497,6 +1551,35 @@ mod tests {
         assert_eq!(occurrences[0].title.as_deref(), Some("extended"));
         assert_eq!(occurrences[0].header_padding_words, 2);
         assert_eq!(cursor.position(), bytes.len());
+    }
+
+    #[test]
+    fn a_record_that_does_not_parse_ends_the_table_and_keeps_the_earlier_ones() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_occurrence(&mut bytes, 18, 2009, 9, 17, "kept");
+        bytes[0..4].copy_from_slice(&2_u32.to_le_bytes());
+        let second_start = bytes.len();
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 10);
+        push_u32(&mut bytes, 18);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 3_100_000);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic occurrence fits policy");
+        let mut cursor = Cursor::new(root);
+
+        let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 11)
+            .expect("a record that does not parse ends the table");
+
+        assert_eq!(table.occurrences.len(), 1);
+        assert_eq!(table.occurrences[0].occurrence_id, 9);
+        let stop = table.stop.expect("the stop is reported");
+        assert_eq!((stop.index, stop.count, stop.offset), (1, 2, second_start));
+        assert!(stop.detail.contains("occurrence title marker"));
+        assert_eq!(cursor.position(), second_start);
     }
 
     /// One section-21 occurrence record with a raw title header, the two join
@@ -1554,7 +1637,8 @@ mod tests {
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
         let occurrences = parse_occurrences(&ctx, root, &mut cursor, 21, save_year, 11)
-            .expect("legacy occurrence parses");
+            .expect("legacy occurrence parses")
+            .occurrences;
         assert_eq!(cursor.position(), bytes.len());
         occurrences
             .iter()
@@ -1645,7 +1729,8 @@ mod tests {
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
         let occurrences = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 9)
-            .expect("schema 9 occurrence parses");
+            .expect("schema 9 occurrence parses")
+            .occurrences;
         assert_eq!(occurrences.len(), 1);
         assert_eq!(occurrences[0].reference_id, 3);
         assert_eq!(occurrences[0].occurrence_id, 9);
@@ -1653,7 +1738,10 @@ mod tests {
 
         // Schema 11 reads the second entry's name as a linked-name count.
         let mut cursor = Cursor::new(root);
-        assert!(parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 11).is_err());
+        let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 11)
+            .expect("a record that does not parse ends the table");
+        assert!(table.occurrences.is_empty());
+        assert_eq!(table.stop.expect("stop is reported").index, 0);
     }
 
     #[test]
@@ -1896,7 +1984,8 @@ mod tests {
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
         let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
-            .expect("2025 occurrence parses");
+            .expect("2025 occurrence parses")
+            .occurrences;
         assert_eq!(occurrences.len(), 1);
         assert_eq!(cursor.position(), bytes.len());
 

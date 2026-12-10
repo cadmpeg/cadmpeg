@@ -629,7 +629,7 @@ impl ProfileGeometryWork {
         self.region_hole_inferred_selections.set(counts.1);
     }
 
-    pub(crate) fn assumed_flags(&self) -> [bool; 12] {
+    pub(crate) fn assumed_flags(&self) -> [bool; 13] {
         [
             self.crossing_loop_assumed.get(),
             self.loop_flags_assumed.get(),
@@ -643,10 +643,11 @@ impl ProfileGeometryWork {
             self.crossing_runs_assumed.get(),
             self.piece_partition_assumed.get(),
             self.coincident_circle_piece_assumed.get(),
+            self.later_curve_boundary_assumed.get(),
         ]
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: [bool; 12]) {
+    pub(crate) fn set_assumed_flags(&self, flags: [bool; 13]) {
         self.crossing_loop_assumed.set(flags[0]);
         self.loop_flags_assumed.set(flags[1]);
         self.coincident_direction_assumed.set(flags[2]);
@@ -659,6 +660,7 @@ impl ProfileGeometryWork {
         self.crossing_runs_assumed.set(flags[9]);
         self.piece_partition_assumed.set(flags[10]);
         self.coincident_circle_piece_assumed.set(flags[11]);
+        self.later_curve_boundary_assumed.set(flags[12]);
     }
 
     /// The number of assumptions that the closed selections made.
@@ -673,6 +675,7 @@ impl ProfileGeometryWork {
             &self.island_absence_assumed_selections,
             &self.piece_partition_assumed_selections,
             &self.coincident_circle_piece_assumed_selections,
+            &self.later_curve_boundary_assumed_selections,
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,

@@ -87,6 +87,57 @@ fn edge_uses_decoded_line_curve() {
 }
 
 #[test]
+fn a_line_edge_inside_a_wider_wrapper_range_takes_its_vertex_range() {
+    let mut body = triangle_body();
+    let edge = body
+        .windows(2)
+        .position(|window| window == [0x00, 0x10])
+        .expect("edge-use");
+    body[edge + 24..edge + 26].copy_from_slice(&192u16.to_be_bytes());
+    body.extend(line_carrier(190, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    body.extend(crate::test_support::parasolid::bounded_curve_wrapper(
+        192,
+        190,
+        [-0.5, 0.0, 0.0],
+        [1.5, 0.0, 0.0],
+        -0.5,
+        1.5,
+    ));
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    let edge = result
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.curve().is_some_and(|id| id.as_str().ends_with("#192")))
+        .expect("wrapper edge");
+    assert_eq!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, 1000.0])
+    );
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::GeometryWrapperRangeContainedAssumed.kind())
+        .collect::<Vec<_>>();
+    let [charge] = charges[..] else {
+        panic!("one loss states the assumption: {charges:#?}");
+    };
+    assert!(
+        charge.message.starts_with("1 edge(s) "),
+        "{}",
+        charge.message
+    );
+}
+
+#[test]
 fn duplicate_line_records_keep_the_later_record_and_charge_the_assumption() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
@@ -482,35 +533,50 @@ fn dummy_partner_null_nose_withholds_the_edge() {
 }
 
 #[test]
-fn nonreciprocal_backward_link_withholds_the_ring() {
-    let mut body = triangle_body();
-    patch_fin_ref(&mut body, 30, 2, 31);
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
+    // FIN 30 names FIN 31, a FIN of the loop that does not name it back, or
+    // FIN 99, which no record states.
+    for forward in [31, 99] {
+        let mut body = triangle_body();
+        patch_fin_ref(&mut body, 30, 2, forward);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&body)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
 
-    let [face] = &result.ir().geometry.faces[..] else {
-        panic!("the face is kept");
-    };
-    assert!(face.loops.is_partial());
-    assert_eq!(face.loops.stated().count(), 0);
-    // The give-up of the loop is the one loss of the ring.
-    let ring_losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("reciprocal backward link"))
-        .collect::<Vec<_>>();
-    let [loss] = ring_losses[..] else {
-        panic!("one loss states the ring: {ring_losses:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::unknown::part::record_undecoded_kind()
-    );
+        let [face] = &result.ir().geometry.faces[..] else {
+            panic!("the face is kept");
+        };
+        assert!(!face.loops.is_partial(), "forward link {forward}");
+        assert_eq!(face.loops.stated().count(), 1, "forward link {forward}");
+        assert_eq!(
+            result.ir().geometry.edges.len(),
+            3,
+            "forward link {forward}"
+        );
+        let charges = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == SldprtLossCode::TopologyFinLinkUnpairedAssumed.kind())
+            .collect::<Vec<_>>();
+        let [charge] = charges[..] else {
+            panic!("one loss states the assumption: {charges:#?}");
+        };
+        assert!(
+            charge.message.starts_with("1 loop(s) "),
+            "{}",
+            charge.message
+        );
+        assert!(
+            !result.report().losses.iter().any(|loss| loss.code
+                == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.message.contains("loop#20")),
+            "forward link {forward}"
+        );
+    }
 }
 
 #[test]
@@ -544,14 +610,12 @@ fn vertexless_ring_edge_without_reciprocal_partner_is_withheld() {
     );
 }
 
+/// FIN 32 has a null backward link, so the ring of the only loop does not
+/// close.
 #[test]
 fn a_face_whose_loop_ring_breaks_keeps_a_partial_loop_list() {
     let mut body = triangle_body();
-    let at = body
-        .windows(4)
-        .position(|window| window == [0x00, 0x11, 0x00, 30])
-        .unwrap();
-    body[at + 8..at + 10].copy_from_slice(&31u16.to_be_bytes());
+    patch_fin_ref(&mut body, 32, 3, 0);
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),

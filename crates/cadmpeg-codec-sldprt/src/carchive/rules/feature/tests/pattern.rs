@@ -140,3 +140,81 @@ fn linear_patterns_read_the_seed_list() {
         assert_eq!(reader.pattern_seeds[0].axis, None);
     });
 }
+
+/// The head of a pattern of the later form: a block five bytes longer (linear
+/// and circular patterns: 233 bytes) that a `suObList` ends, and a flag byte
+/// after the eleven zero bytes.
+fn later_pattern_head(class: &str) -> Vec<u8> {
+    let mut bytes = pattern_head(class);
+    let tail = if class == "moMirrorPattern_c" { 13 } else { 11 };
+    bytes.truncate(
+        bytes.len()
+            - tail
+            - 2
+            - if class == "moMirrorPattern_c" {
+                192
+            } else {
+                228
+            },
+    );
+    let length = if class == "moMirrorPattern_c" {
+        197
+    } else {
+        233
+    };
+    bytes.extend(vec![0; length]);
+    bytes.extend(0x8002_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend([0; 11]);
+    bytes.push(1);
+    if class == "moMirrorPattern_c" {
+        bytes.extend([0; 2]);
+    }
+    bytes
+}
+
+#[test]
+fn the_block_of_a_pattern_is_the_length_that_a_suoblist_ends() {
+    for (class, earlier, later) in [
+        ("moMirrorPattern_c", 192, 197),
+        ("moLPattern_c", 192, 233),
+        ("moCirPattern_c", 228, 233),
+    ] {
+        let mut bytes = vec![0; earlier];
+        bytes.extend(0x8002_u16.to_le_bytes());
+        bytes.extend([0; 40]);
+        read_pattern(&bytes, class, |reader| {
+            let block = super::super::pattern_block(reader, class);
+            assert_eq!((block.length, block.flagged), (earlier, false));
+        });
+        let mut bytes = vec![0; later];
+        bytes.extend(0x8002_u16.to_le_bytes());
+        bytes.extend([0; 40]);
+        read_pattern(&bytes, class, |reader| {
+            let block = super::super::pattern_block(reader, class);
+            assert_eq!((block.length, block.flagged), (later, true));
+        });
+    }
+}
+
+#[test]
+fn mirror_patterns_of_the_later_form_end_their_zero_run_with_a_flag_byte() {
+    let mut bytes = later_pattern_head("moMirrorPattern_c");
+    bytes.extend(0_u16.to_le_bytes());
+    read_pattern(&bytes, "moMirrorPattern_c", |reader| {
+        super::super::featpattern(reader).unwrap();
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.pattern_seeds[0].seeds, vec![Some(7), None]);
+    });
+}
+
+#[test]
+fn a_flag_byte_other_than_one_stops_a_mirror_pattern_of_the_later_form() {
+    let mut bytes = later_pattern_head("moMirrorPattern_c");
+    let flag = bytes.len() - 3;
+    bytes[flag] = 2;
+    bytes.extend(0_u16.to_le_bytes());
+    read_pattern(&bytes, "moMirrorPattern_c", |reader| {
+        assert!(super::super::featpattern(reader).is_err());
+    });
+}

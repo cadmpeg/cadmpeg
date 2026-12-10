@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -730,7 +730,8 @@ struct Exporter<'t, 'ir> {
     vertices: BTreeMap<VertexId, usize>,
     edges: BTreeMap<EdgeId, usize>,
     /// The IR parameter range of each written edge with a curve record,
-    /// from the IR edge or derived from its vertices.
+    /// from the IR edge or derived from its vertices, and of each point edge
+    /// whose IR edge states one.
     edge_ranges: BTreeMap<EdgeId, [f64; 2]>,
     curves: BTreeMap<CurveId, Option<(Reference, Affine1)>>,
     surfaces: BTreeMap<SurfaceId, Option<(Reference, Chart)>>,
@@ -930,7 +931,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
         let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
-        let curve = edge.curve().and_then(|curve| self.curve(curve));
+        let point_edge = self.point_edge(edge, vertices);
+        let curve = edge
+            .curve()
+            .filter(|_| !point_edge)
+            .and_then(|curve| self.curve(curve));
         let range = edge
             .param_range()
             .map(cadmpeg_ir::units::FiniteVector::finite_components)
@@ -948,6 +953,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.edge_ranges
                 .insert(id.clone(), [to_ir(ends[0]), to_ir(ends[1])]);
         }
+        if let (true, Some(range)) = (point_edge, range) {
+            self.edge_ranges.insert(id.clone(), range);
+        }
         let record = match ends {
             Some((reference, map, ends)) => EdgeRecord {
                 vertices,
@@ -957,7 +965,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 tolerance: None,
             },
             None => {
-                if edge.curve().is_some() {
+                if edge.curve().is_some() && !point_edge {
                     self.unwritten.edges += 1;
                     self.brep.valid = false;
                 }
@@ -981,6 +989,35 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let index = self.brep.edges.len() - 1;
         self.edges.insert(id.clone(), index);
         Some(index)
+    }
+
+    /// Whether `edge`, whose start and end vertex records are `vertices`,
+    /// has one vertex at both ends and a degenerate curve whose point lies
+    /// within the largest of the linear tolerance of the document, the vertex
+    /// tolerance and the edge tolerance of that vertex. Such an edge gets the
+    /// record of an edge with no curve.
+    fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
+        let Some(SolvedCurveGeometry::Degenerate(degenerate)) = edge
+            .curve()
+            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
+            .and_then(|curve| curve.geometry.solved())
+        else {
+            return false;
+        };
+        let Some(vertex) = self.brep.vertices.get(vertices[0]) else {
+            return false;
+        };
+        let vertex_tolerance = edge
+            .start()
+            .and_then(|start| self.index.vertices(start.as_str(), StandardIndex))
+            .and_then(|start| start.tolerance);
+        let reach = [edge.tolerance, vertex_tolerance]
+            .into_iter()
+            .flatten()
+            .map(cadmpeg_ir::scalar::PositiveLength::get)
+            .fold(self.brep.tolerance, f64::max);
+        let offset = [0, 1, 2].map(|axis| point(degenerate.point().get())[axis] - vertex[axis]);
+        vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
 
     /// The record parameters at the start and end vertex of an edge with no
