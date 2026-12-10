@@ -735,4 +735,19 @@ name = "name_count"
 offset = 28
 type = "u32"
 source = "spec"
-anchor = "| 28 | `u32` name count `n` |"
+anchor = "| 28 | `u32` feature name count `n` |"
+
+[[record]]
+name = "parts_lite_body_name"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
+section = "8.2"
+anchor = "Offsets below count from the end of"
+size = 80
+
+[[record.field]]
+name = "count"
+offset = 76
+type = "u32"
+source = "spec"
+anchor = "| 76 | `u32` body name count `k` |"

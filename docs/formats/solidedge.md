@@ -538,14 +538,25 @@ are little-endian.
 | 16 | `u32` entry kind: `1` first design body, `2` construction body, `15` design body added after the first |
 | 20 | `u32` body identifier |
 | 24 | `u32` entry ordinal |
-| 28 | `u32` name count `n` |
-| 32 | name: `n` UTF-16LE code units, ending with one NUL code unit |
+| 28 | `u32` feature name count `n` |
+| 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+
+The feature name is the name of the feature that created the body. The
+entry continues after the feature name. Offsets below count from the end of
+the feature name, `32 + 2n`.
+
+| Offset | Field |
+| ---: | --- |
+| 76 | `u32` body name count `k` |
+| 80 | body name: `k` UTF-16LE code units, without a NUL code unit |
+
+The body name changes when the body is renamed; the feature name does not.
 
 The entry kind agrees with the role number of §8.1: kinds 1 and 15 for role
 number 86 and kind 2 for role number 96. A sheet-metal body is a design body. The body identifier equals the first value
 of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
 the second value of that node. An entry of another kind, and an entry whose
-name does not fit in the stream, is not a body entry.
+feature name does not fit in the stream, is not a body entry.
 
 Bit `0x0800` of the flag word is set while the body is displayed and clear
 while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
@@ -555,32 +566,48 @@ state. The state is the same for a construction body and for a design body.
 
 ### 8.3 Body records of CLSID_JMPartOwner
 
-A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
-body records of 41 bytes each. A record whose byte 3 is `0x84` has this
-layout. All integers are little-endian.
+A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
+offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
+feature object identifier, the bytes `2c 04 02 01`, the owner object
+identifier, and the feature object identifier again. The `u32` body record
+count `c` is at offset `60 + 16N + 399`, and the first body record starts at
+offset `60 + 16N + 403`. The records follow one another; the `u32` value 15
+follows the last record.
+
+A record whose byte 3 is `0x84` has this layout. All integers are
+little-endian.
 
 | Offset | Field |
 | ---: | --- |
-| 0 | `u8` display: `1` displayed, `0` hidden |
+| 0 | `u8` flags: bit `0x01` set while the body is displayed |
 | 1 | `u8` `0` |
 | 2 | `u8` kind: `1` design body, `2` construction body |
 | 3 | `u8` `0x84` |
-| 4 | `u32` with bit 31 set |
+| 4 | `u32` record form, with bit 31 set |
 | 8 | 8 zero bytes |
 | 16 | `u32` body identifier |
-| 20 | `u32` `0` |
+| 20 | `u32` style: `0`, or bit 31 set and the style index in the low bits |
 | 24 | `u8` `1` |
 | 25 | `u32` identifier of the feature object |
-| 29 | `u32` `1` |
-| 33 | `u32` identifier of the feature object, as at offset 25 |
-| 37 | `u32` entry ordinal |
+| 29 | `u32` feature count `m` |
+| 33 | `m` `u32` feature object identifiers |
+| 33 + 4m | `u32` tail value `x` |
 
-The body identifier and the entry ordinal equal those of the entry of §8.2
-with the same kind. The feature object is the object that created the body:
-of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
-kind 1. A document with `k` construction bodies holds `k` such objects. The
-display byte and bit `0x0800` of the flag word of the entry with the same body
-identifier hold the same state.
+The low byte of the record form is `0x0c` for the first design body and for a
+closed construction body, `0x0d` for a design body added after the first,
+`0x14` for an open construction body, and `0x10` for the record of the base
+coordinate system. When bit 0 of the record form is clear, `x` is 1 and the
+record ends. When it is set, `x` is the length of the body name, and `x`
+UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
+
+Bit `0x20` of the flags byte is set in the first record of a document with
+two or more design bodies. The display bit and bit `0x0800` of the flag word
+of the §8.2 entry with the same body identifier hold the same state. The
+feature object is the object that created the body: of class
+`CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
+document with `k` construction bodies holds `k` such objects. A sheet-metal
+body is a design body. The body ordinal of a named record equals the number
+in its default name.
 
 ## 9. Document version declarations
 
@@ -591,7 +618,7 @@ separate streams. The kernel token declares the embedded node grammar.
 A navigator that lists items but states no feature charges
 `feature.storage-unread`. Unknown body role numbers retain design geometry
 and charge `body.role-assumed` with the number. A present empty or unreadable
-`PartsLiteData` stream charges `body.display-unread`. The decoder states the entry
-name of §8.2 as the name of the body with the same identifier and charges
-`body.name-assumed`; whether the name belongs to the body or to the feature
-that created it is unresolved.
+`PartsLiteData` stream charges `body.display-unread`. The decoder states the body name
+of §8.2 as the name of the body with the same identifier and charges
+`body.name-assumed`: the body name and the display name agree in every
+document read, so the entry does not separate them.

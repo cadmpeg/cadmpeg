@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
-use crate::layout::parts_lite_body_entry as entry;
+use crate::layout::{parts_lite_body_entry as entry, parts_lite_body_name as body_name};
 
 /// The stream that holds the body entries.
 pub(crate) const STREAM: &str = "PartsLiteData";
@@ -23,12 +23,15 @@ const KIND_CONSTRUCTION: u32 = 2;
 /// The entry kind of a design body added after the first.
 const KIND_ADDED_DESIGN: u32 = 15;
 
-/// The display state and name that a body entry states.
+/// The display state and body name that a body entry states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) displayed: bool,
-    pub(crate) name: String,
+    pub(crate) name: Option<String>,
 }
+
+/// The longest body name read, in UTF-16 code units.
+const NAME_LIMIT: usize = 255;
 
 /// The display state of each body that a body entry names, by body
 /// identifier.
@@ -80,19 +83,30 @@ fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, Entry)> {
     (flags & FULL_ENTRY != 0).then_some(())?;
     let count = usize::try_from(word(entry::NAME_COUNT)?).ok()?;
     let name_at = start.checked_add(entry::LEN)?;
-    let name = bytes.get(name_at..name_at.checked_add(count.checked_mul(2)?)?)?;
-    (count > 0 && name.ends_with(&[0, 0])).then_some(())?;
-    let units: Vec<u16> = name[..name.len() - 2]
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    let feature_name = bytes.get(name_at..name_at.checked_add(count.checked_mul(2)?)?)?;
+    (count > 0 && feature_name.ends_with(&[0, 0])).then_some(())?;
+    let tail = name_at.checked_add(feature_name.len())?;
     Some((
         word(entry::BODY_ID)?,
         Entry {
             displayed: flags & DISPLAYED != 0,
-            name: String::from_utf16_lossy(&units),
+            name: body_name_at(bytes, tail),
         },
     ))
+}
+
+/// The body name that follows the feature name ending at `tail`.
+fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
+    let count =
+        usize::try_from(View::u32_le_at(bytes, tail.checked_add(body_name::COUNT)?)?).ok()?;
+    (1..=NAME_LIMIT).contains(&count).then_some(())?;
+    let at = tail.checked_add(body_name::LEN)?;
+    let units: Vec<u16> = bytes
+        .get(at..at.checked_add(count.checked_mul(2)?)?)?
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).ok()
 }
 
 #[cfg(test)]
@@ -120,11 +134,11 @@ mod tests {
         let mut bytes = body_entry(0x0030_0803, 3, 5, "Plane");
         bytes.extend(body_entry(0x0030_0803, 9, 6, "View"));
         let mut cut = body_entry(0x0030_0803, 1, 7, "Cut");
-        cut.truncate(cut.len() - 4);
+        cut.truncate(crate::layout::parts_lite_body_entry::LEN + 4);
         bytes.extend(cut);
         let mut unterminated = body_entry(0x0030_0803, 1, 8, "Open");
-        let last = unterminated.len() - 2;
-        unterminated[last] = b'x';
+        let nul = crate::layout::parts_lite_body_entry::LEN + 2 * "Feature_1".len();
+        unterminated[nul] = b'x';
         bytes.extend(unterminated);
         assert!(display_states(&bytes).is_empty());
         assert!(display_states(&[]).is_empty());
@@ -143,7 +157,13 @@ mod tests {
         let named = entries(&body_entry(0x0010_0800, 1, 7, "Housing"));
         let entry = named.get(&7).expect("entry");
         assert!(entry.displayed);
-        assert_eq!(entry.name, "Housing");
+        assert_eq!(entry.name.as_deref(), Some("Housing"));
+        let mut cut = body_entry(0x0010_0800, 1, 8, "Housing");
+        cut.truncate(cut.len() - 2);
+        let unnamed = entries(&cut);
+        let entry = unnamed.get(&8).expect("entry without a whole body name");
+        assert!(entry.displayed);
+        assert_eq!(entry.name, None);
     }
 
     #[test]

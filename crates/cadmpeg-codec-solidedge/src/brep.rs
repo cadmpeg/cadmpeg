@@ -609,11 +609,11 @@ pub(crate) fn project(
         let entry =
             body_identifier(&nodes, body.index()).and_then(|identifier| displays.get(&identifier));
         let name = entry
-            .map(|entry| entry.name.clone())
+            .and_then(|entry| entry.name.clone())
             .filter(|name| !name.is_empty());
         if name.is_some() {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
-                "the PartsLiteData entry name of the body of node {} is read as the body name",
+                "the PartsLiteData body name of the body of node {} is read as the body name, not the display name",
                 body.index()
             )));
         }

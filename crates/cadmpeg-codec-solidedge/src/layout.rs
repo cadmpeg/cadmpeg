@@ -235,3 +235,13 @@ pub(crate) mod parts_lite_body_entry {
     /// Offset of `name_count` (`u32`, little-endian). Spec §8.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }
+
+/// Byte offsets for the `parts_lite_body_name` record.
+///
+/// Spec §8.2. Record length 80 B.
+pub(crate) mod parts_lite_body_name {
+    /// Record length in bytes. Spec §8.2.
+    pub(crate) const LEN: usize = 80;
+    /// Offset of `count` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const COUNT: usize = 76;
+}
