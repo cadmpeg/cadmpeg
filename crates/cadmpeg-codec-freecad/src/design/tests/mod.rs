@@ -13,6 +13,7 @@ mod part_extrusion_direction;
 mod pocket_direction;
 pub(crate) mod primitives;
 mod profile_operands;
+mod property_bags;
 mod resource_admission;
 mod revolution;
 pub(crate) mod sketches;

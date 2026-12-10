@@ -28,6 +28,10 @@ pub(crate) struct ProjectedSketches {
     pub(crate) constraints: Vec<SketchConstraint>,
 }
 
+/// Worker threads that decode the nested streams of one section.
+// resource-cap: MAX_STREAM_WORKERS = N
+const MAX_STREAM_WORKERS: usize = 8;
+
 /// Decode nested feature-input Parasolid streams as placed planar sketches.
 /// A nested stream that does not decode is given up into `given_up`.
 pub(crate) fn sketches(
@@ -66,10 +70,29 @@ pub(crate) fn sketches(
             "sldprt:feature-input:resolved-features#{}",
             source.ordinal()
         );
-        for (stream_ordinal, stream) in source.ps_streams().iter().enumerate() {
-            let brep = match ctx.run_part(|| {
-                crate::brep::graph::decode(ctx, &stream.payload, &stream.header, source_stream)
-            })? {
+        let streams = source.ps_streams();
+        let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                      stream: &crate::parasolid::ExtractedStream| {
+            crate::brep::graph::decode(ctx, &stream.payload, &stream.header, source_stream)
+        };
+        // The streams decode on forks; each fork commits where its stream
+        // comes in order, and from the first fork that does not commit the
+        // streams decode here.
+        let workers = cadmpeg_core::parallelism().min(MAX_STREAM_WORKERS);
+        let mut forked = ctx
+            .fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
+            .into_iter();
+        let mut committing = true;
+        for (stream_ordinal, stream) in streams.iter().enumerate() {
+            let committed = forked
+                .next()
+                .filter(|fork| committing && ctx.commit_fork(fork));
+            committing = committed.is_some();
+            let decoded = match committed {
+                Some(fork) => Ok(fork.value),
+                None => ctx.run_part(|| decode(ctx, stream))?,
+            };
+            let brep = match decoded {
                 Ok(brep) => brep,
                 Err(error) => {
                     let part = Part::at(

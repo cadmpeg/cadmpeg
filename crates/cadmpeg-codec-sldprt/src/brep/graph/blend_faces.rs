@@ -61,11 +61,16 @@ impl<'a> BlendFaces<'a> {
             })
             .collect::<Vec<_>>();
         let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
+        // A fork that gives `None` stops every later face, so only a refusal
+        // gives it; a face whose supports do not resolve has no fit to hold.
         ctx.fork_each(workers, &blend_faces, |ctx, f| {
-            let (blend, first, second) = self.supports(ctx, f).ok()??;
-            self.cache(ctx, Some(solves), f, blend, [first, second])
-                .ok()
-                .map(drop)
+            let fit = || -> Result<(), CodecError> {
+                if let Some((blend, first, second)) = self.supports(ctx, f)? {
+                    self.cache(ctx, Some(solves), f, blend, [first, second])?;
+                }
+                Ok(())
+            };
+            fit().ok()
         });
     }
 
