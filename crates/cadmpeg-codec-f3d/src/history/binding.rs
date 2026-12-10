@@ -2151,21 +2151,20 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// The walks of the saved-range edges that no face walk reaches, where
-    /// `reached` names the edges that a face walk reaches.
-    fn free_walks(&self, reached: impl Fn(i64) -> bool) -> FreeWalks {
+    /// The walks of the free `edges`: the saved-range edges that no face
+    /// walk reaches.
+    fn free_walks(&self, edges: FastSlots) -> FreeWalks {
         let table = &self.live.table;
-        let mut walks = FreeWalks::default();
+        let mut slots = FastSlots::default();
         let mut carriers = Vec::new();
-        for &edge in &self.saved_edges {
-            let Some(record) = table.get(&edge).filter(|_| !reached(edge)) else {
+        for &edge in &edges {
+            let Some(record) = table.get(&edge) else {
                 continue;
             };
-            walks.edges.insert(edge);
-            walks.slots.insert(edge);
+            slots.insert(edge);
             for vertex in [3, 5].into_iter().filter_map(|field| record.ref_at(field)) {
-                walks.slots.insert(vertex);
-                walks.slots.extend(
+                slots.insert(vertex);
+                slots.extend(
                     table
                         .get(&vertex)
                         .copied()
@@ -2175,20 +2174,31 @@ impl<'a> Binder<'a> {
             }
             carriers.extend(record.ref_at(8));
         }
-        close_carriers(table, &mut walks.slots, carriers);
-        close_attributes(&self.live, &mut walks.slots);
-        walks
+        close_carriers(table, &mut slots, carriers);
+        close_attributes(&self.live, &mut slots);
+        FreeWalks { edges, slots }
     }
 
     /// The free walks of the current units.
     fn free_walks_before(&self) -> FreeWalks {
-        self.free_walks(|edge| self.units.edge_users.contains_key(&edge))
+        self.free_walks(
+            self.saved_edges
+                .iter()
+                .copied()
+                .filter(|edge| {
+                    self.live.table.contains_key(edge) && !self.units.edge_users.contains_key(edge)
+                })
+                .collect(),
+        )
     }
 
     /// The free walks once `next_units` replace the units of the faces in
-    /// `rebuilt`.
+    /// `rebuilt`, where `before` holds the free edges before the step. Only
+    /// a changed slot or an edge that a replaced unit reaches can change.
     fn free_walks_after(
         &self,
+        before: &FastSlots,
+        changed: &Slots,
         rebuilt: &FastSlots,
         next_units: &FastMap<i64, FaceUnit>,
     ) -> FreeWalks {
@@ -2196,14 +2206,30 @@ impl<'a> Binder<'a> {
             .values()
             .flat_map(|unit| unit.reached_edges.iter().copied())
             .collect();
-        self.free_walks(|edge| {
-            next.contains(&edge)
-                || self
+        let mut candidates: FastSlots = changed.iter().copied().collect();
+        candidates.extend(&next);
+        candidates.extend(
+            rebuilt
+                .iter()
+                .filter_map(|face| self.units.faces.get(face))
+                .flat_map(|unit| unit.reached_edges.iter().copied()),
+        );
+        let mut edges: FastSlots = before
+            .iter()
+            .copied()
+            .filter(|edge| !candidates.contains(edge))
+            .collect();
+        edges.extend(candidates.into_iter().filter(|edge| {
+            self.saved_edges.contains(edge)
+                && self.live.table.contains_key(edge)
+                && !next.contains(edge)
+                && !self
                     .units
                     .edge_users
-                    .get(&edge)
+                    .get(edge)
                     .is_some_and(|faces| faces.iter().any(|face| !rebuilt.contains(face)))
-        })
+        }));
+        self.free_walks(edges)
     }
 
     /// The free walks that a step changes, where `before` holds the free
@@ -2219,7 +2245,7 @@ impl<'a> Binder<'a> {
         changed: &Slots,
         container_keys: &FastSlots,
     ) -> Option<FreeStep> {
-        let after = self.free_walks_after(rebuilt, next_units);
+        let after = self.free_walks_after(&before.edges, changed, rebuilt, next_units);
         let moved = before.edges != after.edges;
         let mut edges = before.edges;
         edges.extend(&after.edges);
