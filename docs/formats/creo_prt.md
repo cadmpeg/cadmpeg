@@ -5968,8 +5968,10 @@ reference, the compact rotation body of the labelled field, and `e1 e3 e1 e3`.
 The frame is read only when exactly one class reference followed by a body that
 decodes completely as a compact rotation with an origin lies between the
 `NONAME` header and the close, and it is read as the labelled section-location
-frame. A definition that has a labelled section-location frame, or no `NONAME`
-header, states no unlabelled frame.
+frame. A bounded positional definition beginning `e3 S2D<digits> 00` also admits
+this unique complete frame when the placement header is absent. The search
+then starts at the definition boundary. A labelled section-location frame
+supplies the section location in preference to the unlabelled form.
 
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional

@@ -6989,16 +6989,18 @@ fn section_location_values(
         .or_else(|| compact_section_location_frame(body, cache))
 }
 
-/// The section-location frame of a positional definition whose placement
-/// record carries the `NONAME` header.
+/// The section-location frame of a positional definition stored without the
+/// `local_sys` label.
 ///
-/// That frame has no field label. It is the compact rotation body between an
-/// `f7` class reference and the `e1 e3 e1 e3` close that follows the
-/// placement fields, the same body the labelled `local_sys` field stores. The
-/// frame is read only when exactly one such class reference and body, whose
-/// bytes decode completely as a compact rotation with an origin, lies between
-/// the placement header and the end of the definition.
-pub(crate) fn nameless_section_location_frame(
+/// That frame is the compact rotation body between an `f7` class reference
+/// and the `e1 e3 e1 e3` close that follows the placement fields, the same
+/// body the labelled `local_sys` field stores. The search starts at the
+/// `NONAME` placement header or, when the definition has no `07 S2D` header,
+/// at an `e3 S2D<digits> 00` definition boundary. The frame is read only when
+/// exactly one such class reference and body, whose bytes decode completely
+/// as a compact rotation with an origin, lies between that start and the end
+/// of the definition.
+pub(crate) fn unlabelled_section_location_frame(
     payload: &[u8],
     start: usize,
     end: usize,
@@ -7006,7 +7008,15 @@ pub(crate) fn nameless_section_location_frame(
 ) -> Option<FeatureParameterFrame> {
     const CLOSE: &[u8] = b"\xe1\xe3\xe1\xe3";
     const BODY_WINDOW: usize = 48;
-    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end)?;
+    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).or_else(|| {
+        find_bytes(payload, b"\x07S2D", start, end)
+            .is_none()
+            .then_some(())?;
+        let body = payload.get(start..end)?;
+        let name = body.strip_prefix(b"\xe3S2D")?;
+        let length = name.iter().position(|byte| *byte == 0)?;
+        (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
+    })?;
     let mut found = Vec::new();
     for close in cadmpeg_core::bytes::find_iter(&payload[header..end], CLOSE) {
         let close = header + close;
@@ -7122,7 +7132,9 @@ fn definitions_in_ranges(
                 .iter()
                 .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
         {
-            parameter_frames.extend(nameless_section_location_frame(payload, start, end, &cache));
+            parameter_frames.extend(unlabelled_section_location_frame(
+                payload, start, end, &cache,
+            ));
         }
         parameter_frames
             .as_mut_slice()
