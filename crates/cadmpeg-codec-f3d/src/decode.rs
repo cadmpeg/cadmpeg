@@ -3752,6 +3752,18 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    for source in table
+        .references
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+    {
+        for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            report.losses.push(code.note(format!(
+                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                source.carrier_record_index
+            )));
+        }
+    }
     let native_metadata = table
         .references
         .iter()
