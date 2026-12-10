@@ -167,6 +167,122 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(held.targets, Some(Targets::unread(Anchor::Input)));
 }
 
+/// The Design type table of the stream.
+const META: &str = "f3d:Design/MetaStream.dat";
+
+/// A hole at a point on a plane: its carrier input names a selection of the
+/// `identity` with the `secondary` identity, beside the `others` scopes and
+/// the type-table `rows`.
+fn plane_point_document(
+    identity: u64,
+    secondary: Option<u64>,
+    others: impl IntoIterator<Item = DesignParameterScope>,
+    rows: impl IntoIterator<Item = crate::records::entity_header::SegmentType>,
+) -> Document {
+    let mut selection = cadmpeg_core::json!({
+        "record_index": 80, "byte_offset": 0, "class_tag": "333",
+        "asset_id": "53aa8ab4-194a-434b-bd52-8c6d761dc147", "asset_id_offset": 0,
+        "context_id": "8e685642-4d68-4909-96d0-0dd4437491b6", "context_id_offset": 0,
+        "identity_record_index": 83, "identity_record_offset": 0,
+        "primary_identity": identity, "primary_identity_offset": 0,
+        "next_record_index": 84, "next_byte_offset": 0
+    });
+    if let Some(secondary) = secondary {
+        selection["secondary_identity"] = secondary.into();
+        selection["secondary_identity_offset"] = 0.into();
+    }
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [0.0, 0.0, 0.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 14, "reference_type_offset": 7,
+            "input_record_indices": [80], "input_record_offsets": [9],
+            "plane_selection": selection,
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 12
+            }]
+        }))
+        .unwrap(),
+    );
+    let mut document = Document::new(std::iter::once(scope).chain(others).collect::<Vec<_>>());
+    document.records.design_types =
+        crate::test_support::origin_types::origin_design_types(META, 40);
+    document.records.design_types.extend(rows);
+    document
+        .records
+        .design_types
+        .push(crate::test_support::origin_types::component_row(META, [1]));
+    document
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+}
+
+#[test]
+fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names() {
+    use crate::design_v11::body::tests::{datum, picks, work_plane};
+    use crate::test_support::origin_types::{other_type_row, plane_row};
+    let stated = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert_eq!(
+        picks(hole(&stated).start.as_ref().unwrap())[0].target,
+        datum(&work_plane(73))
+    );
+    let origin = plane_point_document(43, None, [work_plane(44)], []).stated();
+    assert!(origin.complete(), "{:?}", origin.losses);
+    assert_eq!(
+        picks(hole(&origin).start.as_ref().unwrap())[0].target,
+        cadmpeg_ir::design::selection::PickTarget::Principal {
+            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
+            container: None,
+        }
+    );
+    let cases: [fn() -> Document; 8] = [
+        || plane_point_document(72, Some(5), [work_plane(73)], [plane_row(META, 72)]),
+        || plane_point_document(43, Some(5), [work_plane(44)], []),
+        || plane_point_document(40, None, [work_plane(41)], []),
+        || {
+            let mut two_components = plane_point_document(43, None, [work_plane(44)], []);
+            two_components
+                .records
+                .design_types
+                .push(crate::test_support::origin_types::component_row(META, [2]));
+            two_components
+        },
+        || {
+            plane_point_document(
+                72,
+                None,
+                [work_plane(73)],
+                [plane_row(META, 72), other_type_row(META, 72)],
+            )
+        },
+        || plane_point_document(72, None, [work_plane(73)], [other_type_row(META, 72)]),
+        || plane_point_document(72, None, [work_plane(74)], [plane_row(META, 72)]),
+        || {
+            plane_point_document(
+                72,
+                None,
+                [scope_at(DesignFeatureKind::Extrude, 73)],
+                [plane_row(META, 72)],
+            )
+        },
+    ];
+    for case in cases {
+        assert!(case().stated().lost("the start face"));
+    }
+    let mut faced = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]);
+    faced.records.design_face_operands.push(face());
+    assert_eq!(names(hole(&faced.stated()).start.as_ref().unwrap()), [70]);
+}
+
 #[test]
 fn a_hole_without_its_direction_control_keeps_the_axis_under_the_mark() {
     let stated = document(DesignHoleExtent {
