@@ -3042,14 +3042,12 @@ fn bind_reciprocal_hole_thread_suppression(
         let Some(named) = ambiguous_thread_flag_hole(bytes, scope) else {
             continue;
         };
-        if !matches!(forms.get(&scope.record_index), Some(Some((hole, _))) if *hole == named) {
-            let flag_at = scope.feature_ordinal_offset()
-                + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
-            losses.push(crate::loss::F3dLossCode::FeatureThreadFlagFormAssumed.note(format!(
-                "Thread scope {} stores flag bytes 01 00 00 at byte {flag_at} and names Hole record {named}, but no single reciprocal Hole form names the Thread. Read the Thread as suppressed by its first-form flag.",
-                scope.id,
-            )));
-        }
+        let flag_at = scope.feature_ordinal_offset()
+            + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+        losses.push(crate::loss::F3dLossCode::FeatureThreadFlagFormAssumed.note(format!(
+            "Thread scope {} stores flag bytes 01 00 00 at byte {flag_at} and names Hole record {named}, but the reciprocal Hole tails that name the Thread are not all marked tails of that Hole. Read the Thread as suppressed by its first-form flag.",
+            scope.id,
+        )));
     }
 }
 

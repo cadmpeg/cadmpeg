@@ -791,8 +791,8 @@ fn a_marked_thread_companion_tail_reads_its_flag_after_the_marker() {
 
 /// A Thread companion tail that stores `01 00 00` reads as the active marked
 /// form only when it names a Hole with the marked reciprocal tail that names
-/// the Thread (f3d.md §3.1); with an unmarked Hole it keeps the first-form
-/// reading, with another named Hole it also notes the assumed form, and the
+/// the Thread (f3d.md §3.1); with an unmarked Hole or another named Hole it
+/// keeps the first-form reading and notes the assumed form, and the
 /// disagreement with the Hole tail is noted.
 #[test]
 fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
@@ -847,7 +847,7 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
         if !active {
             expected.push(F3dLossCode::FeatureThreadSuppressionConflict.kind());
         }
-        if named_hole != 12 {
+        if !active {
             expected.push(F3dLossCode::FeatureThreadFlagFormAssumed.kind());
         }
         assert_eq!(codes, expected, "{case}");
@@ -911,7 +911,7 @@ fn bind_thread_under_holes(
     (bytes, thread_at, kind_end, scopes, losses)
 }
 
-/// A `01 00 00` flag run that no single reciprocal Hole form resolves keeps
+/// A `01 00 00` flag run that the reciprocal Hole tails do not resolve keeps
 /// the first-form reading and charges `feature.thread-flag-form-assumed`; a
 /// tail that is not the companion form keeps its reading with no such note.
 #[test]

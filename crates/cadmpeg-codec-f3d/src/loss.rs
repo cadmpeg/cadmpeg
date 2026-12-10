@@ -738,7 +738,7 @@ pub(crate) enum F3dLossCode {
     FeatureThreadSuppressionConflict,
     /// A reciprocal Hole stores a Thread suppression flag for a record that has no decoded Thread scope.
     FeatureThreadSuppressionUnbound,
-    /// A Thread companion tail stores `01 00 00` and no single reciprocal Hole form names it. Read the first form.
+    /// A Thread companion tail stores `01 00 00` and the reciprocal Hole tails that name the Thread are not all marked tails of the Hole it names. Read the first form.
     FeatureThreadFlagFormAssumed,
     /// Extrude profile selections skipped the sketch arrangement search at a local cap.
     FeatureProfileArrangementCapped,
