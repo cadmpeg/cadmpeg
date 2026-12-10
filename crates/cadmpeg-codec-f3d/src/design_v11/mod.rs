@@ -442,6 +442,7 @@ pub(crate) fn project_with_states(
     if let Some(scan) = sources.and(walk.map(|walk| walk.scan)) {
         index.body_tails = crate::design::decode::body_reference_tails::decode(ctx, scan)?.nodes;
     }
+    let body_tails = index.body_tails.clone();
     let inserted = sources.is_none().then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
@@ -717,8 +718,11 @@ pub(crate) fn project_with_states(
                 ir,
                 records,
                 &root.definition,
-                walk.scope_histories,
-                &bound_move_faces,
+                &state_picks::Inputs {
+                    scope_histories: walk.scope_histories,
+                    body_tails: &body_tails,
+                    bound_move_faces: &bound_move_faces,
+                },
                 &mut marks,
                 losses,
             )?;

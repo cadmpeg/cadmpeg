@@ -1793,7 +1793,7 @@ pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
 /// Whether the records of `scope` name whole bodies by whole-body reference
 /// tails: the body group of a `RemoveBody`, and the seed group of a Mirror or a
 /// body pattern.
-fn takes_body_tails(scope: &DesignParameterScope) -> bool {
+pub(super) fn takes_body_tails(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
         DesignFeatureKind::RemoveBody

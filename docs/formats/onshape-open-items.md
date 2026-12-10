@@ -204,3 +204,15 @@ Question: Do centered patterns store per-side or total counts and extents?
 Known: Linear and circular patterns store `isCentered`, `instanceCount` and a distance or angle. A second linear run stores the corresponding `Two` controls.
 
 Need: Save a five-instance pattern with centering disabled and enabled. Compare the parameter rows and instance placements. Repeat with a circular pattern and a second linear direction.
+
+## ONSHAPE-042 — Split front side
+
+Question: Which side of the tool is the front side that `keepFront` keeps in a one-side `PART` split?
+
+Known: A `split` or `splitPart` feature with `splitType` `PART` stores `keepBothSides` and `keepFront`. The feature record names the tool by a query and states no orientation for it. A record with `keepBothSides` false can omit `keepFront`.
+
+Need: Split a block with a plane tool, `keepBothSides` false and `keepFront` true. Repeat with `keepFront` false, and with the plane normal reversed. Compare the kept body with the plane normal in the rollback state before the split.
+
+Conflict: The two sides give complementary kept bodies.
+
+Note: The decoder reads the front side as the side the tool's oriented normal points to, reads an absent `keepFront` as false, and charges `history.split-side-assumed` for each one-side split.
