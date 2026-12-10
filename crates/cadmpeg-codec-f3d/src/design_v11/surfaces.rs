@@ -169,13 +169,13 @@ pub(super) fn extend(
         .then(|| Length::new(distance))
         .flatten()
         .map(|length| {
-        ExtendLimit::Distance(source.owned(
-            length,
-            distance,
-            Quantity::LENGTH,
-            stored.distance_record_index,
-        ))
-    });
+            ExtendLimit::Distance(source.owned(
+                length,
+                distance,
+                Quantity::LENGTH,
+                stored.distance_record_index,
+            ))
+        });
     if limit.is_none() {
         source.unstated("the distance");
     }
