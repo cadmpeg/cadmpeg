@@ -84,6 +84,8 @@ pub(crate) enum CatiaLossCode {
     GeometryRollingOffsetReadingInferred,
     /// A padded single-span pcurve carries an unassigned terminal control.
     GeometryPcurveTerminalReadingInferred,
+    /// A corroborated shared vertex replaces an indirect reflected-circle station.
+    GeometrySphericalStationReadingInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
     /// A planar shared-edge lift uses a native parameter-map fit tolerance.
@@ -296,6 +298,9 @@ impl CatiaLossCode {
             Self::GeometryPcurveTerminalReadingInferred => {
                 "geometry.pcurve-terminal-reading-inferred"
             }
+            Self::GeometrySphericalStationReadingInferred => {
+                "geometry.spherical-station-reading-inferred"
+            }
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
             Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
@@ -453,6 +458,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingConstructionReadingInferred
             | Self::GeometryRollingOffsetReadingInferred
+            | Self::GeometrySphericalStationReadingInferred
             | Self::GeometryPcurveTerminalReadingInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
@@ -598,6 +604,7 @@ mod tests {
                 "geometry.rolling-construction-reading-inferred",
                 "geometry.rolling-offset-reading-inferred",
                 "geometry.pcurve-terminal-reading-inferred",
+                "geometry.spherical-station-reading-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",
                 "geometry.surface-parameters-not-transferred",

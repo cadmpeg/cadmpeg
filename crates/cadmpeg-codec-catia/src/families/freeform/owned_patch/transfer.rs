@@ -237,7 +237,7 @@ pub(super) fn append_with_wires(
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
-    let mut boundary_recovery = [(0_usize, 0.0_f64); 3];
+    let mut boundary_recovery = [(0_usize, 0.0_f64); 4];
     let mut reconciled = [0; 4];
     let mut max_discrepancy_mm = 0.0_f64;
     let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
@@ -354,6 +354,7 @@ pub(super) fn append_with_wires(
                             patch.recovery.rolling_extension_mm,
                             patch.recovery.affine_vertex_shift_mm,
                             accuracy_gap,
+                            patch.recovery.spherical_station_shift_mm,
                         ]) {
                             if gap > 0.0 {
                                 *faces += 1;
@@ -385,6 +386,7 @@ pub(super) fn append_with_wires(
         CatiaLossCode::GeometryRollingSheetExtended,
         CatiaLossCode::TopologyAffineVertexReconciled,
         CatiaLossCode::GeometryParameterMapAccuracyInferred,
+        CatiaLossCode::GeometrySphericalStationReadingInferred,
     ]
     .into_iter()
     .zip(boundary_recovery)

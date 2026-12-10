@@ -83,6 +83,7 @@ struct SheetBoundaryRecovery {
     ruled_extension: Option<RuledWindowExtension>,
     affine_vertex_shift_mm: f64,
     endpoint_vertex_shift: f64,
+    spherical_station_shift_mm: f64,
     paired_station_vertex: Option<(usize, Point3)>,
 }
 

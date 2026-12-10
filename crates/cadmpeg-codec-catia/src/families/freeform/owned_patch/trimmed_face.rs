@@ -3017,6 +3017,7 @@ fn fit_ring(
             })
             .collect::<Option<Vec<_>>>()?
     };
+    let mut spherical_station_shift_mm = 0.0_f64;
     if matches!(carrier, Carrier::Sphere(_)) || repeated_implicit_line(&trims) {
         for (index, trim) in trims.iter().enumerate() {
             let reflected = trim
@@ -3041,7 +3042,20 @@ fn fit_ring(
             } {
                 if !joint_matches_station(trim, endpoint, parameter, |uv| native_point(chart(uv)?))
                 {
-                    return None;
+                    // A range-derived endpoint need not be the split vertex on
+                    // a reflected circle. Require an independently established
+                    // native vertex; an explicit primary station still governs.
+                    if !reflected || trim.primary_stations[endpoint].is_some() {
+                        return None;
+                    }
+                    let anchor = *context.vertices?.get(&trim.vertices[endpoint])?;
+                    let point = native_point(chart(trim.uv(parameter)?)?)?;
+                    if point.distance(anchor) > GAP_MM {
+                        return None;
+                    }
+                    let station = native_point(chart(trim.uv(trim.stations[endpoint]?)?)?)?;
+                    spherical_station_shift_mm =
+                        spherical_station_shift_mm.max(point.distance(station));
                 }
             }
         }
@@ -3323,6 +3337,7 @@ fn fit_ring(
         recovery: super::SheetBoundaryRecovery {
             untransferred_plane_bounds,
             rolling_extension_mm,
+            spherical_station_shift_mm,
             paired_station_vertex,
             ..super::SheetBoundaryRecovery::default()
         },

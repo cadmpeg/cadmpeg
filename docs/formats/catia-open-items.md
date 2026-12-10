@@ -709,3 +709,11 @@ model-space vertices to identify the map and permitted continuation.
 **Known.** A compact class-`21` pcurve stores a support reference, form `7e`, a binary64 span length, compact degree 5, a distinct-knot count, the knot lane, degree-5 poles, a trailing-span count, and a compact terminal control. Marker `0c` gives zero leading spans; marker `08` supplies a compact leading-span count. Leading, one active, and trailing spans exhaust the distinct knot intervals. The terminal control is 1 in the ordinary form. The padded form carries control 2 with leading or trailing knot intervals. The stored knots and poles define its curve. The selected reading reports `geometry.pcurve-terminal-reading-inferred`; the control remains native and unassigned.
 
 **Need.** Save a quintic pcurve with one active span, vary the leading and trailing continuation spans and endpoint orientation separately, and compare the terminal control, knot lane, poles, and active interval.
+
+### SS-01. Reflected sphere split stations
+
+**Question.** Which incidence or parameter-map relation distinguishes a split vertex from an indirect endpoint of the complete reflected-circle interval?
+
+**Known.** Section 6.7 of `catia.md` defines the reflected expression and its intrinsic-to-chart map. A non-primary station can name an interval endpoint even when neighboring native faces establish a split inside the same circle. The decoder can select that split only when its lifted point agrees with an independently established body-local vertex within 0.001 mm. Explicit primary stations remain mandatory. The complete circle expression and station records remain native data. An emitted face reports `geometry.spherical-station-reading-inferred` and the largest displacement from an indirect station.
+
+**Need.** Establish the serialized split-selector relation independently before replacing the geometric witness requirement or extending this reading to other station kinds.
