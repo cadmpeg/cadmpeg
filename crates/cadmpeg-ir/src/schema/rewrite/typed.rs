@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
+use crate::index::FastBuildHasher;
+
 mod cache;
 pub mod native_fields;
 
@@ -63,8 +65,8 @@ type MapFn<'ctx> = dyn FnMut(&str) -> Result<String, CodecError> + 'ctx;
 pub struct IdentityMap<'ctx> {
     map: Box<MapFn<'ctx>>,
     text_index: Option<&'ctx TextReplacements<'ctx>>,
-    targets: HashMap<String, crate::ids::Identity>,
-    occupied: HashSet<String>,
+    targets: HashMap<String, crate::ids::Identity, FastBuildHasher>,
+    occupied: HashSet<crate::ids::Identity, FastBuildHasher>,
     refused: Option<String>,
     resource_refusal: Option<ResourceLimit>,
 }
@@ -75,8 +77,8 @@ impl<'ctx> IdentityMap<'ctx> {
         Self {
             map: Box::new(map),
             text_index: None,
-            targets: HashMap::new(),
-            occupied: HashSet::new(),
+            targets: HashMap::default(),
+            occupied: HashSet::default(),
             refused: None,
             resource_refusal: None,
         }
@@ -153,7 +155,7 @@ impl<'ctx> IdentityMap<'ctx> {
                 ))
             }
         };
-        if !self.occupied.insert(target.as_str().to_owned()) {
+        if !self.occupied.insert(target.clone()) {
             return self.refuse(format_args!(
                 "identity {source} collides at rewritten identity {target}"
             ));

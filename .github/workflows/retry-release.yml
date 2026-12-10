@@ -1,0 +1,153 @@
+# Automatically retries a Release workflow run when GitHub fails to assign a
+# hosted runner to one or more `build-local-artifacts` legs (most often
+# `macos-15` during MacCloud capacity spikes), or loses the runner mid-build.
+#
+# Re-running only the failed/cancelled jobs keeps every artifact and `plan`
+# output produced by the green legs in the previous attempt, so only the
+# starved target leg and the skipped downstream publish jobs execute.
+#
+# Guardrails:
+#   - Capped at 3 automatic retries (`run_attempt < 4`): `workflow_run` fires
+#     again when a `GITHUB_TOKEN`-triggered rerun completes, so the cap stops
+#     runaway loops.
+#   - Every non-green, non-skipped job in the completed attempt must be a
+#     cancelled or failed `build-local-artifacts (*)` leg that carries one of
+#     GitHub's hosted-runner failure annotations: the runner was never
+#     acquired, or the runner lost communication with the server. Real build
+#     failures, manual cancellations, and any failure in `host` or downstream
+#     publish jobs are never retried automatically.
+#   - A rerun copies legs it does not re-execute into the new attempt as new
+#     check runs without the original's annotations. Such a copy keeps the
+#     original's name and `completed_at`, so annotations are read from every
+#     attempt's job matching both.
+#   - Waits two minutes before requesting the rerun so the retry does not land
+#     back in the same saturated queue window, then skips if a human already
+#     started a newer attempt during the wait.
+name: Retry release
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types:
+      - completed
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: retry-release-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry runner-starved release build
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Rerun build-local-artifacts legs lost to hosted runners
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BACKOFF_SECONDS: "120"
+        run: |
+          set -euo pipefail
+
+          attempt_jobs() {
+            gh api --paginate \
+              "repos/${REPO}/actions/runs/${RUN_ID}/attempts/$1/jobs?per_page=100" \
+              --jq '.jobs[]' | jq -s '.'
+          }
+
+          jobs="$(attempt_jobs "${ATTEMPT}")"
+
+          non_green="$(
+            jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<<"${jobs}"
+          )"
+          non_green_count="$(jq 'length' <<<"${non_green}")"
+          if [[ "${non_green_count}" -eq 0 ]]; then
+            echo "Run ${RUN_ID} attempt ${ATTEMPT} has no failed or cancelled jobs; skipping retry."
+            exit 0
+          fi
+
+          disqualified="$(
+            jq --raw-output '
+              .[]
+              | select(
+                  ((.name // "") | startswith("build-local-artifacts (") | not)
+                  or (.conclusion != "cancelled" and .conclusion != "failure")
+                )
+              | "\(.name) (conclusion=\(.conclusion))"
+            ' <<<"${non_green}"
+          )"
+          if [[ -n "${disqualified}" ]]; then
+            echo "Run ${RUN_ID} attempt ${ATTEMPT} has non-retryable jobs; skipping retry:"
+            printf '%s\n' "${disqualified}"
+            exit 0
+          fi
+
+          history="$(
+            for ((n = 1; n <= ATTEMPT; n++)); do
+              attempt_jobs "${n}"
+            done | jq -s 'add'
+          )"
+
+          mapfile -t starved_ids < <(jq --raw-output '.[].id' <<<"${non_green}")
+          while IFS=$'\t' read -r name completed_at; do
+            mapfile -t check_ids < <(
+              jq --raw-output --arg name "${name}" --arg completed_at "${completed_at}" \
+                '.[] | select(.name == $name and .completed_at == $completed_at) | .id' \
+                <<<"${history}"
+            )
+            annotations="$(
+              for check_id in "${check_ids[@]}"; do
+                gh api "repos/${REPO}/check-runs/${check_id}/annotations"
+              done | jq -s 'add // []'
+            )"
+            if ! jq -e '
+              any(.[]; (.message // "")
+                | contains("was not acquired by Runner")
+                  or contains("lost communication with the server"))
+            ' <<<"${annotations}" >/dev/null; then
+              echo "${name} has no hosted-runner failure annotation; skipping retry."
+              jq --raw-output '.[] | "  [\(.annotation_level)] \(.message)"' <<<"${annotations}"
+              exit 0
+            fi
+          done < <(jq --raw-output '.[] | [.name, .completed_at] | @tsv' <<<"${non_green}")
+
+          echo "All ${non_green_count} failed job(s) in Release run ${RUN_ID} attempt ${ATTEMPT} lost their hosted runner."
+          if [[ "${BACKOFF_SECONDS}" -gt 0 ]]; then
+            echo "Waiting ${BACKOFF_SECONDS}s before retrying..."
+            sleep "${BACKOFF_SECONDS}"
+          fi
+
+          current_attempt="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}" --jq '.run_attempt')"
+          if [[ "${current_attempt}" != "${ATTEMPT}" ]]; then
+            echo "Run ${RUN_ID} already advanced to attempt ${current_attempt}; skipping retry."
+            exit 0
+          fi
+
+          if gh run rerun "${RUN_ID}" --failed --repo "${REPO}"; then
+            echo "Requested rerun of failed jobs for Release run ${RUN_ID}."
+            exit 0
+          fi
+
+          # GitHub's rerun-failed-jobs endpoint can reject runs whose overall
+          # conclusion is `cancelled`; fall back to a single-job rerun when
+          # exactly one leg starved.
+          if [[ "${#starved_ids[@]}" -eq 1 ]]; then
+            echo "rerun-failed-jobs failed; falling back to single-job rerun for job ${starved_ids[0]}."
+            gh api -X POST "repos/${REPO}/actions/jobs/${starved_ids[0]}/rerun"
+            echo "Requested single-job rerun for job ${starved_ids[0]}."
+            exit 0
+          fi
+
+          echo "::error::Failed to trigger rerun for Release run ${RUN_ID}." >&2
+          exit 1

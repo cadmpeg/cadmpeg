@@ -1141,7 +1141,10 @@ holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolutio
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
-entry of its shape property. A persistent element name binds a record of the current geometry only. At
+entry of its shape property. A decode below `DecodeDepth::Design` keeps the current geometry
+only: it builds no topology and no appearance asset for an intermediate shape that no product
+definition lists, and reports the appearance state of those shapes as not transferred. A
+persistent element name binds a record of the current geometry only. At
 `DecodeDepth::Design`, mapped element-map names (including child-map chains)
 project as native `fcstd` entries in `Design.names` for current-geometry faces,
 edges, and vertices, and in each stored Body evaluation's `delta.names`. An
