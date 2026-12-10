@@ -1267,7 +1267,7 @@ fn entries<'a>(
 /// dimension, not a reference to it. `names` are the names the dimension
 /// answers to, compared in any letter case, bare or double-quoted. A text
 /// whose head is not one literal, or that ends in another name, is unchanged.
-fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
+pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
     let trimmed = text.trim_end();
     for name in names.iter().flatten().filter(|name| !name.is_empty()) {
         let quoted = format!("\"{}\"", name.replace('"', "\"\""));
