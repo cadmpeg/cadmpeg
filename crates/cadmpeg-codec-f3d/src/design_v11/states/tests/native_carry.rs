@@ -121,3 +121,95 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
         assert_eq!(ctx.resource_refusal(), None);
     });
 }
+
+/// A history whose states 3 and 2 hold the native record `spline` with
+/// `bytes3` and `bytes2`, each referenced by a surface of its own, and
+/// whose state 1 holds no record.
+fn spline_states(bytes3: u8, bytes2: u8) -> (Design, Vec<Result<HistoryRead, String>>) {
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
+    let state = |surface: &str, byte| StateRecords {
+        projected_ends: 0,
+        records: Topology {
+            surfaces: vec![Surface {
+                id: SurfaceId::mint(format!("f3d:brep:entity#{surface}"))
+                    .expect("identity grammar"),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: Some(spline.clone()),
+                }),
+                source_object: None,
+            }],
+            ..Topology::default()
+        },
+        unknowns: vec![UnknownRecord::retained(
+            spline.clone(),
+            0,
+            vec![byte],
+            Vec::new(),
+        )],
+        notes: Vec::new(),
+        helix_axes_assumed: 0,
+        sequence: 0,
+        dirty: None,
+        prior: None,
+    };
+    let reads = vec![Ok(read(
+        4,
+        Topology::default(),
+        vec![
+            (want(3, &[]), Ok(state("s3", bytes3))),
+            (want(2, &[]), Ok(state("s2", bytes2))),
+            (want(1, &[]), Ok(records(Topology::default()))),
+        ],
+    ))];
+    (design, reads)
+}
+
+#[test]
+fn a_walk_takes_no_state_after_a_step_whose_native_record_the_evaluations_refuse() {
+    let outcome = |bytes2, stopping| {
+        let (design, reads) = spline_states(1, bytes2);
+        run_stopping(
+            stopping,
+            &DecodePolicy::default(),
+            &design,
+            vec![
+                bound(0, 1, None),
+                bound(0, 2, Some(1)),
+                bound(0, 3, Some(2)),
+                bound(0, 4, Some(3)),
+            ],
+            &[Stored {
+                name: "BREP.x",
+                states: &[1, 2, 3, 4],
+            }],
+            &reads,
+            &[Consumed::default()],
+            &no_fidelity(),
+        )
+    };
+    let stated = |outcome: Outcome| {
+        (
+            outcome.evaluations,
+            outcome.carried,
+            outcome.losses,
+            outcome.refused,
+        )
+    };
+    let (stopped, whole) = (outcome(2, true), outcome(2, false));
+    assert_eq!((&stopped.steps, &whole.steps), (&vec![2], &vec![3]));
+    let (stopped, whole) = (stated(stopped), stated(whole));
+    assert_eq!(stopped.0.len(), 1);
+    assert!(
+        stopped
+            .2
+            .iter()
+            .any(|loss| loss.message.contains("two states hold the native record")),
+        "{:#?}",
+        stopped.2
+    );
+    assert_eq!(stopped, whole);
+    let (carried, whole) = (outcome(1, true), outcome(1, false));
+    assert_eq!(carried.steps, [3]);
+    assert_eq!(stated(carried), stated(whole));
+}

@@ -71,6 +71,23 @@ enum Held {
     Released(u64),
 }
 
+/// Whether the evaluations stop at or before the step that changes by
+/// `change` into a target whose state leaves `source`, from what the
+/// steps before it carry.
+pub(super) trait StepStop {
+    fn stops(&mut self, change: &StateDelta, source: &Source) -> bool;
+}
+
+/// What a stepper knows of where the evaluations stop.
+enum Stopping<'c> {
+    /// It checks no step.
+    Unchecked,
+    /// It checks each step.
+    Checked(Box<dyn StepStop + 'c>),
+    /// The evaluations stop at or before the last step.
+    Stopped,
+}
+
 /// Steps one history along `targets` as the walk hands it the head and
 /// the wanted states.
 pub(super) struct Stepper<'c> {
@@ -105,6 +122,7 @@ pub(super) struct Stepper<'c> {
     pending: BTreeMap<Want, Result<StateRecords, String>>,
     first: Target,
     changes: Vec<Change>,
+    stop: Stopping<'c>,
     /// The records of the released target, for the step over all records.
     #[cfg(test)]
     released: Option<Topology>,
@@ -125,6 +143,13 @@ impl Sink for Stepper<'_> {
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
         self.head_records = records;
+    }
+
+    /// The evaluations stop at or before the last step, so no later state
+    /// is used.
+    fn done(&self) -> bool {
+        matches!(self.stop, Stopping::Stopped)
+            || matches!(self.changes.last(), Some(Change::Failed(_)))
     }
 
     /// Takes the state `want`, or why it is not read, and steps into each
@@ -217,9 +242,15 @@ impl<'c> Stepper<'c> {
             pending: BTreeMap::new(),
             first: Target::default(),
             changes: Vec::new(),
+            stop: Stopping::Unchecked,
             #[cfg(test)]
             released: None,
         }
+    }
+
+    /// Takes no step after one that `stop` says the evaluations stop at.
+    pub(super) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
+        self.stop = Stopping::Checked(stop);
     }
 
     /// Whether the record ids of the head differ from those of the
@@ -258,7 +289,7 @@ impl<'c> Stepper<'c> {
             .and_then(Option::as_ref)
             .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
-            if matches!(self.changes.last(), Some(Change::Failed(_))) {
+            if self.done() {
                 return;
             }
             let target = target.clone();
@@ -375,6 +406,21 @@ impl<'c> Stepper<'c> {
                 }
                 Err(reason) => Change::Failed(reason),
             };
+            if let (
+                Stopping::Checked(stop),
+                Change::Stepped(
+                    delta,
+                    Target {
+                        source: Some(source),
+                        ..
+                    },
+                ),
+            ) = (&mut self.stop, &change)
+            {
+                if stop.stops(delta, source) {
+                    self.stop = Stopping::Stopped;
+                }
+            }
             self.changes.push(change);
             let (left, records) = std::mem::replace(&mut self.previous, (target, next));
             if let (Some(want), Held::State(records)) = (left, records) {
