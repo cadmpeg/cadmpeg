@@ -319,3 +319,34 @@ fn a_curve_that_moves_by_more_than_the_tolerance_is_another_curve() {
     ));
     assert!(!same_curve(&quarter, &line([0.0, 0.0], [10.0, 0.0])));
 }
+
+#[test]
+fn an_unadmitted_first_or_last_curve_retains_the_planar_path() {
+    for index in [0, 1] {
+        let mut lane = sketch(false);
+        lane.sketch_entities.remove(index);
+        assert!(planar(&lane, "source").is_none());
+    }
+}
+
+#[test]
+fn a_selected_planar_curve_in_a_later_list_is_no_path_member() {
+    let mut lane = sketch(false);
+    let first = usize::try_from(lane.sketch_entities[0].offset()).unwrap();
+    let second = usize::try_from(lane.sketch_entities[1].offset()).unwrap();
+    let line = lane.native_payload[first..second].to_vec();
+    let mut bytes = lane.native_payload.to_vec();
+    crate::resolved_features::sweeps::tests::head(&mut bytes);
+    bytes.extend_from_slice(&[0; 40]);
+    lane.native_payload = bytes.into();
+    append_selected_record(&mut lane, &line);
+    let offset = usize::try_from(lane.sketch_entities.last().unwrap().offset()).unwrap();
+    assert!(matches!(
+        SketchRecordLists::new(&lane.native_payload).record(offset),
+        Some(ListedRecord::Curve { later: true, .. })
+    ));
+    let curves = planar(&lane, "source").unwrap();
+    assert_eq!(curves.len(), 3);
+    assert_eq!(curves[0].start, Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(curves[2].end, Point3::new(18.0, 22.0, 0.0));
+}

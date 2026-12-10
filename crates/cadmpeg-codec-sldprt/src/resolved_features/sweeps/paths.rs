@@ -111,6 +111,35 @@ fn selected_curve(payload: &[u8], offset: usize) -> bool {
 
 pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<Vec<Curve<SketchGeometry>>> {
     let lists = SketchRecordLists::new(&lane.native_payload);
+    let owned = lane
+        .sketch_entities
+        .iter()
+        .filter(|marker| marker.feature_ref.as_deref() == Some(owner))
+        .collect::<Vec<_>>();
+    let mut sketches = std::collections::BTreeSet::new();
+    for marker in &owned {
+        let offset = usize::try_from(marker.offset()).ok()?;
+        if let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) {
+            sketches.insert(sketch.point(0)?);
+        }
+    }
+    for offset in lists.curves_in(0..lane.native_payload.len()) {
+        let Some(ListedRecord::Curve {
+            sketch,
+            later: false,
+        }) = lists.record(offset)
+        else {
+            continue;
+        };
+        if sketches.contains(&sketch.point(0)?)
+            && selected_curve(&lane.native_payload, offset)
+            && !owned
+                .iter()
+                .any(|marker| usize::try_from(marker.offset()).ok() == Some(offset))
+        {
+            return None;
+        }
+    }
     let mut curves = Vec::new();
     for marker in lane
         .sketch_entities
@@ -121,11 +150,8 @@ pub(super) fn planar(lane: &FeatureInputLane, owner: &str) -> Option<Vec<Curve<S
         if !selected_curve(&lane.native_payload, offset) {
             continue;
         }
-        // A selected marker that is not an admitted curve may be the first or last
-        // path member; ordering cannot detect its absence, so the path stays native.
-        // A point record of the roster is no path member.
         match lists.record(offset) {
-            Some(ListedRecord::Point) => continue,
+            Some(ListedRecord::Point | ListedRecord::Curve { later: true, .. }) => continue,
             Some(ListedRecord::Curve { later: false, .. }) => {}
             _ => return None,
         }
