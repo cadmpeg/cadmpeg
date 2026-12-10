@@ -494,7 +494,10 @@ pub(super) fn validate_dependencies(
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
     history: &History,
+    report: &mut Report,
+    name: &str,
 ) -> Reading<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    let mut superseded = 0usize;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
     if matches!(operation, Operation::Sketch) && sketch::built_in_frame(source)
@@ -648,6 +651,7 @@ pub(super) fn validate_dependencies(
                 // feature may have re-identified it, and that feature produces the
                 // stored id.
                 let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
+                let untyped = query.get("historyType").is_none();
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
@@ -657,8 +661,17 @@ pub(super) fn validate_dependencies(
                         .as_str()
                         .ok_or("feature dependency deterministic id must be a string")?;
                     let producer = inputs.producer(ordinal, selected, kind)?;
+                    superseded += explicit
+                        .iter()
+                        .filter(|named| {
+                            *named != &producer
+                                && untyped
+                                && inputs.created_before(named, &producer)
+                        })
+                        .count();
                     if explicit.iter().any(|named| {
-                        named != &producer && !(created && inputs.created_before(named, &producer))
+                        named != &producer
+                            && !((created || untyped) && inputs.created_before(named, &producer))
                     }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
@@ -671,7 +684,7 @@ pub(super) fn validate_dependencies(
                         .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
                 }
-                if created {
+                if created || superseded > 0 {
                     for named in explicit.iter().rev() {
                         if !producers.contains(named) {
                             producers.insert(0, named.clone());
@@ -706,6 +719,13 @@ pub(super) fn validate_dependencies(
                 reference(&producer)?;
             }
         }
+    }
+    if superseded > 0 {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::ProducerAssumed,
+            "a selection names an earlier body feature without a creation history type; kept as a dependency together with the later feature that the rollback states prove produced the stored topology id, since the stored query does not say whether it names the creating or the modifying feature",
+        );
     }
     Ok(dependencies)
 }

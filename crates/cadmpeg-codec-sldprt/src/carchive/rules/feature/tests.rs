@@ -1814,3 +1814,5 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
 mod bounding_box_bodies;
 mod header_forms;
 mod profile_instance;
+
+mod pattern;
