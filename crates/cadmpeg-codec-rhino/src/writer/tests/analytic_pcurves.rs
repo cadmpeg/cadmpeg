@@ -22,6 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::written;
+use crate::loss::RhinoLossCode;
 
 /// The band's height in millimetres.
 const HEIGHT: f64 = 20.0;
@@ -1101,8 +1102,11 @@ const SEAM_ADDED: &str = "is written with the seam edge test:band:edge#band.seam
 fn assert_seamed(label: &str, ir: &CadIr) {
     assert_round_trip(label, ir);
     let (_, losses) = written(ir);
+    let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
     assert!(
-        losses.iter().any(|loss| loss.contains(SEAM_ADDED)),
+        losses
+            .iter()
+            .any(|loss| loss.starts_with(&code) && loss.contains(SEAM_ADDED)),
         "{label}: {losses:#?}"
     );
 }
@@ -1110,8 +1114,9 @@ fn assert_seamed(label: &str, ir: &CadIr) {
 fn assert_unseamed(label: &str, ir: &CadIr, reason: &str) {
     assert_kept_out(label, ir, reason);
     let (_, losses) = written(ir);
+    let code = RhinoLossCode::WriterSeamEdgeAdded.kind().to_string();
     assert!(
-        !losses.iter().any(|loss| loss.contains("seam edge")),
+        !losses.iter().any(|loss| loss.starts_with(&code)),
         "{label}: {losses:#?}"
     );
 }

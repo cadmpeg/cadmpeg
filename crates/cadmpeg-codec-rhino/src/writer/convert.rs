@@ -44,7 +44,7 @@ pub(super) struct ScopeFindings {
     pub(super) unjoined: Vec<(Unjoin, String)>,
     pub(super) rejoined: Vec<(String, f64)>,
     pub(super) split: Vec<EdgeSplit>,
-    pub(super) seams: Vec<analytic_pcurves::Seam>,
+    pub(super) seams: Vec<analytic_pcurves::band::Seam>,
 }
 
 /// The solved form of `geometry`: its solved carrier, or the cache of its
