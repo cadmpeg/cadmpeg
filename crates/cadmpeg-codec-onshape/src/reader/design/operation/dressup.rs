@@ -610,7 +610,16 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
 }
 
 pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let source_standard = features::parameter(source.record, "standardTappedOrClearance")
+    let standard_key = if features::parameter(source.record, "standardTappedOrClearance")
+        .ok()
+        .and_then(|row| row.get("value"))
+        .is_some_and(|value| !value.is_null())
+    {
+        "standardTappedOrClearance"
+    } else {
+        "isoHoleTableEx"
+    };
+    let source_standard = features::parameter(source.record, standard_key)
         .ok()
         .and_then(|parameter| parameter.get("value"))
         .filter(|value| !value.is_null());
@@ -618,10 +627,55 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
     }
-    if source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3") {
-        return Err(
-            "the versioned hole dimensions and standard table are not supported yet".into(),
-        );
+    let versioned = source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3");
+    if versioned {
+        source.usage.account(&["holeVersion"]);
+        for key in [
+            "isMultiple",
+            "hasClearance",
+            "offset",
+            "tapClearance",
+            "toleranceMatching",
+            "oppositeDirection",
+        ] {
+            if source.flag(key)? {
+                return Err(Refusal::form(format!(
+                    "versioned hole row {key} selects unsupported geometry"
+                )));
+            }
+        }
+        for row in source.record["parameters"]
+            .as_array()
+            .ok_or("hole parameters are absent")?
+        {
+            if let Some(key) = row["parameterId"].as_str() {
+                if key.ends_with("V3")
+                    || (key.ends_with("V2")
+                        && !matches!(
+                            key,
+                            "isV2"
+                                | "styleV2"
+                                | "endStyleV2"
+                                | "holeDiameterV2"
+                                | "tapDrillDiameterV2"
+                                | "majorDiameterV2"
+                                | "cBoreDiameterV2"
+                                | "cBoreDepthV2"
+                                | "cSinkDiameterV2"
+                                | "cSinkAngleV2"
+                                | "holeDepthV2"
+                                | "tipAngleV2"
+                                | "depthToTipV2"
+                                | "tappedDepthV2"
+                                | "isTappedThroughV2"
+                        ))
+                {
+                    return Err(Refusal::form(format!(
+                        "versioned hole row {key} changes the V2 definition"
+                    )));
+                }
+            }
+        }
     }
     source.usage.ignore_false(&[
         "isMultiple",
@@ -791,7 +845,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         None => (None, None),
         Some(table) => {
             let dimensions = standard(source, table, context, &mut native_options)?;
-            source.usage.account(&["standardTappedOrClearance"]);
+            source.usage.account(&[standard_key]);
             dimensions
         }
     };
@@ -805,7 +859,9 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             "tapClearance",
         ]);
     }
-    let diameter_key = if tapped && features::parameter(source.record, "tapDrillDiameter").is_ok() {
+    let diameter_key = if tapped
+        && features::parameter(source.record, source.hole_key("tapDrillDiameter")).is_ok()
+    {
         source.usage.account(&["holeDiameter"]);
         "tapDrillDiameter"
     } else {
@@ -909,11 +965,11 @@ fn standard(
                 .and_then(features::pitch_mm)
                 .and_then(PositiveLength::new)
                 .map(Dimension::Literal);
-            let major = features::parameter(source.record, "majorDiameter")
+            let major = features::parameter(source.record, source.hole_key("majorDiameter"))
                 .is_ok()
                 .then(|| length("majorDiameter", "MajorDiameter"))
                 .transpose()?;
-            let through = features::through_hole(source.record);
+            let through = matches!(source.peek_tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"));
             if !through {
                 source.usage.account(&["isTappedThrough"]);
             }

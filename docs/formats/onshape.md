@@ -1030,3 +1030,19 @@ refuses a hem with no `hemAlignment` or another value as a native form.
 `oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
 negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
 from `oppositeExtrudeDirection`, as for an extrude.
+
+### Versioned hole rows
+
+A hole uses SIMPLE, C_BORE or C_SINK and a BLIND, THROUGH or THROUGH_ALL
+end. V2 rows use the V2 suffix on style, end style, diameter, counterbore,
+countersink, depth and drill-tip controls. An explicit V2 row takes precedence
+over the corresponding legacy row. Depth-to-tip selects the drill tip as the
+depth reference. The other depth reference is the drill shoulder.
+
+A resolved tapped table stores its standard, size and pitch. The dimension rows
+store tap drill diameter, major diameter and tapped depth. The isTappedThrough
+control selects a full thread in a through hole. The standardTappedOrClearance
+or isoHoleTableEx parameter carries the resolved table entry.
+
+A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row retains the
+operation as unresolved with hole.version-unsupported.

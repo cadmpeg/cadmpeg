@@ -7,6 +7,7 @@ cadmpeg_ir::loss_codes! {
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
     HistoryNotSupported,
+    HoleVersionUnsupported,
     ModifyFilletNative,
     MoveFaceNative,
     PatternNotSupported,
@@ -84,6 +85,7 @@ impl OnshapeLossCode {
             Self::PatternNotSupported => "pattern.not-supported",
             Self::SplitDeleteFaceNotSupported => "split-delete-face.not-supported",
             Self::HistoryNotSupported => "history.not-supported",
+            Self::HoleVersionUnsupported => "hole.version-unsupported",
             Self::VariableEvaluated => "history.variable-evaluated",
             Self::PartNotMatched => "history.part-not-matched",
             Self::ConstraintNotSupported => "sketch.constraint-not-supported",
