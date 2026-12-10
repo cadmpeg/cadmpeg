@@ -1242,14 +1242,18 @@ pub(super) fn blend_support_levels(brep: &ProjectedBrep) -> Vec<Vec<usize>> {
         }
         levels.get(construction).copied().unwrap_or(last)
     };
-    let mut grouped = vec![Vec::new(); last + 1];
+    let mut grouped: [Vec<usize>; MAX_BLEND_NESTING + 2] = std::array::from_fn(|_| Vec::new());
     for (position, face) in brep.faces.iter().enumerate() {
         if let Some(construction) = uncached.get(&face.surface) {
-            grouped[level_of(construction)].push(position);
+            if let Some(level) = grouped.get_mut(level_of(construction)) {
+                level.push(position);
+            }
         }
     }
-    grouped.retain(|level| !level.is_empty());
     grouped
+        .into_iter()
+        .filter(|level| !level.is_empty())
+        .collect()
 }
 
 /// Solve the cache of each blend face at `positions` in `brep.faces`, and

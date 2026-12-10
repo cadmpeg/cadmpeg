@@ -1442,7 +1442,10 @@ blend then has no solved surface.
 A solved cache of the blend surface is fitted to these sections. Its fit
 tolerance covers its largest distance from the FACE vertices. A cache
 whose distance from a FACE vertex is more than a quarter of the radius lies on
-another branch of the ball. A cache is approximate when its distance from a
+another branch of the ball. A blend whose support is another constant-radius
+blend solves after that support, and the solved cache of the support is its
+surface in the section solve. A support blend that the rolling-ball fit rolls
+on reproduces its stored spine chart, not a refined spine. A cache is approximate when its distance from a
 FACE vertex, or from a point along the FACE edges, is more than its fit
 tolerance plus the largest tolerance that the FACE edges state (`1e-3` mm
 when that is larger), or more than a quarter of the radius. The seam vertices
