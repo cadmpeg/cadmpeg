@@ -354,6 +354,10 @@ pub(crate) enum F3dLossCode {
     ThreadModeledEntriesAbsent,
     /// Thread side, flank angle, exact groove profile, and hand outside the extended prefix stay native.
     ThreadDetailNative,
+    /// The stored radius of the face an external Thread names exceeds half its
+    /// major diameter; it is read as the radius before the operation resizes the
+    /// face to the major diameter.
+    ThreadFaceRadiusAboveMajorAssumed,
     /// A Hole-owned Thread retains its specification in native records.
     ThreadHoleNative,
     FeatureHistoryBodyBounded,
@@ -983,6 +987,7 @@ pub(crate) enum F3dLossCode {
     FeatureTrimMemberTypeAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
     FeatureFaceOperandFallbackContradicted,
+    FeatureFaceOperandFallbackReplacedByRecipeEdge,
     /// An Extrude to-face termination keeps its native group: its recipe face and
     /// the derived preceding-face set disagree and no stored cap decides.
     FeatureExtrudeTargetDisputed,
@@ -1022,6 +1027,8 @@ pub(crate) enum F3dLossCode {
 
     /// A typed occurrence placement failed its frame grammar.
     XrefPlacementUndecoded,
+    XrefPlacementLeadingNullDiscriminatorAssumed,
+    XrefPlacementLeadingTargetDiffersAssumed,
     /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
@@ -1573,6 +1580,9 @@ impl F3dLossCode {
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
             Self::ThreadDetailNative => "feature.thread-detail-native",
+            Self::ThreadFaceRadiusAboveMajorAssumed => {
+                "feature.thread-face-radius-above-major-assumed"
+            }
             Self::ThreadHoleNative => "feature.thread-hole-native",
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
@@ -2002,6 +2012,9 @@ impl F3dLossCode {
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
+            Self::FeatureFaceOperandFallbackReplacedByRecipeEdge => {
+                "feature.face-operand-fallback-replaced-by-recipe-edge"
+            }
             Self::FeatureFaceOperandFallbackContradicted => {
                 "feature.face-operand-fallback-contradicted"
             }
@@ -2027,6 +2040,12 @@ impl F3dLossCode {
             Self::XrefRedirectionFromLineage => "xref.redirection-from-lineage",
             Self::XrefLineageAmbiguous => "xref.lineage-ambiguous",
 
+            Self::XrefPlacementLeadingNullDiscriminatorAssumed => {
+                "xref.placement-leading-null-discriminator-assumed"
+            }
+            Self::XrefPlacementLeadingTargetDiffersAssumed => {
+                "xref.placement-leading-target-differs-assumed"
+            }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
             Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
@@ -2435,6 +2454,7 @@ impl F3dLossCode {
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
+            | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::HoleStandardSizingAssumed
             | Self::FeatureScopeUnprojected
@@ -2698,6 +2718,7 @@ impl F3dLossCode {
             | Self::FeatureShellGroupRolesAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
+            | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
             | Self::FeaturePatternInstanceSearchCapped
@@ -2715,6 +2736,8 @@ impl F3dLossCode {
             | Self::XrefRedirectionFromLineage
             | Self::XrefLineageAmbiguous
             | Self::XrefArchiveIdentityDisagrees
+            | Self::XrefPlacementLeadingNullDiscriminatorAssumed
+            | Self::XrefPlacementLeadingTargetDiffersAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
@@ -2931,6 +2954,8 @@ impl F3dLossCode {
             | Self::XrefLineageAmbiguous
             | Self::XrefMemberMissing
             | Self::XrefMemberUndecoded
+            | Self::XrefPlacementLeadingNullDiscriminatorAssumed
+            | Self::XrefPlacementLeadingTargetDiffersAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
@@ -3019,6 +3044,7 @@ impl F3dLossCode {
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
+            | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::HoleStandardSizingAssumed
             | Self::FeatureScopeUnprojected
@@ -3272,6 +3298,7 @@ impl F3dLossCode {
             | Self::FeatureShellGroupRolesAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
+            | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
             | Self::FeatureOccurrencePathUnresolved
@@ -3661,6 +3688,7 @@ mod tests {
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
                 "feature.thread-detail-native",
+                "feature.thread-face-radius-above-major-assumed",
                 "feature.thread-hole-native",
                 "feature.history-body-bounded",
                 "feature.history-body-undecoded",
@@ -3991,6 +4019,7 @@ mod tests {
                 "feature.shell-prefix-flag-assumed",
                 "feature.trim-member-type-assumed",
                 "feature.face-operand-fallback-contradicted",
+                "feature.face-operand-fallback-replaced-by-recipe-edge",
                 "feature.extrude-target-disputed",
                 "feature.pattern-instance-search-capped",
                 "geometry.brep-blob-undecoded",
@@ -4014,6 +4043,8 @@ mod tests {
                 "xref.redirection-from-lineage",
                 "xref.lineage-ambiguous",
                 "xref.placement-undecoded",
+                "xref.placement-leading-null-discriminator-assumed",
+                "xref.placement-leading-target-differs-assumed",
                 "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
