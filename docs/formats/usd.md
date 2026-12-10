@@ -1329,6 +1329,11 @@ Otherwise it writes no `BrepArray` prim for the body.
 
 The range `[t0, t1]` of an edge has `t0 < t1` and is in the parameter domain of its curve. The curve goes from the start vertex at `t0` to the end vertex at `t1`. The trim curve of an edgeuse is in the parameter space of the surface of its face, and goes in the direction of the edgeuse.
 
+This codec gives an edgeuse whose pcurve is a placed pcurve its trim curve as follows:
+
+- On a face whose surface is a plane, the trim curve is the edge curve in the frame of the plane.
+- On another face, the codec first writes the body as if the placed pcurve had no trim curve. It reads the placed pcurve as the NURBS form of its basis pcurve, with the affine map of the placement applied to each control point, only when all of these are true: the body then has no B-rep with trim curves; the linear part of the map has a finite nonzero determinant; the codec writes a trim curve for the basis; each mapped control point is finite; and with these trim curves the body has a B-rep with trim curves whose loops join. The trim curves of a loop join when the end of each trim curve lies within `1e-9` times the larger side of the parameter domain of the face surface of the start of the next trim curve, in parameter space.
+
 ### 17.3 NURBS geometry
 
 A curve of a curve API has `order` (`uint[]`, one for each curve), `vertexCount` (`uint[]`, one for each curve), `controlVertices` (`point3d[]`, or `double2[]` for `BrepCurveUvNurbAPI`), `weights` (`double[]`, one for each control vertex), and `knots` (`double[]`, `vertexCount + order` for each curve). The arrays of each curve follow the arrays of the curves before it. A curve with order `p + 1`, control vertices `P`, weights `w`, and knots `k` is `C(t) = Σ N_{i,p}(t) w_i P_i / Σ N_{i,p}(t) w_i` on `t ∈ [k[p], k[n]]`, where `n` is `vertexCount`. The control vertices are not multiplied by their weights. Each weight is positive. Each order is at least 1 and at most its `vertexCount`. The knot values of each curve do not decrease.
