@@ -336,3 +336,39 @@ fn a_declared_area_reads_the_witnesses_of_the_faces_before_its_decision() {
     );
     assert!(declared_work < full_work, "{declared_work} < {full_work}");
 }
+
+#[test]
+fn a_declared_area_after_a_dome_awaiting_its_witness_on_a_closed_shell_reads_every_face() {
+    // The capsule's flipped top dome awaits a tangent-edge witness and its
+    // shell is closed, so a shell sign could settle it; the bottom dome, on
+    // a surface the document does not hold, comes after it in ID order.
+    let mut capsule = super::witnesses::capsule(cadmpeg_ir::topology::Sense::Reversed);
+    let mut ids: Vec<String> = capsule
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.to_string())
+        .collect();
+    ids.sort();
+    let bottom = capsule
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id.as_str() == ids[2])
+        .expect("face");
+    bottom.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    capsule.finalize();
+    let body = capsule.geometry.bodies[0].id.clone();
+    capsule.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(600.0).expect("finite"),
+        },
+    ));
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&capsule);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 1);
+    assert_eq!(declared_work, full_work);
+}

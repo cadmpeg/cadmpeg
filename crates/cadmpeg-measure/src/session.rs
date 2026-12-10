@@ -644,9 +644,11 @@ impl<'ir> Measurer<'ir> {
                 .filter(|face_id| needed_faces.remove(face_id))
                 .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
                 .collect();
-            let cut = FaceCut::new(body_reads, || {
-                crate::body::open_shells_by_faces(owners, &edges, body)
-            });
+            let cut = FaceCut::new(
+                body_reads,
+                || crate::body::open_shells_by_faces(owners, &edges, body),
+                || crate::body::shells_open_by_edges(owners, &edges, body),
+            );
             let measured = measured_until(
                 ctx,
                 &pass,
@@ -665,9 +667,8 @@ impl<'ir> Measurer<'ir> {
             for (&(face_id, _), (result, _)) in body_faces.iter().zip(measured) {
                 faces.insert(face_id, result);
             }
-            if read == body_faces.len()
-                || cut.witnessed().is_empty()
-                || measure_witness_neighbourhood(
+            if read < body_faces.len() && !cut.witnessed().is_empty() {
+                measure_witness_neighbourhood(
                     ctx,
                     &pass,
                     workers,
@@ -676,20 +677,7 @@ impl<'ir> Measurer<'ir> {
                     cut.witnessed(),
                     &mut faces,
                     measure_face,
-                )?
-            {
-                continue;
-            }
-            // A witness may read beyond the neighbourhood: every face.
-            let rest: Vec<(&'ir str, &'ir Face)> = body_faces[read..]
-                .iter()
-                .filter(|(face_id, _)| !faces.contains_key(face_id))
-                .copied()
-                .collect();
-            let measured =
-                measured_in_order(ctx, &pass, ItemKind::Face, workers, &rest, measure_face)?;
-            for (&(face_id, _), (result, _)) in rest.iter().zip(measured) {
-                faces.insert(face_id, result);
+                )?;
             }
         }
         let needed_faces: Vec<(&'ir str, &'ir Face)> =

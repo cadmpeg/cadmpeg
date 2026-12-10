@@ -2,7 +2,7 @@
 //! Items measured in order until a decision taken over their results, in
 //! that order, no longer needs the items after them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -11,7 +11,6 @@ use cadmpeg_ir::topology::Face;
 
 use crate::body::closure;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
-use crate::canonical::surface::Chart;
 use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::owners::Owners;
@@ -217,15 +216,20 @@ enum Need {
 /// whose area is unavailable. The first such face that awaits no witness
 /// decides it, together with the verdicts of the faces before it that
 /// await one, which their witnesses settle
-/// ([`measure_witness_neighbourhood`]). The volume of a body whose shells
-/// are complete is unavailable as soon as one shell is open; a shell that
-/// every edge closes is open when one of its faces reaches a natural domain
-/// edge, so that face decides it.
+/// ([`measure_witness_neighbourhood`]) once their shells are known open.
+/// The volume of a body whose shells are complete is unavailable as soon as
+/// one shell is open; a shell that every edge closes is open when one of
+/// its faces reaches a natural domain edge, so that face decides it.
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: Need,
     /// The faces read before the area's decision that await a witness.
     witnessed: Vec<&'ir str>,
+    /// The shells of the faces in `witnessed`.
+    witnessed_shells: BTreeSet<&'ir str>,
+    /// The shells known open: by an edge, or by a face read whose region
+    /// reaches a natural domain edge.
+    open: BTreeSet<&'ir str>,
     /// The shells whose closure a natural face decides, while the volume
     /// awaits one.
     volume: Option<BTreeSet<&'ir str>>,
@@ -234,10 +238,12 @@ pub(super) struct FaceCut<'ir> {
 impl<'ir> FaceCut<'ir> {
     /// The cut of a body whose rows read `reads`, where `open_shells` gives
     /// the shells a natural face would open, `None` where the volume is
-    /// decided whatever the faces measure.
+    /// decided whatever the faces measure, and `open_by_edges` the shells an
+    /// edge leaves open.
     pub(super) fn new(
         reads: BodyReads,
         open_shells: impl FnOnce() -> Option<BTreeSet<&'ir str>>,
+        open_by_edges: impl FnOnce() -> BTreeSet<&'ir str>,
     ) -> Self {
         let area = if reads.every {
             Need::Every
@@ -247,9 +253,16 @@ impl<'ir> FaceCut<'ir> {
             Need::Met
         };
         let volume = (reads.volume && !reads.every).then(open_shells).flatten();
+        let open = if area == Need::Pending {
+            open_by_edges()
+        } else {
+            BTreeSet::new()
+        };
         Self {
             area,
             witnessed: Vec::new(),
+            witnessed_shells: BTreeSet::new(),
+            open,
             volume,
         }
     }
@@ -280,8 +293,9 @@ pub(super) struct FaceMark<'ir> {
     face: &'ir str,
     unavailable_area: bool,
     unconfirmed: bool,
-    /// The face's shell, where its region reaches a natural domain edge.
-    natural_shell: Option<&'ir str>,
+    shell: &'ir str,
+    /// Whether the face's region reaches a natural domain edge.
+    natural: bool,
 }
 
 impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
@@ -292,7 +306,8 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
             face: id,
             unavailable_area: matches!(result.row.measures.area, Quantity::Unavailable(_)),
             unconfirmed: result.verdict == Verdict::Unconfirmed,
-            natural_shell: result.natural.then_some(face.shell.as_str()),
+            shell: face.shell.as_str(),
+            natural: result.natural,
         }
     }
 
@@ -300,29 +315,38 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
         if self.area == Need::Pending {
             if mark.unconfirmed {
                 self.witnessed.push(mark.face);
+                self.witnessed_shells.insert(mark.shell);
             } else if mark.unavailable_area {
                 self.area = Need::Met;
             }
         }
-        if let (Some(shells), Some(shell)) = (&self.volume, mark.natural_shell) {
-            if shells.contains(shell) {
+        if mark.natural {
+            self.open.insert(mark.shell);
+            if self
+                .volume
+                .as_ref()
+                .is_some_and(|shells| shells.contains(mark.shell))
+            {
                 self.volume = None;
             }
         }
     }
 
+    /// The area waits on no shell sign once the shells of the faces that
+    /// await a witness are open.
     fn ended(&self) -> bool {
-        self.area == Need::Met && self.volume.is_none()
+        self.area == Need::Met
+            && self.volume.is_none()
+            && self.witnessed_shells.is_subset(&self.open)
     }
 }
 
 /// Measure the faces the witness pass reads to settle `witnessed`, faces in
-/// `faces` that await a witness: their edge neighbours, and those of every
-/// neighbour that awaits one too. Returns whether their verdicts are then
-/// those of the pass over every face, which holds where each of them that
-/// awaits a witness lies on a shell already open and on no sphere: their
-/// tangent-edge votes read only their neighbours, and neither a shell sign
-/// nor a shared sphere settles them.
+/// `faces` that await a witness, so that it settles them as over every
+/// face. A tangent-edge or shared-sphere witness of a face reads its edge
+/// neighbours and, through those that await a witness too, theirs; a shell
+/// sign reads every face of a shell that the faces measured do not show
+/// open.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn measure_witness_neighbourhood<'ir>(
     ctx: &DecodeContext<'_>,
@@ -338,31 +362,32 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
             &(&'ir str, &'ir Face),
         ) -> Result<FaceResult<'ir>, ResourceLimit>
         + Sync,
-) -> Result<bool, ResourceLimit> {
-    let mut open: BTreeMap<&'ir str, bool> = BTreeMap::new();
-    let mut local = |faces: &FastMap<&'ir str, FaceResult<'ir>>, id: &'ir str| {
-        let (Some(face), Some(result)) = (owners.face(id), faces.get(id)) else {
-            return false;
-        };
-        if matches!(result.chart, Some(Chart::Sphere(_))) {
-            return false;
-        }
-        let shell = face.shell.as_str();
-        *open.entry(shell).or_insert_with(|| {
-            owners
-                .shell(shell)
-                .is_some_and(|shell| !closure(owners, faces, edges, shell).closed())
-        })
-    };
-    if !witnessed.iter().all(|id| local(faces, id)) {
-        return Ok(false);
-    }
+) -> Result<(), ResourceLimit> {
     let mut seen: BTreeSet<&'ir str> = witnessed.iter().copied().collect();
+    // The shells whose openness the faces measured settle, once checked.
+    let mut checked: BTreeSet<&'ir str> = BTreeSet::new();
     let mut frontier: Vec<&'ir str> = witnessed.to_vec();
     while !frontier.is_empty() {
         let mut next: BTreeSet<&'ir str> = BTreeSet::new();
         for id in frontier {
             next.extend(edge_neighbours(owners, id).filter(|other| seen.insert(other)));
+            let Some(face) = owners.face(id) else {
+                continue;
+            };
+            let shell = face.shell.as_str();
+            if checked.insert(shell)
+                && owners
+                    .shell(shell)
+                    .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
+            {
+                next.extend(
+                    owners
+                        .stated_shell_faces(&face.shell)
+                        .iter()
+                        .map(|face| face.id.as_str())
+                        .filter(|other| seen.insert(other)),
+                );
+            }
         }
         let missing: Vec<(&'ir str, &'ir Face)> = next
             .iter()
@@ -389,11 +414,8 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                     .is_some_and(|result| result.verdict == Verdict::Unconfirmed)
             })
             .collect();
-        if !frontier.iter().all(|id| local(faces, id)) {
-            return Ok(false);
-        }
     }
-    Ok(true)
+    Ok(())
 }
 
 /// The faces other than `face` whose coedges use an edge of `face`.
