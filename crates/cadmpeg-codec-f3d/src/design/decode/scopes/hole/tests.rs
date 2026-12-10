@@ -766,17 +766,35 @@ fn a_plane_point_carrier_keeps_the_selection_that_its_one_input_names() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let construction = exact_hole_construction(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &HashMap::from([
-                (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
-                (100_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
-                (110_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
-            ]),
-        )
-        .expect("hole carrier");
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let types = HashMap::from([
+            (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+            (100_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
+            (110_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
+        ]);
+        let construction =
+            exact_hole_construction(&bytes, &records, &scope, &types).expect("hole carrier");
+        let mut as_built = scope.clone();
+        as_built
+            .try_edit(|draft| {
+                draft.payload = crate::records::feature::scope::DesignFeatureKind::AsBuilt
+                    .try_into()
+                    .unwrap();
+            })
+            .unwrap();
+        let as_built = crate::test_support::with_decode_context(|ctx| {
+            exact_hole_construction_with_ctx(
+                ctx,
+                &bytes,
+                &records,
+                &as_built,
+                &types,
+                &crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+            )
+        })
+        .unwrap()
+        .expect("as-built carrier");
+        assert_eq!(as_built.construction.plane_selection, None);
         let record = |selection: Option<crate::records::feature::hole::DesignHoleFaceSelection>| {
             selection.map(|selection| selection.record_index)
         };
