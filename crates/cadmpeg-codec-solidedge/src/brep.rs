@@ -158,6 +158,21 @@ fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
         .collect()
 }
 
+/// Body role identifiers mapped to their partition-scoped IR identities.
+pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .filter_map(|node| {
+            Some((
+                body_identifier(&nodes, node.index())?,
+                body_id(stream, node.index()),
+            ))
+        })
+        .collect()
+}
+
 /// The role number that an attribute of the role definition on `body` states.
 fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)

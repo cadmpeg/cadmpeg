@@ -392,3 +392,35 @@ pub(crate) mod parts_lite_body_entry {
     /// Offset of `name_count` (`u32`, little-endian). Spec §12.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }
+
+/// Byte offsets for the `scale_body` record.
+///
+/// Spec §7.7. Record length 260 B.
+pub(crate) mod scale_body {
+    /// Offset of `body` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const BODY: usize = 72;
+    /// Offset of `origin` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const ORIGIN: usize = 100;
+    /// Offset of `sx` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const SX: usize = 160;
+    /// Offset of `sy` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const SY: usize = 180;
+    /// Offset of `sz` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const SZ: usize = 200;
+}
+
+/// Byte offsets for the `scale_body_proxy` record.
+///
+/// Spec §7.7. Record length 25 B.
+pub(crate) mod scale_body_proxy {
+    /// Offset of `key` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const KEY: usize = 21;
+}
+
+/// Byte offsets for the `scale_vertex_proxy` record.
+///
+/// Spec §7.7. Record length 160 B.
+pub(crate) mod scale_vertex_proxy {
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §7.7.
+    pub(crate) const POINT: usize = 136;
+}

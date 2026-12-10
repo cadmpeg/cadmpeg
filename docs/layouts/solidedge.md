@@ -513,3 +513,61 @@ Parsed by:
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |
+
+## `scale_body`
+
+Spec §7.7 · layout: byte offsets · size: 260 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/scale.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `body` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+| 100 | 4 | `origin` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+| 160 | 4 | `sx` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+| 180 | 4 | `sy` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+| 200 | 4 | `sz` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+| 220 | 4 | `reserved_a` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+| 240 | 4 | `reserved_b` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+
+Unstated regions:
+
+- `0..72` (72 B): Other scale data.
+- `76..100` (24 B): Other scale data.
+- `104..160` (56 B): Other scale data.
+- `164..180` (16 B): Other scale data.
+- `184..200` (16 B): Other scale data.
+- `204..220` (16 B): Other scale data.
+- `224..240` (16 B): Other scale data.
+- `244..260` (16 B): Other scale data.
+
+## `scale_body_proxy`
+
+Spec §7.7 · layout: byte offsets · size: 25 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/scale.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 4 | `key` | `u32` | little | spec | `JMScaleBodyFunction` scales one body |
+
+Unstated regions:
+
+- `0..21` (21 B): Other scale data.
+
+## `scale_vertex_proxy`
+
+Spec §7.7 · layout: byte offsets · size: 160 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/scale.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 136 | 24 | `point` | `f64[3]` | little | spec | `JMScaleBodyFunction` scales one body |
+
+Unstated regions:
+
+- `0..136` (136 B): Other scale data.

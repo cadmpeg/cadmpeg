@@ -62,6 +62,9 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
+    ScaleBodyUnread,
+    ScaleOriginUnread,
+    ScaleFactorInvalid,
 }
 }
 
@@ -217,6 +220,13 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
+            Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
+            Self::ScaleOriginUnread => {
+                ("feature.scale-origin-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::ScaleFactorInvalid => {
+                ("feature.scale-factor-invalid", LossTaxonomy::RecordNotTyped)
+            }
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };
         LossNote::new(

@@ -34,6 +34,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
+    let mut body_keys = std::collections::BTreeMap::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     if !ctx.container_only() {
         let definition = root_definition();
@@ -68,14 +69,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         ir.model.product_definitions.push(product);
         if let Ok(cluster) = cluster {
             assembly::project(
-                ctx,
-                &snapshot,
-                cluster,
-                &definition,
-                &mut ir,
-                &mut body.losses,
-            )?;
-            features::project(
                 ctx,
                 &snapshot,
                 cluster,
@@ -207,6 +200,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
+                body_keys.extend(brep::body_keys(&records, stream));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
@@ -229,6 +223,17 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             body.losses.push(
                 SolidEdgeLossCode::BodiesPending.note("document has no primary partition stream"),
             );
+        }
+        if let Ok(cluster) = cluster {
+            features::project(
+                ctx,
+                &snapshot,
+                cluster,
+                &definition,
+                &body_keys,
+                &mut ir,
+                &mut body.losses,
+            )?;
         }
         let mut layers = dialect::layers();
         for message in cadmpeg_parasolid::push_extras(

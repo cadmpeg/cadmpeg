@@ -1172,3 +1172,140 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[record]]
+name = "scale_body"
+kind = "byte"
+size = 260
+section = "7.7"
+anchor = "`JMScaleBodyFunction` scales one body"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/scale.rs"
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other scale data."
+
+[[record.field]]
+name = "body"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 76
+size = 24
+note = "Other scale data."
+
+[[record.field]]
+name = "origin"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 104
+size = 56
+note = "Other scale data."
+
+[[record.field]]
+name = "sx"
+offset = 160
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 164
+size = 16
+note = "Other scale data."
+
+[[record.field]]
+name = "sy"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 184
+size = 16
+note = "Other scale data."
+
+[[record.field]]
+name = "sz"
+offset = 200
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 204
+size = 16
+note = "Other scale data."
+
+[[record.field]]
+name = "reserved_a"
+offset = 220
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 224
+size = 16
+note = "Other scale data."
+
+[[record.field]]
+name = "reserved_b"
+offset = 240
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record.gap]]
+offset = 244
+size = 16
+note = "Other scale data."
+
+[[record]]
+name = "scale_body_proxy"
+kind = "byte"
+size = 25
+section = "7.7"
+anchor = "`JMScaleBodyFunction` scales one body"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/scale.rs"
+
+[[record.gap]]
+offset = 0
+size = 21
+note = "Other scale data."
+
+[[record.field]]
+name = "key"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
+
+[[record]]
+name = "scale_vertex_proxy"
+kind = "byte"
+size = 160
+section = "7.7"
+anchor = "`JMScaleBodyFunction` scales one body"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/scale.rs"
+
+[[record.gap]]
+offset = 0
+size = 136
+note = "Other scale data."
+
+[[record.field]]
+name = "point"
+offset = 136
+type = "f64[3]"
+source = "spec"
+anchor = "`JMScaleBodyFunction` scales one body"
