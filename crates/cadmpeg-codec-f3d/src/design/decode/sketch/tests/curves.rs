@@ -824,8 +824,32 @@ fn ellipse_radius_overflow_is_malformed() {
     assert!(error.to_string().contains("byte 17"));
 }
 
-#[test]
-fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
+/// The curves and loss codes that one ellipse record decodes to, with `tail`
+/// after its thirteen analytic values.
+fn decode_ellipse_record(
+    tail: &[u8],
+) -> (
+    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_ir::report::loss::LossKind>,
+) {
+    decode_ellipse_record_in(EllipseForm::Fixed, tail)
+}
+
+/// The property and payload form of an ellipse record.
+#[derive(Clone, Copy, PartialEq)]
+enum EllipseForm {
+    Fixed,
+    EntityGenesis,
+    Referenced,
+}
+
+fn decode_ellipse_record_in(
+    form: EllipseForm,
+    tail: &[u8],
+) -> (
+    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_ir::report::loss::LossKind>,
+) {
     use crate::design::test_support::{design_type, primary_record};
     use crate::test_support::lp_ascii;
 
@@ -834,15 +858,26 @@ fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
     bytes.extend_from_slice(&9u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 9]);
     bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 9u64), ("crv_secondary_id", 0)] {
+    let genesis = (form == EllipseForm::EntityGenesis).then_some(("EntityGenesis", 2u64));
+    let properties = genesis
+        .into_iter()
+        .chain([("crv_primary_id", 9u64), ("crv_secondary_id", 0)])
+        .collect::<Vec<_>>();
+    bytes.extend_from_slice(&u32::try_from(properties.len()).unwrap().to_le_bytes());
+    for (name, value) in properties {
         lp_ascii(&mut bytes, name);
         lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+    if form == EllipseForm::Referenced {
+        bytes.push(1);
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+    }
     for value in CLOCKWISE_FULL_ELLIPSE {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+    bytes.extend_from_slice(tail);
     let meta = crate::metastream::MetaStream {
         types: vec![design_type(
             SKETCH_ELLIPSE_TYPE.0,
@@ -865,6 +900,13 @@ fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
     )
     .unwrap();
     assert!(given_up.is_empty());
+    let codes = losses.iter().map(|loss| loss.code.clone()).collect();
+    (curves, codes)
+}
+
+#[test]
+fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
+    let (curves, codes) = decode_ellipse_record(&[]);
     let [curve] = curves.as_slice() else {
         panic!("one curve");
     };
@@ -873,12 +915,134 @@ fn an_ellipse_record_reads_its_geometry_and_names_its_unread_tail() {
         Some(SketchCurveGeometry::Ellipse { .. })
     ));
     assert_eq!(curve.construction, None);
-    let codes = losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect::<Vec<_>>();
     assert_eq!(
         codes,
         [crate::loss::F3dLossCode::SketchEllipseConstructionAssumed.kind()]
     );
+}
+
+#[test]
+fn an_ellipse_tail_states_construction_only_in_its_documented_form() {
+    #[derive(Clone, Copy)]
+    enum Slot {
+        Reference(u32),
+        Null,
+    }
+    use Slot::{Null, Reference};
+    const FULL: [Slot; 5] = [Reference(228), Null, Reference(235), Reference(240), Null];
+    const ARC: [Slot; 5] = [Reference(228), Reference(232), Null, Null, Reference(230)];
+    let tail = |slots: &[Slot], gap: [u8; 7], lane: u32, flag: u8| {
+        let mut bytes = Vec::new();
+        for slot in slots {
+            match slot {
+                Reference(index) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&index.to_le_bytes());
+                    bytes.extend_from_slice(&[0; 6]);
+                }
+                Null => bytes.push(0),
+            }
+        }
+        bytes.extend_from_slice(&gap);
+        bytes.extend_from_slice(&lane.to_le_bytes());
+        bytes.push(flag);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes
+    };
+    let unread = Some(crate::loss::F3dLossCode::SketchEllipseConstructionAssumed.kind());
+    let cases = [
+        (tail(&FULL, [0; 7], 0, 1), Some(false)),
+        (tail(&FULL, [0; 7], 1, 1), Some(true)),
+        (tail(&ARC, [0; 7], 0, 1), Some(false)),
+        (tail(&ARC, [0; 7], 1, 1), Some(true)),
+        (tail(&ARC, [0; 7], 2, 1), None),
+        (tail(&ARC, [0; 7], 1, 0), None),
+        (tail(&ARC, [0, 0, 0, 1, 1, 0, 0], 0, 1), None),
+        (tail(&ARC, [1, 0, 0, 1, 0, 0, 0], 0, 1), None),
+        (
+            tail(
+                &[Reference(228), Null, Null, Null, Reference(230)],
+                [0; 7],
+                1,
+                1,
+            ),
+            None,
+        ),
+        (
+            tail(
+                &[
+                    Reference(228),
+                    Reference(232),
+                    Null,
+                    Reference(230),
+                    Reference(231),
+                ],
+                [0; 7],
+                1,
+                1,
+            ),
+            None,
+        ),
+        (tail(&ARC, [0; 7], 1, 1)[..44].to_vec(), None),
+        (tail(&ARC, [0; 7], 1, 1)[..46].to_vec(), None),
+        (
+            tail(
+                &[Reference(0), Null, Reference(235), Reference(240), Null],
+                [0; 7],
+                1,
+                1,
+            ),
+            None,
+        ),
+        ([&[2][..], &tail(&ARC, [0; 7], 1, 1)[1..]].concat(), None),
+        (
+            {
+                let mut bytes = tail(&ARC, [0; 7], 1, 1);
+                bytes[10] = 1;
+                bytes
+            },
+            None,
+        ),
+    ];
+    for (bytes, expected) in cases {
+        let (curves, codes) = decode_ellipse_record(&bytes);
+        let [curve] = curves.as_slice() else {
+            panic!("one curve");
+        };
+        assert_eq!(curve.construction, expected);
+        assert_eq!(
+            codes.first().cloned(),
+            if expected.is_some() {
+                None
+            } else {
+                unread.clone()
+            }
+        );
+    }
+}
+
+#[test]
+fn an_ellipse_tail_follows_the_payload_in_each_record_form() {
+    let mut tail = vec![1, 228, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    tail.extend_from_slice(&[1, 232, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    tail.extend_from_slice(&[1, 230, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    tail.extend_from_slice(&[0; 7]);
+    tail.extend_from_slice(&1u32.to_le_bytes());
+    tail.extend_from_slice(&[1, 0, 0, 0, 0]);
+    for form in [
+        EllipseForm::Fixed,
+        EllipseForm::EntityGenesis,
+        EllipseForm::Referenced,
+    ] {
+        let (curves, codes) = decode_ellipse_record_in(form, &tail);
+        let [curve] = curves.as_slice() else {
+            panic!("one curve");
+        };
+        assert!(matches!(
+            curve.geometry,
+            Some(SketchCurveGeometry::Ellipse { .. })
+        ));
+        assert_eq!(curve.construction, Some(true));
+        assert!(codes.is_empty());
+    }
 }

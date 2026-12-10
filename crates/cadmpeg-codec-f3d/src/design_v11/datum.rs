@@ -300,14 +300,16 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
     ))
 }
 
+/// The `refType` of a work plane's placement rule, its inputs with their
+/// roles, and, where the solved frame does not prove the roles, why.
+type RuleReading = (u32, Vec<ConstructionInput>, Option<String>);
+
 /// The inputs of a work plane whose placement has `refType` 5 or 8, with the
 /// roles of that rule: the two inputs of `refType` 5 are one `Midway`
 /// reference, and both edges of `refType` 8 are `Coincident`. `None` for
 /// another `refType` or no unique placement; otherwise why the roles are not
 /// stated.
-fn plane_rule(
-    source: &mut Source<'_>,
-) -> Option<Result<(u32, Vec<ConstructionInput>), &'static str>> {
+fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let (ref_type, inputs) = plane_rule_inputs(source)?;
     let [first, second] = match inputs {
         Ok(inputs) => inputs,
@@ -329,15 +331,23 @@ fn plane_rule(
             })
             .collect()
     };
-    Some(Ok((ref_type, inputs)))
+    Some(Ok((
+        ref_type,
+        inputs,
+        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame")),
+    )))
 }
 
-/// The two inputs of an angle rule, each with the origin entity it selects,
-/// and its `RotateAngle` parameter.
-type AngleInputs = (
-    [(u32, crate::design::decode::meta::OriginEntity); 2],
-    cadmpeg_ir::design::ids::ParameterId,
-);
+/// The read inputs of an angle rule.
+struct AngleInputs {
+    /// The two inputs, each with the origin entity it selects.
+    inputs: [(u32, crate::design::decode::meta::OriginEntity); 2],
+    /// The `RotateAngle` parameter and its evaluated value.
+    angle: (cadmpeg_ir::design::ids::ParameterId, f64),
+    /// The ordinals of the origin axis, of the origin plane, and of the axis
+    /// that is the origin plane's normal.
+    ordinals: (usize, usize, usize),
+}
 
 /// The two inputs, each with the origin entity it selects, and the
 /// `RotateAngle` parameter of a work plane whose placement has `refType` 3:
@@ -409,9 +419,8 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         }
         let angle = source
             .owner(*owner, &ValueKind::Quantity(Quantity::ANGLE))
-            .filter(|parameter| {
-                super::pattern::has_role(parameter, "RotateAngle") && evaluated(parameter).is_some()
-            })
+            .filter(|parameter| super::pattern::has_role(parameter, "RotateAngle"))
+            .and_then(|parameter| Some((parameter.id.clone(), evaluated(parameter)?)))
             .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?;
         if first == second {
             return Err("its two inputs are one record");
@@ -444,33 +453,116 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
             return Err("its inputs are not one origin axis and one origin plane");
         };
         // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
-        if 2_usize.checked_sub(plane) == Some(axis) {
+        let Some(normal) = 2_usize.checked_sub(plane) else {
+            return Err("its origin plane is not the XY, XZ, or YZ plane");
+        };
+        if normal == axis {
             return Err("its origin axis does not lie in its origin plane");
         }
-        Ok((
-            [(*first, first_entity), (*second, second_entity)],
-            angle.id.clone(),
-        ))
+        Ok(AngleInputs {
+            inputs: [(*first, first_entity), (*second, second_entity)],
+            angle,
+            ordinals: (axis, plane, normal),
+        })
     })())
+}
+
+/// Origin axis and origin plane pairs, as ordinals of the X, Y, and Z axes
+/// and of the XY, XZ, and YZ planes, whose turn `f3d.md` §3.1 states: X with
+/// XY, Y with XY, Y with YZ, and Z with XZ.
+const TURNED_PAIRS: [(usize, usize); 4] = [(0, 0), (1, 0), (1, 2), (2, 1)];
+
+/// How the solved frame of an angle plane meets its origin axis, its origin
+/// plane, and its `RotateAngle` value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// The frame holds the design origin, and its normal is the origin
+    /// plane's normal turned by the signed value about the axis, by the
+    /// right-hand rule.
+    Signed,
+    /// The frame holds the axis and meets the origin plane at the value or
+    /// its supplement, with another normal.
+    Unsigned,
+    /// The frame does not hold the axis, or does not meet the origin plane at
+    /// the value or its supplement.
+    Contradicted,
+}
+
+/// How the solved frame of the plane meets the origin axis `axis`, the origin
+/// plane whose normal is the origin axis `normal`, and `angle`, within the
+/// document tolerances.
+fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Turn {
+    use cadmpeg_ir::math::portable::Portable;
+    use cadmpeg_ir::math::Vector3;
+    use std::f64::consts::PI;
+    let unit = |ordinal: usize| {
+        let mut components = [0.0; 3];
+        components[ordinal] = 1.0;
+        Vector3::new(components[0], components[1], components[2])
+    };
+    let Some(frame) = work_plane(source.scope) else {
+        return Turn::Contradicted;
+    };
+    let (turn, canonical) = (unit(axis), unit(normal));
+    let normal = Vector3::from(frame.normal);
+    let origin = frame.origin.get();
+    let tolerances = source.read.tolerances;
+    let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
+    let holds_axis = normal.dot(turn).abs() <= angular.portable_sin()
+        && Vector3::new(origin.x, origin.y, origin.z).dot(normal).abs() <= linear;
+    let expected = angle.abs().rem_euclid(PI);
+    let between = normal
+        .cross(canonical)
+        .norm()
+        .portable_atan2(normal.dot(canonical));
+    if !holds_axis
+        || (expected - between)
+            .abs()
+            .min((PI - expected - between).abs())
+            > angular
+    {
+        return Turn::Contradicted;
+    }
+    let (sin, cos) = angle.portable_sin_cos();
+    let turned = canonical.scale(cos) + turn.cross(canonical).scale(sin);
+    if normal.dot(turned) > 0.0 && normal.cross(turned).norm() <= angular.portable_sin() {
+        Turn::Signed
+    } else {
+        Turn::Unsigned
+    }
 }
 
 /// The inputs of a work plane whose placement has `refType` 3, with their
 /// roles: the origin axis is `Coincident`, and the origin plane is `Angle`
-/// with the `RotateAngle` parameter. `None` for another `refType` or no unique
-/// placement; otherwise why the roles are not stated.
-fn angle_rule(
-    source: &mut Source<'_>,
-) -> Option<Result<(u32, Vec<ConstructionInput>), &'static str>> {
-    let (inputs, angle) = match angle_rule_inputs(source)? {
+/// with the `RotateAngle` parameter. For a pair of `TURNED_PAIRS` they are
+/// proven when `frame_turn` finds the signed turn; otherwise they are stated
+/// with an unchecked note that names how the solved frame meets them. `None` for another `refType` or no
+/// unique placement; otherwise why the roles are not stated.
+fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
+    use crate::design::decode::meta::OriginEntity;
+    let AngleInputs {
+        inputs,
+        angle: (angle, value),
+        ordinals: (axis, plane, normal),
+    } = match angle_rule_inputs(source)? {
         Ok(read) => read,
         Err(reason) => return Some(Err(reason)),
+    };
+    let unchecked = match (
+        TURNED_PAIRS.contains(&(axis, plane)),
+        frame_turn(source, axis, normal, value),
+    ) {
+        (_, Turn::Contradicted) => Some("the plane states the roles of its inputs from placement refType 3, by the rule of the documented generation for every generation, but its solved frame does not hold its origin axis at the RotateAngle value or its supplement to its origin plane".to_owned()),
+        (true, Turn::Signed) => None,
+        (true, Turn::Unsigned) => Some("the plane states the roles of its inputs from placement refType 3, by the rule of the documented generation for every generation; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, but its normal is not the turn of the origin plane's normal by the signed value that f3d.md §3.1 states".to_owned()),
+        (false, _) => Some("the plane states the roles of its inputs from placement refType 3, by the rule of the documented generation for every generation; its solved frame holds its origin axis and meets its origin plane at the RotateAngle value or its supplement, and the sign of the turn for its origin axis and plane is open (DR-12)".to_owned()),
     };
     let inputs = inputs
         .into_iter()
         .map(|(record, entity)| {
             let pick = source.read.origin_pick(source.scope, record, entity);
             let reference = source.selection(vec![pick], "an input of the plane");
-            if matches!(entity, crate::design::decode::meta::OriginEntity::Axis(_)) {
+            if matches!(entity, OriginEntity::Axis(_)) {
                 body::input(reference, Some((Subject::Whole, Relation::Coincident)))
             } else {
                 ConstructionInput {
@@ -480,7 +572,7 @@ fn angle_rule(
             }
         })
         .collect();
-    Some(Ok((ANGLE_REF_TYPE, inputs)))
+    Some(Ok((ANGLE_REF_TYPE, inputs, unchecked)))
 }
 
 /// A work plane: the three vertices that construct it, else the inputs of its
@@ -510,20 +602,15 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 None => angle_rule(source),
             };
             let reading = match rule {
-                Some(Ok((ref_type, inputs))) => Ok((
-                    F3dLossCode::WorkPlaneInputRolesUnchecked,
-                    if ref_type == ANGLE_REF_TYPE {
-                        format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it resolves the inputs to an origin axis and an origin plane that holds it, but it does not check its solved frame against that axis and the RotateAngle value")
-                    } else {
-                        format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame")
-                    },
+                Some(Ok((_, inputs, unchecked))) => Ok((
+                    unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
                     inputs,
                 )),
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
                 None => match plane_offset(source) {
                     Some(Ok(distance)) => Ok((
-                        F3dLossCode::WorkPlaneOffsetParentUnread,
-                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned(),
+                        Some((F3dLossCode::WorkPlaneOffsetParentUnread,
+                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())),
                         vec![ConstructionInput {
                             value: Some(distance),
                             ..body::input(
@@ -537,8 +624,10 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 },
             };
             match reading {
-                Ok((code, note, inputs)) => {
-                    source.assume(code, note);
+                Ok((note, inputs)) => {
+                    if let Some((code, note)) = note {
+                        source.assume(code, note);
+                    }
                     inputs
                 }
                 Err(reason) => {

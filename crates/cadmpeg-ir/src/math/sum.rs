@@ -13,11 +13,22 @@ pub(crate) fn finite_dot<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
 ) -> Result<FiniteReal, f64> {
-    let products = std::array::from_fn(|index| coefficients[index] * components[index]);
-    if let Some(value) = fast_dot(coefficients, components, products) {
-        return Ok(value);
+    match plain_dot(coefficients, components) {
+        Some(value) => Ok(value),
+        None => finite_dot_slow(coefficients, components),
     }
-    finite_dot_slow(coefficients, components, products)
+}
+
+/// The dot product where it is the plain left-to-right sum of the products,
+/// as [`fast_dot`] states it; none where [`finite_dot`] decides otherwise.
+#[inline]
+pub(crate) fn plain_dot<const N: usize>(
+    coefficients: [f64; N],
+    components: [f64; N],
+) -> Option<FiniteReal> {
+    let products = std::array::from_fn(|index| coefficients[index] * components[index]);
+    let (sum, scale) = plain_sum(coefficients, components, products)?;
+    (sum.get().abs() >= scale * f64::EPSILON).then_some(sum)
 }
 
 #[cold]
@@ -25,8 +36,11 @@ pub(crate) fn finite_dot<const N: usize>(
 fn finite_dot_slow<const N: usize>(
     coefficients: [f64; N],
     components: [f64; N],
-    products: [f64; N],
 ) -> Result<FiniteReal, f64> {
+    let products = std::array::from_fn(|index| coefficients[index] * components[index]);
+    if let Some(value) = fast_dot(coefficients, components, products) {
+        return Ok(value);
+    }
     let plain = || {
         products
             .into_iter()
@@ -1075,30 +1089,37 @@ pub(crate) fn fast_dot<const N: usize>(
     components: [f64; N],
     products: [f64; N],
 ) -> Option<FiniteReal> {
+    let (sum, scale) = plain_sum(coefficients, components, products)?;
+    if sum.get().abs() >= scale * f64::EPSILON {
+        return Some(sum);
+    }
+    exact_small_dot(coefficients, components, products)
+}
+
+/// The left-to-right sum of the products from `0.0`, and the largest product
+/// magnitude; none when the sum is not finite, or when a product with nonzero
+/// factors lies below the normal range, where it may have rounded before it
+/// reached the sum.
+#[inline]
+fn plain_sum<const N: usize>(
+    coefficients: [f64; N],
+    components: [f64; N],
+    products: [f64; N],
+) -> Option<(FiniteReal, f64)> {
     let mut sum = 0.0_f64;
     let mut scale = 0.0_f64;
+    let mut rounded = false;
     for index in 0..N {
-        let product = products[index];
-        let abs = product.abs();
-        // A product below the normal range may have rounded before it reached
-        // this check, even when it is nonzero. Recompute every such column from
-        // the exact significands.
-        if abs < f64::MIN_POSITIVE && coefficients[index] != 0.0 && components[index] != 0.0 {
-            return None;
-        }
+        let abs = products[index].abs();
+        rounded |=
+            abs < f64::MIN_POSITIVE && coefficients[index] != 0.0 && components[index] != 0.0;
         scale = scale.max(abs);
-        sum += product;
+        sum += products[index];
     }
-    if !sum.is_finite() {
+    if rounded {
         return None;
     }
-    if scale == 0.0 {
-        return Some(FiniteReal::ZERO);
-    }
-    if sum.abs() < scale * f64::EPSILON {
-        return exact_small_dot(coefficients, components, products);
-    }
-    FiniteReal::new(sum)
+    Some((FiniteReal::new(sum)?, scale))
 }
 
 /// The outcome of [`product_sum`].

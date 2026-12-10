@@ -1060,6 +1060,14 @@ conflict with an independently established model-feature definition.
 
 **Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input.
 
+### DE-40. Chamfer dimension forms other than one distance
+
+**Question.** Which `dim_array` elements state the setbacks of a chamfer with two distances, or with a distance and an angle, and how do they bind to the two faces?
+
+**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The decoder does not read a chamfer with several elements or with another `dim_type`.
+
+**Need.** A chamfer with two distances or an angle cannot transfer a setback until the element order, the `dim_type` of the angle, and the face of each distance are known. The single-element reading also assumes that no second face setback is stored elsewhere.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding

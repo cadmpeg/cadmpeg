@@ -4630,6 +4630,14 @@ of §9.1. `dim_type` `3` is a radius and `21` is an angle in degrees. The
 feature-level dimensions. A dimension element with `dim_type` 3 and `feat_id`
 equal to a round feature id states a design radius of that round. The legacy
 constant-radius rule applies to the set of these elements.
+`dim_type` `9` is the distance of a chamfer. A chamfer feature whose
+`dim_array` elements are exactly one element with `dim_type` 9, a positive
+`value`, and that feature's `feat_id` states its setback in that `value`. A
+chamfer with another `dim_type` among its elements, with more than one element,
+or with a non-positive or unreadable `value` states no setback. The generated
+cone measurement of an equal-distance chamfer takes precedence over this
+dimension. The decoder reads the single distance element as the setback on
+both faces and charges `feature.chamfer-distance-assumed`.
 The complete visible crv_array rows whose feat_id equals the round feature id
 are its result-edge identities only when every crv_id is unique. An absent or
 ambiguous row set does not select edges.
