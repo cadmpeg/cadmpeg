@@ -12,6 +12,8 @@
 //! whose slice runs out is not checked.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -126,6 +128,14 @@ pub(crate) struct PassAllowance {
     starved: Cell<bool>,
     face_limit: usize,
     edge_limit: usize,
+    wanted: Option<Wanted>,
+}
+
+/// The item a pass measures ahead of a decision, and the last position
+/// that decision needs: every position while it is unknown.
+struct Wanted {
+    position: usize,
+    last: Arc<AtomicUsize>,
 }
 
 impl PassAllowance {
@@ -137,6 +147,7 @@ impl PassAllowance {
             starved: Cell::new(false),
             face_limit: MAX_FACE_MEASURE_WORK,
             edge_limit: MAX_EDGE_MEASURE_WORK,
+            wanted: None,
         }
     }
 
@@ -174,7 +185,24 @@ impl PassAllowance {
             starved: Cell::new(false),
             face_limit,
             edge_limit,
+            wanted: None,
         }
+    }
+
+    /// The pass, measuring the item at `position`, with its charges
+    /// refused once `position` lies past `last`, the last position a
+    /// decision over the items needs.
+    pub(crate) fn wanted_up_to(mut self, position: usize, last: Arc<AtomicUsize>) -> Self {
+        self.wanted = Some(Wanted { position, last });
+        self
+    }
+
+    /// Whether the decision that the pass measures ahead of no longer
+    /// needs its item.
+    fn unwanted(&self) -> bool {
+        self.wanted
+            .as_ref()
+            .is_some_and(|wanted| wanted.position > wanted.last.load(Ordering::Relaxed))
     }
 
     /// Charge work already executed by a parallel chunk against this pass.
@@ -317,9 +345,10 @@ impl ItemBudget<'_> {
         self.work.exhausted()
     }
 
-    /// Charge `units` of work, or report the item's slice exhausted.
+    /// Charge `units` of work, or report the item's slice exhausted. A pass
+    /// whose item is no longer needed refuses every charge.
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
-        if self.work.charge_by(units) {
+        if !self.pass.unwanted() && self.work.charge_by(units) {
             Ok(())
         } else {
             Err(self.exhaustion())

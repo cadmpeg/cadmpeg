@@ -738,6 +738,10 @@ struct Exporter<'t, 'ir> {
     /// The face ids in record order.
     faces: Vec<FaceId>,
     unwritten: Unwritten,
+    /// Whether a placed pcurve on a face that is not planar is read.
+    placed: bool,
+    /// Whether a placed pcurve on a face that is not planar was not read.
+    placed_skipped: bool,
 }
 
 /// What a body's B-rep does not carry.
@@ -763,6 +767,8 @@ pub(super) struct Exported {
     pub(super) unwritten: Unwritten,
     /// The tessellation of each face that has one.
     pub(super) meshes: FaceMeshes,
+    /// Whether a placed pcurve on a face that is not planar was not read.
+    pub(super) placed_skipped: bool,
 }
 
 impl<'t, 'ir> Exporter<'t, 'ir> {
@@ -785,6 +791,8 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             surfaces: BTreeMap::new(),
             faces: Vec::new(),
             unwritten: Unwritten::default(),
+            placed: false,
+            placed_skipped: false,
         }
     }
 
@@ -1114,6 +1122,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
+        if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && !self.placed {
+            self.placed_skipped = true;
+            return None;
+        }
         let range = use_
             .parameter_range
             .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
@@ -1170,6 +1182,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                     [end, start]
                 })
             });
+        // On a plane, the edge curve in the plane frame is the trim of a
+        // placed pcurve.
+        if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
+            self.placed_skipped |= !planar;
+            return None;
+        }
         if planar {
             if let geometry @ (PcurveGeometry::Circle(_)
             | PcurveGeometry::Ellipse(_)
@@ -1579,7 +1597,8 @@ fn meshed_faces<'ir>(
 }
 
 /// The B-rep of `body`, or `None` when it has no faces. Each non-planar
-/// face gets a mesh for its derived pcurves.
+/// face gets a mesh for its derived pcurves. A placed pcurve on a face that
+/// is not planar is not read.
 pub(super) fn export<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
@@ -1588,12 +1607,37 @@ pub(super) fn export<'ir>(
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
     let meshed = meshed_faces(ir, index, &complete);
-    let mut exporter = Exporter::new(ir, index);
-    exporter.pending = meshed
+    let pending = meshed
         .iter()
         .map(|face| (*face).clone())
         .zip(tessellator.faces(&meshed))
         .collect();
+    export_from(ir, index, body, complete, pending, false)
+}
+
+/// The B-rep of `body` as [`export`] gives it, with each placed pcurve read,
+/// and `meshes` as the mesh of each non-planar face.
+pub(super) fn export_placed<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    body: &Body,
+    meshes: FaceMeshes,
+) -> Option<Exported> {
+    let complete = complete_faces(index, body)?;
+    export_from(ir, index, body, complete, meshes, true)
+}
+
+fn export_from<'ir>(
+    ir: &'ir CadIr,
+    index: &ModelIndex<'ir>,
+    body: &Body,
+    complete: Vec<Vec<&[&'ir cadmpeg_ir::topology::Face]>>,
+    pending: FaceMeshes,
+    placed: bool,
+) -> Option<Exported> {
+    let mut exporter = Exporter::new(ir, index);
+    exporter.placed = placed;
+    exporter.pending = pending;
     for shells in complete {
         let mut region_shells = Vec::new();
         for shell_faces in shells {
@@ -1661,6 +1705,7 @@ pub(super) fn export<'ir>(
         faces: exporter.faces,
         unwritten: exporter.unwritten,
         meshes: exporter.meshes,
+        placed_skipped: exporter.placed_skipped,
     })
 }
 
@@ -1718,6 +1763,21 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
             let (center, a, b) = harmonic(geometry)?;
             let [start, end] = range.unwrap_or([0.0, std::f64::consts::TAU]);
             harmonic_arc(center, a, b, start, end)
+        }
+        PcurveGeometry::Transformed(placed) => {
+            let [[uu, uv, u0], [vu, vv, v0]] = placed.transform().affine_rows();
+            let determinant = uu * vv - uv * vu;
+            if !(determinant.is_finite() && determinant != 0.0) {
+                return None;
+            }
+            let basis = pcurve_nurbs(placed.basis(), range)?;
+            let placed = basis.map(|[u, v]| [uu * u + uv * v + u0, vu * u + vv * v + v0]);
+            placed
+                .points
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+                .then_some(placed)
         }
         _ => None,
     }
