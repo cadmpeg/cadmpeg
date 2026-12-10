@@ -72,6 +72,8 @@ pub(crate) enum CatiaLossCode {
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
     GeometryRollingSheetExtended,
+    /// A ruled sheet fit extends its stored V window to recover shared edges.
+    GeometryRuledSheetExtended,
     /// A stated result V window differs from the retained rolling-ball chart.
     GeometryRollingResultWindowInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
@@ -271,6 +273,7 @@ impl CatiaLossCode {
                 "source.allocation-backward-delta-inferred"
             }
             Self::GeometryCarrierSummary => "geometry.carrier-summary",
+            Self::GeometryRuledSheetExtended => "geometry.ruled-sheet-extended",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
             Self::GeometryRollingResultWindowInferred => "geometry.rolling-result-window-inferred",
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
@@ -429,6 +432,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingResultWindowInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
+            | Self::GeometryRuledSheetExtended
             | Self::GeometryParameterMapAccuracyInferred
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometryPlanePcurveProjected
@@ -564,6 +568,7 @@ mod tests {
                 "source.allocation-backward-delta-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
+                "geometry.ruled-sheet-extended",
                 "geometry.rolling-result-window-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",

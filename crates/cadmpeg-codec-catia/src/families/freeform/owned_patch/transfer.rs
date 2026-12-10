@@ -330,6 +330,14 @@ pub(super) fn append_with_wires(
                         }
                     }
                     for patch in &patches {
+                        if let Some(extension) = patch.recovery.ruled_extension {
+                            refusal.push_ruled_sheet_extension(
+                                patch.face,
+                                extension.original_v,
+                                extension.recovered_v,
+                                extension.max_extension_mm,
+                            );
+                        }
                         if !outcome.closed_solid {
                             if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
                                 refusal.push_plane_bounds_not_transferred(patch.face, bounds);

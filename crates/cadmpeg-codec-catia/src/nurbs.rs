@@ -208,6 +208,21 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_ruled_sheet_extension(
+        &mut self,
+        face: usize,
+        original: [f64; 2],
+        recovered: [f64; 2],
+        max_extension_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRuledSheetExtended.note(format!(
+                "For emitted sheet face at source offset {face}, inferred ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
+                recovered[0], recovered[1], original[0], original[1],
+            )),
+        );
+    }
+
     pub(crate) fn push_rolling_result_window(
         &mut self,
         source_offset: usize,
