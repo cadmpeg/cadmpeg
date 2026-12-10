@@ -31,6 +31,16 @@ use crate::application::transcoder::{
     ConversionDestinations, DestinationPolicy, LossyFloor, LossyScope, StrictnessFlags,
 };
 
+/// glibc's allocator serves worker threads from arenas apart from the main
+/// thread's, reuses memory freed in an arena only for allocations in that
+/// arena, and returns it to the system only from the arena's top. A command
+/// whose decode, tessellation or checks run on worker threads keeps that
+/// memory resident after the workers finish. mimalloc returns a page to the
+/// system once its last block is freed, from whichever thread.
+#[cfg(not(target_arch = "wasm32"))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cadmpeg",

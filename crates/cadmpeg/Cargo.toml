@@ -90,6 +90,10 @@ sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 
+# wasm32 keeps Rust's default allocator: mimalloc is built from C.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 assert_cmd.workspace = true
