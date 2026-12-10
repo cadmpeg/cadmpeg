@@ -8,10 +8,13 @@ use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::topology::Sense;
@@ -642,6 +645,83 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
                 parameters[index + 3]["value"]["value"].as_i64(),
                 Some(expected_value),
                 "{name}: Type 126 property {}",
+                index + 1
+            );
+        }
+        assert!(
+            decoded.report().losses.is_empty(),
+            "{name}: {:?}",
+            decoded.report().losses
+        );
+    }
+}
+
+/// Type 128 `PROP1` and `PROP2` state whether the boundary curves at the ends
+/// of the stated `u` and `v` ranges coincide within the Global minimum
+/// resolution that the written file states, and `PROP3` states whether the
+/// weights are equal.
+#[test]
+fn type_128_claims_follow_the_written_minimum_resolution() {
+    let resolution = 0.1;
+    let cases = [
+        ("closed-u-within-resolution", 0.05, 1.0, None, [1, 0, 1]),
+        ("open", 0.2, 1.0, None, [0, 0, 1]),
+        ("closed-v-within-resolution", 0.2, 0.05, None, [0, 1, 1]),
+        ("equal-weights", 0.2, 1.0, Some(2.0), [0, 0, 1]),
+    ];
+    for (name, u_gap, v_gap, weight, expected) in cases {
+        let rows = vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, v_gap, 0.0)],
+            vec![Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, v_gap, 1.0)],
+            vec![Point3::new(u_gap, 0.0, 0.0), Point3::new(u_gap, v_gap, 0.0)],
+        ];
+        let weights = weight.map(|weight| vec![vec![weight; 2]; 3]);
+        let nurbs = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(rows, weights),
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut ir = CadIr::empty();
+        ir.tolerances.linear =
+            cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
+        ir.geometry.surfaces.push(Surface {
+            id: SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            source_object: None,
+        });
+        let plan = IgesCodec
+            .plan(
+                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                    IgesVersion::V5_3.descriptor().id.as_str(),
+                )),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut written = Vec::new();
+        plan.write_to(&mut written)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let decoded = IgesCodec
+            .decode(&mut Cursor::new(written), &DecodeOptions::default())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(
+            decoded.ir().tolerances.linear.get(),
+            resolution,
+            "{name}: Global minimum resolution"
+        );
+        let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+            .iter()
+            .find(|record| {
+                record.field("entity_type").and_then(|value| value.as_i64()) == Some(128)
+            })
+            .unwrap_or_else(|| panic!("{name}: missing Type 128 entity"));
+        let parameters = crate::test_support::native_parameters(&decoded, entity);
+        let parameters = parameters.as_array().unwrap();
+        for (index, expected_value) in expected.into_iter().enumerate() {
+            assert_eq!(
+                parameters[index + 5]["value"]["value"].as_i64(),
+                Some(expected_value),
+                "{name}: Type 128 property {}",
                 index + 1
             );
         }

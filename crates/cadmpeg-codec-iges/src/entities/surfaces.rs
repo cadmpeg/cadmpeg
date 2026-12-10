@@ -1086,7 +1086,7 @@ fn homogeneous_curve_boundary_matches(
     Ok(Some(true))
 }
 
-pub(super) fn surface_boundary_is_closed(
+pub(crate) fn surface_boundary_is_closed(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
     fixed_axis: SurfaceParameterAxis,
