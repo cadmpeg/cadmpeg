@@ -329,6 +329,10 @@ pub(crate) enum SldprtLossCode {
     /// magnitude, and neither a stored frame of the object nor the point and
     /// normal of its plane-data object states the side.
     FeatureOffsetPlaneSideAssumed,
+    /// A reference plane's plane-data object, written as a class token, reads
+    /// as a 121-byte matrix frame and as a 97-byte fixed frame with different
+    /// axes; the plane takes the matrix frame.
+    FeaturePlaneDataMatrixFormAssumed,
     /// An offset reference plane stores a frame, or a point and normal, that
     /// is not the plane the decoder places from its source plane and `D1`.
     FeatureOffsetPlaneFrameConflict,
@@ -926,6 +930,7 @@ impl SldprtLossCode {
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
+            Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
             Self::FeatureRevolveAxisOffProfilePlane => "feature.revolve-axis-off-profile-plane",
@@ -1294,6 +1299,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
             | Self::FeatureRevolveAxisOffProfilePlane
@@ -1734,6 +1740,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
             | Self::FeatureRevolveAxisOffProfilePlane
@@ -2045,6 +2052,7 @@ mod tests {
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
                 "feature.offset-plane-side-assumed",
+                "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",
                 "feature.revolve-axis-off-profile-plane",
