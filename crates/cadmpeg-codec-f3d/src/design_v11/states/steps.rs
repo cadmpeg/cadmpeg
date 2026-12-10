@@ -7,6 +7,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::decode::u64_from_index;
+
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
 use cadmpeg_ir::document::Topology;
@@ -59,6 +61,67 @@ pub(super) struct Steps {
     /// Its first change steps from the head into the head state with the
     /// unnamed bodies of the head.
     pub(super) unnamed: bool,
+}
+
+impl Steps {
+    /// The bytes the steps keep: the serialized length of each change and
+    /// of the native records of each target, with its ids and notes. `None`
+    /// where a change does not serialize.
+    pub(super) fn retained_bytes(&self) -> Option<u64> {
+        let mut count = Count(0);
+        let mut bytes = self.first.retained_bytes(&mut count)?;
+        for change in &self.changes {
+            let kept = match change {
+                Change::Stepped(delta, target) => {
+                    serde_json::to_writer(&mut count, &**delta).ok()?;
+                    target.retained_bytes(&mut count)?
+                }
+                Change::Failed(reason) => u64_from_index(reason.len()),
+            };
+            bytes = bytes.checked_add(kept)?;
+        }
+        bytes.checked_add(count.0)
+    }
+}
+
+impl Target {
+    /// The bytes of its ids and notes, with the serialized length of its
+    /// native records added to `count`.
+    fn retained_bytes(&self, count: &mut Count) -> Option<u64> {
+        let ids = self
+            .bodies
+            .iter()
+            .map(|body| body.as_str().len())
+            .chain(self.named.iter().map(String::len))
+            .try_fold(0_usize, usize::checked_add)?;
+        let Some(source) = &self.source else {
+            return Some(u64_from_index(ids));
+        };
+        serde_json::to_writer(&mut *count, &source.unknowns).ok()?;
+        let notes = source
+            .notes
+            .len()
+            .checked_mul(std::mem::size_of::<Note>())?
+            .checked_add(source.notes.iter().map(|note| note.record().len()).sum())?;
+        Some(u64_from_index(ids.checked_add(notes)?))
+    }
+}
+
+/// The length of what is written to it.
+struct Count(u64);
+
+impl std::io::Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(u64_from_index(bytes.len()))
+            .ok_or_else(|| std::io::Error::other("the count overflows"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The records of a target that a step reads.

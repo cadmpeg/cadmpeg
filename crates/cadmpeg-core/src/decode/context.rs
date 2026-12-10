@@ -227,6 +227,20 @@ impl<'a> DecodeContext<'a> {
             .map_err(Into::into)
     }
 
+    /// Runs `work`, whose output the caller drops except for what it charges
+    /// again. The retained bytes that `work` charges bound it against the
+    /// allowance left while it runs, and are released when it returns. Its
+    /// charges of the other dimensions stay.
+    pub fn transient<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = self.budget.retained_used();
+        let out = work();
+        let grown = self.budget.retained_used().checked_sub(before);
+        if let Some(grown) = grown.filter(|grown| *grown > 0) {
+            self.budget.release_retained(grown);
+        }
+        out
+    }
+
     /// Retained bytes the session can still afford: the retained-byte
     /// allowance (the smaller of `max_retained_bytes` and the
     /// input-proportional allowance) minus the bytes already retained, or zero

@@ -331,6 +331,54 @@ fn decode_trace_rejects_a_refused_optional_decision_that_would_now_fit() {
 }
 
 #[test]
+fn transient_work_is_bounded_by_the_allowance_left_and_its_retained_bytes_end_with_it() {
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_retained_bytes: 100,
+            ..ResourceLimits::default()
+        },
+    };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    ctx.retain_bytes(30, "kept output").unwrap();
+    ctx.transient(|| {
+        let task_arena = DecodeArena::new();
+        let task = ctx.checkpoint().resume(&task_arena);
+        task.retain_bytes(70, "first part").unwrap();
+        assert!(ctx.accept_trace(&task.take_trace()));
+        let task = ctx.checkpoint().resume(&task_arena);
+        assert!(task.retain_bytes(1, "second part").is_err());
+        ctx.charge_entities(3, "parts").unwrap();
+    });
+    assert_eq!(ctx.retained_bytes_available(), 70);
+    assert_eq!(ctx.budget.state().entities, 3);
+    assert!(ctx.resource_refusal().is_none());
+}
+
+#[test]
+fn decode_trace_replays_the_release_of_transient_work_where_the_task_made_it() {
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_retained_bytes: 100,
+            ..ResourceLimits::default()
+        },
+    };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let task_arena = DecodeArena::new();
+    let task = ctx.checkpoint().resume(&task_arena);
+    task.transient(|| task.retain_bytes(60, "dropped output").unwrap());
+    task.retain_bytes(10, "kept output").unwrap();
+    let trace = task.take_trace();
+    ctx.retain_bytes(30, "earlier output").unwrap();
+    assert!(ctx.accept_trace(&trace));
+    assert_eq!(ctx.retained_bytes_available(), 60);
+    ctx.retain_bytes(1, "more output").unwrap();
+    assert!(!ctx.accept_trace(&trace));
+    assert_eq!(ctx.retained_bytes_available(), 59);
+}
+
+#[test]
 fn captured_operations_charge_the_original_context_and_its_enclosing_trace() {
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();

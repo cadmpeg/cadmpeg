@@ -417,6 +417,22 @@ impl DecodeBudget {
         )
     }
 
+    /// Takes `bytes` back from the retained bytes charged. Returns false, and
+    /// changes nothing, where fewer bytes are charged.
+    pub(super) fn release_retained(&self, bytes: u64) -> bool {
+        let Some(left) = self.retained.get().checked_sub(bytes) else {
+            return false;
+        };
+        self.retained.set(left);
+        self.record(super::transaction::Event::Release(bytes));
+        true
+    }
+
+    /// The retained bytes charged.
+    pub(super) fn retained_used(&self) -> u64 {
+        self.retained.get()
+    }
+
     /// Retained bytes the session can still charge before `retain_bytes` refuses.
     pub(super) fn retained_bytes_available(&self) -> u64 {
         let available = self.retained_available();

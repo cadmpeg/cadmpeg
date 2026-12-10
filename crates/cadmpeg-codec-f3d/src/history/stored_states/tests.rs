@@ -523,6 +523,34 @@ fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it
 }
 
 #[test]
+fn a_walk_whose_states_are_dropped_leaves_the_allowance_it_charged_to_the_next_walk() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let walk = retained(|ctx| {
+        read_states(ctx, &bytes, &current, &wanted);
+    });
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = walk + walk / 2;
+    let unread = |states: &[(Want, Result<StateRecords, String>)]| {
+        states
+            .iter()
+            .filter(|(_, records)| records.is_err())
+            .count()
+    };
+    crate::test_support::with_decode_policy(&policy, |ctx| {
+        assert_eq!(unread(&read_states(ctx, &bytes, &current, &wanted)), 0);
+        assert!(unread(&read_states(ctx, &bytes, &current, &wanted)) > 0);
+    });
+    crate::test_support::with_decode_policy(&policy, |ctx| {
+        for _ in 0..2 {
+            let states = ctx.transient(|| read_states(ctx, &bytes, &current, &wanted));
+            assert_eq!(unread(&states), 0);
+        }
+        assert_eq!(ctx.resource_refusal(), None);
+    });
+}
+
+#[test]
 fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
     let bytes = CHANGES.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);

@@ -28,6 +28,8 @@ pub(super) enum Event {
     Available(u64),
     Allowance(u64),
     AllowanceUse(u64, u64),
+    /// Retained bytes that work charged and whose output the caller dropped.
+    Release(u64),
     Expand(ExpandSpec),
     Space(usize),
     Batch(Charges),
@@ -430,6 +432,7 @@ impl<'a> DecodeContext<'a> {
                     operation,
                     refusal,
                 } => candidate.admit_optional(bytes, entities, operation).err() == refusal,
+                Event::Release(bytes) => candidate.budget.release_retained(bytes),
                 Event::Expand(spec) => candidate.admit_expand(spec).is_ok(),
                 Event::Xml(note) => {
                     candidate.budget.merge_xml(note);

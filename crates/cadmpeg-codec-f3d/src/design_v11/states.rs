@@ -1757,7 +1757,10 @@ impl<'r> Reader<'r, '_> {
                 &history.space,
             );
             stepper.set_revision_budget(revision_work.clone());
-            let read = match reader.read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)? {
+            let read = self
+                .ctx
+                .transient(|| reader.read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper));
+            let read = match read? {
                 Ok(read) => read,
                 Err(reason) => {
                     out.push(Err(reason));
@@ -1778,10 +1781,20 @@ impl<'r> Reader<'r, '_> {
                 ));
                 continue;
             }
-            out.push(Ok(Walk {
-                read,
-                steps: stepper.finish(),
-            }));
+            let steps = stepper.finish();
+            let Some(kept) = steps.retained_bytes() else {
+                out.push(Err("its steps do not serialize".to_owned()));
+                continue;
+            };
+            let charged = stored_states::task(self.ctx, "what its walk keeps", |ctx| {
+                ctx.retain_bytes(kept, "keep F3D v11 history steps")?;
+                Ok(Ok(()))
+            })?;
+            if let Err(reason) = charged {
+                out.push(Err(reason));
+                continue;
+            }
+            out.push(Ok(Walk { read, steps }));
         }
         Ok(out)
     }
