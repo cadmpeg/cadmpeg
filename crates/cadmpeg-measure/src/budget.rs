@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::canonical::placement::Placement;
@@ -65,10 +66,15 @@ const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
 
-/// Canal columns one item slice keeps. A column past the cap is computed
-/// again each time, with the same value and charge.
+/// Canal columns one item slice keeps. At the cap the slice forgets the
+/// columns it kept and keeps those it computes next.
 // resource-cap: MAX_REUSED_CANAL_COLUMNS = N
 const MAX_REUSED_CANAL_COLUMNS: usize = 1 << 15;
+
+/// Canal inversions one item slice keeps. At the cap the slice forgets the
+/// inversions it kept and keeps those it computes next.
+// resource-cap: MAX_REUSED_CANAL_LIFTS = N
+const MAX_REUSED_CANAL_LIFTS: usize = 1 << 16;
 
 /// Distinct canals whose columns one item slice keeps.
 // resource-cap: MAX_REUSED_CANALS = N
@@ -214,7 +220,7 @@ impl PassAllowance {
             truncated: self.work.remaining() < limit,
             pass: self,
             reused: RefCell::new(fast_map()),
-            columns: RefCell::default(),
+            canals: RefCell::default(),
         }
     }
 }
@@ -277,17 +283,42 @@ pub(crate) struct ItemBudget<'pass> {
     /// Values of reusable calls made under this slice, with the work each
     /// charged.
     reused: RefCell<FastMap<Reusable, (Kept, usize)>>,
-    /// Canal columns computed under this slice, with the work each charged.
-    columns: RefCell<ReusedColumns>,
+    /// Canal columns and inversions computed under this slice, with the
+    /// work each charged.
+    canals: RefCell<ReusedCanals>,
 }
 
-/// The canal columns an item slice keeps: each canal by its blend and body
-/// placement, and each column by its canal and the bits of its spine
-/// parameter.
+/// The canal values an item slice keeps: each canal by its blend and body
+/// placement, each column by its canal and the bits of its spine
+/// parameter, and each inversion by its canal and [`CanalLift`].
 #[derive(Default)]
-struct ReusedColumns {
+struct ReusedCanals {
     canals: Vec<(usize, Placement)>,
-    columns: FastMap<(usize, u64), (CanalColumn, usize)>,
+    columns: CanalStore<u64, CanalColumn>,
+    lifts: CanalStore<CanalLift, Option<[f64; 2]>>,
+}
+
+/// Values of one kind that an item slice keeps, by canal index and key,
+/// each with the work it charged.
+type CanalStore<K, V> = FastMap<(usize, K), (V, usize)>;
+
+/// The bits of the operands of a canal inversion: the model point, the
+/// seed and the tolerance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct CanalLift {
+    point: [u64; 3],
+    seed: Option<[u64; 2]>,
+    tolerance: u64,
+}
+
+impl CanalLift {
+    pub(crate) fn new(point: Point3, seed: Option<[f64; 2]>, tolerance: f64) -> Self {
+        Self {
+            point: [point.x, point.y, point.z].map(f64::to_bits),
+            seed: seed.map(|seed| seed.map(f64::to_bits)),
+            tolerance: tolerance.to_bits(),
+        }
+    }
 }
 
 impl ItemBudget<'_> {
@@ -298,7 +329,7 @@ impl ItemBudget<'_> {
             truncated: self.truncated && self.work.remaining() < limit,
             pass: self.pass,
             reused: RefCell::new(fast_map()),
-            columns: RefCell::default(),
+            canals: RefCell::default(),
         }
     }
 
@@ -376,42 +407,75 @@ impl ItemBudget<'_> {
     pub(crate) fn canal_column(
         &self,
         ctx: &DecodeContext<'_>,
-        (blend, placement): (usize, Placement),
+        canal: (usize, Placement),
         t: f64,
         compute: impl FnOnce() -> Measure<CanalColumn>,
     ) -> Measure<CanalColumn> {
-        let canal = self
-            .columns
-            .borrow()
-            .canals
-            .iter()
-            .position(|known| *known == (blend, placement));
-        if let Some(canal) = canal {
-            let known = self
-                .columns
-                .borrow()
-                .columns
-                .get(&(canal, t.to_bits()))
-                .copied();
-            if let Some((column, units)) = known {
-                if self.repay(ctx, units) {
-                    return Ok(column);
-                }
+        self.canal_reused(
+            ctx,
+            canal,
+            t.to_bits(),
+            |reused| &mut reused.columns,
+            MAX_REUSED_CANAL_COLUMNS,
+            compute,
+        )
+    }
+
+    /// The inversion `lift` onto the canal of blend `blend` under
+    /// `placement`, reused as [`Self::canal_column`] reuses a column.
+    pub(crate) fn canal_lift(
+        &self,
+        ctx: &DecodeContext<'_>,
+        canal: (usize, Placement),
+        lift: CanalLift,
+        compute: impl FnOnce() -> Measure<Option<[f64; 2]>>,
+    ) -> Measure<Option<[f64; 2]>> {
+        self.canal_reused(
+            ctx,
+            canal,
+            lift,
+            |reused| &mut reused.lifts,
+            MAX_REUSED_CANAL_LIFTS,
+            compute,
+        )
+    }
+
+    fn canal_reused<K: Copy + Eq + std::hash::Hash, V: Copy>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        canal: (usize, Placement),
+        key: K,
+        kept: fn(&mut ReusedCanals) -> &mut CanalStore<K, V>,
+        cap: usize,
+        compute: impl FnOnce() -> Measure<V>,
+    ) -> Measure<V> {
+        let known = {
+            let mut reused = self.canals.borrow_mut();
+            let index = reused.canals.iter().position(|known| *known == canal);
+            index.and_then(|index| kept(&mut reused).get(&(index, key)).copied())
+        };
+        if let Some((value, units)) = known {
+            if self.repay(ctx, units) {
+                return Ok(value);
             }
         }
         let (result, units) = self.charged(ctx, compute);
-        if let (Ok(column), Some(units)) = (&result, units) {
-            let mut reused = self.columns.borrow_mut();
-            let canal = canal.or_else(|| {
-                (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
-                    reused.canals.push((blend, placement));
-                    reused.canals.len() - 1
-                })
-            });
-            if let Some(canal) = canal.filter(|_| reused.columns.len() < MAX_REUSED_CANAL_COLUMNS) {
-                reused
-                    .columns
-                    .insert((canal, t.to_bits()), (*column, units));
+        if let (Ok(value), Some(units)) = (&result, units) {
+            let mut reused = self.canals.borrow_mut();
+            let index = match reused.canals.iter().position(|known| *known == canal) {
+                Some(index) => Some(index),
+                None if reused.canals.len() < MAX_REUSED_CANALS => {
+                    reused.canals.push(canal);
+                    Some(reused.canals.len() - 1)
+                }
+                None => None,
+            };
+            if let Some(index) = index {
+                let kept = kept(&mut reused);
+                if kept.len() >= cap {
+                    kept.clear();
+                }
+                kept.insert((index, key), (*value, units));
             }
         }
         result

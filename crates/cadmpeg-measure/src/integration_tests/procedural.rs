@@ -390,11 +390,27 @@ fn a_rolling_ball_blend_along_a_circular_spine_measures_a_torus_quarter_tube() {
     assert_measured(measures.area(), expected, expected);
 }
 
-#[test]
-fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
+/// Runs `calls` canal computations of the fillet in [`floor_wall_fillet`]
+/// through a fresh slice and through a reusing slice, under a sweep of pass
+/// allowances, and checks that each gives the same value, work and
+/// exhaustion. `reused` sets its flag when it computes afresh. Returns the
+/// values under an allowance that pays every call.
+fn assert_canal_reuse_replays(
+    calls: usize,
+    fresh: impl Fn(
+        &crate::canonical::surface::Chart<'_>,
+        &crate::context::Eval<'_, '_>,
+        usize,
+    ) -> String,
+    reused: impl Fn(
+        &crate::canonical::surface::Chart<'_>,
+        &crate::context::Eval<'_, '_>,
+        usize,
+        &mut bool,
+    ) -> String,
+) -> Vec<String> {
     use crate::budget::PassAllowance;
     use crate::canonical::placement::Placement;
-    use crate::canonical::surface::Chart;
     use crate::canonical::Carrier;
     use crate::context::Eval;
     use crate::owners::Owners;
@@ -404,11 +420,8 @@ fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
     let face = &ir.geometry.faces[0];
     let surface = owners.surface(face.surface.as_str()).unwrap();
     let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
-    let Chart::Canal(canal) = carrier.chart().unwrap() else {
-        panic!("a canal chart");
-    };
+    let chart = carrier.chart().unwrap();
     let ctx = crate::test_support::builders::service_context();
-    let spine = [0.3, 0.3, 0.9, 0.3, 0.9, 1.2];
     let recorder = PassAllowance::new(1 << 30);
     let slice = recorder.face_slice();
     let eval = Eval {
@@ -417,8 +430,9 @@ fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
         work: &slice,
     };
     let mut boundaries = vec![0];
-    for t in spine {
-        canal.computed_column(&eval, t).unwrap();
+    let mut values = Vec::new();
+    for call in 0..calls {
+        values.push(fresh(chart, &eval, call));
         boundaries.push(recorder.used());
     }
     let total = recorder.used();
@@ -429,31 +443,127 @@ fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
     }
     let mut reuses = 0;
     for allowance in allowances {
-        let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
-        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+        let (fresh_pass, reused_pass) =
+            (PassAllowance::new(allowance), PassAllowance::new(allowance));
+        let (fresh_slice, reused_slice) = (fresh_pass.face_slice(), reused_pass.face_slice());
         let at = |work| Eval {
             ctx: &ctx,
             index: &owners.index,
             work,
         };
-        for t in spine {
-            let expected = canal.computed_column(&at(&fresh_slice), t);
+        for call in 0..calls {
+            let expected = fresh(chart, &at(&fresh_slice), call);
             let mut ran = false;
-            let got = reused_slice.canal_column(&ctx, (canal.blend, canal.placement), t, || {
-                ran = true;
-                canal.computed_column(&at(&reused_slice), t)
-            });
+            let got = reused(chart, &at(&reused_slice), call, &mut ran);
             reuses += usize::from(!ran);
-            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
+            assert_eq!(expected, got, "{allowance}");
             assert_eq!(
-                (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
-                (reused.used(), reused_slice.exhausted(), reused.exhausted()),
+                (
+                    fresh_pass.used(),
+                    fresh_slice.exhausted(),
+                    fresh_pass.exhausted()
+                ),
+                (
+                    reused_pass.used(),
+                    reused_slice.exhausted(),
+                    reused_pass.exhausted()
+                ),
                 "{allowance}"
             );
         }
     }
     assert!(reuses > 0);
     ctx.finish_session().expect("session stays unrefused");
+    values
+}
+
+fn fillet_canal<'c, 'ir>(
+    chart: &'c crate::canonical::surface::Chart<'ir>,
+) -> &'c crate::canonical::surface::canal::CanalChart<'ir> {
+    let crate::canonical::surface::Chart::Canal(canal) = chart else {
+        panic!("a canal chart");
+    };
+    canal
+}
+
+#[test]
+fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
+    let spine = [0.3, 0.3, 0.9, 0.3, 0.9, 1.2];
+    assert_canal_reuse_replays(
+        spine.len(),
+        |chart, eval, call| {
+            format!(
+                "{:?}",
+                fillet_canal(chart).computed_column(eval, spine[call])
+            )
+        },
+        |chart, eval, call, ran| {
+            let canal = fillet_canal(chart);
+            let got = eval.work.canal_column(
+                eval.ctx,
+                (canal.blend, canal.placement),
+                spine[call],
+                || {
+                    *ran = true;
+                    canal.computed_column(eval, spine[call])
+                },
+            );
+            format!("{got:?}")
+        },
+    );
+}
+
+#[test]
+fn a_reused_canal_inversion_charges_and_refuses_as_computing_it_again() {
+    use crate::budget::CanalLift;
+
+    let points = [[0.4, 0.3], [1.0, 0.8], [0.4, 0.3], [1.0, 0.8]];
+    let seeds = [None, Some([0.5, 0.5]), None, Some([0.5, 0.5])];
+    let point = |chart: &crate::canonical::surface::Chart<'_>,
+                 eval: &crate::context::Eval<'_, '_>,
+                 call: usize| {
+        let [t, s] = points[call];
+        fillet_canal(chart)
+            .partials(eval, t, s)
+            .map(|partials| partials.point)
+    };
+    let values = assert_canal_reuse_replays(
+        points.len(),
+        |chart, eval, call| {
+            let canal = fillet_canal(chart);
+            let point = point(chart, eval, call);
+            format!(
+                "{:?}",
+                point.and_then(|point| canal.computed_invert(
+                    eval,
+                    chart,
+                    point,
+                    seeds[call],
+                    1.0e-6
+                ))
+            )
+        },
+        |chart, eval, call, ran| {
+            let canal = fillet_canal(chart);
+            let point = point(chart, eval, call);
+            let got = point.and_then(|point| {
+                eval.work.canal_lift(
+                    eval.ctx,
+                    (canal.blend, canal.placement),
+                    CanalLift::new(point, seeds[call], 1.0e-6),
+                    || {
+                        *ran = true;
+                        canal.computed_invert(eval, chart, point, seeds[call], 1.0e-6)
+                    },
+                )
+            });
+            format!("{got:?}")
+        },
+    );
+    assert!(
+        values.iter().all(|value| value.starts_with("Ok(Some(")),
+        "{values:?}"
+    );
 }
 
 /// The round of radius `BALL` on the convex edge where the rods of radius
