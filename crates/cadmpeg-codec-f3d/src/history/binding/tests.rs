@@ -208,8 +208,10 @@ fn compare_step(
     }
     let versions_b_fast: super::FastMap<i64, i64> =
         versions_b.iter().map(|(&k, &v)| (k, v)).collect();
+    let header = cadmpeg_asm::asm_header::parse(&bytes).map(|header| header.metadata);
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, saved_limit, &work);
+    binder.header = header.as_ref();
     let mut stats = Statistics::default();
     binder
         .update(&a.keys().copied().collect(), &versions_a_fast)
@@ -622,7 +624,7 @@ fn refused_admission_of_an_unreached_record_refuses_the_step() {
 }
 
 #[test]
-fn point_of_a_free_saved_edge_falls_back() {
+fn point_of_a_free_saved_edge_stays_incremental() {
     let mut a = fixture();
     a.extend([
         (30, refs(30, "edge", &[(3, 31), (5, 31), (8, 17)])),
@@ -639,7 +641,7 @@ fn point_of_a_free_saved_edge_falls_back() {
     let mut b = a.clone();
     b.get_mut(&32).unwrap().tokens = vec![Token::Ref(-1), Token::Position([1.0, 0.0, 0.0])].into();
     let stats = compare_step(&a, &b, &Slots::from([32]), Some(40));
-    assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
 }
 
 #[test]
@@ -865,12 +867,81 @@ fn existing_saved_container_stays_incremental_for_unrelated_container_edit() {
     assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
 }
 
-#[test]
-fn touched_saved_container_falls_back() {
+fn free_saved_edge_change(change: impl FnOnce(&mut BTreeMap<i64, Record>) -> Slots) -> Statistics {
     let mut a = fixture();
     a.insert(30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)]));
     let mut b = a.clone();
-    // Editing the saved free edge itself requires a full re-decode.
+    let changed = change(&mut b);
+    compare_step(&a, &b, &changed, Some(40))
+}
+
+#[test]
+fn touched_saved_container_stays_incremental() {
+    let stats = free_saved_edge_change(|b| {
+        set_ref(b, 30, 5, 25);
+        Slots::from([30])
+    });
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_deletion_stays_incremental() {
+    let stats = free_saved_edge_change(|b| {
+        b.remove(&30);
+        Slots::from([30])
+    });
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_insertion_stays_incremental() {
+    let stats = free_saved_edge_change(|b| {
+        b.insert(31, refs(31, "edge", &[(3, 25), (5, 25), (8, 27)]));
+        Slots::from([31])
+    });
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_change_apart_from_a_live_wire_stays_incremental() {
+    let mut a = fixture();
+    set_ref(&mut a, 3, 6, 43);
+    a.extend([
+        (30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)])),
+        (43, refs(43, "wire", &[(4, 44)])),
+        (44, refs(44, "coedge", &[(3, 44), (4, 44), (6, 45)])),
+        (45, refs(45, "edge", &[(3, 46), (5, 46), (8, 47)])),
+        (46, refs(46, "vertex", &[(3, 45)])),
+        (
+            47,
+            record(
+                47,
+                "straight-curve",
+                vec![
+                    Token::Ref(-1),
+                    Token::Position([0.0, 0.0, 0.0]),
+                    Token::Vector3([1.0, 0.0, 0.0]),
+                ],
+            ),
+        ),
+    ]);
+    let mut b = a.clone();
+    set_ref(&mut b, 30, 5, 25);
+    let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+}
+
+#[test]
+fn free_saved_edge_change_with_a_live_wire_falls_back() {
+    let mut a = fixture();
+    set_ref(&mut a, 3, 6, 33);
+    a.extend([
+        (30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)])),
+        (33, refs(33, "wire", &[(4, 34)])),
+        (34, refs(34, "coedge", &[(3, 34), (4, 34), (6, 35)])),
+        (35, refs(35, "edge", &[(3, 25), (5, 25), (8, 27)])),
+    ]);
+    let mut b = a.clone();
     set_ref(&mut b, 30, 5, 25);
     let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
     assert_eq!(stats.fallbacks.get("saved-free-containers"), Some(&1));
