@@ -54,12 +54,7 @@ fn operation(result: &DecodeResult) -> &FeatureOperation {
 }
 
 fn unresolved(result: &DecodeResult, family: OperationFamily) -> bool {
-    operation(result)
-        == &FeatureOperation::Unresolved {
-            family,
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-        }
+    operation(result) == &FeatureOperation::unresolved(family)
 }
 
 /// Whether the feature stays untyped and names its sketch natively.
@@ -583,8 +578,8 @@ fn two_distance_chamfer() {
     assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
     match set.size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(length(first.as_ref().unwrap()), 3.0));
-            assert!(near(length(second.as_ref().unwrap()), 5.0));
+            assert!(near(mm(first.as_ref()), 3.0));
+            assert!(near(mm(second.as_ref()), 5.0));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
@@ -595,8 +590,8 @@ fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
     let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
     match chamfer(&result).sets[0].size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(length(first.as_ref().unwrap()), 5.0));
-            assert!(near(length(second.as_ref().unwrap()), 3.0));
+            assert!(near(mm(first.as_ref()), 5.0));
+            assert!(near(mm(second.as_ref()), 3.0));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
@@ -609,7 +604,7 @@ fn distance_and_angle_chamfer() {
     assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
     match set.size.as_ref().unwrap() {
         ChamferSize::DistanceAngle { distance, angle } => {
-            assert!(near(length(distance.as_ref().unwrap()), 3.0));
+            assert!(near(mm(distance.as_ref()), 3.0));
             assert!(near(radians(angle.as_ref()), FRAC_PI_4));
         }
         other => panic!("expected a distance and angle, found {other:?}"),

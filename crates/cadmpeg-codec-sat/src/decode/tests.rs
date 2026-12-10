@@ -640,7 +640,7 @@ fn sat_encodings_admit_declared_and_actual_entities_once() {
 #[test]
 fn sat_container_only_stops_before_entity_decode_for_all_encodings() {
     let mut options = cadmpeg_ir::codec::DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..Default::default()
     };
     options.policy.limits.max_entities = 0;
@@ -673,14 +673,14 @@ fn sat_container_only_ignores_malformed_entity_payload() {
         1,
     );
     let mut options = cadmpeg_ir::codec::DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..Default::default()
     };
     let result = SatCodec
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .expect("container scope does not parse entities");
     assert!(result.ir().geometry.surfaces.is_empty());
-    options.depth = cadmpeg_core::decode::DecodeDepth::Design;
+    options.demand = cadmpeg_core::decode::DecodeDepth::Design.into();
     assert!(SatCodec
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .is_err());
@@ -701,7 +701,7 @@ fn sat_header_conversion_keeps_geometry_with_default_tolerance() {
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let options = cadmpeg_ir::codec::DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..Default::default()
             };
             let result = SatCodec
@@ -747,7 +747,7 @@ fn sat_unusable_header_values_keep_independent_records() {
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let options = cadmpeg_ir::codec::DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..Default::default()
             };
             let recovered = SatCodec
@@ -1152,6 +1152,53 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
         .losses
         .iter()
         .any(|loss| loss.code == SatLossCode::GeometryUseCurveIntervalInvalid.kind()));
+}
+
+#[test]
+fn an_assumed_helix_axis_has_a_sat_loss_code() {
+    use cadmpeg_asm::brep::AsmBrep;
+    use cadmpeg_asm::kernel_header::KernelHeader;
+    use std::collections::BTreeMap;
+    let bytes = text_sphere_stream(1.0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let stream = cadmpeg_asm::sat::parse(&ctx, &bytes).unwrap();
+    let header: KernelHeader = stream.header.as_kernel_header();
+    let evidence = super::StreamEvidence::Text(Some(super::TextEvidence {
+        branch: stream.terminator,
+        header: &header,
+    }));
+    for (assumed, reported) in [(0, false), (3, true)] {
+        let mut graph = AsmBrep::default();
+        graph.stats.helix_axes_assumed = assumed;
+        let result = super::build_result(
+            &ctx,
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
+            Some((
+                graph,
+                super::Unprojected {
+                    whole_stream: false,
+                    face_children: BTreeMap::new(),
+                },
+            )),
+            BTreeMap::new(),
+            &header,
+            Some(stream.terminator),
+            super::layers(&evidence),
+        )
+        .unwrap();
+        assert_eq!(
+            result.body.losses.iter().any(|loss| loss.code
+                == SatLossCode::GeometryHelixAxisAssumed.kind()
+                && loss.message.starts_with("3 helix curve record(s) ")),
+            reported
+        );
+    }
 }
 
 #[test]

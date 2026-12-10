@@ -259,7 +259,7 @@ fn frame_that_is_not_orthonormal_is_unread() {
 }
 
 #[test]
-fn constraint_member_is_counted_and_a_keypoint_is_not() {
+fn constraints_and_keypoints_are_counted_as_unread_relations() {
     let result = with_members(
         &XY,
         &[
@@ -272,7 +272,8 @@ fn constraint_member_is_counted_and_a_keypoint_is_not() {
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     let found = messages(&result, "sketch.relations-unread");
     assert_eq!(found.len(), 1);
-    assert!(found[0].starts_with("2 "), "{found:?}");
+    assert!(found[0].starts_with("3 "), "{found:?}");
+    assert!(found[0].contains("keypoints"), "{found:?}");
 }
 
 #[test]

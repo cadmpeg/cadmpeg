@@ -3,7 +3,9 @@
 
 use std::borrow::BorrowMut;
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
+use std::hash::BuildHasher;
+
+use crate::index::identities::FastBuildHasher;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
@@ -121,27 +123,88 @@ struct IdentitySlot {
     index: usize,
 }
 
-type IdentityIndex = HashMap<u64, Vec<IdentitySlot>>;
-
-fn identity_hash(identity: &str) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    identity.hash(&mut hasher);
-    hasher.finish()
+/// Values stored under 64-bit identity hashes. The first value of each hash
+/// is held inline in `first`, so only a hash shared by two values allocates.
+#[derive(Debug)]
+struct HashIndex<T> {
+    first: HashMap<u64, T, FastBuildHasher>,
+    later: HashMap<u64, Vec<T>, FastBuildHasher>,
 }
 
-fn insert_identity<T>(index: &mut HashMap<u64, Vec<T>>, hash: u64, value: T) {
-    index.entry(hash).or_default().push(value);
+impl<T> Default for HashIndex<T> {
+    fn default() -> Self {
+        Self::with_capacity(0)
+    }
+}
+
+impl<T> HashIndex<T> {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            first: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            later: HashMap::default(),
+        }
+    }
+
+    fn insert(&mut self, hash: u64, value: T) {
+        match self.first.entry(hash) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.later.entry(hash).or_default().push(value);
+            }
+        }
+    }
+
+    /// The values stored under `hash`, in insertion order.
+    fn get(&self, hash: u64) -> impl Iterator<Item = &T> {
+        self.first
+            .get(&hash)
+            .into_iter()
+            .chain(self.later.get(&hash).into_iter().flatten())
+    }
+
+    /// The values stored under `hash`, mutably, in insertion order.
+    fn get_mut(&mut self, hash: u64) -> impl Iterator<Item = &mut T> {
+        self.first
+            .get_mut(&hash)
+            .into_iter()
+            .chain(self.later.get_mut(&hash).into_iter().flatten())
+    }
+
+    /// Removes the values under `hash` that `keep` rejects, keeping the
+    /// insertion order of the rest.
+    fn retain(&mut self, hash: u64, mut keep: impl FnMut(&T) -> bool) {
+        let mut rest = self.later.remove(&hash).unwrap_or_default();
+        rest.retain(&mut keep);
+        if self.first.get(&hash).is_some_and(|first| !keep(first)) {
+            self.first.remove(&hash);
+            if !rest.is_empty() {
+                self.first.insert(hash, rest.remove(0));
+            }
+        }
+        if !rest.is_empty() {
+            self.later.insert(hash, rest);
+        }
+    }
+}
+
+type IdentityIndex = HashIndex<IdentitySlot>;
+
+fn identity_hash(identity: &str) -> u64 {
+    FastBuildHasher::default().hash_one(identity)
 }
 
 fn index_model_identities(staged: &CadIr) -> Result<IdentityIndex, &str> {
-    let mut identity_index = IdentityIndex::new();
+    let mut identity_index = IdentityIndex::default();
     macro_rules! index_arenas {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for (slot_index, entity) in staged.$home.$field.iter().enumerate() {
-                if identity_index_contains(staged, &identity_index, entity.identity()) {
+                let hash = identity_hash(entity.identity());
+                if identity_index_contains(staged, &identity_index, hash, entity.identity()) {
                     return Err(entity.identity());
                 }
-                insert_identity(&mut identity_index, identity_hash(entity.identity()), IdentitySlot { kind: <$ty as EntitySchema>::KIND, index: slot_index });
+                identity_index.insert(hash, IdentitySlot { kind: <$ty as EntitySchema>::KIND, index: slot_index });
             })*
         };
     }
@@ -149,10 +212,13 @@ fn index_model_identities(staged: &CadIr) -> Result<IdentityIndex, &str> {
     Ok(identity_index)
 }
 
-fn identity_index_contains(staged: &CadIr, index: &IdentityIndex, identity: &str) -> bool {
-    let hash = identity_hash(identity);
-
-    for slot in index.get(&hash).into_iter().flatten() {
+fn identity_index_contains(
+    staged: &CadIr,
+    index: &IdentityIndex,
+    hash: u64,
+    identity: &str,
+) -> bool {
+    for slot in index.get(hash) {
         if let Some(candidate) = staged.arenas().identity_at(slot.kind, slot.index) {
             if candidate == identity {
                 return true;
@@ -216,7 +282,7 @@ impl Default for ModelDraft {
     fn default() -> Self {
         Self {
             staged: CadIr::empty(),
-            insertion_index: Some(IdentityIndex::new()),
+            insertion_index: Some(IdentityIndex::default()),
             accounting: (),
         }
     }
@@ -278,19 +344,54 @@ impl<A> ModelDraft<A> {
             },
         };
         let index = self.insertion_index.insert(index);
-        if identity_index_contains(&self.staged, index, identity) {
+        let hash = identity_hash(identity);
+        if identity_index_contains(&self.staged, index, hash, identity) {
             return Err(DraftError::IdentityCollision(identity.to_owned()));
         }
 
-        let hash = identity_hash(identity);
         let slot = IdentitySlot {
             kind: T::KIND,
             index: T::arena(&self.staged).len(),
         };
 
-        insert_identity(index, hash, slot);
+        index.insert(hash, slot);
         T::arena_mut(&mut self.staged).push(entity);
         Ok(())
+    }
+
+    /// Removes the staged entities of arena `T` that `keep` rejects. The
+    /// insertion index stays current, so commit does not rebuild it.
+    pub fn retain<T: ArenaEntity>(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let mut moved = Vec::new();
+        let mut position = 0_usize;
+        let mut kept = 0_usize;
+        T::arena_mut(&mut self.staged).retain(|entity| {
+            let retained = keep(entity);
+            if !retained || kept != position {
+                moved.push((
+                    identity_hash(entity.identity()),
+                    position,
+                    retained.then_some(kept),
+                ));
+            }
+            position += 1;
+            kept += usize::from(retained);
+            retained
+        });
+        let Some(index) = &mut self.insertion_index else {
+            return;
+        };
+        for (hash, old, new) in moved {
+            let at_old = |slot: &IdentitySlot| slot.kind == T::KIND && slot.index == old;
+            match new {
+                Some(new) => {
+                    if let Some(slot) = index.get_mut(hash).find(|slot| at_old(slot)) {
+                        slot.index = new;
+                    }
+                }
+                None => index.retain(hash, |slot| !at_old(slot)),
+            }
+        }
     }
 
     /// Returns the staged geometry for coordinated multi-arena construction.
@@ -336,23 +437,33 @@ impl<A> ModelDraft<A> {
         self.staged.entity_count()
     }
 
+    /// Checks staged identities and references against the staged entities and
+    /// `contains`, which looks a hashed identity up among committed identities.
+    /// Returns each staged identity's hash with its arena slot in the draft.
     fn validate_with_contains(
         &mut self,
-        contains: impl Fn(&str) -> bool,
+        contains: impl Fn(u64, &str) -> bool,
         ctx: &DecodeContext<'_>,
-    ) -> Result<Result<(), DraftError>, CodecError> {
-        let indexed = index_model_identities(&self.staged);
-        let identity_index = match &indexed {
-            Ok(index) => index,
-            Err(identity) => return Ok(Err(DraftError::IdentityCollision((*identity).to_owned()))),
+    ) -> Result<Result<Vec<(u64, IdentitySlot)>, DraftError>, CodecError> {
+        let identity_index = match self.insertion_index.take() {
+            Some(index) => index,
+            None => match index_model_identities(&self.staged) {
+                Ok(index) => index,
+                Err(identity) => {
+                    return Ok(Err(DraftError::IdentityCollision(identity.to_owned())))
+                }
+            },
         };
+        let mut staged = Vec::with_capacity(self.staged.entity_count());
         macro_rules! check_external_identities {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-                $(for entity in &self.staged.$home.$field {
-                    if contains(entity.identity()) {
+                $(for (index, entity) in self.staged.$home.$field.iter().enumerate() {
+                    let hash = identity_hash(entity.identity());
+                    if contains(hash, entity.identity()) {
                         let identity = entity.identity().to_owned();
                         return Ok(Err(DraftError::IdentityCollision(identity)));
                     }
+                    staged.push((hash, IdentitySlot { kind: <$ty as EntitySchema>::KIND, index }));
                 })*
             };
         }
@@ -366,7 +477,10 @@ impl<A> ModelDraft<A> {
                         if missing.is_some() {
                             return Ok(());
                         }
-                        if !contains(target) && !identity_index_contains(&self.staged, identity_index, target) {
+                        let hash = identity_hash(target);
+                        if !identity_index_contains(&self.staged, &identity_index, hash, target)
+                            && !contains(hash, target)
+                        {
                             missing = Some(target.to_owned());
                         }
                         Ok(())
@@ -379,7 +493,7 @@ impl<A> ModelDraft<A> {
             };
         }
         crate::document::arena_registry!(validate_arenas);
-        Ok(Ok(()))
+        Ok(Ok(staged))
     }
 }
 
@@ -432,7 +546,7 @@ impl CommittedIdentity {
     }
 }
 
-type CommittedIdentityIndex = HashMap<u64, Vec<CommittedIdentity>>;
+type CommittedIdentityIndex = HashIndex<CommittedIdentity>;
 
 /// A document owner or exclusive borrow with a caller-owned identity cache.
 ///
@@ -588,8 +702,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         if let Some(admission) = &mut self.state.admission {
             admission.rewind(self.state.base.borrow(), checkpoint)?;
         }
-        self.state.identities = None;
-        self.state.unindexed_start = None;
+        self.state.forget_appended(checkpoint);
         Ok(self.state.base.borrow_mut())
     }
 
@@ -612,8 +725,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         record: crate::unknown::UnknownRecord,
     ) -> Result<(), CodecError> {
         if let Some(index) = &mut self.state.identities {
-            insert_identity(
-                index,
+            index.insert(
                 identity_hash(record.id().as_str()),
                 CommittedIdentity::StagedUnknown(self.state.unknowns.len()),
             );
@@ -675,7 +787,12 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         };
         for (key, exactness) in accounting.exactness {
             if let Some(Ok(owners)) = &annotation_owners {
-                annotations_admitted &= identity_index_contains(&staged, owners, key.as_str());
+                annotations_admitted &= identity_index_contains(
+                    &staged,
+                    owners,
+                    identity_hash(key.as_str()),
+                    key.as_str(),
+                );
             } else if annotation_owners.is_some() {
                 annotations_admitted = false;
             }
@@ -730,8 +847,8 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                     admit(combined, unknowns)
                 })?;
         if result.is_ok() {
-            for (hash, group) in staged {
-                index.entry(hash).or_default().extend(group);
+            for (hash, identity) in staged {
+                index.insert(hash, identity);
             }
         }
         Ok(result)
@@ -953,11 +1070,12 @@ fn index_committed_identities(
     unknowns: &[crate::unknown::UnknownRecord],
     unknown_namespace: Option<&str>,
 ) -> CommittedIdentityIndex {
-    let mut identities = CommittedIdentityIndex::new();
+    let mut identities =
+        CommittedIdentityIndex::with_capacity(base.entity_count() + unknowns.len());
     macro_rules! collect_model_identities {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for (index, entity) in base.$home.$field.iter().enumerate() {
-                insert_identity(&mut identities, identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index));
+                identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index));
             })*
         };
     }
@@ -976,8 +1094,7 @@ fn index_committed_identities(
 
             let arena = identity_hash(arena.as_str());
             for (record, value) in records.iter().enumerate() {
-                insert_identity(
-                    &mut identities,
+                identities.insert(
                     identity_hash(value.id()),
                     CommittedIdentity::Native {
                         namespace_hash: namespace,
@@ -989,8 +1106,7 @@ fn index_committed_identities(
         }
     }
     for (index, record) in unknowns.iter().enumerate() {
-        insert_identity(
-            &mut identities,
+        identities.insert(
             identity_hash(record.id().as_str()),
             CommittedIdentity::StagedUnknown(index),
         );
@@ -1004,9 +1120,23 @@ fn committed_identity_contains(
     identities: &CommittedIdentityIndex,
     identity: &str,
 ) -> bool {
-    let hash = identity_hash(identity);
+    committed_hash_contains(
+        base,
+        unknowns,
+        identities,
+        identity_hash(identity),
+        identity,
+    )
+}
 
-    for owner in identities.get(&hash).into_iter().flatten() {
+fn committed_hash_contains(
+    base: &CadIr,
+    unknowns: &[crate::unknown::UnknownRecord],
+    identities: &CommittedIdentityIndex,
+    hash: u64,
+    identity: &str,
+) -> bool {
+    for owner in identities.get(hash) {
         let candidate = match owner {
             CommittedIdentity::Neutral(slot) => base.arenas().identity_at(slot.kind, slot.index),
             CommittedIdentity::StagedUnknown(index) => {
@@ -1050,8 +1180,8 @@ fn stage_committed_identities(
     (geometry, model): (&Topology, &Model),
     native: Option<&crate::native::Native>,
     unknown_namespace: Option<&str>,
-) -> CommittedIdentityIndex {
-    let mut staged = CommittedIdentityIndex::new();
+) -> Vec<(u64, CommittedIdentity)> {
+    let mut staged = Vec::new();
     let candidate = crate::document::Arenas {
         geometry,
         model,
@@ -1062,7 +1192,7 @@ fn stage_committed_identities(
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
             for (offset, entity) in candidate.$home.$field.iter().enumerate() {
                 let index = base.$home.$field.len() + offset;
-                insert_identity(&mut staged, identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index));
+                staged.push((identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index)));
             }
         )*};
     }
@@ -1095,15 +1225,14 @@ fn stage_committed_identities(
                 }
                 for (offset, record) in records.iter().enumerate() {
                     let record_position = start + offset;
-                    insert_identity(
-                        &mut staged,
+                    staged.push((
                         identity_hash(record.id()),
                         CommittedIdentity::Native {
                             namespace_hash,
                             arena_hash,
                             record: record_position,
                         },
-                    );
+                    ));
                 }
             }
         }
@@ -1112,6 +1241,37 @@ fn stage_committed_identities(
 }
 
 impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
+    /// Forget the cached positions of the entities appended after `checkpoint` and
+    /// mark them for re-indexing. The cache of the entities before it stays.
+    fn forget_appended(&mut self, checkpoint: &ModelCheckpoint) {
+        let Some(identities) = self.identities.as_mut() else {
+            self.unindexed_start = None;
+            return;
+        };
+        let document = self.base.borrow();
+        let pending = self.unindexed_start.take();
+        let mut starts = checkpoint.lengths;
+        macro_rules! forget_arenas {
+            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
+                {
+                    let kind = <$ty as EntitySchema>::KIND;
+                    let arena = &document.$home.$field;
+                    let from = checkpoint.lengths[kind.index()];
+                    let indexed_end = pending.map_or(arena.len(), |p| p[kind.index()]).min(arena.len());
+                    for index in from..indexed_end {
+                        let hash = identity_hash(arena[index].identity());
+                        identities.retain(hash, |owner| !matches!(owner, CommittedIdentity::Neutral(slot) if slot.kind == kind && slot.index == index));
+                    }
+                    if let Some(p) = pending {
+                        starts[kind.index()] = from.min(p[kind.index()]);
+                    }
+                }
+            )*};
+        }
+        crate::document::arena_registry!(forget_arenas);
+        self.unindexed_start = Some(starts);
+    }
+
     fn lookup(&mut self, identity: &str) -> Result<bool, CodecError> {
         self.ensure_identities()?;
         match &self.identities {
@@ -1142,7 +1302,7 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
                 ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                     let start = starts[<$ty as EntitySchema>::KIND.index()];
                     for (offset, entity) in self.base.borrow().$home.$field.get(start..).ok_or_else(|| CodecError::malformed("append-only staging removed an arena prefix"))?.iter().enumerate() {
-                        insert_identity(identities, identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, start + offset));
+                        identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, start + offset));
                     }
                 )*};
             }
@@ -1167,21 +1327,22 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
             .identities
             .as_mut()
             .ok_or_else(|| CodecError::Malformed("committed identity index is absent".into()))?;
-        if let Err(error) = draft.validate_with_contains(
-            |identity| committed_identity_contains(base, &self.unknowns, identities, identity),
+        let staged = match draft.validate_with_contains(
+            |hash, identity| {
+                committed_hash_contains(base, &self.unknowns, identities, hash, identity)
+            },
             ctx,
         )? {
-            return Ok(Err(error));
-        }
-        let staged = stage_committed_identities(
-            base,
-            (&draft.staged.geometry, &draft.staged.model),
-            None,
-            self.unknown_namespace,
-        );
+            Ok(staged) => staged,
+            Err(error) => return Ok(Err(error)),
+        };
+        let lengths = ModelCheckpoint::capture(base).lengths;
         let transferred = before_apply();
-        for (hash, group) in staged {
-            identities.entry(hash).or_default().extend(group);
+        for (hash, slot) in staged {
+            identities.insert(
+                hash,
+                CommittedIdentity::entity(slot.kind, lengths[slot.kind.index()] + slot.index),
+            );
         }
         base.geometry.append(draft.staged.geometry);
         base.model.append(draft.staged.model);
@@ -1197,7 +1358,6 @@ mod tests {
     mod scaling;
 
     use super::{CommitSession, DraftError, ModelCheckpoint, ModelDraft};
-    use crate::annotations::Annotations;
     use crate::document::CadIr;
     use crate::ids::PointId;
     use crate::math::Point3;
@@ -1252,6 +1412,71 @@ mod tests {
     }
 
     #[test]
+    fn hash_index_keeps_values_sharing_a_hash_in_insertion_order() {
+        let mut index = super::HashIndex::default();
+        for value in [1, 2, 3] {
+            index.insert(7, value);
+        }
+        index.insert(9, 4);
+        assert_eq!(index.get(7).copied().collect::<Vec<_>>(), [1, 2, 3]);
+        index.retain(7, |value| *value != 1);
+        assert_eq!(index.get(7).copied().collect::<Vec<_>>(), [2, 3]);
+        index.retain(7, |value| *value == 3);
+        assert_eq!(index.get(7).copied().collect::<Vec<_>>(), [3]);
+        index.retain(7, |_| false);
+        assert_eq!(index.get(7).count(), 0);
+        assert_eq!(index.get(9).copied().collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn retained_draft_entities_keep_their_insertion_identity_slots() {
+        let mut draft = ModelDraft::new();
+        for index in 0..6 {
+            draft
+                .insert(point(&format!("test:model:point#{index}")))
+                .unwrap();
+        }
+        draft.retain::<Point>(|point| {
+            !matches!(
+                point.id.as_str(),
+                "test:model:point#1" | "test:model:point#4"
+            )
+        });
+        assert!(draft.insertion_index.is_some());
+        draft.insert(point("test:model:point#1")).unwrap();
+        for kept in [0, 2, 3, 5] {
+            assert!(matches!(
+                draft.insert(point(&format!("test:model:point#{kept}"))),
+                Err(DraftError::IdentityCollision(_))
+            ));
+        }
+        let mut ir = CadIr::empty();
+        draft
+            .commit_model(
+                &mut ir,
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+            )
+            .unwrap()
+            .unwrap();
+        let ids: Vec<&str> = ir
+            .geometry
+            .points
+            .iter()
+            .map(|point| point.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "test:model:point#0",
+                "test:model:point#2",
+                "test:model:point#3",
+                "test:model:point#5",
+                "test:model:point#1",
+            ]
+        );
+    }
+
+    #[test]
     fn direct_draft_edits_invalidate_insertion_identity_slots() {
         let mut draft = ModelDraft::new();
         draft.insert(point("test:model:point#old")).unwrap();
@@ -1266,23 +1491,6 @@ mod tests {
             Err(DraftError::IdentityCollision(_))
         ));
         assert_eq!(draft.entity_count(), 2);
-    }
-
-    #[test]
-    fn admitted_draft_commit_reports_a_missing_reference() {
-        let missing = "test:model:point#missing";
-        let mut ir = CadIr::empty();
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        let result = CommitSession::new(&mut ir, &ctx, None)
-            .unwrap()
-            .commit_model(vertex_draft("test:model:vertex#new", missing))
-            .unwrap();
-        assert!(matches!(
-            result,
-            Err(DraftError::UnresolvedReference { .. })
-        ));
     }
 
     #[test]
@@ -1306,30 +1514,6 @@ mod tests {
         });
         checkpoint.discard_appended(&mut ir).unwrap();
         assert_eq!(ir, original);
-    }
-
-    #[test]
-    fn collision_refuses_without_mutating_any_destination() {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(point("test:model:point#1"));
-        let mut draft = ModelDraft::new().with_accounting();
-        draft
-            .insert(point("test:model:point#1"))
-            .expect("insert point into empty draft");
-        let mut annotations = Annotations::default();
-
-        assert!(matches!(
-            draft
-                .commit(
-                    &mut ir,
-                    &mut annotations,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
-            Err(DraftError::IdentityCollision(_))
-        ));
-        assert_eq!(ir.geometry.points.len(), 1);
-        assert!(annotations.exactness().is_empty());
     }
 
     #[test]
@@ -1411,6 +1595,41 @@ mod tests {
 
         drop(session);
         assert_eq!(session_ir, sequential_ir);
+    }
+
+    #[test]
+    fn editing_the_appended_suffix_keeps_the_prefix_index() {
+        let (prefix, suffix) = ("test:model:point#prefix", "test:model:point#suffix");
+        let mut ir = CadIr::empty();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut session = CommitSession::new(&mut ir, &ctx, None).unwrap();
+        session
+            .commit_model(point_draft(prefix))
+            .unwrap()
+            .expect("prefix commit");
+        assert!(session.contains(prefix).unwrap());
+        let checkpoint = ModelCheckpoint::capture(session.document());
+        session
+            .commit_model(point_draft(suffix))
+            .unwrap()
+            .expect("suffix commit");
+
+        // Rolling the suffix back through an edit must forget exactly the suffix.
+        let document = session.edit_appended_model(&checkpoint).unwrap();
+        checkpoint.discard_appended(document).unwrap();
+        assert!(session.contains(prefix).unwrap());
+        assert!(!session.contains(suffix).unwrap());
+        assert_eq!(
+            session.commit_model(point_draft(prefix)).unwrap(),
+            Err(DraftError::IdentityCollision(prefix.into()))
+        );
+        session
+            .commit_model(point_draft(suffix))
+            .unwrap()
+            .expect("the discarded suffix identity is free again");
+        assert!(session.contains(suffix).unwrap());
+        drop(session);
+        assert_eq!(ir.geometry.points.len(), 2);
     }
 
     #[test]

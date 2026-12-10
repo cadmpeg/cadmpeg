@@ -8,13 +8,13 @@
 
 **Need.** Establish the site-to-partition reference and the saved delta-state selector.
 
-### DR-1011. Governing versions and length units
+### DR-1011. Governing versions
 
-**Question.** Which outer version fields govern document streams, and which field declares document display units?
+**Question.** Which outer version fields govern document streams?
 
-**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar. Kernel geometry uses metres, which the reader converts to CADIR millimetres.
+**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar.
 
-**Need.** Establish the outer version record fields, version admission rules, and display-unit declaration.
+**Need.** Save a part after a change to the document version setting. Compare the outer version record fields and the document stream forms to establish version admission rules.
 
 ### DR-1013. Intersection direction without a chart
 
@@ -32,13 +32,13 @@
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
-### DR-1015. Feature suppression, rollback and folders
+### DR-1017. Group feature kind and feature operands
 
-**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
+**Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where do swept, lofted, hole, round, chamfer and thin-wall features store their operands?
 
-**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
+**Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
+**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 ### DR-1097. Body role values and the position of body records
 
@@ -195,3 +195,11 @@ width separately. Read the complete primary and secondary sequences, their
 selector bytes, and the referenced style objects across all clusters. Change
 only spline closure, then rational weights, and compare pole, knot and tail
 fields. Use separate views with repeated geometry to compare ownership routes.
+
+### DR-1258. Type declaration relation word
+
+**Question.** Which class relationship does the finite declaration relation word select?
+
+**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three. In assembly documents the word is finite on the `JAsmRefPlane` and `ReferencePlaneObject` declarations once the document holds a user reference plane, and `0xFFFF` before; a second plane, another template or an added face style leaves it unchanged. Its value there equals the index of the `Style Manager` declaration. That declaration has the same index in documents from every assembly and weldment template of one release, so the saves do not separate a declaration index from a fixed code.
+
+**Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index.

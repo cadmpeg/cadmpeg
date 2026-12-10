@@ -226,8 +226,9 @@ pub(crate) struct CompoundStream {
 pub(crate) struct ContainerScan<'a> {
     /// Complete source image for exact passthrough writing.
     pub(crate) source_image: &'a [u8],
-    /// Big-endian outer version word.
-    pub(crate) version: u32,
+    /// Big-endian outer version word of a native envelope; a compound file
+    /// has none.
+    pub(crate) version: Option<u32>,
     /// CRC-validated compressed blocks, in file order.
     pub(crate) blocks: Vec<Block>,
     /// Tail directory entries, in file order.
@@ -430,7 +431,7 @@ pub(crate) fn looks_like_sldprt(
 fn completed_scan<'a>(
     ctx: &DecodeContext<'_>,
     source_image: &'a [u8],
-    version: u32,
+    version: Option<u32>,
     native: NativeMarkers,
     compound: CompoundStreams,
 ) -> Result<ContainerScan<'a>, CodecError> {
@@ -691,7 +692,7 @@ pub(crate) fn scan<'a>(
 ) -> Result<ContainerScan<'a>, CodecError> {
     if root.window().starts_with(&COMPOUND_FILE_MAGIC) {
         let compound = compound_streams(ctx, root)?;
-        return completed_scan(ctx, root.window(), 0, NativeMarkers::default(), compound);
+        return completed_scan(ctx, root.window(), None, NativeMarkers::default(), compound);
     }
     let bytes = root.window();
     let mut envelope = root;
@@ -702,7 +703,13 @@ pub(crate) fn scan<'a>(
     let _ = header.req_take(outer_hdr::VERSION)?;
     let version = header.req_u32_be()?;
     let native = walk_native_markers(ctx, root)?;
-    completed_scan(ctx, bytes, version, native, CompoundStreams::default())
+    completed_scan(
+        ctx,
+        bytes,
+        Some(version),
+        native,
+        CompoundStreams::default(),
+    )
 }
 
 /// The streams of a CFB envelope, the streams given up, and the
@@ -1172,10 +1179,12 @@ pub(crate) fn notes(scan: &ContainerScan<'_>) -> Vec<String> {
     } else {
         format!(" read and {given_up_streams} given up")
     };
+    let version = scan
+        .version
+        .map_or_else(|| "none".to_owned(), |word| format!("0x{word:08x}"));
     notes.push(format!(
-        "outer version word: 0x{:08x}; {} CRC-validated block(s), {} tail-directory \
+        "outer version word: {version}; {} CRC-validated block(s), {} tail-directory \
              entry/entries, {} cache-cell(s), {} compound stream(s){given_up_streams}",
-        scan.version,
         scan.blocks.len(),
         scan.directory.len(),
         scan.cache_cells.len(),
@@ -1723,6 +1732,40 @@ pub(crate) fn solidworks_envelope<'a>(
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
+}
+
+/// Prefix of the storage name that carries the writer's version number.
+const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
+
+/// Read decimal version tokens from read and given-up section names.
+pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
+    scan.sections()
+        .filter_map(Section::name)
+        .chain(
+            scan.given_up
+                .iter()
+                .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
+                .filter_map(|part| part.name()),
+        )
+        .filter_map(|name| {
+            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
+            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
+            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+                .then_some((name, version))
+        })
+        .collect()
+}
+
+/// Select the first storage version when all tokens select one usable row.
+pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    let versions = storage_sw_versions(scan);
+    let first = versions.first()?.1;
+    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
+    (row != crate::dialect::SldprtDialect::Unknown
+        && versions.iter().all(|(_, version)| {
+            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
+        }))
+    .then_some(first)
 }
 
 #[cfg(test)]

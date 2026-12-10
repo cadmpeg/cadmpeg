@@ -92,12 +92,15 @@ pub(crate) struct Outcome {
     pub(crate) unlinked: usize,
 }
 
-/// The decoded geometry of a state and the source records it references.
+/// The decoded geometry of a state, the source records it references, and
+/// the helix records whose axis its decode states because they store the
+/// zero vector.
 #[derive(Debug, Default)]
 pub(crate) struct StateRecords {
     pub(crate) geometry: Topology,
     pub(crate) unknowns: Vec<UnknownRecord>,
     pub(crate) provenance: Vec<AnnotationRecord>,
+    pub(crate) helix_axes_assumed: usize,
 }
 
 /// The history bodies of a part.
@@ -313,12 +316,8 @@ pub(crate) fn build(
                         cadmpeg_asm::asm_format!("inventor"),
                     )?;
                     let unknowns = std::mem::take(&mut brep.unknowns);
-                    let ids: HashSet<_> =
-                        unknowns.iter().map(|record| record.id().as_str()).collect();
-                    let provenance = std::mem::take(&mut brep.annotation_records)
-                        .into_iter()
-                        .filter(|record| ids.contains(record.id.as_str()))
-                        .collect();
+                    let provenance = std::mem::take(&mut brep.annotation_records);
+                    let helix_axes_assumed = brep.stats.helix_axes_assumed;
                     let state = transfer_inspection(state_ctx, brep)?;
                     let candidates = indices
                         .iter()
@@ -339,6 +338,7 @@ pub(crate) fn build(
                         geometry: state.geometry,
                         unknowns,
                         provenance,
+                        helix_axes_assumed,
                     };
                     Ok((state, candidates))
                 })? {

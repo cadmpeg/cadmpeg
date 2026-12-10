@@ -279,13 +279,11 @@ source = "spec"
 anchor = "| 20 | `u16` `1` |"
 
 [[record.field]]
-name = "parent"
+name = "relation_word"
 offset = 22
 type = "u16"
-value = 0xFFFF
 source = "spec"
-anchor = "| 22 | `u16` parent declaration index; `0xFFFF` when absent |"
-note = "0xFFFF when absent, else the index of an earlier declaration."
+anchor = "| 22 | `u16` relation word |"
 
 [[record.field]]
 name = "metadata"
@@ -332,6 +330,71 @@ anchor = "`u16` value `V` at record offset 18"
 offset = 20
 size = 6
 note = "§3.2 states no field after the value."
+
+[[record]]
+name = "part_feature_object"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.3"
+anchor = "The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word."
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "state"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word."
+
+[[record]]
+name = "group_feature_object"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.3"
+anchor = "The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed\nstate."
+size = 16
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.gap]]
+offset = 8
+size = 4
+note = "§4.3 states no field before the suppressed state."
+
+[[record.field]]
+name = "suppressed"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed\nstate."
+
+[[record]]
+name = "folder_object"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.3"
+anchor = "A `CLSID_JMFeatureGroup` object lists the features of one folder."
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "member_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "The `u32`\nat object offset 8 is the member count `c`."
 
 [[record]]
 name = "profile"

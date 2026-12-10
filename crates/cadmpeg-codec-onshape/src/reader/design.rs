@@ -46,6 +46,7 @@ mod sketches;
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
+    Frozen(Value),
     Thin(Box<Thin>),
     Plane(OffsetPlane),
     Variable,
@@ -128,7 +129,7 @@ impl<'a> Source<'a> {
             dependencies: BTreeMap::new(),
         };
         for &(key, _, dimension) in quantity_roles(record) {
-            let Ok(row) = features::parameter(record, key) else {
+            let Ok(row) = features::parameter(record, source.hole_key(key)) else {
                 continue;
             };
             if !source.quantity_active(key) {
@@ -159,11 +160,25 @@ impl<'a> Source<'a> {
                     "extrude"
                         | "revolve"
                         | "sweep"
+                        | "loft"
                         | "fillet"
                         | "chamfer"
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "moveFace"
+                        | "split"
+                        | "splitPart"
+                        | "deleteFace"
+                        | "linearPattern"
+                        | "circularPattern"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
                         | "offsetSurface"
                         | "extendSurface"
                         | "fill"
@@ -221,13 +236,44 @@ impl<'a> Source<'a> {
         options::stored(super::rows(self.record, "parameters").unwrap_or_default())
     }
 
-    fn peek_tag(&self, key: &str) -> Option<&str> {
-        features::value(self.record, key)
+    fn hole_key(&self, key: &'static str) -> &'static str {
+        if self.kind() != Some("hole")
+            || !(features::enabled(self.record, "isV2") == Ok(true)
+                || features::value(self.record, "holeVersion") == Some("V3"))
+        {
+            return key;
+        }
+        let versioned = match key {
+            "style" => "styleV2",
+            "endStyle" => "endStyleV2",
+            "holeDiameter" => "holeDiameterV2",
+            "tapDrillDiameter" => "tapDrillDiameterV2",
+            "majorDiameter" => "majorDiameterV2",
+            "cBoreDiameter" => "cBoreDiameterV2",
+            "cBoreDepth" => "cBoreDepthV2",
+            "cSinkDiameter" => "cSinkDiameterV2",
+            "cSinkAngle" => "cSinkAngleV2",
+            "holeDepth" => "holeDepthV2",
+            "tipAngle" => "tipAngleV2",
+            "depthToTip" => "depthToTipV2",
+            "tappedDepth" => "tappedDepthV2",
+            "isTappedThrough" => "isTappedThroughV2",
+            _ => return key,
+        };
+        if features::parameter(self.record, versioned).is_ok() {
+            versioned
+        } else {
+            key
+        }
+    }
+
+    fn peek_tag(&self, key: &'static str) -> Option<&str> {
+        features::value(self.record, self.hole_key(key))
     }
 
     fn tag(&self, key: &'static str) -> Option<&str> {
         let value = self.peek_tag(key)?;
-        self.usage.account(&[key]);
+        self.usage.account(&[self.hole_key(key)]);
         Some(value)
     }
 
@@ -236,19 +282,19 @@ impl<'a> Source<'a> {
             && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
     }
 
-    fn peek_flag(&self, key: &str) -> Reading<bool> {
-        features::enabled(self.record, key)
+    fn peek_flag(&self, key: &'static str) -> Reading<bool> {
+        features::enabled(self.record, self.hole_key(key))
     }
 
     fn flag(&self, key: &'static str) -> Reading<bool> {
         let value = self.peek_flag(key)?;
-        self.usage.account(&[key]);
+        self.usage.account(&[self.hole_key(key)]);
         Ok(value)
     }
 
     fn quantity<Q>(&self, key: &'static str, convert: impl FnOnce(f64) -> Option<Q>) -> Reading<Q> {
         let value = self.quantity_value(key, convert)?;
-        self.usage.account(&[key]);
+        self.usage.account(&[self.hole_key(key)]);
         Ok(value)
     }
 
@@ -257,6 +303,7 @@ impl<'a> Source<'a> {
         key: &'static str,
         convert: impl FnOnce(f64) -> Option<Q>,
     ) -> Reading<Q> {
+        self.usage.account(&[self.hole_key(key)]);
         self.quantities
             .get(key)
             .copied()
@@ -273,8 +320,13 @@ impl<'a> Source<'a> {
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Length, Scalar};
+    use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
+        Some("helix") => &[
+            ("revolutions", "Turns", Count),
+            ("helicalPitch", "Pitch", Length),
+            ("height", "Height", Length),
+        ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
             ("thickness", "MidplaneThickness", Length),
@@ -314,6 +366,48 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("sheetMetalStart") => &[
+            ("thickness", "Thickness", Length),
+            ("radius", "Radius", Length),
+            ("kFactor", "KFactor", Scalar),
+            ("minimalClearance", "MinimalClearance", Length),
+            ("depth", "AlongDistance", Length),
+            ("secondDirectionDepth", "AgainstDistance", Length),
+        ],
+        Some("sheetMetalFlange") => &[
+            ("distance", "Distance", Length),
+            ("bendAngle", "Angle", Angle),
+            ("bendRadius", "Radius", Length),
+        ],
+        Some("sheetMetalHem") => &[
+            ("length", "Length", Length),
+            ("innerRadius", "Radius", Length),
+            ("tipGap", "Gap", Length),
+            ("angle", "Angle", Angle),
+        ],
+        Some("moveFace") => &[
+            ("offsetDistance", "OffsetDistance", Length),
+            ("translationDistance", "TranslationDistance", Length),
+            ("angle", "Angle", Angle),
+        ],
+        Some("linearPattern") => &[
+            ("distance", "Distance", Length),
+            ("distanceTwo", "SecondDistance", Length),
+            ("instanceCount", "Count", Count),
+            ("instanceCountTwo", "SecondCount", Count),
+        ],
+        Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
+        Some("transform") => &[
+            ("dx", "TranslationX", Length),
+            ("dy", "TranslationY", Length),
+            ("dz", "TranslationZ", Length),
+            ("angle", "AlongAngle", Angle),
+        ],
+        Some("thicken") => &[
+            ("thickness", "MidplaneThickness", Length),
+            ("thickness1", "FirstWallThickness", Length),
+            ("thickness2", "SecondWallThickness", Length),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
         Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
@@ -332,6 +426,11 @@ impl Source<'_> {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
         match (self.kind(), key) {
+            (Some("moveFace"), "offsetDistance") => {
+                tag("moveFaceType").unwrap_or("OFFSET") == "OFFSET"
+            }
+            (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
+            (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
             (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
@@ -376,15 +475,28 @@ impl Source<'_> {
             }
             (Some("hole"), "majorDiameter" | "tapDrillDiameter") => {
                 features::tapped_standard(self.record)
+                    || features::parameter(self.record, "isoHoleTableEx")
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped")
             }
             (Some("hole"), "holeDiameter") => {
-                !features::tapped_standard(self.record)
-                    || features::parameter(self.record, "tapDrillDiameter").is_err()
+                !(features::tapped_standard(self.record)
+                    || features::parameter(self.record, "isoHoleTableEx")
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                    || features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_err()
             }
             (Some("hole"), "tappedDepth") => {
-                features::tapped_standard(self.record)
-                    && features::tap_through(self.record) != Ok(true)
+                (features::tapped_standard(self.record)
+                    || features::parameter(self.record, "isoHoleTableEx")
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                    && !(matches!(tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
+                        && flag("isTappedThrough"))
             }
+            (Some("transform"), "dx" | "dy" | "dz") => {
+                tag("transformType") == Some("TRANSLATION_3D")
+            }
+            (Some("transform"), "angle") => tag("transformType") == Some("ROTATION"),
+            (Some("thicken"), "thickness") => flag("midplane"),
+            (Some("thicken"), "thickness1" | "thickness2") => !flag("midplane"),
             (Some("sweep"), "scaleFactor") => flag("hasScale"),
             (Some("sweep"), "turns" | "angle" | "pitch") => {
                 flag("hasTwist")
@@ -439,14 +551,14 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
 /// # Errors
 ///
 /// A resource refusal, or a design record the IR refuses.
-pub(super) fn project(
+pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     notes: &mut Vec<LossNote>,
     bar: &RollbackBar,
-    sources: &Sources<'_>,
+    sources: &Sources<'a>,
     history: &History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<Vec<(String, String)>, CodecError> {
     let mut thin_refused = Vec::new();
     if sources.features.is_empty() {
@@ -469,6 +581,14 @@ pub(super) fn project(
         );
     }
     let definition = owner(ctx, ir)?;
+    for source in &sources.features {
+        if source.kind() == Some("sheetMetalStart") {
+            ir.design.sheet_metal_rules.push(
+                operation::sheet_metal::rule(source, definition.clone())
+                    .map_err(|reason| malformed(reason.to_string()))?,
+            );
+        }
+    }
     let stated_sketches: BTreeSet<&str> = ir
         .design
         .sketches
@@ -501,14 +621,17 @@ pub(super) fn project(
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(sources.features.len());
     let mut preceding = BTreeSet::new();
+    let mut seeds = BTreeSet::new();
     for source in &sources.features {
         let name = source.name.as_str();
         let feature = FeatureId::mint(source.id.as_str())
             .map_err(|_| malformed("the feature id is not an id".to_owned()))?;
         let context = operation::Context {
+            sources,
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,
+            seeds: &seeds,
             owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
@@ -537,8 +660,8 @@ pub(super) fn project(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
-                if let Some(assumed) = assumed {
-                    note(notes, OnshapeLossCode::ChamferSideAssumed, name, assumed);
+                if let Some((code, assumed)) = assumed {
+                    note(notes, code, name, assumed);
                 }
                 operation
             }
@@ -582,6 +705,9 @@ pub(super) fn project(
         }
         if let FeatureOperation::Sketch(sketch) = &operation {
             preceding.insert(sketch.as_str().to_owned());
+        }
+        if projected && source.suppressed != Some(true) {
+            seeds.insert(source.id.clone());
         }
         let typed_operation = !matches!(
             operation,

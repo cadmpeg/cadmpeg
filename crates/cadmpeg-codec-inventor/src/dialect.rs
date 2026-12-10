@@ -50,7 +50,8 @@
 //!
 //! `database::parse_database`, `database::parse_registry`,
 //! `database::parse_revisions`, and `rse::parse_meta_stream` apply the schema-31
-//! and version-8 grammars to every stream, whatever it declared. A stream those
+//! and version-8 grammars to every stream, with the band rules of schemas 26
+//! and 30 and metadata version 5 where the stream declares them. A stream those
 //! grammars cannot frame degrades to `DatabaseState::Unframed` /
 //! `DatabaseState::Unreadable`, `ParsedState::Unavailable`, or
 //! `SegmentMetaState::Malformed` with its own issue record, which is a

@@ -5,31 +5,40 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Bore, Chamfer, ChamferMeasure, ChamferSet, ChamferSize, Cone, DepthTo, Fillet,
-    FilletProfile, FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead, HolePositions,
-    HoleShape, ShellFeature, StandardSize, ThreadLength, ThreadSpec,
+    Along, BlendControls, Bore, Chamfer, ChamferMeasure, ChamferSet, ChamferSize, Cone, DepthTo,
+    Fillet, FilletProfile, FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
+    HolePositions, HoleShape, ShellFeature, StandardSize, StationAt, Stations, ThreadLength,
+    ThreadSpec, ValueStation,
 };
-use cadmpeg_ir::design::ops::shared::Limit;
+use cadmpeg_ir::design::ops::shared::{Interpolation, Limit};
 use cadmpeg_ir::design::options::{
     Hand, NativeOption, NativeOptions, Targets, Thickness, WallSide,
 };
-use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::scalar::{InteriorAngle, Length, PositiveLength};
+use cadmpeg_ir::design::selection::{Anchor, Picked};
+use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
 
 use super::picks::{self, Mapping};
 use super::{bound, signed, Context};
 use crate::reader::design::Source;
+use crate::reader::expression;
 use crate::reader::features;
+use crate::reader::history::History;
+use crate::reader::query;
 use crate::reader::refusal::{Cause, Reading, Refusal};
 use crate::reader::topology::InputState;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The assumption a chamfer with two setbacks states: the first lies on
-/// the face whose loop runs along the edge's own direction (§6.4), swapped
-/// by the stored `oppositeDirection`.
+/// The assumption a sided chamfer states: with `oppositeDirection` false
+/// the first setback lies on the face whose loop runs along the edge's own
+/// direction.
 pub(super) const CHAMFER_SIDE: &str =
-    "the first chamfer setback is read on the face whose loop runs along the edge, swapped by oppositeDirection (ONSHAPE-013)";
+    "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
+
+/// The assumption a variable fillet states when an item names only one end
+/// of a selected edge: the other end takes the feature's `radius`.
+pub(super) const FILLET_END: &str =
+    "a variable fillet edge end that no vertexSettings item names takes the feature radius";
 
 fn controls() -> BlendControls {
     BlendControls {
@@ -44,31 +53,22 @@ fn controls() -> BlendControls {
     }
 }
 
-/// Refuse an edge selection of the blend `kind` that repeats an id, or that
-/// names an edge the loaded rollback state `input` does not hold.
-fn stored_edges(kind: &str, ids: &[&str], input: Option<&InputState>) -> Reading<()> {
-    let refuse = |reason: String| Refusal::new(Cause::Parameter("entities".into()), reason);
+/// Refuse an edge selection that repeats an id.
+fn stored_edges(ids: &[&str]) -> Reading<()> {
     let mut distinct = BTreeSet::new();
     if !ids.iter().all(|id| distinct.insert(*id)) {
-        return Err(refuse("a deterministic selection repeats an id".into()));
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            "a deterministic selection repeats an id",
+        ));
     }
-    let Some(state) = input else {
-        return Ok(());
-    };
-    let missing: Vec<_> = distinct
-        .into_iter()
-        .filter(|id| !state.edges.contains(*id))
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(refuse(format!(
-        "{kind} edges are absent at this feature's rollback index: {}",
-        missing.join(", ")
-    )))
+    Ok(())
 }
 
-pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+pub(super) fn fillet(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, bool)> {
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
         || source.tag("crossSection") != Some("CIRCULAR")
     {
@@ -115,7 +115,7 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
-    stored_edges("fillet", &ids, input.as_deref())?;
+    stored_edges(&ids)?;
     let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
         return Err(Refusal::new(
@@ -132,6 +132,28 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             false,
         )
     };
+    if source.peek_flag("isVariable") == Ok(true) {
+        if source
+            .peek_tag("blendControlType")
+            .is_some_and(|control| control != "RADIUS")
+        {
+            return Err(Refusal::new(
+                Cause::Parameter("blendControlType".to_owned()),
+                "blendControlType: a variable fillet is read for the radius control only",
+            ));
+        }
+        let default = length("radius", "Radius")?;
+        let (sets, filled) = variable_sets(source, &ids, seeds, input.as_deref(), &default)?;
+        return Ok((
+            FeatureOperation::Fillet(Box::new(Fillet {
+                sets,
+                controls: controls(),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+            filled,
+        ));
+    }
     let blend = source.peek_tag("blendControlType");
     let size = if blend == Some("WIDTH") {
         source.usage.account(&[
@@ -170,8 +192,223 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     } else {
         picks::selection(seeds)?
     };
-    Ok(FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![FilletSet::Edges {
+    Ok((
+        FeatureOperation::Fillet(Box::new(Fillet {
+            sets: vec![FilletSet::Edges {
+                edges,
+                section: FilletSection {
+                    size: Some(size),
+                    profile: Some(FilletProfile::Circular),
+                    weight: None,
+                },
+                spine: None,
+                hold: [None, None],
+            }],
+            controls: controls(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
+        false,
+    ))
+}
+
+/// The parameters a `vertexSettings` item states.
+const VERTEX_ITEM: [&str; 6] = [
+    "vertex",
+    "vertexRadius",
+    "vertexOtherRadius",
+    "variableMagnitude",
+    "variableRho",
+    "vertexFlipAsymmetric",
+];
+
+fn widen(radius: Dimension<PositiveLength>) -> Dimension<NonNegativeLength> {
+    match radius {
+        Dimension::Literal(value) => Dimension::Literal(NonNegativeLength::from(value)),
+        Dimension::Parameter(id) => Dimension::Parameter(id),
+        Dimension::Negated(id) => Dimension::Negated(id),
+    }
+}
+
+/// The vertex a `vertexSettings` item names, and its radius.
+fn vertex_setting(item: &Value) -> Reading<(&str, Dimension<NonNegativeLength>)> {
+    let refuse = |key: &str, reason: &str| Refusal::new(Cause::Parameter(key.to_owned()), reason);
+    for row in crate::reader::rows(item, "parameters")
+        .map_err(|reason| refuse("vertexSettings", &reason))?
+    {
+        if !row
+            .get("parameterId")
+            .and_then(Value::as_str)
+            .is_some_and(|key| VERTEX_ITEM.contains(&key))
+        {
+            return Err(refuse(
+                "vertexSettings",
+                "vertexSettings: an item states a parameter that the reader does not know",
+            ));
+        }
+    }
+    if features::enabled(item, "vertexFlipAsymmetric")? {
+        return Err(refuse(
+            "vertexFlipAsymmetric",
+            "vertexFlipAsymmetric: an asymmetric vertex radius is outside the circular variable form",
+        ));
+    }
+    let mut named = Vec::new();
+    for query in crate::reader::rows(features::parameter(item, "vertex")?, "queries")
+        .map_err(|reason| refuse("vertex", &reason))?
+    {
+        if query::needs_deterministic_ids(query) {
+            return Err(refuse("vertex", picks::UNREADABLE));
+        }
+        for id in crate::reader::rows(query, "deterministicIds")
+            .map_err(|reason| refuse("vertex", &reason))?
+        {
+            named.push(
+                id.as_str()
+                    .ok_or_else(|| refuse("vertex", "a selected id is not a string"))?,
+            );
+        }
+    }
+    let [vertex] = named.as_slice() else {
+        return Err(refuse("vertex", "an item does not name exactly one vertex"));
+    };
+    let row = features::parameter(item, "vertexRadius")?;
+    let value = match row.get("expression").and_then(Value::as_str) {
+        Some(text) if expression::literal(text) => {
+            expression::evaluate(text, expression::Dimension::Length, &History::default())
+                .ok()
+                .map(|evaluated| evaluated.value)
+        }
+        Some(_) => {
+            return Err(refuse(
+                "vertexRadius",
+                "vertexRadius: a vertex radius that states a formula is not projected",
+            ))
+        }
+        None => expression::stored(row, expression::Dimension::Length),
+    };
+    let radius = value.and_then(NonNegativeLength::new).ok_or_else(|| {
+        refuse(
+            "vertexRadius",
+            "vertexRadius has no resolved quantity in range",
+        )
+    })?;
+    Ok((vertex, Dimension::Literal(radius)))
+}
+
+/// The sets of a variable circular edge fillet: one for each edge, with the
+/// radius at each end that a `vertexSettings` item states or else `default`,
+/// and a linear law between the ends.
+fn variable_sets(
+    source: &Source<'_>,
+    ids: &[&str],
+    seeds: Vec<Picked>,
+    state: Option<&InputState>,
+    default: &Dimension<PositiveLength>,
+) -> Reading<(Vec<FilletSet>, bool)> {
+    let refuse = |key: &str, reason: &str| Refusal::new(Cause::Parameter(key.to_owned()), reason);
+    for (key, reason) in [
+        (
+            "isAsymmetric",
+            "isAsymmetric: an asymmetric variable fillet is outside the circular variable form",
+        ),
+        (
+            "smoothTransition",
+            "smoothTransition between vertex radii is outside the linear variable form",
+        ),
+        (
+            "tangentPropagation",
+            "tangentPropagation of a variable fillet is outside the per-edge variable form",
+        ),
+    ] {
+        if source.peek_flag(key)? {
+            return Err(refuse(key, reason));
+        }
+    }
+    if let Ok(row) = features::parameter(source.record, "pointOnEdgeSettings") {
+        match row.get("items") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(items)) if items.is_empty() => {}
+            _ => {
+                return Err(refuse(
+                    "pointOnEdgeSettings",
+                    "pointOnEdgeSettings: a radius at a point on an edge is outside the vertex variable form",
+                ))
+            }
+        }
+    }
+    let settings = match features::parameter(source.record, "vertexSettings") {
+        Ok(row) => {
+            crate::reader::rows(row, "items").map_err(|reason| refuse("vertexSettings", &reason))?
+        }
+        Err(_) => &[],
+    };
+    let mut ends: Vec<[Option<Dimension<NonNegativeLength>>; 2]> = vec![[None, None]; ids.len()];
+    let mut named = BTreeSet::new();
+    for item in settings {
+        let (vertex, radius) = vertex_setting(item)?;
+        if !named.insert(vertex) {
+            return Err(refuse("vertexSettings", "two items name one vertex"));
+        }
+        let mut matched = false;
+        for (edge, id) in ids.iter().enumerate() {
+            let stored = state
+                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
+                .and_then(|sample| sample.vertices.as_ref())
+                .ok_or_else(|| {
+                    refuse(
+                        "entities",
+                        "a selected edge has no two end vertices in the stored state",
+                    )
+                })?;
+            if stored[0] == stored[1] {
+                return Err(refuse("entities", "a selected edge has one end vertex"));
+            }
+            for (end, stored) in stored.iter().enumerate() {
+                if stored == vertex {
+                    ends[edge][end] = Some(radius.clone());
+                    matched = true;
+                }
+            }
+        }
+        if !matched {
+            return Err(refuse(
+                "vertexSettings",
+                "an item names a vertex that is not an end of a selected edge",
+            ));
+        }
+    }
+    let tangent_stated = features::parameter(source.record, "tangentPropagation").is_ok();
+    let mut sets = Vec::new();
+    let mut filled = false;
+    for (seed, [start, end]) in seeds.into_iter().zip(ends) {
+        let edges = if tangent_stated {
+            picks::blend(vec![seed.clone()], false, Vec::new())?
+        } else {
+            picks::selection(vec![seed.clone()])?
+        };
+        let size = if start.is_none() && end.is_none() {
+            FilletSize::Radius(default.clone())
+        } else {
+            filled |= start.is_none() || end.is_none();
+            let station = |fraction: f64, radius: Option<Dimension<NonNegativeLength>>| {
+                Ok::<_, Refusal>(ValueStation {
+                    at: StationAt::Parameter {
+                        along: Along::Edge(picks::selection(vec![seed.clone()])?),
+                        fraction: Some(Dimension::Literal(
+                            Fraction::new(fraction).ok_or("a station fraction is out of range")?,
+                        )),
+                    },
+                    value: Some(radius.unwrap_or_else(|| widen(default.clone()))),
+                })
+            };
+            FilletSize::Variable(Stations {
+                points: vec![station(0.0, start)?, station(1.0, end)?],
+                law: Some(Interpolation::Linear),
+                chain_start: None,
+            })
+        };
+        sets.push(FilletSet::Edges {
             edges,
             section: FilletSection {
                 size: Some(size),
@@ -180,11 +417,23 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             },
             spine: None,
             hold: [None, None],
-        }],
-        controls: controls(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+        });
+    }
+    source.usage.account(&[
+        "isVariable",
+        "vertexSettings",
+        "pointOnEdgeSettings",
+        "pointSettings.edge",
+        "pointSettings.pointRadius",
+        "smoothTransition",
+        "tangentPropagation",
+        "isAsymmetric",
+        "otherRadius",
+        "flipAsymmetric",
+        "width",
+        "blendControlType",
+    ]);
+    Ok((sets, filled))
 }
 
 pub(super) fn chamfer(
@@ -255,7 +504,7 @@ pub(super) fn chamfer(
             "entities names no edges",
         ));
     }
-    stored_edges("chamfer", &ids, input.as_deref())?;
+    stored_edges(&ids)?;
     let tangent = source.flag("tangentPropagation")?;
     let flip = sided && source.flag("oppositeDirection")?;
     let overridden = if sided && features::parameter(source.record, "directionOverrides").is_ok() {
@@ -361,7 +610,16 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
 }
 
 pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let source_standard = features::parameter(source.record, "standardTappedOrClearance")
+    let standard_key = if features::parameter(source.record, "standardTappedOrClearance")
+        .ok()
+        .and_then(|row| row.get("value"))
+        .is_some_and(|value| !value.is_null())
+    {
+        "standardTappedOrClearance"
+    } else {
+        "isoHoleTableEx"
+    };
+    let source_standard = features::parameter(source.record, standard_key)
         .ok()
         .and_then(|parameter| parameter.get("value"))
         .filter(|value| !value.is_null());
@@ -369,10 +627,55 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
     }
-    if source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3") {
-        return Err(
-            "the versioned hole dimensions and standard table are not supported yet".into(),
-        );
+    let versioned = source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3");
+    if versioned {
+        source.usage.account(&["holeVersion"]);
+        for key in [
+            "isMultiple",
+            "hasClearance",
+            "offset",
+            "tapClearance",
+            "toleranceMatching",
+            "oppositeDirection",
+        ] {
+            if source.flag(key)? {
+                return Err(Refusal::form(format!(
+                    "versioned hole row {key} selects unsupported geometry"
+                )));
+            }
+        }
+        for row in source.record["parameters"]
+            .as_array()
+            .ok_or("hole parameters are absent")?
+        {
+            if let Some(key) = row["parameterId"].as_str() {
+                if key.ends_with("V3")
+                    || (key.ends_with("V2")
+                        && !matches!(
+                            key,
+                            "isV2"
+                                | "styleV2"
+                                | "endStyleV2"
+                                | "holeDiameterV2"
+                                | "tapDrillDiameterV2"
+                                | "majorDiameterV2"
+                                | "cBoreDiameterV2"
+                                | "cBoreDepthV2"
+                                | "cSinkDiameterV2"
+                                | "cSinkAngleV2"
+                                | "holeDepthV2"
+                                | "tipAngleV2"
+                                | "depthToTipV2"
+                                | "tappedDepthV2"
+                                | "isTappedThroughV2"
+                        ))
+                {
+                    return Err(Refusal::form(format!(
+                        "versioned hole row {key} changes the V2 definition"
+                    )));
+                }
+            }
+        }
     }
     source.usage.ignore_false(&[
         "isMultiple",
@@ -542,7 +845,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         None => (None, None),
         Some(table) => {
             let dimensions = standard(source, table, context, &mut native_options)?;
-            source.usage.account(&["standardTappedOrClearance"]);
+            source.usage.account(&[standard_key]);
             dimensions
         }
     };
@@ -556,7 +859,9 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             "tapClearance",
         ]);
     }
-    let diameter_key = if tapped && features::parameter(source.record, "tapDrillDiameter").is_ok() {
+    let diameter_key = if tapped
+        && features::parameter(source.record, source.hole_key("tapDrillDiameter")).is_ok()
+    {
         source.usage.account(&["holeDiameter"]);
         "tapDrillDiameter"
     } else {
@@ -660,11 +965,11 @@ fn standard(
                 .and_then(features::pitch_mm)
                 .and_then(PositiveLength::new)
                 .map(Dimension::Literal);
-            let major = features::parameter(source.record, "majorDiameter")
+            let major = features::parameter(source.record, source.hole_key("majorDiameter"))
                 .is_ok()
                 .then(|| length("majorDiameter", "MajorDiameter"))
                 .transpose()?;
-            let through = features::through_hole(source.record);
+            let through = matches!(source.peek_tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"));
             if !through {
                 source.usage.account(&["isTappedThrough"]);
             }
@@ -696,46 +1001,19 @@ fn standard(
 mod tests {
     use super::*;
 
-    fn state(edges: &[&str]) -> InputState {
-        InputState {
-            bodies: Vec::new(),
-            samples: Vec::new(),
-            edges: edges.iter().map(|edge| (*edge).to_owned()).collect(),
-        }
-    }
-
     #[test]
-    fn absent_edges_are_named_once_on_the_entities_parameter() {
-        let refusal = stored_edges(
-            "chamfer",
-            &["upright", "unavailable-b", "unavailable-a"],
-            Some(&state(&["upright"])),
-        )
-        .unwrap_err();
+    fn a_repeated_id_is_refused_on_the_entities_parameter() {
         assert_eq!(
-            refusal,
+            stored_edges(&["upright", "upright"]).unwrap_err(),
             Refusal::new(
                 Cause::Parameter("entities".into()),
-                "chamfer edges are absent at this feature's rollback index: unavailable-a, unavailable-b",
+                "a deterministic selection repeats an id",
             )
         );
     }
 
     #[test]
-    fn a_repeated_id_is_refused_on_the_entities_parameter() {
-        for input in [None, Some(state(&["upright"]))] {
-            assert_eq!(
-                stored_edges("fillet", &["upright", "upright"], input.as_ref()).unwrap_err(),
-                Refusal::new(
-                    Cause::Parameter("entities".into()),
-                    "a deterministic selection repeats an id",
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn an_unloaded_state_admits_every_distinct_edge() {
-        assert_eq!(stored_edges("fillet", &["upright", "other"], None), Ok(()));
+    fn every_distinct_edge_is_admitted() {
+        assert_eq!(stored_edges(&["upright", "other"]), Ok(()));
     }
 }

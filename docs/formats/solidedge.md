@@ -101,6 +101,9 @@ record identifiers do not.
 | `DefaultAngleTertiary` | Third angle unit code of a compound display |
 | `DefaultAnglePrecision` | Displayed decimal places of an angle |
 
+Outer version fields remain open in
+[DR-1011](solidedge-open-items.md#dr-1011-governing-versions).
+
 The primary code is the document unit. A secondary or tertiary code of
 `345` selects no unit.
 
@@ -219,14 +222,16 @@ A declaration has this layout:
 | 0 | 16-byte class GUID |
 | 16 | `u32` declaration index, from `0` through `N` − 1 |
 | 20 | `u16` `1` |
-| 22 | `u16` parent declaration index; `0xFFFF` when absent |
+| 22 | `u16` relation word |
 | 24 | `u32` metadata word |
 | 28 | `u16` class-name byte count `n` |
 | 30 | ASCII class name of `n` bytes, ending with one zero byte |
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
 
-A parent index is less than the declaration's own index.
+The relation word is `0xFFFF` or a finite code. It has the same suffix
+boundaries in both forms. The meaning of a finite code is open (DR-1258);
+the decoder reads the declaration and charges `feature.type-relation-unread`.
 
 The next declaration starts at offset 32 + `n` + `m`. The second section
 starts after the last declaration. It holds `K` compact records of 26 bytes,
@@ -260,7 +265,7 @@ little-endian `u32` values.
 | constant block | 68 bytes |
 | four words | `0`, `0`, `1`, `1` |
 | owner | identifier of the `CLSID_JMPartOwner` object, or `0` in a document without features |
-| last feature | identifier of the last listed feature |
+| last feature | identifier of the last feature that the rollback position builds (§4.3) |
 | entry count | `M` |
 | entries | `M` pairs of `0` and an object identifier |
 | final word | |
@@ -311,6 +316,36 @@ byte. The function names are:
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
+### 4.3 Feature state and folders
+
+The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
+Bit `0x10` set states that the feature is suppressed.
+
+The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
+state. The value `1` states that the feature is suppressed and the value `0`
+states that it is not.
+
+The last-feature identifier of the navigator (§4.1) is the rollback
+position. The features up to and including that feature are built. The
+listed features after it are rolled back. When the identifier is the last
+listed feature, no feature is rolled back. The `CLSID_JMPartOwner` object
+stores the same position: after the ASCII text
+`JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
+60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built
+feature, or `0` when no feature is rolled back.
+
+A `CLSID_JMFeatureGroup` object lists the features of one folder. The `u32`
+at object offset 8 is the member count `c`. `c` pairs follow it, each the
+`u32` value `1` and a member object identifier, in feature-tree order. The
+navigator lists the folder entry immediately before its first member, and
+lists each member as an entry of its own.
+
+The stream `PartsLiteData` stores the name of each feature-tree item. A name
+record is a `u32` count `n`, then `n` UTF-16LE code units whose last unit is
+zero, then the `u32` identifier of the object that the name belongs to. The
+name of a folder is the name of the record that carries the identifier of its
+`CLSID_JMFeatureGroup` object. A folder that has not been renamed stores its default name.
+
 ## 5. Sketches
 
 ### 5.1 Profile objects
@@ -331,8 +366,7 @@ A `CLSID_JProfile` object stores the sketch frame:
 | 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
 
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
-point origin + x·`B` + y·(`A` × `B`). The plane is a `ReferencePlaneObject`.
-The origin, `A` and `B` of the profile equal those of its plane.
+point origin + x·`B` + y·(`A` × `B`).
 
 A `CLSID_JProfile2d` object lists the profile members. The `u32` at object
 offset 8 is the member count `n`, and `n` `u32` member identifiers follow
@@ -395,8 +429,11 @@ states. Lengths are metres and angles are radians.
 
 ### 6.2 Extent kind and side
 
-The extent kind is a `Double Value Object`. Value `13` is a finite extent
-and value `16` is an extent through all material.
+The extent kind is a `Double Value Object`. Value `13` is a finite extent,
+value `14` ends at the next face, value `15` runs between two limiting
+planes, and value `16` is an extent through all material. A feature of kind
+`15` names no side and no depth object; the decoder does not read its
+limiting planes and charges `feature.extent-unread`.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -414,7 +451,8 @@ not change the extent, the side or the geometry of the feature.
 The depth of a finite extruded feature is a `CLSID_JDim` or a
 `Double Value Object`. A one-sided feature extends by the depth from the
 profile plane. A feature extended to both sides extends by half the depth to
-each side. A feature through all material stores no depth.
+each side. A feature of kind `14` or `16` keeps the depth object of its
+last finite state; the extent does not use it.
 
 ### 6.4 Revolve axis and angle
 

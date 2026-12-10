@@ -12,10 +12,10 @@ use crate::design::extrude::{
 use crate::design::operand::ReadProfile;
 
 use super::{
-    face_maker_loops, kinds, stated_boolean, unread, Angle, BodyForm, Construction,
-    ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin,
-    FeatureOperation, HoleDraft, InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote,
-    NativeOption, SketchPlane, SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
+    face_maker_loops, kinds, stated_boolean, Angle, BodyForm, Construction, ConstructionInput,
+    Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, FeatureOperation, HoleDraft,
+    InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote, NativeOption, SketchPlane,
+    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
     PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
@@ -194,9 +194,9 @@ fn stated_direction(
         }
         ReadDirection::Explicit { vector, source } => {
             let inputs = match source {
-                ReadDirectionSource::Edge(name) => vec![ConstructionInput {
+                ReadDirectionSource::Edge(selection) => vec![ConstructionInput {
                     role: None,
-                    reference: Some(InputReference::Picks(unread(Some(name), &stating.anchor))),
+                    reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
                     value: None,
                     reversed: None,
                 }],
@@ -225,8 +225,8 @@ fn side_limit(side: &ReadSide, stating: &Stating<'_>, name: &str) -> Limit<Lengt
         ReadTermination::ThroughAll => Limit::ThroughAll,
         ReadTermination::ToFirst => Limit::Next,
         ReadTermination::ToLast => Limit::Last,
-        ReadTermination::ToFace { property, offset } => Limit::ToGeometry {
-            target: unread(Some(property), &stating.anchor),
+        ReadTermination::ToFace { selection, offset } => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
             offset: offset.filter(|value| value.get() != 0.0).map(|value| {
                 let offset_name = if name == "Length2" {
                     "Offset2"
@@ -238,8 +238,8 @@ fn side_limit(side: &ReadSide, stating: &Stating<'_>, name: &str) -> Limit<Lengt
             extend: None,
             far: None,
         },
-        ReadTermination::ToShape { property } => Limit::ToGeometry {
-            target: unread(Some(property), &stating.anchor),
+        ReadTermination::ToShape { selection } => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
             offset: None,
             extend: None,
             far: None,

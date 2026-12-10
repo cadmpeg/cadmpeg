@@ -24,6 +24,7 @@ mod decode;
 mod design;
 mod dialect;
 mod expand;
+mod faces;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;

@@ -13,6 +13,26 @@ use super::selection::{Axis, Picked};
 use super::{archive::Bundle, coordinate, features::queries, optional_rows, rows, text, Mapping};
 
 pub(crate) fn vector(row: &Value, factor: f64) -> Mapping<[f64; 3]> {
+    if let Some(values) = row.as_array() {
+        let [x, y, z] = values.as_slice() else {
+            return Err("a geometric vector needs three coordinates".into());
+        };
+        let scalar = |v: &Value| {
+            v.as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| "a geometric coordinate is invalid".to_owned())
+        };
+        let result = [
+            scalar(x)? * factor,
+            scalar(y)? * factor,
+            scalar(z)? * factor,
+        ];
+        return if result.iter().all(|v| v.is_finite()) {
+            Ok(result)
+        } else {
+            Err("geometry exceeds the finite range".into())
+        };
+    }
     if !row.is_object() {
         return Err("a geometric vector is missing".into());
     }
@@ -71,6 +91,8 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) start: [f64; 3],
     pub(in crate::reader) end: [f64; 3],
     pub(in crate::reader) tangent: [f64; 3],
+    /// The start and end vertex ids of the edge, where it states exactly two.
+    pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
 /// The stored state before one feature.
@@ -78,7 +100,6 @@ pub(in crate::reader) struct EdgeSample {
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
-    pub(in crate::reader) edges: BTreeSet<String>,
 }
 
 pub(crate) struct State {
@@ -88,12 +109,15 @@ pub(crate) struct State {
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
     complete_vertices: bool,
+    vertices: BTreeSet<String>,
 }
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
     prefix: &'a str,
     mid: &'a str,
     sketch_planes: Mapping<BTreeMap<&'a str, Option<&'a Value>>>,
+    snapshot: Option<Value>,
+    final_topology: Option<Value>,
     indices: BTreeSet<usize>,
     features: &'a [Value],
     body_features: Vec<usize>,
@@ -103,6 +127,7 @@ pub(crate) struct Inputs<'a> {
         BTreeMap<(String, String), super::refusal::Reading<super::selection::Profile>>,
     >,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
+    assumed_states: std::cell::RefCell<BTreeSet<usize>>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
     /// The stored states before the edge blends, by their positions.
     blend_states: std::cell::RefCell<BTreeMap<usize, Rc<InputState>>>,
@@ -168,6 +193,40 @@ impl<'a> Inputs<'a> {
         features: &'a [Value],
         report: &mut super::Report,
     ) -> Self {
+        let path = format!("{prefix}/featurescript.json");
+        let snapshot = if bundle.contains(&path) {
+            match bundle
+                .json(&path)
+                .map_err(|e| e.to_string())
+                .and_then(super::snapshot::read)
+            {
+                Ok(snapshot) => Some(snapshot),
+                Err(reason) => {
+                    report.push_coded(
+                        &path,
+                        crate::loss::OnshapeLossCode::SnapshotUnreadable,
+                        format!("{reason}; used the legacy responses"),
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let final_topology =
+            snapshot
+                .as_ref()
+                .and_then(|snapshot| match super::snapshot::topology(snapshot) {
+                    Ok(topology) => Some(topology),
+                    Err(reason) => {
+                        report.push_coded(
+                            &path,
+                            crate::loss::OnshapeLossCode::SnapshotUnreadable,
+                            format!("{reason}; used the legacy rollback responses for topology"),
+                        );
+                        None
+                    }
+                });
         let indices = rollback_indices(bundle, prefix).unwrap_or_else(|reason| {
             report.push_coded(
                 "bodydetails index",
@@ -183,6 +242,8 @@ impl<'a> Inputs<'a> {
             prefix,
             mid,
             indices,
+            snapshot,
+            final_topology,
             sketch_planes: sketch_planes(bundle, prefix),
             features,
             body_features: features
@@ -201,12 +262,68 @@ impl<'a> Inputs<'a> {
             regions: std::cell::RefCell::default(),
             profiles: std::cell::RefCell::default(),
             sampling_report: std::cell::RefCell::default(),
+            assumed_states: std::cell::RefCell::default(),
             sketches: std::cell::RefCell::default(),
             blend_states: std::cell::RefCell::default(),
         }
     }
 
+    pub(super) fn variable_value(
+        &self,
+        name: &str,
+        dimension: super::expression::Dimension,
+    ) -> Option<f64> {
+        let value = self.snapshot.as_ref()?.get("variables")?.get(name)?;
+        let value = value
+            .as_f64()
+            .or_else(|| value.get("value").and_then(Value::as_f64))?;
+        let factor = if dimension == super::expression::Dimension::Length {
+            1000.0
+        } else {
+            1.0
+        };
+        let value = value * factor;
+        value.is_finite().then_some(value)
+    }
+
     pub(crate) fn sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.get("sketchPlanes"))
+            .and_then(|s| s.get(native))
+            .filter(|v| !v.is_null())
+            .map(snapshot_plane);
+        let (unread, filled) = match snapshot {
+            Some(Ok((plane, None))) => return Ok(Some(plane)),
+            Some(Ok((plane, Some(reason)))) => (reason, Some(plane)),
+            Some(Err(reason)) => (reason, None),
+            None => return self.legacy_sketch_plane(native),
+        };
+        let charge = |detail: String| {
+            self.sampling_report.borrow_mut().push_coded(
+                native,
+                crate::loss::OnshapeLossCode::SnapshotUnreadable,
+                detail,
+            );
+        };
+        match (self.legacy_sketch_plane(native), filled) {
+            (Ok(Some(plane)), _) => {
+                charge(format!("{unread}; used the legacy sketch attachment"));
+                Ok(Some(plane))
+            }
+            (_, Some(plane)) => {
+                charge(format!("{unread}; read each omitted coordinate as 0"));
+                Ok(Some(plane))
+            }
+            _ => {
+                charge(format!("{unread}; used the support face frame"));
+                Ok(None)
+            }
+        }
+    }
+
+    fn legacy_sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
         let index = self.sketch_planes.as_ref().map_err(Clone::clone)?;
         match index.get(native) {
             None => Ok(None),
@@ -233,6 +350,28 @@ impl<'a> Inputs<'a> {
 
     pub(crate) fn load(&self, ordinal: usize, feature: &Value) -> Mapping<State> {
         if !self.indices.contains(&ordinal) {
+            if let Some(response) = &self.final_topology {
+                if self.body_features.iter().any(|&later| later >= ordinal)
+                    && self.assumed_states.borrow_mut().insert(ordinal)
+                {
+                    self.sampling_report.borrow_mut().push_coded(
+                        feature
+                            .get("featureId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("feature"),
+                        crate::loss::OnshapeLossCode::SnapshotInputStateAssumed,
+                        format!(
+                            "no rollback response for index {ordinal}; the state before this feature was read as the final snapshot topology"
+                        ),
+                    );
+                }
+                return load_response(
+                    response,
+                    ordinal,
+                    feature,
+                    &mut self.sampling_report.borrow_mut(),
+                );
+            }
             return Err(format!(
                 "bodydetails for rollback index {ordinal} is missing"
             ));
@@ -280,6 +419,28 @@ impl<'a> Inputs<'a> {
         native: &str,
         kind: OperandKind,
     ) -> Mapping<String> {
+        if let Some(created) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.get("createdBy"))
+            .and_then(Value::as_object)
+        {
+            let candidates: Vec<_> = self
+                .features
+                .iter()
+                .take(ordinal)
+                .filter_map(|feature| feature.get("featureId").and_then(Value::as_str))
+                .filter(|id| {
+                    created
+                        .get(*id)
+                        .and_then(Value::as_array)
+                        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(native)))
+                })
+                .collect();
+            if let [producer] = candidates.as_slice() {
+                return Ok((*producer).to_owned());
+            }
+        }
         let mut provenance = self
             .provenance
             .try_borrow_mut()
@@ -431,6 +592,17 @@ impl<'a> Inputs<'a> {
             return Err("the derived feature changes a body that is not a free solid".into());
         }
         Ok((self.parts(ordinal)?, self.parts(ordinal + 1)?))
+    }
+
+    pub(in crate::reader) fn frozen(&self, ordinal: usize) -> Mapping<Value> {
+        let parts = self.solid_parts(ordinal)?;
+        if parts.is_empty() {
+            return Err("the custom feature rollback has no solid bodies".into());
+        }
+        self.bundle
+            .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
+            .cloned()
+            .map_err(|_| "the custom feature rollback is unreadable".into())
     }
 
     pub(crate) fn parts(&self, ordinal: usize) -> Mapping<BTreeMap<String, Option<String>>> {
@@ -650,6 +822,15 @@ fn load(
             format!("bodydetails for rollback index {ordinal} is missing or unreadable")
         })?;
     super::microversion(response, "microversionId", mid)?;
+    load_response(response, ordinal, feature, report)
+}
+
+fn load_response(
+    response: &Value,
+    ordinal: usize,
+    feature: &Value,
+    report: &mut super::Report,
+) -> Mapping<State> {
     let mut faces = BTreeMap::new();
     let mut live_faces = BTreeSet::new();
     let mut edges = BTreeMap::new();
@@ -736,12 +917,12 @@ fn load(
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
-            edges: edges.keys().cloned().collect(),
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
+        vertices,
     })
 }
 
@@ -791,6 +972,17 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         start,
         end,
         tangent,
+        vertices: match edge
+            .get("vertices")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        {
+            Some([start, end]) => start
+                .as_str()
+                .zip(end.as_str())
+                .map(|(start, end)| [start.to_owned(), end.to_owned()]),
+            _ => None,
+        },
     })
 }
 
@@ -949,7 +1141,11 @@ impl State {
         if face.pointer("/surface/type").and_then(Value::as_str) != Some("PLANE") {
             return Err("non-planar terminating faces are not supported yet".into());
         }
-        for lp in rows(face, "loops")? {
+        let loops = rows(face, "loops")?;
+        if loops.is_empty() {
+            return Err("the terminating face boundary is missing".into());
+        }
+        for lp in loops {
             for coedge in rows(lp, "coedges")? {
                 sample(
                     self.edges
@@ -960,6 +1156,22 @@ impl State {
         }
         Ok(())
     }
+    pub(in crate::reader) fn plane_operand(&self, id: &str) -> Option<&'static str> {
+        if self.faces.contains_key(id) {
+            return self.face_frame(id).ok().map(|_| "plane");
+        }
+        if let Some(edge) = self.edges.get(id) {
+            return Some(
+                if edge.pointer("/curve/type").and_then(Value::as_str) == Some("LINE") {
+                    "line"
+                } else {
+                    "curve"
+                },
+            );
+        }
+        self.vertices.contains(id).then_some("point")
+    }
+
     pub(crate) fn face_frame(&self, face_id: &str) -> Mapping<Value> {
         let face = self
             .faces
@@ -1005,14 +1217,11 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
-                edges: edges
-                    .iter()
-                    .filter_map(|edge| edge.get("id")?.as_str().map(str::to_owned))
-                    .collect(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
             complete_vertices: true,
+            vertices: BTreeSet::new(),
             edges: edges
                 .into_iter()
                 .filter_map(|edge| Some((edge.get("id")?.as_str()?.to_owned(), edge)))
@@ -1023,3 +1232,28 @@ impl State {
 
 #[cfg(test)]
 mod tests;
+
+/// A snapshot sketch plane, with the reason it is incomplete when its origin,
+/// normal or x direction omits a coordinate.
+fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
+    let mut omitted = Vec::new();
+    let mut triple = |key: &str, factor: f64| -> Mapping<[f64; 3]> {
+        let row = plane
+            .get(key)
+            .ok_or_else(|| format!("snapshot plane {key} is missing"))?;
+        if row.is_object() && ["x", "y", "z"].iter().any(|axis| row.get(axis).is_none()) {
+            omitted.push(key.to_owned());
+        }
+        vector(row, factor)
+    };
+    let origin = point(triple("origin", 1000.0)?);
+    let normal = point(unit(triple("normal", 1.0)?)?);
+    let x = point(unit(triple("x", 1.0)?)?);
+    let reason = (!omitted.is_empty()).then(|| {
+        format!(
+            "snapshot plane {} does not state three coordinates",
+            omitted.join(", ")
+        )
+    });
+    Ok((json!({"origin": origin, "normal": normal, "x": x}), reason))
+}

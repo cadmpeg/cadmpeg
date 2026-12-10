@@ -2,7 +2,7 @@
 
 use super::{keep_faces_and_carriers, walk_reachable_topology, TopologyContext};
 use crate::brep::records::WireMembers;
-use crate::brep::{AsmBrep, Carriers, DecodePurpose, Reachable};
+use crate::brep::{AsmBrep, Carriers, DecodePurpose, FastMap, FastSet, Reachable};
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
@@ -123,7 +123,7 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         &mut reach,
     )
     .expect("shared loop is within resource limits");
-    assert_eq!(reach.loops, HashSet::from([as_ref(shared)]));
+    assert_eq!(reach.loops, FastSet::from_iter([as_ref(shared)]));
     assert_eq!(reach.coedges.len(), COEDGES);
 
     let owner = super::loop_chain(&records[0], &by_index, &reach.loops, format);
@@ -151,9 +151,9 @@ fn a_face_chain_lists_only_the_faces_its_shell_owns() {
         ref_record(3, "face", &[-1, -1, -1, -1, -1, 0]),
     ];
     let by_index = index_records(&records);
-    let kept = HashSet::from([2, 3]);
+    let kept = FastSet::from_iter([2, 3]);
     let format = crate::asm_format!("f3d");
-    let subshells = std::collections::HashMap::new();
+    let subshells = FastMap::default();
     assert_eq!(
         super::shell_faces(&records[0], &by_index, &subshells, &kept, format).len(),
         2
@@ -615,7 +615,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
     let table = nurbs::toks::SubtypeTable::from_records(&records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
-        faces: HashSet::from([0]),
+        faces: FastSet::from_iter([0]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -707,7 +707,7 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
         let mut out = AsmBrep::default();
         let mut carriers = Carriers::default();
         let mut reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Default::default()
         };
         if wire {
@@ -729,6 +729,104 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
             definition.as_ref(),
             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(_)
         ));
+    }
+}
+
+#[test]
+fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_it() {
+    for (stored_axis, reversed, stated_axis, stated_minor, assumed) in [
+        ([0.0, 0.0, 0.0], false, [0.0, 1.0, 0.0], [0.0, 0.0, 5.0], 1),
+        ([0.0, 0.0, 0.0], true, [0.0, 1.0, 0.0], [0.0, 0.0, -5.0], 1),
+        (
+            [0.0, -1.0, 0.0],
+            false,
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 5.0],
+            0,
+        ),
+    ] {
+        let mut edge = ref_record(3, "edge", &[-1, -1, -1, 5, 0, 6, 0, -1, 4]);
+        std::sync::Arc::make_mut(&mut edge.tokens)[4] = Token::Double(0.0);
+        std::sync::Arc::make_mut(&mut edge.tokens)[6] = Token::Double(std::f64::consts::FRAC_PI_4);
+        let curve = Record {
+            index: 4,
+            name: "intcurve-curve".into(),
+            tokens: vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                if reversed { Token::True } else { Token::False },
+                Token::SubtypeOpen,
+                Token::Ident("helix_int_cur".into()),
+                Token::Long(22800),
+                Token::True,
+                Token::Double(0.0),
+                Token::True,
+                Token::Double(std::f64::consts::FRAC_PI_4),
+                Token::Position([1.0, 2.0, 3.0]),
+                Token::Vector3([-0.5, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 0.5]),
+                Token::Vector3([0.0, -1e-10, 0.0]),
+                Token::Double(0.0),
+                Token::Vector3(stored_axis),
+                Token::SubtypeClose,
+            ]
+            .into(),
+            offset: 0,
+            len: 0,
+        };
+        let records = [
+            ref_record(0, "face", &[-1, -1, -1, -1, 1]),
+            ref_record(1, "loop", &[-1, -1, -1, -1, 2]),
+            ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3]),
+            edge,
+            curve,
+        ];
+        let by_index = index_records(&records);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
+        let table = nurbs::toks::SubtypeTable::from_records(&records);
+        for wire in [false, true] {
+            let inputs = TopologyContext {
+                ctx: &ctx,
+                by_index: &by_index,
+                token_table: &table,
+                shared: None,
+                purpose: DecodePurpose::Model,
+                format: crate::asm_format!("f3d"),
+            };
+            let mut out = AsmBrep::default();
+            let mut carriers = Carriers::default();
+            let mut reach = Reachable {
+                faces: FastSet::from_iter([0]),
+                ..Default::default()
+            };
+            if wire {
+                super::keep_wire_edge(inputs, &mut out, 3, &mut carriers, &mut reach).unwrap();
+            } else {
+                walk_reachable_topology(inputs, &mut out, &mut carriers, &mut reach).unwrap();
+            }
+            let Some(crate::brep::ProceduralCurveSource::Cacheless(definition)) =
+                carriers.procedural_curve_defs.get(&4)
+            else {
+                panic!("helix construction");
+            };
+            let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) =
+                definition.as_ref()
+            else {
+                panic!("helix definition");
+            };
+            assert_eq!(<[f64; 3]>::from(helix.axis().get()), stated_axis);
+            assert_eq!(<[f64; 3]>::from(helix.major().get()), [-5.0, 0.0, 0.0]);
+            assert_eq!(<[f64; 3]>::from(helix.minor().get()), stated_minor);
+            assert_eq!(out.stats.helix_axes_assumed, assumed);
+            assert!(out.stats.procedural_curve_kinds.is_empty());
+        }
     }
 }
 
@@ -767,7 +865,7 @@ fn walked_pcurve(
     let table = nurbs::toks::SubtypeTable::from_records(records);
     let mut carriers = Carriers::default();
     let mut reach = Reachable {
-        faces: faces.iter().copied().collect::<HashSet<_>>(),
+        faces: faces.iter().copied().collect::<FastSet<_>>(),
         ..Reachable::default()
     };
     walk_reachable_topology(

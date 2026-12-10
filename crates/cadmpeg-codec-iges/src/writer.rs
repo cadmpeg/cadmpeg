@@ -7,7 +7,10 @@
 
 use crate::entities::affine_parameter_map;
 use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
-use crate::entities::geometry::curve_is_line;
+use crate::entities::geometry::{
+    classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
+    ControlPointPlane,
+};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -29,7 +32,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
@@ -54,10 +57,6 @@ use records::{ModelRecords, TopologyIndex};
 const EPS_WRITE_POSITION: f64 = 1.0e-8;
 const EPS_WRITE_DEGENERATE: f64 = 1.0e-10;
 
-const NURBS_CLOSEDNESS_TOLERANCE: f64 = EPS_WRITE_DEGENERATE;
-// Roundoff guard for geometric plane classification. This is not serialized
-// as an IGES tolerance and never supplies a normal for a non-unique plane.
-const NURBS_PLANE_COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const WRITER_ENDPOINT_RELATIVE_TOLERANCE: f64 = EPS_WRITE_POSITION;
 #[derive(Clone, Copy)]
 enum EntityStatus {
@@ -150,9 +149,12 @@ mod degrade;
 mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
+mod placed_pcurves;
 mod placement;
 mod rational_support;
+mod shell_groups;
 mod source_global;
+mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
 mod unbounded_uses;
@@ -539,6 +541,7 @@ fn append_color_definitions(
                         parameter_body: parameters.clone().into_bytes(),
                         transform: None,
                         restates: restates.iter().cloned().collect(),
+                        spline_claims: None,
                     });
                     index
                 });
@@ -619,6 +622,7 @@ fn append_name_properties(
             parameter_body: format!("1,{}H{name};", name.len()).into_bytes(),
             transform: None,
             restates,
+            spline_claims: None,
         });
         next_sequence = next_sequence.checked_add(2).ok_or_else(|| {
             CodecError::NotImplemented("IGES directory sequence overflows".into())
@@ -678,12 +682,16 @@ fn synthesize(
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
+    let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
+    let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
     let mut range_losses = Vec::new();
-    let ranged = state_open_edge_ranges(ctx, lowering.ir.as_ref(), &mut range_losses)?;
+    let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
-    let admitted = |surface: &str| !brep || dissimilar.contains(surface);
+    let reversed = reversed_torus_supports(ranged.as_ref());
+    let admitted =
+        |surface: &str| !brep || dissimilar.contains(surface) || reversed.contains(surface);
     let stated = exact::state_pcurves(ctx, ranged.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
@@ -909,6 +917,7 @@ fn synthesize(
     if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
         losses.push(loss);
     }
+    state_spline_claims(&mut entities, minimum_resolution)?;
     let counts = entity_counts(&entities);
     let bytes = encode_file(
         &entities,
@@ -1281,6 +1290,24 @@ fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
     Ok(())
 }
 
+/// Each torus support whose parameter frame is reversed. Type 198 states
+/// the standard frame only, so the writer restates these supports as rational
+/// B-spline surfaces in their stated parameters.
+fn reversed_torus_supports(ir: &CadIr) -> BTreeSet<&str> {
+    ir.geometry
+        .surfaces
+        .iter()
+        .filter(|surface| {
+            matches!(
+                &surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
+                    if torus.parameter_frame_reversed()
+            )
+        })
+        .map(|surface| surface.id.as_str())
+        .collect()
+}
+
 fn is_analytic_surface(surface: &Surface) -> bool {
     matches!(
         surface.geometry,
@@ -1382,8 +1409,9 @@ impl crate::IgesVersion {
             ),
             crate::IgesVersion::V5_1 | crate::IgesVersion::V5_2 | crate::IgesVersion::V5_3 => {
                 match entity.type_code {
-                    100 | 102 | 110 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143
-                    | 144 | 186 | 314 => entity.form == 0,
+                    100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144
+                    | 186 | 314 => entity.form == 0,
+                    110 => matches!(entity.form, 0..=2),
                     104 => matches!(entity.form, 0 | 2 | 3),
                     190 | 192 | 194 | 196 | 198 => entity.form == 1,
                     502 | 504 | 508 | 510 => entity.form == 1,
@@ -2040,6 +2068,7 @@ fn validate_brep_topology<'a>(
                                     },
                                     tolerance: topology_edge_explicit_tolerance(index, edge),
                                     owner: coedge.id.as_str(),
+                                    coedge: Some(coedge),
                                 };
                                 validate_brep_pcurve_uses(&orientation, &coedge.pcurves)?;
                             }
@@ -2073,6 +2102,7 @@ fn validate_brep_topology<'a>(
                                     direction: UseDirection::traversed(Sense::Forward),
                                     tolerance: cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
                                     owner: loop_.id.as_str(),
+                                    coedge: None,
                                 };
                                 validate_brep_pcurve_uses(&orientation, pcurves)?;
                             }
@@ -2399,6 +2429,7 @@ fn brep_entities(
                     },
                     tolerance: topology_edge_explicit_tolerance(index, carrier.edge),
                     owner: coedge.id.as_str(),
+                    coedge: Some(coedge),
                 }
                 .written_uses(&coedge.pcurves)?;
                 written_pcurves.insert(coedge.id.as_str(), uses);
@@ -2548,6 +2579,7 @@ fn brep_entities(
                 parameter_body: parameters.into_bytes(),
                 transform: None,
                 restates: vertex_ids.clone(),
+                spline_claims: None,
             });
 
             let mut edge_ids = body_edge_ids.into_iter().collect::<Vec<_>>();
@@ -2589,6 +2621,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform: None,
                     restates: edge_ids.clone(),
+                    spline_claims: None,
                 });
                 Some(index)
             };
@@ -2733,6 +2766,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform: None,
                     restates: vec![loop_id.as_str().to_owned()],
+                    spline_claims: None,
                 });
                 loop_indices.insert(loop_id.as_str().to_owned(), index);
             }
@@ -2768,6 +2802,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform: None,
                     restates: vec![face_id.as_str().to_owned()],
+                    spline_claims: None,
                 });
                 presentations.insert(index, face_presentation(ir, face));
                 face_indices.insert(face_id.as_str().to_owned(), index);
@@ -2791,35 +2826,51 @@ fn brep_entities(
                             .collect(),
                     });
                 }
-                let mut parameters = shell_faces.len().to_string();
-                for face in shell_faces {
-                    write!(
-                        parameters,
-                        ",{},{}",
-                        reference_marker(face_indices[face.id.as_str()]),
-                        brep_sense(face.sense)
-                    )
-                    .map_err(CodecError::malformed)?;
+                let groups = if body.kind == BodyKind::Solid {
+                    vec![shell_faces]
+                } else {
+                    shell_groups::joined_groups(ir, &shell_faces)
+                };
+                if groups.len() > 1 {
+                    losses.push(IgesLossCode::WriterShellSplit.note(format!(
+                        "shell {} of body {} was written as {} shells, one for each group of faces that shared edges or vertices join; each reads back as a sheet body of its own",
+                        shell.id,
+                        body.id,
+                        groups.len()
+                    )));
                 }
-                parameters.push(';');
-                let index = entities.len();
-                entities.push(Entity {
-                    type_code: 514,
-                    form: if body.kind == BodyKind::Solid { 1 } else { 2 },
-                    label: "SHELL",
-                    status: if body.kind == BodyKind::Solid {
-                        EntityStatus::PhysicallyDependent
-                    } else {
-                        EntityStatus::Independent
-                    },
-                    parameter_body: parameters.into_bytes(),
-                    transform: None,
-                    restates: vec![shell.id.as_str().to_owned()],
-                });
-                if body.kind == BodyKind::Sheet {
-                    presentations.insert(index, body_presentation(ir, body));
+                for group in groups {
+                    let mut parameters = group.len().to_string();
+                    for face in group {
+                        write!(
+                            parameters,
+                            ",{},{}",
+                            reference_marker(face_indices[face.id.as_str()]),
+                            brep_sense(face.sense)
+                        )
+                        .map_err(CodecError::malformed)?;
+                    }
+                    parameters.push(';');
+                    let index = entities.len();
+                    entities.push(Entity {
+                        type_code: 514,
+                        form: if body.kind == BodyKind::Solid { 1 } else { 2 },
+                        label: "SHELL",
+                        status: if body.kind == BodyKind::Solid {
+                            EntityStatus::PhysicallyDependent
+                        } else {
+                            EntityStatus::Independent
+                        },
+                        parameter_body: parameters.into_bytes(),
+                        transform: None,
+                        restates: vec![shell.id.as_str().to_owned()],
+                        spline_claims: None,
+                    });
+                    if body.kind == BodyKind::Sheet {
+                        presentations.insert(index, body_presentation(ir, body));
+                    }
+                    shell_indices.insert(shell.id.as_str(), index);
                 }
-                shell_indices.insert(shell.id.as_str(), index);
             }
             if body.kind == BodyKind::Solid {
                 let (exterior_shell, void_shells) =
@@ -2859,6 +2910,7 @@ fn brep_entities(
                     parameter_body: parameters.into_bytes(),
                     transform,
                     restates: vec![body.id.as_str().to_owned()],
+                    spline_claims: None,
                 });
                 presentations.insert(index, body_presentation(ir, body));
             }
@@ -3618,6 +3670,7 @@ fn topology_entities(
                 parameter_body: parameters.into_bytes(),
                 transform: None,
                 restates: vec![face.id.as_str().to_owned()],
+                spline_claims: None,
             });
             presentations.insert(index, trimmed_face_presentation(ir, body, face));
             Ok(())
@@ -4012,6 +4065,7 @@ fn validate_trimmed_sheet_topology<'a>(
                         direction: UseDirection::traversed(coedge.sense),
                         tolerance: topology_edge_explicit_tolerance(index, edge),
                         owner: coedge.id.as_str(),
+                        coedge: Some(coedge),
                     };
                     orientation.validate(&coedge.pcurves)?;
                 }
@@ -4258,6 +4312,7 @@ fn written_boundary<'ir>(
         },
         tolerance: topology_edge_explicit_tolerance(index, carrier.edge),
         owner: carrier.coedge.id.as_str(),
+        coedge: Some(carrier.coedge),
     };
     let coedges = if trimmed {
         let mut chained = carriers
@@ -4383,6 +4438,7 @@ fn boundary_entity(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -4526,6 +4582,7 @@ fn curve_on_surface_entity(
         .into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -4569,6 +4626,7 @@ fn push_composite_entity_with_reference_offset(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     });
     Ok(index)
 }
@@ -4997,6 +5055,27 @@ fn source_pcurve(
     };
     let mut pcurve = pcurve.clone();
     let PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry else {
+        if (u_factor, u_offset, v_factor, v_offset) == (1.0, 0.0, 1.0, 0.0) {
+            return Ok(pcurve);
+        }
+        let chart = cadmpeg_ir::transform::Transform2::affine([
+            [u_factor, 0.0, u_offset],
+            [0.0, v_factor, v_offset],
+        ])
+        .ok_or_else(|| {
+            CodecError::NotImplemented(format!(
+                "IGES pcurve {} has no affine source chart",
+                pcurve.id
+            ))
+        })?;
+        let placed = cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
+            Box::new(pcurve.geometry.clone()),
+            chart,
+        )
+        .map_err(|error| {
+            CodecError::NotImplemented(format!("IGES pcurve {} chart: {error}", pcurve.id))
+        })?;
+        pcurve.geometry = PcurveGeometry::Transformed(placed);
         return Ok(pcurve);
     };
     nurbs
@@ -5087,9 +5166,10 @@ fn pcurve_entity(
     Ok(entity)
 }
 
-/// The pcurve as a NURBS curve in the plane z = 0 that keeps its
-/// parameterization. A line over `range` is the degree-1 curve between its
-/// points at the range ends.
+/// The pcurve as a NURBS curve in the plane z = 0. A NURBS or a line keeps
+/// its parameterization; a line over `range` is the degree-1 curve between
+/// its points at the range ends. A circle, an ellipse, or a placement of a
+/// pcurve is stated by [`placed_pcurves::lifted`].
 fn lifted_pcurve(pcurve: &Pcurve, range: FiniteVector<2>) -> Result<NurbsCurve, CodecError> {
     let malformed =
         |error: NurbsError| CodecError::malformed(format_args!("pcurve {}: {error}", pcurve.id));
@@ -5117,10 +5197,7 @@ fn lifted_pcurve(pcurve: &Pcurve, range: FiniteVector<2>) -> Result<NurbsCurve, 
             )
             .map_err(malformed)
         }
-        _ => Err(CodecError::NotImplemented(format!(
-            "IGES semantic writer only encodes NURBS and line pcurves ({})",
-            pcurve.id
-        ))),
+        geometry => placed_pcurves::lifted(pcurve.id.as_str(), geometry, range, &|point| point),
     }
 }
 
@@ -5214,13 +5291,42 @@ fn holds_one_parameter_constant(geometry: &PcurveGeometry) -> bool {
                 .into_iter()
                 .map(FinitePoint2::get)
                 .collect::<Vec<_>>();
-            points.first().is_some_and(|first| {
-                points.iter().all(|point| point.u == first.u)
-                    || points.iter().all(|point| point.v == first.v)
-            })
+            one_parameter_constant(&points)
+        }
+        PcurveGeometry::Transformed(placed) => {
+            let transform = *placed.transform();
+            let points = match placed.basis() {
+                PcurveGeometry::Line(line) => {
+                    let origin = line.origin().get();
+                    let direction = line.direction().as_raw();
+                    vec![
+                        origin,
+                        Point2::new(origin.u + direction.u, origin.v + direction.v),
+                    ]
+                }
+                PcurveGeometry::Nurbs { nurbs } => nurbs
+                    .control_points()
+                    .into_iter()
+                    .map(FinitePoint2::get)
+                    .collect(),
+                _ => return false,
+            };
+            let placed = points
+                .into_iter()
+                .map(|point| transform.apply_point(point))
+                .collect::<Vec<_>>();
+            one_parameter_constant(&placed)
         }
         _ => false,
     }
+}
+
+/// Whether `points` share one u value or one v value.
+fn one_parameter_constant(points: &[Point2]) -> bool {
+    points.first().is_some_and(|first| {
+        points.iter().all(|point| point.u == first.u)
+            || points.iter().all(|point| point.v == first.v)
+    })
 }
 
 fn validate_brep_pcurve_uses(
@@ -5278,6 +5384,20 @@ impl UseDirection {
     }
 }
 
+/// The fraction of a range that the steps comparing a closed pcurve chain
+/// with its edge take from their starts.
+const CLOSED_CHAIN_STEP: f64 = 1.0e-6;
+
+/// The value of an evaluation, `None` where it has none, and the refusal of
+/// a resource limit.
+fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>, CodecError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(_) => Ok(None),
+    }
+}
+
 struct PcurveOrientationContext<'a, 'c> {
     ctx: &'c DecodeContext<'c>,
     index: &'a TopologyIndex<'a>,
@@ -5287,6 +5407,9 @@ struct PcurveOrientationContext<'a, 'c> {
     direction: UseDirection,
     tolerance: f64,
     owner: &'a str,
+    /// The coedge whose uses the context orients, or `None` for the uses at
+    /// a pole vertex.
+    coedge: Option<&'a Coedge>,
 }
 
 impl<'a> PcurveOrientationContext<'a, '_> {
@@ -5308,10 +5431,21 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         } else {
             (self.natural_end, self.natural_start)
         };
-        if pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance) {
+        let along = pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance);
+        let against = pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance);
+        if along && against {
+            if let Some(natural) = self.closed_chain_runs_along(uses)? {
+                return Ok(if natural {
+                    Sense::Forward
+                } else {
+                    Sense::Reversed
+                });
+            }
+        }
+        if along {
             return Ok(traversal);
         }
-        if pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance) {
+        if against {
             return Ok(match traversal {
                 Sense::Forward => Sense::Reversed,
                 Sense::Reversed => Sense::Forward,
@@ -5321,6 +5455,78 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             "IGES {} pcurve chain endpoints disagree with its directed support edge",
             self.owner
         )))
+    }
+
+    /// Whether the one use of a coedge's chain runs along the natural
+    /// direction of its edge, where both ends of the chain meet both ends of
+    /// the edge: whether the chain's model-space point a millionth of its
+    /// range from its start lies nearer the edge's point a millionth of its
+    /// span from its start than the one a millionth of its span from its end.
+    /// `None` for the uses at a pole, a chain of another number of uses, a
+    /// point that cannot be evaluated, or a point as near both.
+    fn closed_chain_runs_along(&self, uses: &[PcurveUse]) -> Result<Option<bool>, CodecError> {
+        let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
+            return Ok(None);
+        };
+        let Some(edge) = self.index.edges.get(coedge.edge.as_str()).copied() else {
+            return Ok(None);
+        };
+        let Some(curve) = edge
+            .curve()
+            .and_then(|curve| self.index.curves.get(curve.as_str()))
+            .copied()
+        else {
+            return Ok(None);
+        };
+        let geometry = flatten_curve(solved_curve(curve)?)?;
+        let span = edge_span(self.ctx, self.index, edge, &geometry)?;
+        let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
+        let step = (edge_end - edge_start) * CLOSED_CHAIN_STEP;
+        let edge_point = |parameter: f64| {
+            evaluated(cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &geometry,
+                parameter,
+            ))
+        };
+        let (Some(forward), Some(backward)) =
+            (edge_point(edge_start + step)?, edge_point(edge_end - step)?)
+        else {
+            return Ok(None);
+        };
+        let Some(pcurve) = self.index.pcurves.get(pcurve_use.pcurve.as_str()).copied() else {
+            return Ok(None);
+        };
+        let [from, to] = match &pcurve_use.parameter_range {
+            Some(range) => range.endpoints(),
+            None => match pcurve.parameter_range() {
+                Some(range) => range.finite_components().map(FiniteReal::get),
+                None => return Ok(None),
+            },
+        };
+        let Some(uv) = evaluated(cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+            &pcurve.geometry,
+            from + (to - from) * CLOSED_CHAIN_STEP,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(probe) = evaluated(model_surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+            &self.index.model,
+            self.surface,
+            uv.u,
+            uv.v,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let (along, against) = (
+            probe.distance(forward.get()),
+            probe.distance(backward.get()),
+        );
+        Ok((along != against).then_some(along < against))
     }
 
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
@@ -5832,6 +6038,7 @@ fn point_entity_with_status(position: FinitePoint3, status: EntityStatus) -> Ent
         parameter_body: format!("{},{},{};", number(x), number(y), number(z)).into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     }
 }
 
@@ -5849,6 +6056,7 @@ fn direction_entity(direction: Vector3) -> Result<Entity, CodecError> {
         parameter_body: format!("{},{},{};", number(x), number(y), number(z)).into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -6155,6 +6363,7 @@ fn extrusion_surface_entities(
         .into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     });
     Ok(entities)
 }
@@ -6369,6 +6578,7 @@ fn revolution_surface_entities(
             .into_bytes(),
             transform: None,
             restates: Vec::new(),
+            spline_claims: None,
         },
     ])
 }
@@ -6399,6 +6609,7 @@ fn surface_entities(
                     parameter_body: b"0,0,1,0,0,0,0,0,0;".to_vec(),
                     transform: Some(placement(origin, u_axis, v_axis)?),
                     restates: Vec::new(),
+                    spline_claims: None,
                 }]);
             }
             let (mut entities, location, axis, reference) =
@@ -6419,6 +6630,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             });
             Ok(entities)
         }
@@ -6447,6 +6659,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6488,6 +6701,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6521,6 +6735,7 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
@@ -6531,6 +6746,11 @@ fn surface_entities(
             if minor_radius <= 0.0 || minor_radius >= major_radius {
                 return Err(CodecError::NotImplemented(
                     "IGES torus radii must satisfy 0 < minor < major".into(),
+                ));
+            }
+            if torus_surface.parameter_frame_reversed() {
+                return Err(CodecError::NotImplemented(
+                    "IGES Type 198 states no reversed torus parameter frame".into(),
                 ));
             }
             let (mut entities, location, axis, reference) =
@@ -6553,9 +6773,18 @@ fn surface_entities(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             };
             entities.push(surface);
             Ok(entities)
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let reason = placement::restated_placed_surface(placed.basis(), *placed.transform())
+                .err()
+                .unwrap_or("is not restated before encoding");
+            Err(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode a placed surface that {reason}"
+            )))
         }
         other => Err(CodecError::NotImplemented(format!(
             "IGES semantic writer does not encode surface geometry {other:?}"
@@ -6679,6 +6908,7 @@ fn encode_nurbs_surface(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: None,
     })
 }
 
@@ -7359,6 +7589,7 @@ fn append_unowned_curves(
     } = request;
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    let line_forms = source_line_forms(ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7381,6 +7612,20 @@ fn append_unowned_curves(
             curve.id.as_str(),
             |entities, _| {
                 let geometry = flatten_curve(solved_curve(curve)?)?;
+                let form = match source_sequence(curve.source_object.as_ref())
+                    .and_then(|sequence| line_forms.get(&sequence))
+                {
+                    Some(0) => None,
+                    Some(1) => Some(1),
+                    _ => Some(2),
+                };
+                if let (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(form)) =
+                    (curve.parameter_range, &geometry, form)
+                {
+                    append_unbounded_line(entities, &curve.id, line, form, status, version)?;
+                    mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                    return Ok(());
+                }
                 let span = curve
                     .parameter_range
                     .map(|_| curve_reference_span(ctx, ir, &curve.id, &geometry))
@@ -7418,6 +7663,102 @@ fn append_unowned_curves(
         }
     }
     Ok(ignored_curves)
+}
+
+/// The largest distance between the unit direction of a written line and the
+/// unit direction that its two written points state: the rounding of its
+/// step.
+const UNBOUNDED_LINE_DIRECTION: f64 = 8.0 * f64::EPSILON;
+
+/// The Directory sequence of the IGES entity that `source` names.
+fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u32> {
+    source
+        .filter(|source| source.format == cadmpeg_ir::codec_id!("iges"))
+        .and_then(|source| source.object_id.as_str().strip_prefix('D'))
+        .and_then(|sequence| sequence.parse::<u32>().ok())
+}
+
+/// The form of each native Type 110 entity, by Directory sequence.
+fn source_line_forms(ir: &CadIr) -> BTreeMap<u32, i64> {
+    ir.native
+        .namespace("iges")
+        .and_then(|namespace| namespace.arenas().get("entities"))
+        .into_iter()
+        .flatten()
+        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(110))
+        .filter_map(|record| {
+            let sequence = record
+                .id()
+                .strip_prefix("iges:entity:directory#")?
+                .parse::<u32>()
+                .ok()?;
+            let form = record.field("form").and_then(|value| value.as_i64())?;
+            Some((sequence, form))
+        })
+        .collect()
+}
+
+/// Appends the free line `line`, which states no parameter range, as the
+/// Type 110 of `form` through its origin and the point `step` along its unit
+/// direction, where `step` is the least power of two that is at least 1 and
+/// at least the largest absolute coordinate of the origin: the unbounded
+/// line (Form 2), or the line from its origin (Form 1) where its source is
+/// that semi-bounded line.
+fn append_unbounded_line(
+    entities: &mut Vec<Entity>,
+    curve_id: &CurveId,
+    line: &cadmpeg_ir::geometry::analytic::LineCurve,
+    form: i64,
+    status: EntityStatus,
+    version: crate::IgesVersion,
+) -> Result<usize, CodecError> {
+    if matches!(version, crate::IgesVersion::V4_0 | crate::IgesVersion::V5_0) {
+        return Err(CodecError::NotImplemented(format!(
+            "IGES {} defines no Type 110 Form {form} for a line without a parameter range",
+            version.name()
+        )));
+    }
+    let origin = line.origin().get();
+    let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
+        .map(|direction| *direction.as_raw())
+        .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
+    let magnitude = origin.x.abs().max(origin.y.abs()).max(origin.z.abs());
+    let mut step = 1.0_f64;
+    while step < magnitude {
+        step *= 2.0;
+    }
+    let through = origin.translated(direction, step);
+    let stated = cadmpeg_ir::units::UnitVector3::normalized(through.vector_from(origin))
+        .map(|stated| *stated.as_raw());
+    if !stated.is_some_and(|stated| (stated - direction).norm() <= UNBOUNDED_LINE_DIRECTION) {
+        return Err(CodecError::NotImplemented(
+            "IGES Type 110 points do not state the direction of the line".into(),
+        ));
+    }
+    let [start_x, start_y, start_z] = admitted_point(origin, "line origin")?.coordinates();
+    let [end_x, end_y, end_z] = admitted_point(through, "line direction point")?.coordinates();
+    let index = entities.len();
+    entities.push(Entity {
+        type_code: 110,
+        form,
+        label: "LINE",
+        status,
+        parameter_body: format!(
+            "{},{},{},{},{},{};",
+            number(start_x),
+            number(start_y),
+            number(start_z),
+            number(end_x),
+            number(end_y),
+            number(end_z)
+        )
+        .into_bytes(),
+        transform: None,
+        restates: Vec::new(),
+        spline_claims: None,
+    });
+    restate(&mut entities[index..], curve_id.as_str());
+    Ok(index)
 }
 
 fn mark_curve_descendants(
@@ -7722,6 +8063,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: None,
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Circle(circle_curve) => {
@@ -7757,6 +8099,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(center, reference, y_axis)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Ellipse(ellipse_curve) => {
@@ -7805,6 +8148,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(center, major, y_axis)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Parabola(parabola_curve) => {
@@ -7835,6 +8179,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(vertex, x_axis, major)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Hyperbola(hyperbola_curve) => {
@@ -7877,6 +8222,7 @@ fn curve_entity(
                 .into_bytes(),
                 transform: Some(placement(center, major, y_axis)?),
                 restates: Vec::new(),
+                spline_claims: None,
             })
         }
         SolvedCurveGeometry::Nurbs(nurbs) => encode_nurbs(ctx, nurbs, range, "NURBS"),
@@ -7944,16 +8290,11 @@ fn encode_nurbs(
     let polynomial = weights
         .first()
         .is_some_and(|first| weights.iter().all(|weight| weight == first));
-    let control_points = nurbs.pole_rows().raw_points();
-    let plane_normal = nurbs_plane_normal(&control_points);
-    let planar = plane_normal.is_some();
-    let closed = nurbs_is_closed(ctx, nurbs, range.get())?;
+    let endpoint_distance = nurbs_endpoint_distance(ctx, nurbs, polynomial, range.get())?;
     let k = control_count - 1;
     let mut parameters = format!(
-        "{k},{},{},{},{},{}",
+        "{k},{},{PLANAR_CLAIM},{CLOSED_CLAIM},{},{}",
         nurbs.degree(),
-        i32::from(planar),
-        i32::from(closed),
         i32::from(polynomial),
         i32::from(nurbs.periodic())
     );
@@ -7975,11 +8316,8 @@ fn encode_nurbs(
         parameters.push(',');
         parameters.push_str(&number(value));
     }
-    let normal = plane_normal.unwrap_or(Vector3::new(0.0, 0.0, 0.0));
-    for value in [normal.x, normal.y, normal.z] {
-        parameters.push(',');
-        parameters.push_str(&number(finite(value, "NURBS plane normal component")?));
-    }
+    parameters.push(',');
+    parameters.push_str(PLANE_NORMAL_CLAIM);
     parameters.push(';');
     let status = if label == "PCURVE" {
         EntityStatus::ParameterCurve
@@ -7994,72 +8332,97 @@ fn encode_nurbs(
         parameter_body: parameters.into_bytes(),
         transform: None,
         restates: Vec::new(),
+        spline_claims: Some(SplineClaims {
+            control_points: nurbs.pole_rows().raw_points(),
+            endpoint_distance,
+        }),
     })
 }
 
-fn nurbs_plane_normal(points: &[Point3]) -> Option<Vector3> {
-    let origin = points.first().copied()?;
-    let distances = points
-        .iter()
-        .map(|point| point.distance(origin))
-        .collect::<Vec<_>>();
-    if distances.iter().any(|distance| !distance.is_finite()) {
-        return None;
-    }
-    let scale = distances.into_iter().fold(1.0, f64::max);
-    let tolerance = NURBS_PLANE_COMPUTATION_TOLERANCE * scale;
-    let mut first_direction = None;
-    for point in points.iter().skip(1) {
-        let direction = point.vector_from(origin);
-        let length = direction.norm();
-        if !length.is_finite() {
-            return None;
+/// States the planarity and closure claims of each Type 126 entity by the
+/// rules the reader checks them with, under the Global minimum resolution of
+/// the file.
+fn state_spline_claims(entities: &mut [Entity], minimum_resolution: f64) -> Result<(), CodecError> {
+    for entity in entities.iter_mut() {
+        let Some(claims) = entity.spline_claims.take() else {
+            continue;
+        };
+        let normal = spline_plane_tolerance(&claims.control_points, minimum_resolution).and_then(
+            |tolerance| match classify_control_point_plane(&claims.control_points, tolerance) {
+                ControlPointPlane::Unique(normal) => Some(normal),
+                ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
+            },
+        );
+        let closed = claims
+            .endpoint_distance
+            .is_some_and(|distance| spline_endpoints_coincide(distance, minimum_resolution));
+        let normal_fields = normal
+            .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
+            .into_iter()
+            .map(|value| finite(value, "NURBS plane normal component").map(number))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(",");
+        let mut body = std::str::from_utf8(&entity.parameter_body)
+            .map_err(|_| CodecError::Malformed("IGES Type 126 parameters are not ASCII".into()))?
+            .to_owned();
+        for (claim, value) in [
+            (PLANAR_CLAIM, if normal.is_some() { "1" } else { "0" }),
+            (CLOSED_CLAIM, if closed { "1" } else { "0" }),
+            (PLANE_NORMAL_CLAIM, normal_fields.as_str()),
+        ] {
+            if body.matches(claim).count() != 1 {
+                return Err(CodecError::Malformed(
+                    "IGES Type 126 parameters do not hold each spline claim once".into(),
+                ));
+            }
+            body = body.replacen(claim, value, 1);
         }
-        if length > tolerance {
-            first_direction = Some(direction);
-            break;
-        }
+        entity.parameter_body = body.into_bytes();
     }
-    let first_direction = first_direction?;
-    let normal_threshold = NURBS_PLANE_COMPUTATION_TOLERANCE * scale * first_direction.norm();
-    let mut normal = None;
-    for point in points.iter().skip(1) {
-        let candidate = first_direction.cross(point.vector_from(origin));
-        let length = candidate.norm();
-        if !length.is_finite() {
-            return None;
-        }
-        if length > normal_threshold {
-            normal = Some(candidate);
-            break;
-        }
+    let claim_left = |entity: &Entity| {
+        [PLANAR_CLAIM, CLOSED_CLAIM, PLANE_NORMAL_CLAIM]
+            .iter()
+            .any(|claim| {
+                entity
+                    .parameter_body
+                    .windows(claim.len())
+                    .any(|window| window == claim.as_bytes())
+            })
+    };
+    if entities.iter().any(claim_left) {
+        return Err(CodecError::Malformed(
+            "an IGES entity holds a spline claim the writer did not state".into(),
+        ));
     }
-    let normal = normal?;
-    let normal_length = normal.norm();
-    if !normal_length.is_finite() || normal_length <= f64::EPSILON {
-        return None;
-    }
-    let unit_normal = normal.scale(1.0 / normal_length);
-    points
-        .iter()
-        .all(|point| unit_normal.dot(point.vector_from(origin)).abs() <= tolerance)
-        .then_some(unit_normal)
+    Ok(())
 }
 
-/// Whether `nurbs` starts and ends at one point over the parameter `range`
-/// that its Type 126 entity states.
-fn nurbs_is_closed(
+/// The distance between the ends of the parameter `range` that a Type 126
+/// entity states, on the curve that the reader builds from that entity:
+/// without weights when they are equal, and without periodic wrapping.
+/// `None` where either end is not finite.
+fn nurbs_endpoint_distance(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsCurve,
+    polynomial: bool,
     range: [f64; 2],
-) -> Result<bool, CodecError> {
+) -> Result<Option<f64>, CodecError> {
+    let nurbs = NurbsCurve::from_checked_lanes(
+        nurbs.degree(),
+        nurbs.knots().clone(),
+        nurbs.control_points(),
+        if polynomial { None } else { nurbs.weights() },
+        false,
+    )
+    .map_err(|error| CodecError::malformed(format_args!("IGES NURBS: {error}")))?;
+    let nurbs = &nurbs;
     let Some(start) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
         nurbs,
         range[0],
     ))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(end) = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
@@ -8067,15 +8430,9 @@ fn nurbs_is_closed(
         range[1],
     ))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let scale = nurbs
-        .control_points()
-        .iter()
-        .map(|point| point.distance(start.get()))
-        .filter(|distance| distance.is_finite())
-        .fold(1.0, f64::max);
-    Ok(start.distance(end.get()) <= NURBS_CLOSEDNESS_TOLERANCE * scale)
+    Ok(Some(start.distance(end.get())))
 }
 
 fn flatten_curve(geometry: &SolvedCurveGeometry) -> Result<CurveGeometry, CodecError> {
@@ -8507,7 +8864,23 @@ struct Entity {
     transform: Option<Placement>,
     /// The ids of the neutral records this entity states.
     restates: Vec<String>,
+    /// What the planarity and closure claims of a Type 126 entity rest on,
+    /// until [`state_spline_claims`] states them.
+    spline_claims: Option<SplineClaims>,
 }
+
+/// The control points and the active-range endpoint distance of a Type 126
+/// entity. Its `PROP1`, `PROP2` and plane normal depend on the Global minimum
+/// resolution, which the writer fixes after it encodes the entities.
+#[derive(Clone)]
+struct SplineClaims {
+    control_points: Vec<Point3>,
+    endpoint_distance: Option<f64>,
+}
+
+const PLANAR_CLAIM: &str = "@PLANAR@";
+const CLOSED_CLAIM: &str = "@CLOSED@";
+const PLANE_NORMAL_CLAIM: &str = "@NORMAL@";
 
 impl Entity {
     fn parameter_text(&self) -> Vec<u8> {
@@ -8567,6 +8940,7 @@ fn encode_file(
                     parameter_body: format!("{transform_parameters};").into_bytes(),
                     transform: None,
                     restates: Vec::new(),
+                    spline_claims: None,
                 },
                 0_u32,
                 None,

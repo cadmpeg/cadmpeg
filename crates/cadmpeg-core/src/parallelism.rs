@@ -128,6 +128,151 @@ impl Schedule {
     }
 }
 
+/// The stack of a worker thread: that of a main thread, so that a worker
+/// runs what the calling thread runs.
+pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
+
+/// Bounds on the results [`stream`] holds before its consumer takes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// Most items produced or in production past the one the consumer takes
+    /// next.
+    pub items: usize,
+    /// Most weight of the results waiting for the consumer. A worker claims
+    /// no further item while the waiting results weigh this much.
+    pub weight: usize,
+}
+
+struct StreamState<T> {
+    next_claim: usize,
+    next_consume: usize,
+    waiting: std::collections::BTreeMap<usize, std::thread::Result<(T, usize)>>,
+    weight: usize,
+    stop: bool,
+}
+
+/// Runs `produce` for each item below `count` on up to `workers` threads and
+/// passes each result to `consume` on the calling thread, in item order.
+///
+/// Workers claim items in order and stay within `window` of the item the
+/// consumer takes next, so the results held at once are bounded by `window`
+/// and not by `count`. `weigh` states the weight of one result. A `consume`
+/// that returns `false` stops the stream: no item past it is produced or
+/// consumed. A panic in `produce` resumes on the calling thread when the
+/// consumer reaches its item.
+pub fn stream<T: Send>(
+    count: usize,
+    workers: usize,
+    window: Window,
+    produce: impl Fn(usize) -> T + Sync,
+    weigh: impl Fn(&T) -> usize + Sync,
+    mut consume: impl FnMut(usize, T) -> bool,
+) {
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    let serially = |consume: &mut dyn FnMut(usize, T) -> bool| {
+        for at in 0..count {
+            if !consume(at, produce(at)) {
+                return;
+            }
+        }
+    };
+    let workers = workers.min(count);
+    if workers <= 1 {
+        serially(&mut consume);
+        return;
+    }
+    let ahead = window.items.max(1);
+    let state = Mutex::new(StreamState {
+        next_claim: 0,
+        next_consume: 0,
+        waiting: std::collections::BTreeMap::new(),
+        weight: 0,
+        stop: false,
+    });
+    let claimable = Condvar::new();
+    let produced = Condvar::new();
+    let lock = || state.lock().unwrap_or_else(PoisonError::into_inner);
+    let work = || loop {
+        let at = {
+            let mut guard = lock();
+            loop {
+                if guard.stop || guard.next_claim >= count {
+                    return;
+                }
+                let at = guard.next_claim;
+                let near = at < guard.next_consume + ahead;
+                let light = guard.weight < window.weight || at == guard.next_consume;
+                if near && light {
+                    guard.next_claim += 1;
+                    break at;
+                }
+                guard = claimable
+                    .wait(guard)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let value = produce(at);
+            let weight = weigh(&value);
+            (value, weight)
+        }));
+        let mut guard = lock();
+        if let Ok((_, weight)) = &result {
+            guard.weight += *weight;
+        }
+        guard.waiting.insert(at, result);
+        produced.notify_one();
+    };
+    std::thread::scope(|scope| {
+        let spawned = (0..workers)
+            .filter(|_| {
+                std::thread::Builder::new()
+                    .stack_size(WORKER_STACK_BYTES)
+                    .spawn_scoped(scope, work)
+                    .is_ok()
+            })
+            .count();
+        if spawned == 0 {
+            serially(&mut consume);
+            return;
+        }
+        for at in 0..count {
+            let result = {
+                let mut guard = lock();
+                loop {
+                    if let Some(result) = guard.waiting.remove(&at) {
+                        if let Ok((_, weight)) = &result {
+                            guard.weight -= *weight;
+                        }
+                        guard.next_consume = at + 1;
+                        claimable.notify_all();
+                        break result;
+                    }
+                    guard = produced.wait(guard).unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let keep = match result {
+                Ok((value, _)) => {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| consume(at, value)))
+                }
+                Err(panic) => Err(panic),
+            };
+            match keep {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(panic) => {
+                    lock().stop = true;
+                    claimable.notify_all();
+                    std::panic::resume_unwind(panic);
+                }
+            }
+        }
+        lock().stop = true;
+        claimable.notify_all();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +320,69 @@ mod tests {
         let ordered = refused.ordered(8, |at| at, || None::<()>, |(), at| at);
         assert_eq!(ordered.serial, (0..8).collect::<Vec<_>>());
         assert!(ordered.parallel.is_empty());
+    }
+
+    #[test]
+    fn a_stream_consumes_every_result_in_item_order_within_its_window() {
+        use std::sync::atomic::AtomicUsize;
+        let produced = AtomicUsize::new(0);
+        let mut seen = Vec::new();
+        let mut held_most = 0;
+        stream(
+            200,
+            4,
+            Window {
+                items: 6,
+                weight: usize::MAX,
+            },
+            |at| {
+                produced.fetch_add(1, Ordering::SeqCst);
+                at * 3
+            },
+            |_| 1,
+            |at, value| {
+                held_most = held_most.max(produced.load(Ordering::SeqCst) - (at + 1));
+                seen.push(value);
+                true
+            },
+        );
+        assert_eq!(seen, (0..200).map(|at| at * 3).collect::<Vec<_>>());
+        assert!(held_most <= 6, "{held_most} items were produced ahead");
+    }
+
+    #[test]
+    fn a_consumer_that_declines_stops_the_stream() {
+        let mut seen = Vec::new();
+        stream(
+            1000,
+            8,
+            Window {
+                items: 16,
+                weight: 4,
+            },
+            |at| at,
+            |_| 1,
+            |at, value| {
+                seen.push(value);
+                at < 9
+            },
+        );
+        assert_eq!(seen, (0..10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    #[should_panic(expected = "item 5")]
+    fn a_panic_in_production_reaches_the_caller() {
+        stream(
+            64,
+            4,
+            Window {
+                items: 8,
+                weight: usize::MAX,
+            },
+            |at| assert!(at != 5, "item {at}"),
+            |()| 0,
+            |_, ()| true,
+        );
     }
 }

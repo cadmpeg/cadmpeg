@@ -34,7 +34,7 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -204,7 +204,7 @@ impl EncoderBackend for IgesCodec {
     const NAME: &'static str = "IGES";
     /// Writes B-rep and product data only; design arenas are refused, not
     /// read.
-    const REQUEST: DecodeDepth = DecodeDepth::Geometry;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(IgesVersion::TARGETS, Some(4));

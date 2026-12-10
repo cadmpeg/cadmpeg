@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
+use crate::xref::lineage::LineageMembers;
 
 const MANIFEST_ENTRY: &str = "Manifest.json";
 const DESIGN_DESCRIPTION_ENTRY: &str = "DesignDescription.json";
@@ -142,6 +143,8 @@ pub(super) struct ArchiveSession {
     pub(super) members: BTreeMap<String, ClassifiedMember>,
     pub(super) layers: DialectLayers,
     pub(super) losses: Vec<LossNote>,
+    /// Members by document identity, for references without a redirection table.
+    lineage: std::sync::Arc<LineageMembers>,
     /// Members that opened and then failed to scan, given up as archive
     /// entries. `losses` already holds each part's loss.
     pub(super) given_up: Vec<GivenUpPart>,
@@ -157,7 +160,8 @@ pub(super) struct MemberMetadata {
 
 pub(super) enum ClassifiedMember {
     Scanned {
-        checkpoint: DecodeCheckpoint,
+        asset: Option<String>,
+        checkpoint: Box<DecodeCheckpoint>,
         working_bytes: Option<u64>,
         metadata: Option<Box<MemberMetadata>>,
     },
@@ -167,7 +171,7 @@ pub(super) enum ClassifiedMember {
 impl ArchiveSession {
     pub(super) fn member_checkpoint(&self, path: &str) -> Result<&DecodeCheckpoint, CodecError> {
         match self.members.get(path) {
-            Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint),
+            Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint.as_ref()),
             Some(ClassifiedMember::Unreadable(message)) => Err(CodecError::malformed(
                 format_args!("f3z document member {path} could not be scanned: {message}"),
             )),
@@ -187,8 +191,27 @@ impl ArchiveSession {
         let root = outer.member_view(&arena, path)?;
         let local = self.member_checkpoint(path)?.resume(&arena);
         local.take_trace();
-        let scan = crate::container::scan_member(&local, root, path)?;
+        let mut scan = crate::container::scan_member(&local, root, path)?;
+        scan.lineage_members = Some(self.lineage.clone());
         work(&scan)
+    }
+
+    /// Runs `work` on a new scan of member `path`, with the expansion and
+    /// the scan charged to `ctx`. `work` reads the context that it receives.
+    pub(super) fn with_charged_member_scan<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        outer: &ContainerScan<'_>,
+        path: &str,
+        work: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>) -> Result<T, CodecError>,
+    ) -> Result<T, CodecError> {
+        self.member_checkpoint(path)?;
+        let arena = DecodeArena::new();
+        ctx.with_arena(&arena, |local| {
+            let root = outer.open_member(local, path)?;
+            let scan = crate::container::scan_member(local, root, path)?;
+            work(local, &scan)
+        })
     }
 }
 
@@ -252,14 +275,23 @@ fn member_metadata(
 
 /// Classifies all F3D members and attaches each nested layer to its archive path.
 ///
+/// `identities` are the archive's document identities by member path; a member
+/// reference without a redirection table resolves through them.
+///
 /// Each member is inflated and scanned once. With `with_metadata`, the same
 /// scan also yields the member references and placement role for the member
 /// list; the session keeps those owned facts and drops the scan.
 pub(super) fn classify_members<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
+    identities: &BTreeMap<String, cadmpeg_ir::products::ExternalDocument>,
     with_metadata: bool,
 ) -> Result<ArchiveSession, CodecError> {
+    let lineage = std::sync::Arc::new(LineageMembers::new(
+        identities,
+        scan.entries.iter().map(|entry| entry.name.as_str()),
+        |path| crate::container::is_f3d_name(path) && scan.lists_entry(path),
+    ));
     let mut members = BTreeMap::new();
     let primary = scan.kind.dialect().clone();
     let mut layers = DialectLayers::of(primary);
@@ -288,9 +320,11 @@ pub(super) fn classify_members<'a>(
                 root.and_then(|view| {
                     opened = true;
                     ctx.with_arena(&arena, |local| {
-                        let member_scan = super::observer::timed(&mut timing.nested_scan, || {
-                            crate::container::scan_member(local, view, member_path)
-                        })?;
+                        let mut member_scan =
+                            super::observer::timed(&mut timing.nested_scan, || {
+                                crate::container::scan_member(local, view, member_path)
+                            })?;
+                        member_scan.lineage_members = Some(lineage.clone());
                         Ok(super::observer::timed(&mut timing.layers, || {
                             crate::dialect::classify_layers(&member_scan)
                         })
@@ -305,6 +339,7 @@ pub(super) fn classify_members<'a>(
                                 losses,
                                 member_scan.declared_working_bytes(),
                                 metadata,
+                                member_scan.design_asset_guid().map(str::to_owned),
                             )
                         }))
                     })
@@ -354,7 +389,7 @@ pub(super) fn classify_members<'a>(
                     return Ok(());
                 }
             };
-            let (member_layers, mut member_losses, working_bytes, metadata) = classified?;
+            let (member_layers, mut member_losses, working_bytes, metadata, asset) = classified?;
             if let Some(metadata) = &metadata {
                 let facts = u64_from_index(metadata.references.len() + 1);
                 ctx.charge_entities(facts, "cache F3Z member metadata")?;
@@ -374,7 +409,8 @@ pub(super) fn classify_members<'a>(
             members.insert(
                 member_path.to_owned(),
                 ClassifiedMember::Scanned {
-                    checkpoint,
+                    asset,
+                    checkpoint: Box::new(checkpoint),
                     working_bytes,
                     metadata,
                 },
@@ -388,6 +424,7 @@ pub(super) fn classify_members<'a>(
         members,
         layers,
         losses,
+        lineage,
         given_up,
     })
 }

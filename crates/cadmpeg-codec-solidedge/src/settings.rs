@@ -140,6 +140,25 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
 /// The document unit system the property sets select, with a loss for each
 /// unit the bytes do not settle.
 pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
+    for set in sets.iter().filter(|set| set.index == UNITS_SET_INDEX) {
+        let omitted: Vec<_> = [
+            "DefaultDistanceSecondary",
+            "DefaultDistanceTertiary",
+            "DefaultDistancePrecision",
+            "DefaultAngleSecondary",
+            "DefaultAngleTertiary",
+            "DefaultAnglePrecision",
+        ]
+        .into_iter()
+        .filter(|name| set.properties.iter().any(|property| property.name == *name))
+        .collect();
+        if !omitted.is_empty() {
+            losses.push(SolidEdgeLossCode::SettingsNotTransferred.note(format!(
+                "unit settings are not transferred: {}",
+                omitted.join(", ")
+            )));
+        }
+    }
     let Some(set) = sets
         .iter()
         .find(|set| set.index == UNITS_SET_INDEX && set.word(LENGTH_PROPERTY).is_some())
@@ -151,7 +170,7 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
     };
     let length = set
         .word(LENGTH_PROPERTY)
-        .and_then(|code| resolve(LENGTH_PROPERTY, "length", code, length_code(code), losses));
+        .and_then(|code| resolve(LENGTH_PROPERTY, "length", code, length_code(code), losses))?;
     let angle = match set.word(ANGLE_PROPERTY) {
         Some(code) => resolve(ANGLE_PROPERTY, "angle", code, angle_code(code), losses),
         None => {
@@ -162,7 +181,7 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         }
     };
     Some(UnitSystem {
-        length: length?,
+        length,
         angle,
         mass: None,
         time: None,

@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::{property_sets, unit_system, Property, Value};
+use crate::loss::SolidEdgeLossCode;
 use crate::test_support::{property_set, property_set_of_form, RecordValue};
 
 fn sets(bytes: &[u8]) -> Vec<super::PropertySet> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("valid property set");
     let sets = property_sets(&ctx, bytes);
-    ctx.finish_session().unwrap();
+    ctx.finish_session().expect("valid property set");
     sets
 }
 
@@ -74,10 +75,15 @@ fn length_and_angle_codes_select_the_unit_system() {
     for (code, unit) in lengths {
         for (angle, angle_unit) in angles {
             let mut losses = Vec::new();
-            let system = unit_system(&sets(&units(code, angle)), &mut losses).unwrap();
+            let system =
+                unit_system(&sets(&units(code, angle)), &mut losses).expect("valid property set");
             assert_eq!(system.length, unit);
             assert_eq!(system.angle, Some(angle_unit));
-            assert!(losses.is_empty());
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                SolidEdgeLossCode::SettingsNotTransferred.note("").code
+            );
         }
     }
 }
@@ -87,8 +93,8 @@ fn unit_without_neutral_symbol_is_a_loss() {
     for code in [68, 69, 70, 71, 72, 74, 76] {
         let mut losses = Vec::new();
         assert!(unit_system(&sets(&units(code, 357)), &mut losses).is_none());
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code.local_code(), "units.not-neutral");
+        assert_eq!(losses.len(), 2);
+        assert_eq!(losses[1].code.local_code(), "units.not-neutral");
     }
 }
 
@@ -96,8 +102,29 @@ fn unit_without_neutral_symbol_is_a_loss() {
 fn unknown_unit_code_is_a_loss() {
     let mut losses = Vec::new();
     assert!(unit_system(&sets(&units(1000, 357)), &mut losses).is_none());
+    assert_eq!(losses.len(), 2);
+    assert_eq!(losses[1].code.local_code(), "units.code-unknown");
+}
+
+#[test]
+fn an_unread_angle_unit_keeps_the_length_unit() {
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&units(61, 1000)), &mut losses).expect("length unit transfers");
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, None);
+    assert_eq!(losses.len(), 2);
+    assert_eq!(losses[1].code.local_code(), "units.code-unknown");
+}
+
+#[test]
+fn an_absent_angle_record_keeps_the_length_unit() {
+    let bytes = property_set(2, &[("DefaultDistancePrimary", RecordValue::Word(2, 61))]);
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&bytes), &mut losses).expect("length unit transfers");
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, None);
     assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "units.code-unknown");
+    assert_eq!(losses[0].code.local_code(), "units.unread");
 }
 
 #[test]
@@ -115,7 +142,7 @@ fn malformed_set_is_skipped_and_a_later_set_is_read() {
     let found = sets(&bytes);
     assert_eq!(found.len(), 1);
     let mut losses = Vec::new();
-    let system = unit_system(&found, &mut losses).unwrap();
+    let system = unit_system(&found, &mut losses).expect("valid property set");
     assert_eq!(
         (system.length, system.angle),
         (UnitSymbol::In, Some(UnitSymbol::Rad))
@@ -137,12 +164,16 @@ fn only_the_set_with_index_2_states_the_document_units() {
     let found = sets(&bytes);
     assert_eq!(found.len(), 2);
     let mut losses = Vec::new();
-    let system = unit_system(&found, &mut losses).unwrap();
+    let system = unit_system(&found, &mut losses).expect("valid property set");
     assert_eq!(
         (system.length, system.angle),
         (UnitSymbol::Mm, Some(UnitSymbol::Deg))
     );
-    assert!(losses.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SolidEdgeLossCode::SettingsNotTransferred.note("").code
+    );
 }
 
 #[test]
@@ -185,28 +216,49 @@ fn set_form_does_not_change_the_record_grammar() {
             ],
         );
         let mut losses = Vec::new();
-        let system = unit_system(&sets(&bytes), &mut losses).unwrap();
+        let system = unit_system(&sets(&bytes), &mut losses).expect("valid property set");
         assert_eq!(system.length, UnitSymbol::Cm);
+        assert!(losses.is_empty());
     }
 }
 
 #[test]
-fn missing_angle_keeps_the_length_unit() {
-    let bytes = property_set(2, &[("DefaultDistancePrimary", RecordValue::Word(2, 61))]);
-    let mut losses = Vec::new();
-    let system = unit_system(&sets(&bytes), &mut losses).unwrap();
-    assert_eq!(system.length, UnitSymbol::Mm);
-    assert_eq!(system.angle, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "units.unread");
-}
-
-#[test]
-fn unknown_angle_keeps_the_length_unit() {
-    let mut losses = Vec::new();
-    let system = unit_system(&sets(&units(61, 1000)), &mut losses).unwrap();
-    assert_eq!(system.length, UnitSymbol::Mm);
-    assert_eq!(system.angle, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "units.code-unknown");
+fn omitted_unit_settings_have_one_loss_per_set() {
+    let names = [
+        "DefaultDistanceSecondary",
+        "DefaultDistanceTertiary",
+        "DefaultDistancePrecision",
+        "DefaultAngleSecondary",
+        "DefaultAngleTertiary",
+        "DefaultAnglePrecision",
+    ];
+    for omitted in names
+        .map(|name| vec![name])
+        .into_iter()
+        .chain([names.to_vec()])
+    {
+        let mut records = vec![
+            ("DefaultDistancePrimary", RecordValue::Word(2, 61)),
+            ("DefaultAnglePrimary", RecordValue::Word(2, 357)),
+        ];
+        records.extend(
+            omitted
+                .iter()
+                .map(|name| (*name, RecordValue::Word(2, 345))),
+        );
+        let mut losses = Vec::new();
+        let system = unit_system(&sets(&property_set(2, &records)), &mut losses)
+            .expect("primary units transfer");
+        assert_eq!(system.length, UnitSymbol::Mm);
+        assert_eq!(system.angle, Some(UnitSymbol::Deg));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::SettingsNotTransferred.note("").code
+        );
+        for name in omitted {
+            assert!(losses[0].message.contains(name));
+        }
+        assert!(!losses[0].message.contains("345"));
+    }
 }
