@@ -415,6 +415,122 @@ fn align_group_requires_the_body_or_geometry_role() {
     });
 }
 
+fn rib_group_findings(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    role: crate::records::topology::extrude_selection::DesignOperandRole,
+    profile_group: u32,
+    body_group: u32,
+    payload: bool,
+) -> usize {
+    use crate::records::{
+        feature::{
+            rib::DesignRibOperation,
+            scope::{DesignParameterScope, DesignScopePayload},
+        },
+        identity::{Located, ReferenceRun},
+        topology::construction::DesignConstructionOperandRole,
+    };
+    let at = |value| Located { value, offset: 0 };
+    let web = kind == crate::records::feature::scope::DesignFeatureKind::Web;
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::CadIr::empty();
+        let mut native = native(true, false);
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            kind,
+            10,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
+                draft.layout_fixture_references();
+                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                draft.layout_fixture_tail();
+                let rib = payload.then(|| DesignRibOperation {
+                    first_curve: Located {
+                        value: 99,
+                        offset: 0,
+                    },
+                    profile_groups: vec![at(profile_group)],
+                    flipped: Located {
+                        value: false,
+                        offset: 0,
+                    },
+                    symmetric: Located {
+                        value: true,
+                        offset: 0,
+                    },
+                    extended: None,
+                    depth_owner: None,
+                    draft_owner: at(121),
+                    fillet_owner: at(122),
+                    thickness_owner: at(120),
+                    body_group: at(body_group),
+                });
+                draft.payload = if web {
+                    DesignScopePayload::Web(rib)
+                } else {
+                    DesignScopePayload::Rib(rib)
+                };
+            })
+            .unwrap();
+        native.design_parameter_scopes = vec![scope];
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(role);
+        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let mut findings = Vec::new();
+        super::super::construction_operands::validate_construction_operand_groups(
+            &ctx,
+            &mut findings,
+        );
+        findings.len()
+    })
+}
+
+#[test]
+fn a_rib_or_web_admits_its_profile_and_body_groups() {
+    use crate::records::{
+        feature::scope::DesignFeatureKind, topology::extrude_selection::DesignOperandRole,
+    };
+    for kind in [DesignFeatureKind::Rib, DesignFeatureKind::Web] {
+        assert_eq!(
+            rib_group_findings(kind.clone(), DesignOperandRole::ROLE_0X21, 100, 110, true),
+            0
+        );
+        assert_eq!(
+            rib_group_findings(kind.clone(), DesignOperandRole::BODIES_A, 110, 100, true),
+            0
+        );
+    }
+}
+
+#[test]
+fn a_rib_group_outside_its_role_record_or_payload_is_refused() {
+    use crate::records::{
+        feature::scope::DesignFeatureKind, topology::extrude_selection::DesignOperandRole,
+    };
+    for (role, profile_group, body_group, payload) in [
+        (DesignOperandRole::ROLE_0X21, 110, 100, true),
+        (DesignOperandRole::BODIES_A, 100, 110, true),
+        (DesignOperandRole::ROLE_0X10, 100, 100, true),
+        (DesignOperandRole::ROLE_0X21, 100, 110, false),
+        (DesignOperandRole::BODIES_A, 110, 100, false),
+    ] {
+        assert_eq!(
+            rib_group_findings(
+                DesignFeatureKind::Rib,
+                role,
+                profile_group,
+                body_group,
+                payload
+            ),
+            1,
+            "{role:?} {profile_group} {body_group} {payload}"
+        );
+    }
+}
+
 #[test]
 fn mesh_face_group_scope_keeps_native_body_group_guards() {
     use crate::records::{
