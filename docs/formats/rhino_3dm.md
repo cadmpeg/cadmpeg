@@ -4010,7 +4010,13 @@ points of all trims of the face then span at most the period times
 `1 + 1e-12` in each periodic parameter, the bound of a written periodic
 patch. It writes a loop as stated where a direction is not decided or where
 the loop does not close, and every loop of the face as stated where the
-trims span more.
+trims span more. Where the stated trims of the face span more than that
+bound, the writer keeps the moved trims only where each trim, run through
+the surface, lies within a tolerance of its edge curve at the samples of its
+knot spans and of its coedge's start and end vertices at its ends. That
+tolerance is the larger of the face's write tolerance, the edge's tolerance,
+and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
+trims as stated.
 
 ### 15.4 Loop and face
 
