@@ -666,9 +666,9 @@ model-space vertices to identify the map and permitted continuation.
 
 ### RU-01. Ruled offset result-window continuation
 
-**Question.** Which native incidence permits a ruled offset face trim to extend beyond the result V window confirmed by its outer class-`30` reference?
+**Question.** Which native incidence permits a ruled offset face trim without a stated outer-loop rectangle to extend beyond the result V window confirmed by its outer class-`30` reference?
 
-**Known.** A class-`31` offset cache can name an A-family class-`39` guide. The outer class-`30` reference confirms the cached result U and V intervals. Ruled V measures distance along the unit ruling. Shared shell edges can supply a face boundary beyond that stored V window. The decoder samples each trim at 65 stations and admits a widened V window only when both the V overrun and the measured model-space displacement from its stored-window boundary are at most 0.005 mm at every admitted station. An emitted face reports `geometry.ruled-sheet-extended` with its source offset, stored and recovered V windows, and largest extension. The stored interval remains native data.
+**Known.** A class-`31` offset cache can name an A-family class-`39` guide. The outer class-`30` reference confirms the cached result U and V intervals. Ruled V measures distance along the unit ruling. The outer-loop numeric tail can state a separate face parameter rectangle and model-space bounds. That face rectangle supplies a window beyond the cached result when its U interval remains within the guide knot interval and the shared shell boundary fits the chart and model bounds. Without this confirmation, the numeric continuation allowance remains 0.005 mm for both V overrun and measured model-space displacement, sampled at 65 stations per trim. An emitted face reports `geometry.ruled-sheet-extended` with its source offset, stored and selected V windows, largest extension, and whether the outer-loop rectangle supplied the window. The stored intervals remain native data.
 
 **Need.** Save a ruled offset face with a trim at each V limit, move one trim beyond its limit, and compare the class-`30` intervals, class-`31` cache and trim incidences to establish the continuation relation.
 

@@ -1183,6 +1183,12 @@ Its basis uses `P(U)` as the origin and adds the stored signed distance
 along the unit normal of the ruled chart. The outer class-`30` reference
 confirms the U and V intervals of the cached result. The guide knot interval remains the offset chart's U domain.
 
+The outer-loop numeric tail supplies the trimmed face's parameter rectangle
+and model-space bounds. Its parameter rectangle can exceed the cached
+result's V interval. The face rectangle selects the ruled face window when
+its U interval lies within the guide knot interval and the shared shell
+boundary fits both the selected chart and the outer-loop model bounds.
+
 An A-family class-`34` carrier followed by four contiguous B-family class-`18` records owns those four parameter-space sides. Each side header is a positive compact integer. Its operand is the sum of the header integers from the first side through that side. Their controls include the tuple and line forms above. The explicit direction is axis-aligned and unit within `1e-12`. Two sides have constant U and two have constant V. Their fixed coordinates define the carrier rectangle, and each side interval intersects the other axis's rectangle interval. A side interval can cover part of a rectangle side.
 
 - **`b2 03 37`** stores a compact-int persistent-tag reference list followed by f64 `1.0`; its payload length is `0x22`, `0x24`, or `0x26`.

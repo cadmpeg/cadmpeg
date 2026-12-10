@@ -222,10 +222,16 @@ impl LaneRefusals {
         original: [f64; 2],
         recovered: [f64; 2],
         max_extension_mm: f64,
+        from_face_bounds: bool,
     ) {
+        let reading = if from_face_bounds {
+            "selected the outer-loop"
+        } else {
+            "inferred"
+        };
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryRuledSheetExtended.note(format!(
-                "For emitted sheet face at source offset {face}, inferred ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
+                "For emitted sheet face at source offset {face}, {reading} ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
                 recovered[0], recovered[1], original[0], original[1],
             )),
         );

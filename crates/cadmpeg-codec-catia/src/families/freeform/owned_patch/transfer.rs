@@ -336,6 +336,7 @@ pub(super) fn append_with_wires(
                                 extension.original_v,
                                 extension.recovered_v,
                                 extension.max_extension_mm,
+                                extension.from_face_bounds,
                             );
                         }
                         if !outcome.closed_solid {

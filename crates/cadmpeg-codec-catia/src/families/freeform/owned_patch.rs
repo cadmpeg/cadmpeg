@@ -73,6 +73,7 @@ struct RuledWindowExtension {
     original_v: [f64; 2],
     recovered_v: [f64; 2],
     max_extension_mm: f64,
+    from_face_bounds: bool,
 }
 
 #[derive(Clone, Copy, Default)]
