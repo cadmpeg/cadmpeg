@@ -23,7 +23,7 @@ use crate::loss::F3dLossCode;
 
 pub(crate) mod user_knots;
 
-const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
+pub(crate) const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
 const CAGE_COORDINATE_SCALE: f64 = 10.0;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
 

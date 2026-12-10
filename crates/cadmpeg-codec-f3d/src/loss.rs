@@ -833,6 +833,9 @@ pub(crate) enum F3dLossCode {
     FeatureFormSourceUnavailable,
     FeatureFormDefinitionUnavailable,
     FeatureFormMembershipUnresolved,
+    /// A Form scope that no Form body record names and whose tracking
+    /// selections declare zero members is read as owning no cage.
+    FeatureFormEmptyMembershipAssumed,
     FeatureFormLegacySerializerMembershipAssumed,
     FeatureFormLegacySerializerOrderAssumed,
     FeatureFormCageBindingAmbiguous,
@@ -1847,6 +1850,7 @@ impl F3dLossCode {
             Self::FeatureFormSourceUnavailable => "feature.form-source-unavailable",
             Self::FeatureFormDefinitionUnavailable => "feature.form-definition-unavailable",
             Self::FeatureFormMembershipUnresolved => "feature.form-membership-unresolved",
+            Self::FeatureFormEmptyMembershipAssumed => "feature.form-empty-membership-assumed",
             Self::FeatureFormLegacySerializerMembershipAssumed => {
                 "feature.form-legacy-serializer-membership-assumed"
             }
@@ -2636,6 +2640,7 @@ impl F3dLossCode {
             | Self::FeatureFormSourceUnavailable
             | Self::FeatureFormDefinitionUnavailable
             | Self::FeatureFormMembershipUnresolved
+            | Self::FeatureFormEmptyMembershipAssumed
             | Self::FeatureFormLegacySerializerMembershipAssumed
             | Self::FeatureFormLegacySerializerOrderAssumed
             | Self::FeatureFormCageBindingAmbiguous
@@ -3220,6 +3225,7 @@ impl F3dLossCode {
             | Self::FeatureFormSourceUnavailable
             | Self::FeatureFormDefinitionUnavailable
             | Self::FeatureFormMembershipUnresolved
+            | Self::FeatureFormEmptyMembershipAssumed
             | Self::FeatureFormLegacySerializerMembershipAssumed
             | Self::FeatureFormLegacySerializerOrderAssumed
             | Self::FeatureFormCageBindingAmbiguous
@@ -3944,6 +3950,7 @@ mod tests {
                 "feature.form-source-unavailable",
                 "feature.form-definition-unavailable",
                 "feature.form-membership-unresolved",
+                "feature.form-empty-membership-assumed",
                 "feature.form-legacy-serializer-membership-assumed",
                 "feature.form-legacy-serializer-order-assumed",
                 "feature.form-cage-binding-ambiguous",

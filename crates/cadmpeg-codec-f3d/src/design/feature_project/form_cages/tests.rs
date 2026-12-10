@@ -14,6 +14,7 @@ use super::{
 };
 use crate::design::feature_project::form_cages::construction::*;
 
+mod empty_form;
 mod final_boundaries;
 mod reference_groups;
 mod resource_associations;
@@ -1068,11 +1069,32 @@ fn body_construction_with_losses(
     scope: &crate::records::feature::scope::DesignParameterScope,
     cages: &[cadmpeg_ir::SubdSurface],
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    body_construction_in(
+        bytes,
+        meta,
+        scope,
+        cages,
+        &[FIRST_CAGE_UUID, SECOND_CAGE_UUID],
+        None,
+    )
+}
+
+/// `body_construction_with_losses` over an archive whose active T-spline
+/// entries are `TSpline.<uuid>.tsm` for each of `entries`, with the ordinary
+/// cage-list membership `ordinary`.
+fn body_construction_in(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    cages: &[cadmpeg_ir::SubdSurface],
+    entries: &[&str],
+    ordinary: Option<FormMembership>,
+) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
-    for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID] {
+    for uuid in entries {
         archive
             .start_file(
                 format!("FusionAssetName[Active]/TSplines.BlobParts/TSpline.{uuid}.tsm"),
@@ -1117,7 +1139,7 @@ fn body_construction_with_losses(
                 source,
                 (&types, &serializers),
                 (&mut facts, &mut groups),
-                None,
+                ordinary.clone(),
                 &mut losses,
             )?;
             result = Some(

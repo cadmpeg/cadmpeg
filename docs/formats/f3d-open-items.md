@@ -1598,11 +1598,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** What does a zero member count in a Form selection group mean for the cages committed by its scope?
 
-**Known.** A Form scope can have a selection group with zero members and no Form body record that names the scope. The neutral Form retains the zero tracking count with unknown cage cardinality and reports `feature.form-membership-unresolved`. An explicitly counted owned cage list establishes an empty cage sequence.
+**Known.** A Form scope can have a selection group with zero members and no Form body record that names the scope. An explicitly counted owned cage list establishes an empty cage sequence. `f3d.md` §1.1.1 "Form body-record cage join" gives the conditions under which a Form scope that no Form body record names owns no cage.
 
-**Need.** Controlled saves of empty and edited Form sessions that compare the selection group, body records, and committed cages.
+**Need.** Controlled saves of an edited Form session, in which a T-spline body is added and then deleted, that compare the selection group, body records, and committed cages.
 
 **Conflict.** None.
+
+**Note.** The decoder reads a Form scope that meets these conditions as owning no cage and charges `feature.form-empty-membership-assumed`. A Form scope that fails any condition keeps unknown cage cardinality and reports `feature.form-membership-unresolved`.
 
 ### TS-06. Radial deleted-slot indices and nondefault sweep
 
