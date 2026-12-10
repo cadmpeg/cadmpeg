@@ -527,6 +527,100 @@ fn unreached_record_with_a_subtype_reference_falls_back() {
     assert_eq!(stats.fallbacks.get("uncovered-change"), Some(&1));
 }
 
+type Decoded = Result<Option<super::AsmHistoricalTopology>, cadmpeg_core::CodecError>;
+
+/// The incremental step and the full decode of the older table of a step
+/// that inserts `record`, against the fixed subtype table of every archived
+/// record, under `policy`.
+fn insertion_against_the_source_table(
+    record: Record,
+    policy: &DecodePolicy,
+) -> (Decoded, Decoded, Statistics) {
+    let mut a = fixture();
+    a.get_mut(&11).unwrap().tokens = vec![
+        Token::SubtypeOpen,
+        Token::Ident("example".into()),
+        Token::SubtypeClose,
+    ]
+    .into();
+    let slot = i64::try_from(record.index).unwrap();
+    let mut archive: HistoricalRecordArchive = a
+        .iter()
+        .map(|(&slot, record)| (slot, record.clone()))
+        .collect();
+    archive.insert(slot + 1000, record);
+    let ordered: Vec<Record> = archive.values().cloned().collect();
+    let source = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&ordered);
+    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
+    let mut versions_b = versions_a.clone();
+    versions_b.insert(slot, slot + 1000);
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    binder.source_subtypes = Some(&source);
+    let mut stats = Statistics::default();
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    let mut previous =
+        super::IndexedTopology::from(binder.full(&ctx, &[], &mut stats).unwrap().unwrap());
+    let actual = binder
+        .incremental(
+            &ctx,
+            &mut previous,
+            &Slots::from([slot]),
+            &versions_b,
+            &[],
+            &mut stats,
+        )
+        .map(|rows| rows.map(|_| previous.materialize()));
+    let expected = binder.full(&ctx, &[], &mut Statistics::default());
+    (actual, expected, stats)
+}
+
+fn subtype_reference(slot: i64) -> Record {
+    record(
+        slot,
+        "unused",
+        vec![
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ],
+    )
+}
+
+#[test]
+fn unreached_record_with_a_source_subtype_reference_stays_incremental() {
+    let (actual, expected, stats) =
+        insertion_against_the_source_table(subtype_reference(40), &DecodePolicy::desktop());
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert_eq!(stats.decoded_records, fixture().len() + 1);
+    let expected = expected.unwrap();
+    assert!(expected.is_some());
+    assert_eq!(actual.unwrap(), expected);
+}
+
+#[test]
+fn refused_admission_of_an_unreached_record_refuses_the_step() {
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_recursion_depth = 0;
+    let (actual, expected, stats) =
+        insertion_against_the_source_table(subtype_reference(40), &policy);
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    assert!(matches!(
+        expected,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+    assert!(matches!(
+        actual,
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+}
+
 #[test]
 fn point_of_a_free_saved_edge_falls_back() {
     let mut a = fixture();

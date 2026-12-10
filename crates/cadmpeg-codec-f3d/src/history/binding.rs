@@ -2180,27 +2180,54 @@ impl<'a> Binder<'a> {
             .collect()
     }
 
-    /// Whether no walk reads the record of `slot` after the change. Every
-    /// record's subtype references are admitted, so a record with one is
-    /// read.
-    fn new_inert(
+    /// Whether the step reproduces each slot of `changed` from the units
+    /// that cover it or from no walk. A walk reads no record of an
+    /// uncovered slot that `old_inert` holds and whose new record is inert.
+    /// The decode still admits the subtype references of every record it
+    /// is given, and an admission can refuse the decode. Against the
+    /// stream's fixed subtype table, the admission depends on the record
+    /// alone, so such a record goes to `admitted` for the step's decode
+    /// input. Without that table, a definition elsewhere can change the
+    /// admission, and only a full decode reproduces it.
+    fn changes_covered(
         &self,
-        slot: i64,
+        changed: &Slots,
         versions: &FastMap<i64, i64>,
-        free_edges: &FastSlots,
-        covered: impl Fn(i64) -> bool,
+        old_inert: &FastSlots,
+        covered: impl Fn(i64) -> bool + Copy,
+        admitted: &mut FastSlots,
     ) -> bool {
-        let Some(record) = self.live.table.get(&slot) else {
-            return true;
-        };
-        let covered =
-            |slot: i64| covered(slot) || self.wires.contains(&slot) || free_edges.contains(&slot);
-        versions
-            .get(&slot)
-            .and_then(|revision| self.revision_subtypes.get(revision))
-            .is_none_or(|meta| meta.references.is_empty())
-            && !covered(slot)
-            && Self::inert(record, covered)
+        let free_edges = std::cell::OnceCell::new();
+        changed.iter().all(|&slot| {
+            if covered(slot) {
+                return true;
+            }
+            if !old_inert.contains(&slot) {
+                return false;
+            }
+            let Some(record) = self.live.table.get(&slot) else {
+                return true;
+            };
+            let free_edges = free_edges.get_or_init(|| self.free_edge_slots());
+            let walked = |slot: i64| {
+                covered(slot) || self.wires.contains(&slot) || free_edges.contains(&slot)
+            };
+            if walked(slot) || !Self::inert(record, walked) {
+                return false;
+            }
+            let references = versions
+                .get(&slot)
+                .and_then(|revision| self.revision_subtypes.get(revision))
+                .is_some_and(|meta| !meta.references.is_empty());
+            if !references {
+                return true;
+            }
+            if self.source_subtypes.is_none() {
+                return false;
+            }
+            admitted.insert(slot);
+            true
+        })
     }
 
     /// Compute the B-rep decode plan for one incremental step, updating all
@@ -2336,17 +2363,9 @@ impl<'a> Binder<'a> {
                     .get_or_init(|| FaceUnit::slots(next_units.values()))
                     .contains(&slot)
         };
-        let free_edges = std::cell::OnceCell::new();
-        let old_covered = changed.iter().all(|&slot| {
-            covered(slot)
-                || (old_inert.contains(&slot)
-                    && self.new_inert(
-                        slot,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        let mut admitted = FastSlots::default();
+        let old_covered =
+            self.changes_covered(changed, versions, &old_inert, covered, &mut admitted);
         let old_edge_ownership: FastMap<_, _> = rebuilt
             .iter()
             .filter_map(|face| self.units.faces.get(face))
@@ -2444,6 +2463,7 @@ impl<'a> Binder<'a> {
         tangled |= self.units.tangled(&second);
         let mut input = self.units.slots(&second);
         input.extend(self.units.context(&second));
+        input.extend(admitted);
         let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
             self.live
                 .table
@@ -2731,17 +2751,9 @@ impl<'a> Binder<'a> {
                     .get_or_init(|| FaceUnit::slots(next_units.values()))
                     .contains(&slot)
         };
-        let free_edges = std::cell::OnceCell::new();
-        let old_covered = changed.iter().all(|&slot| {
-            covered(slot)
-                || (old_inert.contains(&slot)
-                    && self.new_inert(
-                        slot,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        let mut admitted = FastSlots::default();
+        let old_covered =
+            self.changes_covered(changed, versions, &old_inert, covered, &mut admitted);
         // Only a rebuilt face unit can change an edge's face ownership.
         let old_edge_ownership: FastMap<_, _> = rebuilt
             .iter()
@@ -2787,6 +2799,7 @@ impl<'a> Binder<'a> {
         tangled |= self.units.tangled(&second);
         let mut input = self.units.slots(&second);
         input.extend(self.units.context(&second));
+        input.extend(admitted);
         let saved_ownership_changed = old_edge_ownership.iter().any(|(slot, was_reached)| {
             self.live
                 .table
