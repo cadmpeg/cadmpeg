@@ -462,8 +462,11 @@ fn finalize_result(
                             &mut ir,
                             &records,
                             &scope.definition,
-                            &scopes,
-                            &projected.bound_move_faces,
+                            &crate::design_v11::state_picks::Inputs {
+                                scope_histories: &scopes,
+                                body_tails: &[],
+                                bound_move_faces: &projected.bound_move_faces,
+                            },
                             &mut projected.marks,
                             &mut body.losses,
                         )?;

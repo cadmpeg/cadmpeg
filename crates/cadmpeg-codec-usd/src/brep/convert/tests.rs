@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project, projected_pcurve,
-    revolved, surface_point, traced, ParamMap,
+    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project,
+    projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
+    ParamMap,
 };
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -337,7 +338,10 @@ fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     brep.oriented_edges[0].pcurve = None;
     let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("oriented edge 0 of edge 0 has no trim curve, so the degenerate edge 2 has no pole")
+    );
 }
 
 /// A line pcurve between two record-parameter points.
@@ -550,6 +554,64 @@ fn the_pcurves_of_a_loop_whose_record_pcurves_sit_a_turn_apart_join() {
         assert!(
             (end[0] - start[0]).abs() < 1e-6 && (end[1] - start[1]).abs() < 1e-6,
             "pcurve {before} ends at {end:?}, pcurve {after} starts at {start:?}"
+        );
+    }
+}
+
+#[test]
+fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
+    let profile = NurbsCurveRecord {
+        order: 2,
+        points: vec![[1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
+        weights: vec![1.0; 2],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let (mut surface, _) = revolved(
+        &profile,
+        [0.0; 3],
+        [0.0, 0.0, 1.0],
+        0.0,
+        std::f64::consts::TAU,
+    );
+    surface.u_form = Form::Periodic;
+    let domain = surface_domain(&surface).expect("domain");
+    let period = domain[0][1] - domain[0][0];
+    let (start, end) = (std::f64::consts::TAU - 0.5, std::f64::consts::TAU - 0.3);
+    let (edge, _) = elliptic_arc(
+        [0.0, 0.0, 0.5],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        start,
+        end,
+    );
+    let range = [edge.knots[edge.order - 1], edge.knots[edge.points.len()]];
+    let ends = [range[0], range[1]].map(|t| {
+        let point = evaluate(&edge, t).expect("edge point");
+        let near = [domain[0][1], 0.5];
+        let [u, v] = project(&surface, point, near).expect("projection");
+        [u - period, v]
+    });
+    let guide = line_pcurve(ends[0], ends[1]);
+    let pcurve = projected_nurbs_pcurve(&surface, &guide, &edge, range, true, 1e-9)
+        .expect("projected pcurve");
+    for point in &pcurve.points {
+        assert!(
+            (domain[0][0]..=domain[0][1]).contains(&point[0]),
+            "{point:?} leaves {domain:?}"
+        );
+    }
+    let low = pcurve.knots[pcurve.order - 1];
+    let high = pcurve.knots[pcurve.points.len()];
+    for step in 0..=64 {
+        let s = low + (high - low) * f64::from(step) / 64.0;
+        let uv = evaluate(&pcurve, s).expect("pcurve point");
+        let on = surface_point(&surface, uv).expect("surface point");
+        let angle = on[1].atan2(on[0]).rem_euclid(std::f64::consts::TAU);
+        assert!((on[2] - 0.5).abs() < 1e-6, "{on:?}");
+        assert!(
+            (start - 1e-6..=end + 1e-6).contains(&angle),
+            "{angle} outside the edge"
         );
     }
 }

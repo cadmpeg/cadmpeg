@@ -288,6 +288,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         });
     }
     let locus = |geometry_record_index| DesignDimensionLocus {
@@ -524,6 +525,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     });
     native.lost_edge_references.push(
         LostEdgeReference::new(

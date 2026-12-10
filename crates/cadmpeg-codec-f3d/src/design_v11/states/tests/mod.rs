@@ -43,7 +43,7 @@ use super::{
     attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
     omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
     unresolved, unstated, unstated_starts, wants, CarryStop, Chain, Consumed, Entry, History, Kind,
-    Marks, Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails, Walk,
+    Marks, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -108,6 +108,41 @@ fn a_step_between_equal_states_is_empty() {
     )
     .expect("the step");
     assert_eq!(delta, StateDelta::default());
+}
+
+#[test]
+fn a_head_differs_from_the_current_geometry_where_their_records_in_its_space_differ() {
+    let named = |id: &str| {
+        Point::new(
+            PointId::mint(id.to_owned()).expect("identity grammar"),
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("a finite point"),
+            None,
+        )
+    };
+    let current = points(vec![
+        named("f3d:brep/b:entity#1"),
+        named("f3d:brep/a:entity#2"),
+        named("f3d:brep/a:entity#1"),
+        named("f3d:brep/ab:entity#1"),
+        named("f3d:other:entity#1"),
+    ]);
+    let current = Current::new(&current);
+    let names = std::collections::HashSet::new();
+    let differs = |space: &'static str, head: &[&str]| {
+        let mut stepper = Stepper::new(vec![None], false, &current, &names, space);
+        stepper.head(points(head.iter().map(|id| named(id)).collect()), 0);
+        stepper.head_differs()
+    };
+    let a = ["f3d:brep/a:entity#1", "f3d:brep/a:entity#2"];
+    assert!(!differs("f3d:brep/a:", &a));
+    assert!(differs("f3d:brep/a:", &a[..1]));
+    assert!(differs("f3d:brep/a", &a));
+    assert!(!differs(
+        "f3d:brep/a",
+        &[a[0], a[1], "f3d:brep/ab:entity#1"]
+    ));
+    assert!(!differs("f3d:brep/c:", &[]));
+    assert!(differs("f3d:brep/c:", &["f3d:brep/c:entity#1"]));
 }
 
 /// The Design stream of the timeline items of [`design`].
@@ -524,7 +559,8 @@ struct Stopping<'r, 'c> {
 /// the unnamed bodies of the head of each history with one of `owners` and
 /// the bodies of the keys of `consumed` that no item consumes. With
 /// `stopping`, a walk takes no state after a step that the evaluations
-/// stop at, as the reader's walk does.
+/// stop at, nor a target past the item that the walks before it show the
+/// chain stops at, as the reader's walks do.
 #[allow(clippy::too_many_arguments)]
 fn walks(
     stopping: Option<&Stopping<'_, '_>>,
@@ -543,20 +579,19 @@ fn walks(
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
     let native = std::cell::OnceCell::new();
-    reads
-        .iter()
-        .enumerate()
-        .map(|(at, read)| {
-            let fixture = read.as_ref().map_err(Clone::clone)?;
-            let head = heads[at].map(|state| want(state, &[]));
-            let projected = owners[at].is_some() || !consumed[at].unconsumed().is_empty();
-            let mut stepper = Stepper::new(
-                targets(head, wants, at, projected),
-                projected,
-                &records,
-                &names,
-                &histories[at].space,
-            );
+    let mut reach = Reach::default();
+    let mut out = Vec::new();
+    for (at, read) in reads.iter().enumerate() {
+        let head = heads[at].map(|state| want(state, &[]));
+        let projected = owners[at].is_some() || !consumed[at].unconsumed().is_empty();
+        let (targets, items) = if stopping.is_some() {
+            reach.targets(head.as_ref(), wants, at, projected)
+        } else {
+            targets(head.clone(), wants, at, projected)
+        };
+        let walk = read.as_ref().map_err(Clone::clone).map(|fixture| {
+            let mut stepper =
+                Stepper::new(targets, projected, &records, &names, &histories[at].space);
             if let Some(stopping) = stopping {
                 stepper.set_stop(Box::new(CarryStop {
                     ctx: stopping.ctx,
@@ -586,7 +621,7 @@ fn walks(
                     });
                 stepper.state(found, records);
             }
-            Ok(Walk {
+            Walk {
                 read: Read {
                     head: fixture.read.head,
                     head_consumed: fixture.read.head_consumed.clone(),
@@ -594,9 +629,12 @@ fn walks(
                     head_unread: fixture.read.head_unread.clone(),
                 },
                 steps: stepper.finish(),
-            })
-        })
-        .collect()
+            }
+        });
+        reach.walked(&walk, &items, head.as_ref(), wants, at);
+        out.push(walk);
+    }
+    out
 }
 
 fn want(state: i64, consumed: &[u64]) -> Want {
