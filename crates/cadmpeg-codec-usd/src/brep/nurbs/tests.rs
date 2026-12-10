@@ -131,6 +131,21 @@ fn a_segment_to_the_end_of_an_unclamped_domain_keeps_its_points() {
 }
 
 #[test]
+fn the_distance_bound_meets_the_nearest_curve_point() {
+    let curve = cubic();
+    let seeds = curve.seeds().expect("seeds");
+    let on = curve.point_at(0.63).expect("point");
+    assert!(seeds.distance(on).expect("distance") < PARAMETER_TOLERANCE);
+    let off = [on[0] + 0.25, on[1] - 0.5];
+    let bound = seeds.distance(off).expect("distance");
+    let nearest = curve
+        .point_at(seeds.nearest(off).expect("nearest"))
+        .expect("point");
+    let found = super::squared_distance(nearest, off).sqrt();
+    assert!(bound <= found + PARAMETER_TOLERANCE && found <= bound + PARAMETER_TOLERANCE);
+}
+
+#[test]
 fn the_nearest_parameter_finds_a_curve_point() {
     let curve = cubic();
     let target = curve.point_at(0.63).expect("point");

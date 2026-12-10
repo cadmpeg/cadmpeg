@@ -435,6 +435,8 @@ struct Writer<'ir> {
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
     /// The bodies whose B-rep faces the tessellator meshed ahead.
     ahead: brep_array::Ahead<'ir>,
+    /// The display tessellation limits of each body, once computed.
+    mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     /// The identity index of the model.
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
@@ -632,6 +634,7 @@ impl<'ir> Writer<'ir> {
             },
             definition_meshes,
             ahead: brep_array::Ahead::default(),
+            mesh_options: BTreeMap::new(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
                 ir,
                 cadmpeg_tessellate::Options::default(),
@@ -647,6 +650,16 @@ impl<'ir> Writer<'ir> {
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
         }
+    }
+
+    /// [`brep::mesh_options`] of `body`, computed once per body.
+    fn mesh_options(&mut self, body: &Body) -> cadmpeg_tessellate::Options {
+        if let Some(options) = self.mesh_options.get(&body.id) {
+            return *options;
+        }
+        let options = brep::mesh_options(&self.index, body);
+        self.mesh_options.insert(body.id.clone(), options);
+        options
     }
 
     /// The placement of a root prim: the turn to the layer's up axis.
@@ -1412,8 +1425,8 @@ impl<'ir> Writer<'ir> {
                 }
             }
             if !meshed.is_empty() {
-                self.tessellator
-                    .set_options(brep::mesh_options(&self.index, body));
+                let options = self.mesh_options(body);
+                self.tessellator.set_options(options);
                 let (mesh, unmeshed) =
                     brep::mesh(body, &meshed, &mut self.tessellator, meshed_faces);
                 self.unwritten.unmeshed.extend(unmeshed);

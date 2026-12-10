@@ -113,13 +113,16 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
     }
 }
 
-/// The tessellation limits of a body whose B-rep is exported: the display
-/// limits of [`mesh_options`], and pcurves derived to half the model
-/// tolerance.
-pub(super) fn pcurve_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
+/// The tessellation limits of a body whose B-rep is exported: its display
+/// limits `display` of [`mesh_options`], and pcurves derived to half the
+/// model tolerance.
+pub(super) fn pcurve_options(
+    index: &ModelIndex<'_>,
+    display: cadmpeg_tessellate::Options,
+) -> cadmpeg_tessellate::Options {
     cadmpeg_tessellate::Options {
         pcurve_tolerance: Some(index.ir().tolerances.linear.get() / 2.0),
-        ..mesh_options(index, body)
+        ..display
     }
 }
 
