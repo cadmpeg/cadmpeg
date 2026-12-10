@@ -177,6 +177,7 @@ fn an_arc_joined_span_requires_a_torus_about_the_arc() {
     assert!(sweep(
         &torus,
         17,
+        false,
         2.0,
         8,
         &[(9, arc(Point3::new(1.0, 2.0, 4.0), 6.0))],
