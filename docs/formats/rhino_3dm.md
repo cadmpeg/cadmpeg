@@ -3910,7 +3910,8 @@ against its line or aperiodic NURBS curve is written with its ends exchanged
 and its uses reversed, where no trim or use curve fixes its direction. Where
 the curve passes a vertex on two arcs, the edge takes the shortest arc that
 the writer can state: one that passes neither vertex between its ends and
-that runs in the edge's direction where a trim or use curve fixes it
+that runs in the curve's direction, unless the curve is an aperiodic NURBS
+curve whose direction no trim or use curve fixes
 (`writer.edge-range-assumed`). A line or conic edge whose vertex lies beyond
 the allowance is ranged between the vertices' feet on the curve and is
 charged `export:record.invalid`. On any other ranged edge, a vertex farther
@@ -3920,7 +3921,16 @@ has its tolerance raised to that distance
 (`geometry.vertex-tolerance-widened`). An edge for which no range follows
 from its curve and vertices, and an edge whose trim or use curve fixes a
 direction against its line or aperiodic NURBS curve, leave out the faces
-that use them.
+that use them. A face that uses a ranged edge is written where each trim
+that the writer writes for it from a pcurve lies within the trim tolerance
+of its edge curve and of its coedge's vertices: the largest of the face,
+edge and pcurve fit tolerances. A written plane trim that is not the exact
+projection of its edge is charged `export:record.invalid`. A face with a
+trim beyond the trim tolerance or outside the parameter domain of its NURBS
+surface, a singular trim that leaves its vertex, or a trim that cannot be
+measured, is left out, with the edge and the finding
+(`writer.record-omitted`). The edges that only such faces use stay
+unranged where every other ranged edge keeps its range.
 
 ### 15.3 Trim
 
