@@ -1151,6 +1151,18 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** A writer must choose each of these values. The null-locus ordinals against the deleted frames and relations of the sketch, the text-frame fields and the fourth point against the text placement of the dimension and the normal of the sketch, and the style, flag, and kind-block values and the decimals and unit of a driven text against the display settings of the dimension and the document would settle them.
 
+### DR-1257. One-operand offset annotation frame
+
+**Question.** Is a `Linear Dimension*` annotation frame with one non-null curve operand and no null locus the single-source offset form?
+
+**Known.** `f3d.md` §3.1 "An annotated `Linear Dimension*` offset frame" gives the single-source form: one null locus and one source curve. Another annotated dimension frame stores `operand_count` `1`: one curve entry of role `1`, `2`, or `6`, no null locus, and a one-entry return run that names that curve. The curve stores a null secondary persistent identity. The same Sketch holds a line parallel to that curve or an arc concentric with it, and the magnitude of its signed offset equals the converted parameter. Two such frames on one curve can store parameters of opposite sign, one for each side. No parameter of this form equals the length, chord, or radius of its curve. The parameter of such a frame can also govern a native offset locus group.
+
+**Need.** A document that stores the one-operand form, with the API type and curves of the dimension that governs each frame's parameter. Then a save of that document after an edit of each offset, with the new frame of each offset compared with the old frame.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the one-operand form of a `Linear Dimension*` parameter as the single-source form under the checks of that form: a source curve with a null secondary identity, and a unique same-Sketch result with a non-null secondary identity whose offset matches the parameter. It also requires an operand role of `1`, `2`, or `6`, a parameter that equals no length, chord, or radius of the source and whose locus groups do not project as an offset, and a projection for each candidate result. A frame with the linear-diameter kind mask is not read in this form. Each offset read in this form charges `sketch.offset-one-operand-assumed`. A frame that fails a check keeps its native dimension.
+
 ### DR-918. Varying bytes of the serializer-trigger, Scene and settings records of a Base Feature design
 
 **Question.** Which bytes of roster records 185 (`49B2AA69`, configuration-table serializer trigger) and 186 (`3185B924`, configuration-rule serializer trigger), and of the roster's Scene and settings records, differ between one-body `Base Feature` designs, and what selects each value?
