@@ -37,6 +37,14 @@ pub(crate) struct Partials {
     pub(crate) dv: Vector3,
 }
 
+/// The point with its first and second partials.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SecondPartials {
+    pub(crate) first: Partials,
+    /// `[S_uu, S_uv, S_vv]`.
+    pub(crate) second: [Vector3; 3],
+}
+
 /// `P = o + h(u·e_u + v·e_v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlaneChart {
@@ -395,6 +403,32 @@ impl<'ir> NurbsChart<'ir> {
         })
     }
 
+    /// The point with its first and second partials at `(u, v)`; `None` for
+    /// a chart the model-surface evaluator evaluates.
+    fn second_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Option<SecondPartials>> {
+        if self.evaluation.is_some() {
+            return Ok(None);
+        }
+        let [u, v] = self.in_domain([u, v]);
+        let local = eval.work.evaluate(eval.ctx, |admission| {
+            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
+        })?;
+        let placement = self.placement;
+        Ok(Some(SecondPartials {
+            first: Partials {
+                point: placement.point(local.point.get()),
+                du: placement.vector(local.du.get()),
+                dv: placement.vector(local.dv.get()),
+            },
+            second: [local.duu, local.duv, local.dvv].map(|vector| placement.vector(vector.get())),
+        }))
+    }
+
     /// Fast damped Gauss-Newton inversion from a close `seed` using `self.partials`.
     /// Returns `Some((uv, partials))` only when it converges to both parameter
     /// resolution and model-space `tolerance`.
@@ -682,6 +716,109 @@ impl Chart<'_> {
             Self::Nurbs(nurbs) => Some(nurbs.domain),
             _ => None,
         }
+    }
+
+    /// The point and first partials at `(u, v)`, unless `rejected` rejects
+    /// the point there. A canal then skips the rates of its section.
+    pub(crate) fn partials_unless(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        rejected: impl FnOnce(Point3) -> bool,
+    ) -> Measure<Option<Partials>> {
+        if let Self::Canal(canal) = self {
+            return canal.partials_unless(eval, u, v, rejected);
+        }
+        let partials = self.partials(eval, u, v)?;
+        Ok((!rejected(partials.point)).then_some(partials))
+    }
+
+    /// The point with its first and second partials at `(u, v)`; `None` for
+    /// a chart without exact second partials: a procedural or canal chart,
+    /// or a NURBS chart the model-surface evaluator evaluates.
+    pub(crate) fn second_partials(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+    ) -> Measure<Option<SecondPartials>> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.second_partials(eval, u, v),
+            Self::Procedural(_) | Self::Canal(_) => Ok(None),
+            analytic => Ok(analytic.closed_second_partials(u, v)),
+        }
+    }
+
+    /// The point with its first and second partials of an analytic chart at
+    /// `(u, v)`.
+    fn closed_second_partials(&self, u: f64, v: f64) -> Option<SecondPartials> {
+        let first = self.closed_partials(u, v)?;
+        let zero = Vector3::new(0.0, 0.0, 0.0);
+        let second = match self {
+            Self::Plane(_) => [zero; 3],
+            Self::Cylinder(cylinder) => {
+                let (sine, cosine) = u.sin_cos();
+                let r = cylinder.radius;
+                let uu = combine(&[(-r * cosine, cylinder.e1), (-r * sine, cylinder.e2)]);
+                [uu, zero, zero]
+            }
+            Self::Cone(cone) => {
+                let (sine, cosine) = u.sin_cos();
+                let rho = cone.rho0 + cone.tau * v;
+                let k = cone.ratio;
+                [
+                    combine(&[(-rho * cosine, cone.e1), (-rho * k * sine, cone.e2)]),
+                    combine(&[
+                        (-cone.tau * sine, cone.e1),
+                        (cone.tau * k * cosine, cone.e2),
+                    ]),
+                    zero,
+                ]
+            }
+            Self::Sphere(sphere) => {
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let r = sphere.radius;
+                [
+                    combine(&[
+                        (-r * v_cosine * u_cosine, sphere.e1),
+                        (-r * v_cosine * u_sine, sphere.e2),
+                    ]),
+                    combine(&[
+                        (r * v_sine * u_sine, sphere.e1),
+                        (-r * v_sine * u_cosine, sphere.e2),
+                    ]),
+                    combine(&[
+                        (-r * v_cosine * u_cosine, sphere.e1),
+                        (-r * v_cosine * u_sine, sphere.e2),
+                        (-r * v_sine, sphere.axis),
+                    ]),
+                ]
+            }
+            Self::Torus(torus) => {
+                let (u, v) = torus.standard(u, v);
+                let direction = if torus.reversed { -1.0 } else { 1.0 };
+                let (u_sine, u_cosine) = u.sin_cos();
+                let (v_sine, v_cosine) = v.sin_cos();
+                let ring = torus.major + torus.minor * v_cosine;
+                let r = torus.minor;
+                [
+                    combine(&[(-ring * u_cosine, torus.e1), (-ring * u_sine, torus.e2)]),
+                    combine(&[
+                        (direction * r * v_sine * u_sine, torus.e1),
+                        (-direction * r * v_sine * u_cosine, torus.e2),
+                    ]),
+                    combine(&[
+                        (-r * v_cosine * u_cosine, torus.e1),
+                        (-r * v_cosine * u_sine, torus.e2),
+                        (-r * v_sine, torus.axis),
+                    ]),
+                ]
+            }
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        Some(SecondPartials { first, second })
     }
 
     /// The point and first partials at `(u, v)`.

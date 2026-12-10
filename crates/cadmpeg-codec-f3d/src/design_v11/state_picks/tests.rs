@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, resolve};
+use super::{entity_matches_slot, resolve, Inputs};
 use crate::design_v11::body::tests::{group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::Mark;
 use crate::design_v11::records::Records;
@@ -366,8 +366,11 @@ fn resolves_combine_body_picks_across_stateless_feature_and_refreshes_loss() {
         &mut ir,
         &records,
         &scope_def,
-        &HashMap::new(),
-        &BTreeSet::new(),
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
         &mut marks,
         &mut losses,
     )
@@ -499,8 +502,11 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
         &mut ir,
         &records,
         &scope_def,
-        &HashMap::new(),
-        &BTreeSet::new(),
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
         &mut marks,
         &mut losses,
     )
@@ -593,8 +599,11 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         &mut ambiguous,
         &records,
         &scope_def,
-        &HashMap::new(),
-        &bound,
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &bound,
+        },
         &mut Vec::new(),
         &mut Vec::new(),
     )
@@ -617,8 +626,11 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         &mut disambiguated,
         &records,
         &scope_def,
-        &histories,
-        &bound,
+        &Inputs {
+            scope_histories: &histories,
+            body_tails: &[],
+            bound_move_faces: &bound,
+        },
         &mut Vec::new(),
         &mut Vec::new(),
     )
@@ -646,8 +658,11 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         &mut unstored,
         &records,
         &scope_def,
-        &histories,
-        &bound,
+        &Inputs {
+            scope_histories: &histories,
+            body_tails: &[],
+            bound_move_faces: &bound,
+        },
         &mut Vec::new(),
         &mut Vec::new(),
     )
@@ -659,4 +674,360 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         panic!("expected named picks");
     };
     assert!(picks.as_slice()[0].resolved.is_none());
+}
+
+mod tail_bodies {
+    use super::*;
+    use crate::design::decode::body_reference_tails::TailBodyNodes;
+    use crate::design_v11::body::tests::{picks, Document};
+    use crate::history_records::{
+        AsmEntityVersion, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
+    };
+    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use crate::records::feature::combine::DesignCombineBodyNode;
+    use crate::records::feature::scope::DesignParameterScope;
+    use crate::records::topology::extrude_selection::DesignOperandRole;
+
+    const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
+    const CREATOR: u32 = 3;
+
+    fn topology(bodies: &[i64]) -> AsmHistoricalTopology {
+        AsmHistoricalTopology {
+            bodies: bodies.to_vec(),
+            body_regions: bodies
+                .iter()
+                .map(|&owner_ref| AsmHistoricalRelation {
+                    owner_ref,
+                    member_refs: Vec::new(),
+                })
+                .collect(),
+            ..AsmHistoricalTopology::default()
+        }
+    }
+
+    /// The history whose states 0 and 1 hold `before` and `created`, and whose
+    /// state 2 holds `created`.
+    fn history(before: &[i64], created: &[i64]) -> AsmHistory {
+        let state = |state_id, previous, bodies: &[i64]| {
+            let mut state = crate::test_support::history::linked_state(state_id, previous);
+            state.1 = Some(topology(bodies));
+            state.2 = bodies
+                .iter()
+                .map(|&entity_ref| AsmEntityVersion {
+                    entity_ref,
+                    record_ref: entity_ref,
+                })
+                .collect();
+            state
+        };
+        crate::test_support::history::history(
+            HISTORY.into(),
+            0,
+            None,
+            false,
+            vec![
+                state(2, Some(1), created),
+                state(1, Some(0), created),
+                state(0, None, before),
+            ],
+        )
+    }
+
+    fn with_states(
+        mut scope: DesignParameterScope,
+        state: i64,
+        previous: i64,
+    ) -> DesignParameterScope {
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope
+    }
+
+    fn pair(
+        ordinal: u64,
+        suffix: u64,
+        body: Option<&str>,
+        history_only: bool,
+    ) -> DesignBodyBinding {
+        DesignBodyBinding::try_from(DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only,
+            consumers: Vec::new(),
+            id: format!("{STREAM}:design-body-binding#{}", 20 + ordinal * 100),
+            stream: "Design/BulkStream.dat".into(),
+            pair_count: 4,
+            pair_ordinal: u32::try_from(ordinal).unwrap(),
+            asm_body_key: 9,
+            asm_body_key_offset: 20 + ordinal * 100,
+            entity_suffix: suffix,
+            entity_suffix_offset: 28 + ordinal * 100,
+            blob_name: "BREP.a.smbh".into(),
+            blob_name_offset: 40 + ordinal * 100,
+            body: body.map(|body| BodyId::mint(body).unwrap()),
+        })
+        .unwrap()
+    }
+
+    /// What a Remove Body that names the browser nodes `nodes`, each a
+    /// body entity suffix with its creating scope, leaves in its picks.
+    struct Case {
+        consumer_state: Option<i64>,
+        creator_bound: Option<&'static str>,
+        history: AsmHistory,
+        nodes: Vec<(u32, u32)>,
+        pairs: Vec<DesignBodyBinding>,
+        held: Vec<&'static str>,
+    }
+
+    struct Outcome {
+        resolved: Vec<Option<Vec<EntityRef>>>,
+        losses: Vec<crate::loss::F3dLossCode>,
+        marks: Vec<Mark>,
+        messages: Vec<String>,
+    }
+
+    impl Case {
+        fn new(history: AsmHistory) -> Self {
+            Self {
+                consumer_state: Some(2),
+                creator_bound: Some(HISTORY),
+                history,
+                nodes: vec![(31, 7)],
+                pairs: Vec::new(),
+                held: vec!["f3d:brep:entity#5", "f3d:brep:entity#6"],
+            }
+        }
+
+        fn run(self) -> Outcome {
+            let consumer = match self.consumer_state {
+                Some(state) => {
+                    with_states(scope_at(DesignFeatureKind::RemoveBody, SCOPE), state, 1)
+                }
+                None => scope_at(DesignFeatureKind::RemoveBody, SCOPE),
+            };
+            let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
+            let members = self
+                .nodes
+                .iter()
+                .map(|(node, _)| node - 10)
+                .collect::<Vec<_>>();
+            let mut document = Document::new([consumer.clone(), creator.clone()]).groups([group(
+                0,
+                100,
+                &members,
+                DesignOperandRole::BODIES_A,
+            )]);
+            document.body_tails = self
+                .nodes
+                .iter()
+                .map(|&(node, suffix)| TailBodyNodes {
+                    tail_id: format!("{STREAM}:design-body-reference-tail#{}", node - 10),
+                    tail_record_index: u64::from(node - 10),
+                    nodes: vec![DesignCombineBodyNode {
+                        record_index: node,
+                        body_entity_suffix: suffix,
+                        creating_scope_record_index: CREATOR,
+                    }],
+                })
+                .collect();
+            document.records.design_body_bindings = self.pairs;
+            let operation = document.stated().operation;
+            let creator_id = crate::ids::neutral_feature_id(&creator);
+            let mut held = Topology::default();
+            for id in &self.held {
+                let mut body = cadmpeg_ir::examples::unit_cube()
+                    .unwrap()
+                    .geometry
+                    .bodies
+                    .remove(0);
+                body.id = BodyId::mint(*id).unwrap();
+                held.bodies.push(body);
+            }
+            let (mut ir, scope_def) = base_ir(
+                vec![
+                    feature(
+                        creator_id.as_str(),
+                        Some(&creator.id),
+                        FeatureOperation::unresolved(OperationFamily::Extrude),
+                    ),
+                    feature(
+                        crate::ids::neutral_feature_id(&consumer).as_str(),
+                        Some(&consumer.id),
+                        operation,
+                    ),
+                ],
+                Some((&creator_id, held)),
+            );
+            let mut records = document.records;
+            records.histories.push(self.history);
+            let mut scope_histories = HashMap::new();
+            if self.consumer_state.is_some() {
+                scope_histories.insert(consumer.id.clone(), HISTORY.to_owned());
+            }
+            if let Some(bound) = self.creator_bound {
+                scope_histories.insert(creator.id.clone(), bound.to_owned());
+            }
+            let mut marks = Vec::new();
+            let mut losses = Vec::new();
+            resolve(
+                &mut ir,
+                &records,
+                &scope_def,
+                &Inputs {
+                    scope_histories: &scope_histories,
+                    body_tails: &document.body_tails,
+                    bound_move_faces: &BTreeSet::new(),
+                },
+                &mut marks,
+                &mut losses,
+            )
+            .unwrap();
+            let FeatureOperation::DeleteBodies(delete) =
+                &ir.design.features[1].definition.operation
+            else {
+                panic!("expected DeleteBodies")
+            };
+            Outcome {
+                resolved: picks(&delete.bodies)
+                    .iter()
+                    .map(|pick| pick.resolved.clone())
+                    .collect(),
+                losses: [
+                    F3dLossCode::FeatureBodyTailSlotAssumed,
+                    F3dLossCode::FeatureBodyTailUnbound,
+                ]
+                .into_iter()
+                .filter(|code| losses.iter().any(|loss| loss.code == code.kind()))
+                .collect(),
+                messages: losses.into_iter().map(|loss| loss.message).collect(),
+                marks,
+            }
+        }
+    }
+
+    fn body(slot: i64) -> Vec<EntityRef> {
+        vec![EntityRef::Body(
+            BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+        )]
+    }
+
+    #[test]
+    fn the_one_body_that_the_creating_transition_inserts_binds_with_a_loss() {
+        let outcome = Case::new(history(&[5], &[5, 6])).run();
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
+        assert!(
+            outcome
+                .marks
+                .iter()
+                .any(|mark| mark.field.ends_with(".resolved")
+                    && mark.exactness == Exactness::Inferred)
+        );
+    }
+
+    #[test]
+    fn the_solved_body_of_the_pair_picks_among_several_inserted_bodies() {
+        for (solved, slot) in [("f3d:brep:entity#5", 5), ("f3d:brep:entity#6", 6)] {
+            let mut case = Case::new(history(&[], &[5, 6]));
+            case.pairs = vec![pair(0, 7, Some(solved), false)];
+            let outcome = case.run();
+            assert_eq!(outcome.resolved, [Some(body(slot))]);
+            assert!(outcome.losses.is_empty());
+            assert!(outcome
+                .marks
+                .iter()
+                .any(|mark| mark.field.ends_with(".resolved")
+                    && mark.exactness == Exactness::Derived));
+        }
+    }
+
+    #[test]
+    fn several_inserted_bodies_without_a_solved_pair_stay_native_with_a_loss() {
+        for pairs in [Vec::new(), vec![pair(0, 7, None, true)]] {
+            let mut case = Case::new(history(&[], &[5, 6]));
+            case.pairs = pairs;
+            let outcome = case.run();
+            assert_eq!(outcome.resolved, [None]);
+            assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        }
+    }
+
+    #[test]
+    fn a_solved_pair_that_disagrees_with_the_one_inserted_body_binds_nothing() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [None]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+    }
+
+    #[test]
+    fn a_slot_that_the_entering_state_does_not_hold_stays_native() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.held = vec!["f3d:brep:entity#5"];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [None]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+    }
+
+    #[test]
+    fn a_creating_scope_bound_to_another_history_binds_nothing() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.creator_bound = Some("f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#1");
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [None]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+    }
+
+    #[test]
+    fn two_nodes_that_name_one_slot_bind_nothing() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.nodes = vec![(31, 7), (32, 8)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [None, None]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.contains("2 body browser nodes")));
+    }
+
+    #[test]
+    fn a_history_only_pair_of_a_stateless_scope_binds_the_body_its_creator_generates() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.consumer_state = None;
+        case.pairs = vec![pair(0, 7, None, true)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
+    }
+
+    #[test]
+    fn a_stateless_scope_binds_only_a_history_only_pair() {
+        for pairs in [Vec::new(), vec![pair(0, 7, None, false)]] {
+            let mut case = Case::new(history(&[5], &[5, 6]));
+            case.consumer_state = None;
+            case.pairs = pairs;
+            let outcome = case.run();
+            assert_eq!(outcome.resolved, [None]);
+            assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        }
+    }
+
+    #[test]
+    fn a_history_only_pair_whose_creator_binds_no_history_stays_native() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.consumer_state = None;
+        case.creator_bound = None;
+        case.pairs = vec![pair(0, 7, None, true)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [None]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+    }
 }

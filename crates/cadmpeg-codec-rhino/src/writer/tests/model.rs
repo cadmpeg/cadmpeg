@@ -26,6 +26,7 @@ fn zero_length_edge_parameter_range_is_a_writer_limit() {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &std::collections::BTreeSet::new(),
     )
     .err()
     .expect("Rhino cannot write a zero-length domain");
@@ -50,6 +51,7 @@ fn admitted_unit_direction_outside_rhino_bound_is_a_writer_limit() {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &std::collections::BTreeSet::new(),
     )
     .err()
     .expect("Rhino uses a tighter direction bound");
@@ -75,6 +77,7 @@ fn admitted_frame_outside_rhino_bound_is_a_writer_limit() {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &std::collections::BTreeSet::new(),
     )
     .err()
     .expect("Rhino uses a tighter frame bound");
@@ -93,6 +96,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
         &WritableModel::try_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
+            &std::collections::BTreeSet::new(),
         )
         .expect("writable triangle"),
         crate::RhinoArchiveVersion::V8,
@@ -104,6 +108,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
     let model = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &std::collections::BTreeSet::new(),
     )
     .expect("references resolve independently of arena order");
     let actual = super::super::brep_payload(
@@ -128,6 +133,7 @@ fn multi_face_resolves_domains_and_incidence_in_arena_order() {
     let model = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &std::collections::BTreeSet::new(),
     )
     .expect("writable adjacent faces");
     for (position, edge) in model.edges.iter().enumerate() {
@@ -158,7 +164,8 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     }
     assert!(WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir
+        &ir,
+        &std::collections::BTreeSet::new(),
     )
     .is_ok());
     ir.geometry.faces[0].shell =
@@ -166,6 +173,7 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &std::collections::BTreeSet::new(),
     )
     .err()
     .expect("a face of another shell is inconsistent");

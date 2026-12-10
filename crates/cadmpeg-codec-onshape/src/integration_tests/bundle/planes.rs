@@ -116,6 +116,30 @@ fn flipped_offset_plane_has_negative_distance() {
 }
 
 #[test]
+fn display_extent_is_a_datum_setting_and_not_a_loss() {
+    let bytes = changed(&offset_bundle(false, "OFFSET"), |path, value| {
+        if path.ends_with("features.json") {
+            value["features"][0]["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "btType":"BTMParameterQuantity-147", "parameterId":"size",
+                    "expression":"123 mm", "value":0.0, "units":""
+                }));
+        }
+    });
+    let (model, report) = read(&bytes).unwrap();
+    let datum = review::design_operation(&model.ir, "raised-datum");
+    assert!(datum["value"]["source_settings"]
+        .to_string()
+        .contains("123 mm"));
+    assert!(report
+        .losses()
+        .iter()
+        .all(|loss| !loss.detail.contains("parameter size")));
+}
+
+#[test]
 fn unsupported_plane_type_keeps_native_with_named_loss() {
     for kind in ["LINE_ANGLE", "TANGENT_PLANE", "SYNTHETIC_UNKNOWN"] {
         let (model, report) = read(&offset_bundle(false, kind)).unwrap();
@@ -668,7 +692,8 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
                 value["features"][2] = json!({"btType":"BTMFeature-134","featureId":"constructed-plane",
                     "featureType":"cPlane","parameters":[
                     {"parameterId":"cplaneType","value":kind},
-                    {"parameterId":"entities","queries":[{"deterministicIds":ids}]}]});
+                    {"parameterId":"entities","queries":[{"deterministicIds":ids}]},
+                    {"parameterId":"size","expression":"123 mm"}]});
             }
         });
         let (model, report) = read(&bytes).unwrap();
@@ -682,6 +707,13 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
             assert_eq!(input["reference"]["kind"], "picks");
         }
         assert!(plane.get("resolved").is_none());
+        assert!(operation["value"]["source_settings"]
+            .to_string()
+            .contains("123 mm"));
+        assert!(report
+            .losses()
+            .iter()
+            .all(|loss| !loss.detail.contains("parameter size")));
         crate::test_support::review::validate(crate::test_support::review::decode(&bytes));
     }
 }
