@@ -352,7 +352,8 @@ fn referenced_rolling_bridge_requires_every_typed_target_and_complete_tail() {
     let records = consolidated_records(&bytes);
     for record in &records[..8] {
         let mut wrong = bytes.clone();
-        wrong[record.range().expect("frame").start + 2] = 0x7f;
+        wrong[record.range().expect("frame").start + 2] = 0x27;
+        assert_eq!(consolidated_records(&wrong).len(), records.len());
         assert!(!mapped_carrier(&wrong));
     }
     let start = records[8].payload().expect("bridge").start;

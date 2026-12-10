@@ -191,11 +191,8 @@ where
                         let chart_end = native.as_ref().map_or(bounds[1][1], |jet| jet.chart_v_end);
                         let cached = (self.physical)(target.byte_offset())
                             .and_then(|position| carriers.get(&position));
-                        for distance in [bridge.distance, -bridge.distance] {
-                            let Some(radius) = self.rolling_support_radius(basis, distance) else {
-                                continue;
-                            };
-                            let carrier = if let Some(definition) =
+                        let decode = |radius| {
+                            if let Some(definition) =
                                 cached.and_then(|&i| rolling_ball(ir, i, radius))
                             {
                                 Some(Carrier::OwnedRollingBall {
@@ -211,21 +208,32 @@ where
                                     Carrier::rolling_ball_at_radius(jet.clone(), radius, chart_end)
                                         .map(|carrier| carrier.with_result_bounds(bounds))
                                 })
-                            };
-                            if let Some(carrier) = carrier {
-                                if !super::near(bounds[1][0], 0.0)
-                                    || !super::near(bounds[1][1], chart_end)
-                                {
-                                    refusal.push_rolling_result_window(
-                                        record.byte_offset(),
-                                        bounds[1],
-                                        chart_end,
-                                    );
-                                }
-                                return Some(carrier);
                             }
+                        };
+                        let primary = [bridge.distance, -bridge.distance]
+                            .into_iter()
+                            .filter_map(|distance| self.rolling_support_radius(basis, distance))
+                            .find_map(&decode);
+                        let carrier = if let Some(carrier) = primary {
+                            carrier
+                        } else {
+                            let radius = self.corroborated_rolling_support_radius(basis)?;
+                            let carrier = [radius + bridge.distance, radius - bridge.distance]
+                                .into_iter()
+                                .filter(|radius| radius.is_finite() && *radius > 0.0)
+                                .find_map(decode)?;
+                            refusal.push_rolling_offset_reading(record.byte_offset());
+                            carrier
+                        };
+                        if !super::near(bounds[1][0], 0.0) || !super::near(bounds[1][1], chart_end)
+                        {
+                            refusal.push_rolling_result_window(
+                                record.byte_offset(),
+                                bounds[1],
+                                chart_end,
+                            );
                         }
-                        None
+                        Some(carrier)
                     }
                     _ => None,
                 }
@@ -703,6 +711,41 @@ where
             }
         }
         None
+    }
+
+    fn corroborated_rolling_support_radius(&self, mut support: usize) -> Option<f64> {
+        let mut visited = BTreeSet::new();
+        let mut offsets = Vec::new();
+        let mut radius = loop {
+            if !visited.insert(support) {
+                return None;
+            }
+            let record = self.records.get(support)?;
+            let bytes = payload(self.bytes, record)?;
+            match (record.family(), record.class()) {
+                (Family::B, 0x37) => break bridge_radius(bytes, true)?.1,
+                (Family::B, 0x30) => {
+                    let bridge = offset_bridge(bytes)?;
+                    let result = self.records.get((self.resolve)(support, bridge.result)?)?;
+                    if bridge.kind != 0x19 || (result.family(), result.class()) != (Family::A, 0x32)
+                    {
+                        return None;
+                    }
+                    offsets.push((bridge.distance, result));
+                    support = (self.resolve)(support, bridge.support)?;
+                }
+                _ => return None,
+            }
+        };
+        for (distance, result) in offsets.into_iter().rev() {
+            let native =
+                a5_owned_rolling_curves(self.bytes, std::slice::from_ref(result)).next()?;
+            radius = [radius + distance, radius - distance]
+                .into_iter()
+                .filter(|radius| radius.is_finite() && *radius > 0.0)
+                .find(|radius| native.clone().definition_at_radius(*radius).is_some())?;
+        }
+        Some(radius)
     }
 
     fn analytic_result(&self, index: usize, class: u8) -> Option<Carrier<'_>> {

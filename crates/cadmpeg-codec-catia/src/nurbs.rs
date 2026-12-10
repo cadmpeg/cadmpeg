@@ -216,6 +216,14 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_rolling_offset_reading(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRollingOffsetReadingInferred.note(format!(
+                "At source offset {source_offset}, inferred offset signs from the native rolling result rails at each support layer."
+            )),
+        );
+    }
+
     pub(crate) fn push_ruled_sheet_extension(
         &mut self,
         face: usize,

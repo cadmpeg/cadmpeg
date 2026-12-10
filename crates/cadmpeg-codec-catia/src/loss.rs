@@ -80,6 +80,8 @@ pub(crate) enum CatiaLossCode {
     GeometryRollingResultWindowInferred,
     /// A rolling chart uses a reference-closed eight-reference construction.
     GeometryRollingConstructionReadingInferred,
+    /// Native rolling result rails select the offset sign at each support layer.
+    GeometryRollingOffsetReadingInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
     /// A planar shared-edge lift uses a native parameter-map fit tolerance.
@@ -286,6 +288,9 @@ impl CatiaLossCode {
             Self::GeometryRollingConstructionReadingInferred => {
                 "geometry.rolling-construction-reading-inferred"
             }
+            Self::GeometryRollingOffsetReadingInferred => {
+                "geometry.rolling-offset-reading-inferred"
+            }
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
             Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
@@ -441,7 +446,8 @@ impl CatiaLossCode {
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
             | Self::GeometryRollingResultWindowInferred
-            | Self::GeometryRollingConstructionReadingInferred => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryRollingConstructionReadingInferred
+            | Self::GeometryRollingOffsetReadingInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
             Self::GeometryRollingSheetExtended
             | Self::GeometryRuledSheetExtended
@@ -584,6 +590,7 @@ mod tests {
                 "geometry.ruled-sheet-extended",
                 "geometry.rolling-result-window-inferred",
                 "geometry.rolling-construction-reading-inferred",
+                "geometry.rolling-offset-reading-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",
                 "geometry.surface-parameters-not-transferred",

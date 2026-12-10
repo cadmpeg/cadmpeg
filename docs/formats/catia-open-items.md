@@ -687,3 +687,11 @@ model-space vertices to identify the map and permitted continuation.
 **Known.** The class-`37` payload is `88 <allocation_ref[8]> <tail:14B>`. The tail is `11 09 <control0:u8> <control1:u8> <zero:bytes[8]> 01 05`. Each control is `03` or `05`, independently. Reference zero names an A-family class-`32` extended rolling carrier with equal explicit and chart V ends. The next seven resolved target types are `B:30|B:37`, `A:34`, `A:20|B:20`, `A:20|B:20`, `A:15`, `B:48`, and `A:48`. Target types establish reference closure. The references and control bytes remain native fields. The selected rolling-chart reading charges `geometry.rolling-construction-reading-inferred`.
 
 **Need.** Save an extended rolling construction, change each construction orientation control separately, and compare the two control bytes, target identities, and resulting chart directions.
+
+### RO-01. Normal parity across nested rolling offsets
+
+**Question.** Which native incidence supplies normal parity between successive rolling-offset support layers?
+
+**Known.** A class-`30` offset record names its result and support, stores a signed binary64 distance, kind `19`, and four chart limits. Its result is an A-family class-`32` rolling jet with center and rail values. A support can be another kind-`19` offset. Each result jet supplies the local rail geometry for that layer. When whole-chain distance propagation does not admit the final result, the rail-confirmed reading selects each intermediate radius from the two signed-distance candidates and reports `geometry.rolling-offset-reading-inferred`. The native distances and result jets remain retained.
+
+**Need.** Save two nested rolling offsets, reverse each support's orientation separately while keeping the resulting radii fixed, and compare the distance signs, support incidences, controls, and result rail values.
