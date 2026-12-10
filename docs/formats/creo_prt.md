@@ -4634,9 +4634,11 @@ constant-radius rule applies to the set of these elements.
 `dim_array` elements are exactly one element with `dim_type` 9, a positive
 `value`, and that feature's `feat_id` states its setback in that `value`. A
 chamfer with another `dim_type` among its elements, with more than one element,
-or with a non-positive or unreadable `value` states no setback. The generated
-cone measurement of an equal-distance chamfer takes precedence over this
-dimension. The decoder reads the single distance element as the setback on
+or with a non-positive or unreadable `value` states no setback. The distance
+`value` is in the model length unit, like the round radius, and scales to
+millimetres with the rest of the feature's lengths. The generated cone
+measurement of an equal-distance chamfer takes precedence over this
+dimension; the decoder does not compare the two. The decoder reads the single distance element as the setback on
 both faces and charges `feature.chamfer-distance-assumed`.
 The complete visible crv_array rows whose feat_id equals the round feature id
 are its result-edge identities only when every crv_id is unique. An absent or
