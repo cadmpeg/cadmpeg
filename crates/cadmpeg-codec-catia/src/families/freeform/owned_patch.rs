@@ -86,6 +86,7 @@ struct SheetBoundaryRecovery {
     paired_station_vertex: Option<(usize, Point3)>,
 }
 
+#[derive(Clone)]
 struct Patch {
     recovery: SheetBoundaryRecovery,
     face: usize,
