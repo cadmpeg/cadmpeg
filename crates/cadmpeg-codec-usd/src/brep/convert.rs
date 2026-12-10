@@ -1426,7 +1426,9 @@ fn on_edge(
 
 /// The pcurve of an oriented edge on a NURBS surface: the projection of
 /// its edge curve, from the points of the pcurve `guide`, traced within
-/// `tolerance`.
+/// `tolerance`. In a direction where the surface is closed or periodic, a
+/// guide whose middle lies outside the domain is moved into it by whole
+/// periods.
 fn projected_nurbs_pcurve(
     surface: &NurbsSurfaceRecord,
     guide: &NurbsCurveRecord<2>,
@@ -1439,6 +1441,30 @@ fn projected_nurbs_pcurve(
         *guide.knots.get(guide.order - 1)?,
         *guide.knots.get(guide.points.len())?,
     ];
+    let domain = surface_domain(surface)?;
+    let forms = [surface.u_form, surface.v_form];
+    let shift: [f64; 2] = std::array::from_fn(|axis| {
+        let [low, high] = domain[axis];
+        let (least, most) = guide.points.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(least, most), point| (least.min(point[axis]), most.max(point[axis])),
+        );
+        let center = f64::midpoint(least, most);
+        if forms[axis] == Form::Open || high <= low || (low..=high).contains(&center) {
+            0.0
+        } else {
+            -((center - low) / (high - low)).floor() * (high - low)
+        }
+    });
+    let in_domain = |uv: [f64; 2]| -> [f64; 2] {
+        std::array::from_fn(|axis| {
+            if shift[axis] == 0.0 {
+                uv[axis]
+            } else {
+                uv[axis] + shift[axis]
+            }
+        })
+    };
     let image = |fraction: f64| {
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
@@ -1446,7 +1472,11 @@ fn projected_nurbs_pcurve(
             range[1] - (range[1] - range[0]) * fraction
         };
         let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
-        project(surface, evaluate(curve, t)?, evaluate(guide, along)?)
+        project(
+            surface,
+            evaluate(curve, t)?,
+            in_domain(evaluate(guide, along)?),
+        )
     };
     traced(&image, 0.0, 1.0, tolerance)
 }
