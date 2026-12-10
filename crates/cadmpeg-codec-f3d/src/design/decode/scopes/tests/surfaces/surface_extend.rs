@@ -344,16 +344,30 @@ fn a_violated_short_prologue_leaves_the_extension_method_unread() {
     }
 }
 
+fn short_loss(code: u32, distance: f64) -> Option<String> {
+    let operation = decode(&fixture_after_distance(short_prologue(code), distance)).unwrap();
+    surface_extend_loss("scope", &operation).map(|loss| loss.code.local_code().to_owned())
+}
+
 #[test]
-fn a_short_prologue_with_a_nonpositive_distance_reports_only_the_distance_loss() {
+fn a_short_prologue_with_a_positive_distance_has_no_loss() {
     for code in 0..=2 {
-        let positive = decode(&fixture_after_distance(short_prologue(code), 2.54)).unwrap();
-        assert!(surface_extend_loss("scope", &positive).is_none());
-        let negative = decode(&fixture_after_distance(short_prologue(code), -0.5)).unwrap();
+        assert_eq!(short_loss(code, 2.54), None);
+    }
+}
+
+#[test]
+fn a_negative_perpendicular_or_tangent_extension_has_no_loss() {
+    for code in [0, 2] {
+        assert_eq!(short_loss(code, -0.5), None);
+    }
+}
+
+#[test]
+fn a_negative_natural_or_a_zero_distance_reports_the_distance_loss() {
+    for (code, distance) in [(1, -0.5), (0, 0.0), (1, 0.0), (2, 0.0)] {
         assert_eq!(
-            surface_extend_loss("scope", &negative)
-                .map(|loss| loss.code.local_code().to_owned())
-                .as_deref(),
+            short_loss(code, distance).as_deref(),
             Some("feature.surface-extend-distance-nonpositive")
         );
     }
@@ -397,7 +411,7 @@ fn an_unnamed_method_code_or_another_prologue_reports_the_unresolved_method() {
 }
 
 #[test]
-fn a_nonpositive_distance_reports_only_the_distance_loss() {
+fn a_nonpositive_distance_without_a_settled_sign_reports_only_the_distance_loss() {
     for distance in [-2.54, 0.0] {
         for code in [Some(1), Some(3), None] {
             assert_eq!(

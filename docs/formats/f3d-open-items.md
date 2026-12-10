@@ -3287,6 +3287,18 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder reads the extension method from the fixed or the short scope prologue. With a positive distance, a scope whose prologue has neither form or whose method code is above `2` projects with `SurfaceExtension::Unresolved` and reports `feature.surface-extend-method-unresolved`. The decoder selects input-state faces for the boundary when each boundary edge has one edge-recipe operand, all operands name one input state, and each operand has one candidate face in that state with a boundary edge that the feature changes. The edge choice stays native. Another boundary keeps its native reference. The decoder retains each boundary operation and reports `feature.surface-boundary-flag-record-assumed` when its trailing reference does not name a compact flag record.
 
+### DR-312. Zero SurfaceExtend distance
+
+**Question.** What does a `SurfaceExtend` operation with a zero distance store and build?
+
+**Known.** `f3d.md` §3.1 "A `SurfaceExtend` scope has at least three ordered references" defines the distance owner as a finite signed value in centimetres, the failure of a natural extension with a negative distance, and the opposite-side extension of a perpendicular or tangent extension with a negative distance. The neutral `ExtendLimit::Distance` is positive.
+
+**Need.** Saves, or the API refusal, of one perpendicular, one natural, and one tangent extension at distance zero, with the feature health and result body of each.
+
+**Conflict.** None.
+
+**Note.** The design projection keeps a nonpositive distance in the native option `f3d:extend_distance` and states no limit. A zero distance, and a negative distance with a natural or unresolved method, report `feature.surface-extend-distance-nonpositive`.
+
 ### DR-323. Suppression columns that name no feature
 
 **Question.** Which feature does a suppression column of a configuration table name when its target resolves to no neutral feature?

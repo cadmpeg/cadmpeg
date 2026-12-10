@@ -76,16 +76,22 @@ pub(super) fn exact_surface_extend_operation(
     })
 }
 
-/// The loss of a `SurfaceExtend` operation that stays native or projects with an unresolved method.
+/// The loss of a `SurfaceExtend` operation whose distance or method is unsettled.
 pub(super) fn surface_extend_loss(
     scope_id: &str,
     operation: &DesignSurfaceExtendOperation,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use crate::records::feature::surface_ops::SurfaceExtension;
     let distance = operation.distance.get();
-    if cadmpeg_ir::scalar::PositiveLength::new(distance * 10.0).is_none() {
+    let opposite_side = distance < 0.0
+        && matches!(
+            operation.extension(),
+            SurfaceExtension::Perpendicular | SurfaceExtension::Linear
+        );
+    if cadmpeg_ir::scalar::PositiveLength::new(distance * 10.0).is_none() && !opposite_side {
         return Some(
             crate::loss::F3dLossCode::FeatureSurfaceExtendDistanceNonpositive.note(format!(
-                "SurfaceExtend scope {scope_id} stores extension distance {distance} cm and stays native."
+                "SurfaceExtend scope {scope_id} stores extension distance {distance} cm; a natural, unresolved, or zero-distance extension states no limit (DR-312)."
             )),
         );
     }
