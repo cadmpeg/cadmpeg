@@ -162,6 +162,19 @@ Conflict: The two faces give mirrored chamfer faces.
 Note: The decoder reads the first setback on the face whose loop runs along the edge in the edge's own direction, swapped when `oppositeDirection` is true, and charges `history.chamfer-side-assumed`.
 
 
+## ONSHAPE-041 — Producer named by an untyped history query
+
+Question: Does a stored query without `historyType` name the feature that created the selected entity, or the latest feature that modified it?
+
+Known: A query can carry a `featureId` or an `operationId` with deterministic IDs. With `historyType: "CREATION"` the named feature is the creator. The rollback states give the feature interval that produced each stored topology ID. A tangent-propagating fillet re-identifies the edges it touches, so a later fillet or chamfer can select an edge whose rollback producer is the earlier fillet while the query names the block.
+
+Need: Select an edge of a block feature, apply a tangent-propagating fillet, then select an edge the fillet created or modified in a second feature from the viewport. Save the second feature's query and the rollback states, once with the selection made before the fillet existed and once after.
+
+Conflict: The named feature is the creator in one reading and the modifier in the other; the rollback producer is the later feature in both.
+
+Note: The decoder keeps both features as dependencies when the named feature is an earlier body feature than the rollback producer, and charges `history.producer-assumed`. A named feature that is not earlier than the producer, or is not a body feature, refuses the operation.
+
+
 ## ONSHAPE-031 — Versioned hole dimensions and table paths
 
 Question: How do unresolved REST lookup paths select table entries for V2 and V3 hole definitions?
