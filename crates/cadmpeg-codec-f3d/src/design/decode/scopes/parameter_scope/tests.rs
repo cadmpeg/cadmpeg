@@ -791,19 +791,22 @@ fn a_marked_thread_companion_tail_reads_its_flag_after_the_marker() {
 
 /// A Thread companion tail that stores `01 00 00` reads as the active marked
 /// form only when it names a Hole with the marked reciprocal tail that names
-/// the Thread (f3d.md §3.1); with an unmarked Hole or another named Hole it
-/// keeps the first-form reading and notes the assumed form, and the
-/// disagreement with the Hole tail is noted.
+/// the Thread and stores Thread flag `0` (f3d.md §3.1); with an unmarked
+/// Hole, another named Hole or a Hole Thread flag `1` it keeps the
+/// first-form reading and notes the assumed form, and a disagreement with the
+/// Hole tail is noted.
 #[test]
 fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
     use crate::layout::thread_hole_companion_tail as companion;
     use crate::loss::F3dLossCode;
-    for (marked, named_hole, thread_flags, active) in [
-        (true, 12, [1, 0, 0], true),
-        (false, 12, [1, 0, 0], false),
-        (true, 11, [1, 0, 0], false),
+    for (marked, named_hole, hole_flags, active) in [
+        (true, 12, [0, 0], true),
+        (false, 12, [0, 0], false),
+        (true, 11, [0, 0], false),
+        (true, 12, [0, 1], false),
     ] {
-        let hole_tail = reciprocal_hole_tail_with_flags(&[12, 100], false, [0, 0]);
+        let thread_flags = [1, 0, 0];
+        let hole_tail = reciprocal_hole_tail_with_flags(&[12, 100], false, hole_flags);
         let hole_tail = if marked {
             marked_reciprocal_hole_tail(hole_tail, 1)
         } else {
@@ -829,7 +832,7 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
         let mut scopes = vec![hole, thread];
         let mut losses = Vec::new();
         super::bind_reciprocal_hole_thread_suppression(&bytes, &mut scopes, &mut losses);
-        let case = format!("marked {marked}, Hole {named_hole}");
+        let case = format!("marked {marked}, Hole {named_hole}, flags {hole_flags:?}");
         let flag_at = thread_at + kind_end + companion::FLAGS + usize::from(active);
         assert_eq!(
             scopes[1].companion_suppressed,
@@ -844,7 +847,7 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
             .map(|loss| loss.code.clone())
             .collect::<Vec<_>>();
         let mut expected = Vec::new();
-        if !active {
+        if !active != (hole_flags[1] == 1) {
             expected.push(F3dLossCode::FeatureThreadSuppressionConflict.kind());
         }
         if !active {
@@ -860,12 +863,22 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
     }
 }
 
-/// Parses the Hole frames `holes` (Hole 12 each) and the Thread 100 frame
-/// ending in `thread_tail` from one stream and binds them; returns the
+/// Hole scope `record` in history state 9 with `tail`, followed by its paired
+/// record header.
+fn hole_scope_frame_for(record: u32, tail: &[u8]) -> Vec<u8> {
+    let mut frame = hole_scope_frame(tail, 9);
+    let end = frame.len();
+    frame[7..11].copy_from_slice(&record.to_le_bytes());
+    frame[end - 4..].copy_from_slice(&record.to_le_bytes());
+    frame
+}
+
+/// Parses the Hole frames `holes` (record and frame each) and the Thread 100
+/// frame ending in `thread_tail` from one stream and binds them; returns the
 /// stream, the Thread frame start, the end of its kind, the scopes, and the
 /// notes.
 fn bind_thread_under_holes(
-    holes: &[Vec<u8>],
+    holes: &[(u32, Vec<u8>)],
     thread_tail: &[u8],
 ) -> (
     Vec<u8>,
@@ -875,17 +888,20 @@ fn bind_thread_under_holes(
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let (thread_frame, kind_end) = thread_scope_frame_for(100, thread_tail);
-    let mut bytes = holes.concat();
+    let mut bytes = holes
+        .iter()
+        .flat_map(|(_, frame)| frame.iter().copied())
+        .collect::<Vec<_>>();
     let thread_at = bytes.len();
     bytes.extend_from_slice(&thread_frame);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut scopes = Vec::new();
     let mut at = 0;
-    for frame in holes {
+    for (record, frame) in holes {
         let mut hole = super::parse_parameter_scope(
             &bytes,
             &records,
-            12,
+            *record,
             &"300".to_owned().try_into().unwrap(),
             cadmpeg_core::decode::u64_from_index(at),
         )
@@ -912,31 +928,35 @@ fn bind_thread_under_holes(
 }
 
 /// A `01 00 00` flag run that the reciprocal Hole tails do not resolve keeps
-/// the first-form reading and charges `feature.thread-flag-form-assumed`; a
-/// tail that is not the companion form keeps its reading with no such note.
+/// the first-form reading and charges `feature.thread-flag-form-assumed`,
+/// whatever the order of the tails; a tail that is not the companion form
+/// gets no such note.
 #[test]
 fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
     use crate::layout::thread_hole_companion_tail as companion;
     use crate::loss::F3dLossCode;
-    let hole = |members: &[u32], marker: Option<u8>| {
-        let tail = reciprocal_hole_tail_with_flags(members, false, [0, 0]);
-        hole_scope_frame(
-            &marker.map_or(tail.clone(), |marker| {
-                marked_reciprocal_hole_tail(tail, marker)
-            }),
-            9,
-        )
+    let hole = |record: u32, thread: u32, marker: Option<u8>| {
+        let tail = reciprocal_hole_tail_with_flags(&[record, thread], false, [0, 0]);
+        let tail = marker.map_or(tail.clone(), |marker| {
+            marked_reciprocal_hole_tail(tail, marker)
+        });
+        (record, hole_scope_frame_for(record, &tail))
     };
     let ambiguous = thread_companion_tail_with([1, 0, 0], 12);
     for (case, holes) in [
         ("no Hole", vec![]),
-        (
-            "marked Hole of another Thread",
-            vec![hole(&[12, 99], Some(1))],
-        ),
+        ("marked Hole of another Thread", vec![hole(12, 99, Some(1))]),
         (
             "marked and unmarked envelopes",
-            vec![hole(&[12, 100], Some(1)), hole(&[12, 100], None)],
+            vec![hole(12, 100, Some(1)), hole(12, 100, None)],
+        ),
+        (
+            "unmarked and marked envelopes",
+            vec![hole(12, 100, None), hole(12, 100, Some(1))],
+        ),
+        (
+            "marked Holes 11 and 12",
+            vec![hole(11, 100, Some(1)), hole(12, 100, Some(1))],
         ),
     ] {
         let (_, thread_at, kind_end, scopes, losses) = bind_thread_under_holes(&holes, &ambiguous);
@@ -962,15 +982,14 @@ fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
     not_companion[companion::EVALUATION_DURATION..companion::EVALUATION_DURATION + 8]
         .copy_from_slice(&(-0.25f64).to_le_bytes());
     let (_, thread_at, kind_end, scopes, losses) =
-        bind_thread_under_holes(&[hole(&[12, 100], Some(1))], &not_companion);
+        bind_thread_under_holes(&[hole(12, 100, Some(1))], &not_companion);
     let marked_at =
         cadmpeg_core::decode::u64_from_index(thread_at + kind_end + companion::FLAGS + 1);
-    if let Some(thread) = scopes.get(1) {
-        assert_ne!(
-            thread.companion_suppressed.as_ref().map(|flag| flag.offset),
-            Some(marked_at)
-        );
-    }
+    let thread = scopes.get(1).expect("Thread scope without a companion tail");
+    assert_ne!(
+        thread.companion_suppressed.as_ref().map(|flag| flag.offset),
+        Some(marked_at)
+    );
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::FeatureThreadFlagFormAssumed.kind()));

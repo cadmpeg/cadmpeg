@@ -2982,12 +2982,13 @@ fn bind_reciprocal_hole_thread_suppression(
                 thread,
                 flag_at,
                 flag == 1,
-                (hole.record_index, hole.reciprocal_hole_marked()),
+                (hole.record_index, hole.reciprocal_hole_marked(), flag == 1),
             ))
         })
         .collect::<Vec<_>>();
-    // The form of each Thread member, when every Hole that names it agrees.
-    let mut forms = std::collections::HashMap::<u32, Option<(u32, bool)>>::new();
+    // The Hole, marker and Thread flag of each Thread member, when every
+    // reciprocal Hole tail that names it agrees.
+    let mut forms = std::collections::HashMap::<u32, Option<(u32, bool, bool)>>::new();
     for (_, thread, _, _, form) in &members {
         forms
             .entry(*thread)
@@ -3004,7 +3005,7 @@ fn bind_reciprocal_hole_thread_suppression(
             scope.kind() == scope::DesignFeatureKind::Thread && scope.record_index == thread
         }) {
             bound = true;
-            if let Some(Some((hole, true))) = forms.get(&thread) {
+            if let Some(Some((hole, true, false))) = forms.get(&thread) {
                 if ambiguous_thread_flag_hole(bytes, scope) == Some(*hole) {
                     scope.companion_suppressed = Some(crate::records::identity::Located {
                         value: false,
@@ -3044,8 +3045,17 @@ fn bind_reciprocal_hole_thread_suppression(
         };
         let flag_at = scope.feature_ordinal_offset()
             + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+        let tails = match forms.get(&scope.record_index) {
+            None => "no reciprocal Hole tail names the Thread".to_owned(),
+            Some(None) => "the reciprocal Hole tails that name the Thread differ".to_owned(),
+            Some(Some((hole, marked, suppressed))) => format!(
+                "the reciprocal Hole tails that name the Thread belong to Hole record {hole}, are {}, and store Thread flag {}",
+                if *marked { "marked" } else { "unmarked" },
+                u8::from(*suppressed),
+            ),
+        };
         losses.push(crate::loss::F3dLossCode::FeatureThreadFlagFormAssumed.note(format!(
-            "Thread scope {} stores flag bytes 01 00 00 at byte {flag_at} and names Hole record {named}, but the reciprocal Hole tails that name the Thread are not all marked tails of that Hole. Read the Thread as suppressed by its first-form flag.",
+            "Thread scope {} stores flag bytes 01 00 00 at byte {flag_at} and names Hole record {named}, and {tails}. Read the Thread as suppressed by its first-form flag.",
             scope.id,
         )));
     }
@@ -3060,7 +3070,7 @@ fn ambiguous_thread_flag_hole(bytes: &[u8], scope: &DesignParameterScope) -> Opt
         u64_from_index(start.checked_add(crate::layout::thread_hole_companion_tail::FLAGS)?);
     (scope.kind() == scope::DesignFeatureKind::Thread
         && scope.companion_suppressed.as_ref().map(|flag| flag.offset) == Some(first_form))
-    .then(|| super::thread::ambiguous_companion_hole(bytes.get(start..end)?, scope.record_index))
+    .then(|| super::thread::ambiguous_companion_hole(bytes.get(start..end)?))
     .flatten()
 }
 

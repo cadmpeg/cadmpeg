@@ -22678,7 +22678,7 @@ anchor = "The [word-prefixed compact Thread]"
 
 [[record]]
 name = "marked_thread_hole_companion_flags"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs"
+parsed_by = ["crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs", "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs"]
 kind = "byte"
 section = "3.1"
 anchor = "A marked form instead stores byte `01`, the suppression flag, and one zero byte there."

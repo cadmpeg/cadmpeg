@@ -6822,6 +6822,7 @@ Offsets are relative to the flags field of the 88-byte Thread companion tail, at
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

@@ -65,11 +65,10 @@ pub(super) fn hole_companion_tail(tail: &[u8], thread: u32) -> Option<HoleCompan
     })
 }
 
-/// The Hole that the companion tail of Thread `thread` names when the tail
-/// stores `01 00 00`, which is either form (f3d.md §3.1).
-pub(super) fn ambiguous_companion_hole(tail: &[u8], thread: u32) -> Option<u32> {
+/// The Hole that a Thread companion tail names when the tail stores
+/// `01 00 00`, which is either form (f3d.md §3.1).
+pub(super) fn ambiguous_companion_hole(tail: &[u8]) -> Option<u32> {
     let flags = [marked_flags::MARKER_VALUE, 0, marked_flags::ZERO_VALUE];
-    hole_companion_tail(tail, thread)?;
     (tail.get(companion_tail::FLAGS..companion_tail::THIRD_COMPANION)? == flags)
         .then(|| super::shared_frames::marked_record_reference(tail, companion_tail::HOLE))
         .flatten()
