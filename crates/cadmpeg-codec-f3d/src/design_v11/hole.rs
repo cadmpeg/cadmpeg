@@ -81,20 +81,15 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     }
     let shape = HoleShape::Bore(bore(stored, diameter, source));
     let extent = extent(stored, source);
-    let tap = stored
+    let stored_tap = stored
         .extent
         .as_ref()
         .and_then(|extent| extent.leading_word.as_ref())
-        .map_or(HOLE_TAP_SIMPLE, |word| word.value);
+        .map(|word| word.value);
+    let tap = stored_tap.unwrap_or(HOLE_TAP_SIMPLE);
     let sized = matches!(tap, HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE);
-    if !sized {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
-            NativeOption::Integer(Dimension::Literal(i64::from(tap))),
-        );
-        if !threaded {
-            source.unstated("the thread");
-        }
+    if !sized && !threaded {
+        source.unstated("the thread");
     }
     tap_type(tap, source);
     let names = stored
@@ -130,6 +125,17 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source_settings: NativeOptions::new(),
     };
     super::thread::of_hole(&mut hole, source);
+    let stated = match (stored_tap, &hole.thread) {
+        (None, _) => true,
+        (Some(tap), Some(_)) => tap == HOLE_TAP_TAPPED,
+        (Some(_), None) => sized,
+    };
+    if !stated {
+        hole.native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
+            NativeOption::Integer(Dimension::Literal(i64::from(tap))),
+        );
+    }
     if tap == HOLE_TAP_TAPPED {
         tapped_bore(&hole, source);
     }

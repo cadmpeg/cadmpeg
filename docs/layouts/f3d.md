@@ -17439,6 +17439,23 @@ Unstated regions:
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
 - `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
 
+## `joint_origin_direct_carrier_421`
+
+Spec §3.1 · layout: byte offsets · size: 421 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 410 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
+- `197..410` (213 B): Carrier fields outside the solved-frame prefix and backlink.
+
 ## `assembly_ownerless_as_built_scope_378`
 
 Spec §Assembly operands · layout: byte offsets · size: 378 B
