@@ -84,6 +84,7 @@ use crate::decode::geometry_admission::Note;
 use crate::design::components::HistoryPairOwner;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
+use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -178,6 +179,7 @@ pub(crate) fn project(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        histories: &records.histories,
         losses: &mut found,
     };
     let read = reader.read(walk.scan, &mut evaluations, &mut carried);
@@ -1375,6 +1377,8 @@ struct Reader<'r, 'c> {
     bindings: &'r [DesignBodyBinding],
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
+    /// The ASM histories that the decode read.
+    histories: &'r [AsmHistory],
     losses: &'r mut Vec<LossNote>,
 }
 
@@ -1407,7 +1411,7 @@ impl<'r> Reader<'r, '_> {
                 }
             }
         };
-        let mut histories = match histories(scan)? {
+        let mut histories = match histories(scan, self.histories)? {
             Ok(histories) => histories,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -2458,10 +2462,12 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-/// The model blobs of the document that hold a history partition. The inner
-/// error says why one of them is not read.
+/// The model blobs of the document that hold a history partition, each with
+/// the history of `decoded` read from it. The inner error says why one of
+/// them is not read.
 fn histories<'s>(
     scan: &'s ContainerScan<'_>,
+    decoded: &'s [AsmHistory],
 ) -> Result<Result<Vec<History<'s>>, String>, CodecError> {
     let selection = crate::design::decode::body::design_model_selection(scan)?;
     let qualified = selection.blob_names.len() > 1;
@@ -2493,6 +2499,7 @@ fn histories<'s>(
                     header.width
                 }),
             namespace,
+            decoded: decoded_history(decoded, &facts.name),
         };
         let Some(states) = stored_states::state_ids(&blob) else {
             return Ok(Err(format!(
@@ -2512,6 +2519,17 @@ fn histories<'s>(
         });
     }
     Ok(Ok(out))
+}
+
+/// The one history of `decoded` that the decode read from the stream
+/// `stream`.
+fn decoded_history<'s>(decoded: &'s [AsmHistory], stream: &str) -> Option<&'s AsmHistory> {
+    let id = crate::ids::native_scoped_id(stream, "asm-history", "");
+    let mut found = decoded
+        .iter()
+        .filter(|history| history.id.starts_with(id.as_str()));
+    let history = found.next()?;
+    found.next().is_none().then_some(history)
 }
 
 /// The evaluation of the state after the timeline item whose scope record is

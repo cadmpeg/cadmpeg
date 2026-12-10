@@ -350,6 +350,7 @@ fn head_reads(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        histories: &[],
         losses: &mut losses,
     };
     let head = heads[0].map(|state| want(state, &[]));

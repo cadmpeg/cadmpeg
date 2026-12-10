@@ -422,6 +422,7 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
                 stream: stored.name,
                 width: RefWidth::Eight,
                 namespace: None,
+                decoded: None,
             },
             name: stored.name,
             space: "f3d:brep:".to_owned(),
@@ -795,6 +796,7 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        histories: &[],
         losses: &mut losses,
     };
     stops.extend(
