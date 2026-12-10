@@ -413,3 +413,141 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
         }
     }
 }
+
+#[test]
+fn circular_feature_patterns_account_for_whole_feature_selection() {
+    for whole in [None, Some(true), Some(false)] {
+        for (equal, angle, spacing) in [
+            (true, "360 deg", "fit"),
+            (true, "120 deg", "span"),
+            (false, "30 deg", "pitch"),
+        ] {
+            let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+                if !path.ends_with("/features.json") {
+                    return;
+                }
+                let seed = value["features"][1]["featureId"].clone();
+                let mut parameters = json!([
+                    {"parameterId":"patternType","value":"FEATURE"},
+                    {"parameterId":"instanceFunction","featureIds":[seed]},
+                    {"parameterId":"reapplyFeatures","value":false},
+                    query("axis", "upright"),
+                    {"parameterId":"angle","expression":angle},
+                    {"parameterId":"instanceCount","expression":"4"},
+                    {"parameterId":"equalSpace","value":equal},
+                    {"parameterId":"isCentered","value":false},
+                    {"parameterId":"oppositeDirection","value":false},
+                    {"parameterId":"skipInstances","value":true}
+                ]);
+                if let Some(whole) = whole {
+                    set(&mut parameters, "fullFeaturePattern", &json!(whole));
+                }
+                value["features"][2]["featureType"] = json!("circularPattern");
+                value["features"][2]["parameters"] = parameters;
+            });
+            let result = review::decode(&bytes);
+            let op = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(
+                result.report().losses.iter().any(|loss| {
+                    loss.code.to_string() == "onshape/history.parameter-not-projected"
+                        && loss.message.contains("fullFeaturePattern")
+                }),
+                whole == Some(false),
+                "{whole:?}: {:?}",
+                result.report().losses
+            );
+            {
+                assert_eq!(op["kind"], "pattern");
+                assert_eq!(op["value"]["seeds"]["kind"], "features");
+                assert_eq!(op["value"]["seeds"]["method"]["kind"], "identical");
+                assert_eq!(
+                    op["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
+                    spacing
+                );
+                assert!(result.report().losses.iter().any(|loss| {
+                    loss.code.to_string() == "onshape/history.parameter-not-projected"
+                        && loss.message.contains("skipInstances")
+                }));
+                for key in [
+                    "instanceFunction",
+                    "reapplyFeatures",
+                    "equalSpace",
+                    "isCentered",
+                ] {
+                    assert!(
+                        !result.report().losses.iter().any(|loss| {
+                            loss.code.to_string() == "onshape/history.parameter-not-projected"
+                                && loss.message.contains(key)
+                        }),
+                        "{key}: {:?}",
+                        result.report().losses
+                    );
+                }
+            }
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
+fn circular_feature_pattern_refusals_preserve_native_parameters() {
+    for mode in ["later", "missing", "reapply", "centered", "malformed"] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            let seed = match mode {
+                "later" => {
+                    let mut later = value["features"][1].clone();
+                    later["featureId"] = json!("LaterExtrude");
+                    later["name"] = json!("Later extrude");
+                    value["features"].as_array_mut().unwrap().push(later);
+                    json!("LaterExtrude")
+                }
+                "missing" => json!("MissingFeature"),
+                _ => value["features"][1]["featureId"].clone(),
+            };
+            value["features"][2]["featureType"] = json!("circularPattern");
+            value["features"][2]["parameters"] = json!([
+                {"parameterId":"patternType","value":"FEATURE"},
+                {"parameterId":"instanceFunction","featureIds":[seed]},
+                {"parameterId":"reapplyFeatures","value":mode == "reapply"},
+                {"parameterId":"fullFeaturePattern","value":if mode == "malformed" {json!("invalid")} else {json!(true)}},
+                query("axis", "upright"),
+                {"parameterId":"angle","expression":"120 deg"},
+                {"parameterId":"instanceCount","expression":"4"},
+                {"parameterId":"equalSpace","value":true},
+                {"parameterId":"isCentered","value":mode == "centered"}
+            ]);
+        });
+        let result = review::decode(&bytes);
+        assert_eq!(
+            review::design_operation(result.ir(), "Corner round")["kind"],
+            "unresolved",
+            "{mode}"
+        );
+        let reason = match mode {
+            "later" | "missing" => "outside the preceding timeline",
+            "reapply" => "reapplyFeatures requires",
+            "centered" => "centered pattern count and extent are unresolved",
+            _ => "fullFeaturePattern",
+        };
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains(reason)),
+            "{mode}: {:?}",
+            result.report().losses
+        );
+        if mode == "centered" {
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == "onshape/pattern.centered-unresolved"));
+        }
+        review::validate(result);
+    }
+}

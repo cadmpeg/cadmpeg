@@ -812,6 +812,191 @@ fn no_transform(occurrences: &[OccurrenceId]) -> String {
     }
 }
 
+/// The objects a decode projects as product components, and the indexes that
+/// select them. [`project`] makes a definition of each component; a decode
+/// below `Design` reads it to find the shapes no definition can own.
+struct Components<'a> {
+    record_by_object: HashMap<&'a str, &'a ProductNodeRecord>,
+    object_by_id: HashMap<&'a str, &'a ObjectRecord>,
+    datum_objects: HashSet<&'a str>,
+    link_objects: HashSet<&'a str>,
+    /// Every component, sorted.
+    objects: Vec<&'a str>,
+    /// The components placed by a container of their own.
+    placed: HashSet<&'a str>,
+    /// The components reached as a link's prototype.
+    link_prototypes: HashSet<&'a str>,
+}
+
+impl<'a> Components<'a> {
+    fn new(
+        records: &'a [ProductNodeRecord],
+        joints: &'a [JointRecord],
+        objects: &'a [ObjectRecord],
+        parent_map: &ParentMap<'_>,
+    ) -> Result<Self, CodecError> {
+        let record_by_object = product_record_index(records)?;
+        let object_by_id = objects
+            .iter()
+            .map(|object| (object.id().as_str(), object))
+            .collect::<HashMap<_, _>>();
+        // An assembly lists its joints and its joint group among its members;
+        // they constrain the components and are not components themselves.
+        let constraint_objects = joints
+            .iter()
+            .map(JointRecord::object)
+            .chain(
+                objects
+                    .iter()
+                    .filter(|object| object.type_name == "Assembly::JointGroup")
+                    .map(|object| object.id().as_str()),
+            )
+            .collect::<HashSet<_>>();
+        // A datum is reference geometry, a feature and not a component (§6.2):
+        // a container that lists it does not place it, and its `Shape` is its
+        // display shape, which no definition owns.
+        let datum_objects = objects
+            .iter()
+            .filter(|object| crate::design::is_datum_object(&object.type_name))
+            .map(|object| object.id().as_str())
+            .collect::<HashSet<_>>();
+        // Links place their own occurrences, also where the decoder gave up
+        // their record.
+        let link_objects = objects
+            .iter()
+            .filter(|object| product_kind(&object.type_name) == Some(ProductKind::Occurrence))
+            .map(|object| object.id().as_str())
+            .collect::<HashSet<_>>();
+        let dropped_link =
+            |object: &str| link_objects.contains(object) && !record_by_object.contains_key(object);
+        let mut component_objects = Vec::new();
+        // Components placed by a container of their own; the rest are reached
+        // only as a link's prototype and are placed by those links. An object a
+        // `PartDesign::Body` holds is placed only through the Body.
+        let mut placed_objects = HashSet::new();
+        let mut link_prototypes = HashSet::new();
+        for record in records {
+            if !matches!(record.node, ProductNode::Occurrence(_)) {
+                component_objects.push(record.object.as_str());
+                if parent_map.has_product_placement(&record.object) {
+                    placed_objects.insert(record.object.as_str());
+                }
+            }
+        }
+        for record in records {
+            for member in record.members().iter().filter(|member| {
+                !link_objects.contains(member.as_str())
+                    && !constraint_objects.contains(member.as_str())
+                    && !datum_objects.contains(member.as_str())
+                    && parent_map.has_product_placement(member)
+            }) {
+                component_objects.push(member.as_str());
+                placed_objects.insert(member.as_str());
+            }
+            if record.external_document().is_none() {
+                if let Some(prototype) = record.prototype() {
+                    component_objects.push(prototype);
+                    link_prototypes.insert(prototype);
+                }
+            }
+            for target in [
+                record.copy_on_change_source(),
+                record.copy_on_change_group(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if target.document().is_none() {
+                    if let Some(name) = target.object() {
+                        component_objects.push(name);
+                    }
+                }
+            }
+            for name in record.element_objects() {
+                component_objects.push(name);
+                if matches!(record.node, ProductNode::LinkGroup { .. })
+                    && object_by_id.contains_key(name.as_str())
+                    && !link_objects.contains(name.as_str())
+                    && !constraint_objects.contains(name.as_str())
+                {
+                    placed_objects.insert(name.as_str());
+                }
+            }
+        }
+        for object in objects
+            .iter()
+            .filter(|object| object.type_name == "PartDesign::Body")
+        {
+            component_objects.push(object.id().as_str());
+            if parent_map.has_product_placement(object.id().as_str()) {
+                placed_objects.insert(object.id().as_str());
+            }
+        }
+        for joint in joints {
+            for reference in joint.references() {
+                if reference.document().is_none() {
+                    if let Some(name) = reference.object().filter(|name| {
+                        !link_objects.contains(*name) && parent_map.has_product_placement(name)
+                    }) {
+                        component_objects.push(name);
+                        placed_objects.insert(name);
+                    }
+                }
+            }
+        }
+        component_objects.retain(|object| !dropped_link(object));
+        component_objects.sort_unstable_by(Ord::cmp);
+        component_objects.dedup();
+        Ok(Self {
+            record_by_object,
+            object_by_id,
+            datum_objects,
+            link_objects,
+            objects: component_objects,
+            placed: placed_objects,
+            link_prototypes,
+        })
+    }
+}
+
+/// The properties of each owner, and the owners in the order their first
+/// property is stored.
+fn properties_by_owner(
+    properties: &[PropertyRecord],
+) -> (HashMap<&str, Vec<&PropertyRecord>>, Vec<&str>) {
+    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
+    let mut owners = Vec::new();
+    for property in properties {
+        if !properties_by_owner.contains_key(property.owner.as_str()) {
+            properties_by_owner.insert(property.owner.as_str(), Vec::new());
+            owners.push(property.owner.as_str());
+        }
+        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
+            owned.push(property);
+        }
+    }
+    (properties_by_owner, owners)
+}
+
+/// The objects whose `Shape` a product definition can own: the components
+/// that are not datums (§6.2). A decode that keeps no design reads this to
+/// find the shapes it would transfer only to discard.
+pub(crate) fn definition_shape_owners<'a>(
+    records: &'a [ProductNodeRecord],
+    joints: &'a [JointRecord],
+    objects: &'a [ObjectRecord],
+    properties: &'a [PropertyRecord],
+) -> Result<HashSet<&'a str>, CodecError> {
+    let (properties_by_owner, _) = properties_by_owner(properties);
+    let parent_map = ParentMap::new(records, objects, &properties_by_owner);
+    let components = Components::new(records, joints, objects, &parent_map)?;
+    Ok(components
+        .objects
+        .into_iter()
+        .filter(|object| !components.datum_objects.contains(object))
+        .collect())
+}
+
 /// The body of [`transfer_neutral`]. Each occurrence that states no transform
 /// because a value of an object is unknown joins that object's list in
 /// `unplaced_by`.
@@ -832,130 +1017,19 @@ fn project(
         tessellations,
     } = *sources;
     let records = nodes.records.as_slice();
-    let record_by_object = product_record_index(records)?;
-    let object_by_id = objects
-        .iter()
-        .map(|object| (object.id().as_str(), object))
-        .collect::<HashMap<_, _>>();
-    // An assembly lists its joints and its joint group among its members;
-    // they constrain the components and are not components themselves.
-    let constraint_objects = joints
-        .iter()
-        .map(JointRecord::object)
-        .chain(
-            objects
-                .iter()
-                .filter(|object| object.type_name == "Assembly::JointGroup")
-                .map(|object| object.id().as_str()),
-        )
-        .collect::<HashSet<_>>();
-    // A datum is reference geometry, a feature and not a component (§6.2):
-    // a container that lists it does not place it, and its `Shape` is its
-    // display shape, which no definition owns.
-    let datum_objects = objects
-        .iter()
-        .filter(|object| crate::design::is_datum_object(&object.type_name))
-        .map(|object| object.id().as_str())
-        .collect::<HashSet<_>>();
-    // Links place their own occurrences, also where the decoder gave up
-    // their record.
-    let link_objects = objects
-        .iter()
-        .filter(|object| product_kind(&object.type_name) == Some(ProductKind::Occurrence))
-        .map(|object| object.id().as_str())
-        .collect::<HashSet<_>>();
+    let (properties_by_owner, owners) = properties_by_owner(properties);
+    let parent_map = ParentMap::new(records, objects, &properties_by_owner);
+    let Components {
+        record_by_object,
+        object_by_id,
+        datum_objects,
+        link_objects,
+        objects: component_objects,
+        placed: mut placed_objects,
+        link_prototypes,
+    } = Components::new(records, joints, objects, &parent_map)?;
     let dropped_link =
         |object: &str| link_objects.contains(object) && !record_by_object.contains_key(object);
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    let mut owners = Vec::new();
-    for property in properties {
-        if !properties_by_owner.contains_key(property.owner.as_str()) {
-            properties_by_owner.insert(property.owner.as_str(), Vec::new());
-            owners.push(property.owner.as_str());
-        }
-        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
-    let parent_map = ParentMap::new(records, objects, &properties_by_owner);
-    let mut component_objects = Vec::new();
-    // Components placed by a container of their own; the rest are reached
-    // only as a link's prototype and are placed by those links. An object a
-    // `PartDesign::Body` holds is placed only through the Body.
-    let mut placed_objects = HashSet::new();
-    let mut link_prototypes = HashSet::new();
-    for record in records {
-        if !matches!(record.node, ProductNode::Occurrence(_)) {
-            component_objects.push(record.object.as_str());
-            if parent_map.has_product_placement(&record.object) {
-                placed_objects.insert(record.object.as_str());
-            }
-        }
-    }
-    for record in records {
-        for member in record.members().iter().filter(|member| {
-            !link_objects.contains(member.as_str())
-                && !constraint_objects.contains(member.as_str())
-                && !datum_objects.contains(member.as_str())
-                && parent_map.has_product_placement(member)
-        }) {
-            component_objects.push(member.as_str());
-            placed_objects.insert(member.as_str());
-        }
-        if record.external_document().is_none() {
-            if let Some(prototype) = record.prototype() {
-                component_objects.push(prototype);
-                link_prototypes.insert(prototype);
-            }
-        }
-        for target in [
-            record.copy_on_change_source(),
-            record.copy_on_change_group(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if target.document().is_none() {
-                if let Some(name) = target.object() {
-                    component_objects.push(name);
-                }
-            }
-        }
-        for name in record.element_objects() {
-            component_objects.push(name);
-            if matches!(record.node, ProductNode::LinkGroup { .. })
-                && object_by_id.contains_key(name.as_str())
-                && !link_objects.contains(name.as_str())
-                && !constraint_objects.contains(name.as_str())
-            {
-                placed_objects.insert(name.as_str());
-            }
-        }
-    }
-    for object in objects
-        .iter()
-        .filter(|object| object.type_name == "PartDesign::Body")
-    {
-        component_objects.push(object.id().as_str());
-        if parent_map.has_product_placement(object.id().as_str()) {
-            placed_objects.insert(object.id().as_str());
-        }
-    }
-    for joint in joints {
-        for reference in joint.references() {
-            if reference.document().is_none() {
-                if let Some(name) = reference.object().filter(|name| {
-                    !link_objects.contains(*name) && parent_map.has_product_placement(name)
-                }) {
-                    component_objects.push(name);
-                    placed_objects.insert(name);
-                }
-            }
-        }
-    }
-    component_objects.retain(|object| !dropped_link(object));
-    component_objects.sort_unstable_by(Ord::cmp);
-    component_objects.dedup();
 
     let mut placements_by_object = HashMap::new();
     let mut unplaced = nodes

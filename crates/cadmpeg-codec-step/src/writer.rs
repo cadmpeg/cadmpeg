@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use cadmpeg_ir::index::FastBuildHasher;
+
 use crate::options::StepSchema;
 
 pub(crate) mod target;
@@ -61,7 +63,7 @@ pub(crate) struct Emitter {
     record: Option<Rc<str>>,
     counts: BTreeMap<&'static str, usize>,
     /// Leaf instances keyed by encoded type and parameters.
-    interned: HashMap<String, Ref>,
+    interned: HashMap<String, Ref, FastBuildHasher>,
     /// The buffer an [`Self::emit_interned`] key is written into.
     key: String,
     /// The index in `lines` of each instance that holds a non-finite number,
@@ -86,7 +88,7 @@ impl Emitter {
             records: Vec::new(),
             record: None,
             counts: BTreeMap::new(),
-            interned: HashMap::new(),
+            interned: HashMap::default(),
             key: String::new(),
             non_finite: Vec::new(),
             discarded: Vec::new(),
