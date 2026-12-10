@@ -46,6 +46,8 @@ pub(super) struct Losses {
     termination_unread: Vec<FeatureId>,
     /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
+    /// Extrusions whose stored travel along the normal the solid overrules.
+    overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
 }
@@ -97,7 +99,14 @@ impl Losses {
         notes.extend(self.contradicted.iter().map(|extrude| {
             SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
                 "Extrusion {extrude} travels along the profile normal, as its solid shows, \
-                 against the reversal flag its record states."
+                 against the reversal its record states, by its flag or its stored travel."
+            ))
+        }));
+        notes.extend(self.overruled.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels against the profile normal, as its solid shows, \
+                 though its record states no reversal and its stored travel lies along the \
+                 normal."
             ))
         }));
         if !self.reversal_assumed.is_empty() {
@@ -252,13 +261,20 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let feature = reader.feature.id.clone();
         reader.out.extrudes.draft_sense.push(feature);
     }
-    if spec.is_some_and(|spec| spec.reversed) && !matches!(op, Some(BooleanOp::Join)) {
+    let sketch = reader.profile_sketch();
+    let stored = spec
+        .and_then(|spec| spec.travel)
+        .zip(sketch.as_ref())
+        .and_then(|(travel, sketch)| reader.stored_reversal(sketch, travel));
+    if stored.is_none()
+        && spec.is_some_and(|spec| spec.reversed)
+        && !matches!(op, Some(BooleanOp::Join))
+    {
         reader.unread("the side of a reversed cut");
     }
     let reversed = spec.is_some_and(|spec| spec.reversed)
         && matches!(op, Some(BooleanOp::Join))
         && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
-    let sketch = reader.profile_sketch();
     let direction = if let Some(value) = record.properties.get("Direction") {
         match parse_vector3(value)
             .filter(|direction| valid_direction(*direction))
@@ -273,11 +289,19 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 None
             }
         }
+    } else if let Some(stored) = stored.filter(|_| !matches!(op, Some(BooleanOp::Join))) {
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: stored.then_some(Dimension::Literal(true)),
+        })
     } else {
+        // The stored travel of a join is one witness beside the solid and the
+        // reversal flag: it stands in for the flag, and the solid still
+        // contradicts or confirms it.
+        let claim = stored.unwrap_or(reversed);
         let swept = sketch
             .as_ref()
-            .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
-        reader.direction(reversed, swept.as_ref())
+            .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
+        reader.direction(claim, stored.is_some(), swept.as_ref())
     };
     let origin = match spec.and_then(|spec| spec.start) {
         Some(StartCondition::Unresolved) => {
@@ -319,25 +343,55 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The largest departure from `1` of the cosine between a stored travel and
+/// the profile normal, or its negative, where the travel lies on that line.
+const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
+
 /// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
 impl Reader<'_> {
+    /// Whether the stored `travel` of the first direction lies against the
+    /// normal of the profile `sketch`, where the travel lies along the
+    /// normal or against it.
+    fn stored_reversal(&self, sketch: &SketchId, travel: [f64; 3]) -> Option<bool> {
+        let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
+        let normal = normal.get();
+        let cosine = normal.x * travel[0] + normal.y * travel[1] + normal.z * travel[2];
+        let length = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+        (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine < 0.0)
+    }
+
     /// The direction of an extrude whose record states that it is
-    /// `reversed`, as the solid settles it for the extrude `swept`.
-    fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {
+    /// `reversed`, as the solid settles it for the extrude `swept`. `stored`
+    /// says the reversal is the travel its depth dimension stores, which needs
+    /// no assumption where the solid is silent.
+    fn direction(
+        &mut self,
+        reversed: bool,
+        stored: bool,
+        swept: Option<&Swept>,
+    ) -> Option<ExtrudeDirection> {
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
         if contradicted && !reversed {
-            self.unread("the direction of an extrude that its solid contradicts");
-            return None;
+            if !stored {
+                self.unread("the direction of an extrude that its solid contradicts");
+                return None;
+            }
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.overruled.push(extrude);
+            self.inferred("definition.operation.value.direction");
+            return Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(true)),
+            });
         }
         let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
         if contradicted || confirmed {
             self.inferred("definition.operation.value.direction");
         }
-        if reversed && verdict.is_none() && !confirmed {
+        if reversed && !stored && verdict.is_none() && !confirmed {
             let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             self.out.extrudes.reversal_assumed.push(extrude);
         } else if reversed && contradicted {

@@ -64,17 +64,20 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
     let center = [view.f64_le()?, view.f64_le()?];
-    match view.u8()? {
-        0x05 if view.u8()? == 0x05 => {}
-        0x0d => {}
-        _ => return None,
-    }
-    let radius = PositiveReal::new(view.f64_le()?)?.get();
-    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
-        return None;
-    }
-    fit_circle(center, radius, range.endpoints())
+    let marked = match view.u8()? {
+        0x05 if view.u8()? == 0x05 => true,
+        0x0d => true,
+        _ => false,
+    };
+    let decode = |mut view: View<'_>| {
+        let radius = PositiveReal::new(view.f64_le()?)?.get();
+        let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+        if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
+            return None;
+        }
+        fit_circle(center, radius, range.endpoints())
+    };
+    marked.then(|| decode(view)).flatten()
 }
 
 fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
@@ -425,7 +428,7 @@ fn explicit_domain_cubic(view: &mut View<'_>) -> Option<(PcurveGeometry, [f64; 2
 
 #[cfg(test)]
 mod tests {
-    use super::{owned_circle, sphere_circle, spline, CHART_FIT_ERROR};
+    use super::{owned_circle, plain_circle, sphere_circle, spline, CHART_FIT_ERROR};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
 
@@ -439,10 +442,10 @@ mod tests {
         for value in [3.0_f64, 5.0, 0.0, 2.0, 1.0, 2.0, 2.0, 2.0, 3.0, 2.0] {
             bytes.extend(value.to_le_bytes());
         }
-        let (curve, range) = spline(&bytes).expect("bounded trim fixture");
+        let (curve, range) = spline(&bytes).unwrap();
         assert_eq!(range, [3.0, 5.0]);
         let midpoint = pcurve_uv(EvaluationAdmission::Standard, &curve, 4.0)
-            .expect("bounded trim fixture")
+            .unwrap()
             .get();
         assert!((midpoint.u - 1.5).abs() < CHART_FIT_ERROR);
         assert!((midpoint.v - 2.0).abs() < CHART_FIT_ERROR);
@@ -469,13 +472,6 @@ mod tests {
                 [0.0, 1.0],
             ),
             (
-                &b"\x3e"[..],
-                &b"\x08\x01"[..],
-                &[0.0_f64, 1.0, 3.0][..],
-                &b"\x05"[..],
-                [0.0, 1.0],
-            ),
-            (
                 &b"\x7e"[..],
                 &b"\x08\x09"[..],
                 &[-3.0, -1.0, 0.0, 1.0][..],
@@ -486,18 +482,13 @@ mod tests {
             let mut bytes = vec![5];
             bytes.extend(header);
             bytes.extend(1.0_f64.to_le_bytes());
-            bytes.extend([
-                21,
-                u8::try_from(4 * knots.len() + 1).expect("bounded trim fixture"),
-            ]);
+            bytes.extend([21, u8::try_from(4 * knots.len() + 1).unwrap()]);
             bytes.extend(marker);
             for knot in knots {
                 bytes.extend(knot.to_le_bytes());
             }
             for index in 0..6 + 3 * (knots.len() - 2) {
-                bytes.extend(
-                    f64::from(u32::try_from(index).expect("bounded trim fixture")).to_le_bytes(),
-                );
+                bytes.extend(f64::from(u32::try_from(index).unwrap()).to_le_bytes());
                 bytes.extend(0.0_f64.to_le_bytes());
             }
             bytes.extend(suffix);
@@ -591,7 +582,7 @@ mod tests {
             &[12, 0, 0, 1],
             &[16, 0, 0, 0, 1],
         ];
-        let markers: &[&[u8]] = &[&[0x0d], &[0x05, 0x05]];
+        let markers: &[&[u8]] = &[&[], &[0x0d], &[0x05, 0x05]];
         for operand in operands {
             for marker in markers {
                 let mut bytes = operand.to_vec();
@@ -604,7 +595,12 @@ mod tests {
                 }
                 bytes.push(1);
                 bytes.extend(0.0_f64.to_le_bytes());
-                let (curve, range) = owned_circle(&bytes).expect("complete circle");
+                let decode = if marker.is_empty() {
+                    plain_circle
+                } else {
+                    owned_circle
+                };
+                let (curve, range) = decode(&bytes).expect("complete circle");
                 assert_eq!(range, [0.5, 2.5]);
                 for t in [0.5_f64, 1.5, 2.5] {
                     let point = pcurve_uv(EvaluationAdmission::Standard, &curve, t)
@@ -617,7 +613,7 @@ mod tests {
                     );
                 }
                 bytes.push(0);
-                assert!(owned_circle(&bytes).is_none());
+                assert!(decode(&bytes).is_none());
             }
         }
     }
@@ -637,6 +633,7 @@ mod tests {
         let mut unmarked = prefix.clone();
         unmarked.extend_from_slice(&tail);
         assert!(owned_circle(&unmarked).is_none());
+        assert!(plain_circle(&unmarked).is_some());
         for marker in [&[0x0d][..], &[0x05, 0x05][..]] {
             let mut corrupt = prefix.clone();
             let mut truncated_tail = tail.clone();

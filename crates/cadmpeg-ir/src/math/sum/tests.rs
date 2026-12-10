@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use proptest::prelude::{prop_oneof, Just, Strategy};
-use proptest::{prop_assert_eq, proptest};
+use proptest::{prop_assert, prop_assert_eq, proptest};
 
 use super::{
     bit_is_set, rounded_magnitude, scaled_finite, ExactSignedSum, LaneProductSums, LaneSum,
@@ -602,6 +602,57 @@ proptest! {
     }
 
     #[test]
+    fn each_lane_replays_where_product_sum_replays_its_own_terms(
+        terms in proptest::collection::vec(
+            (
+                [any_factor(), any_factor(), any_factor()],
+                [any_factor(), any_factor(), any_factor(), any_factor()],
+            ),
+            0..8,
+        ),
+    ) {
+        let finite = |value: f64| if value.is_finite() { value } else { 0.0 };
+        let terms: Vec<_> = terms
+            .into_iter()
+            .map(|(shared, lane_factors)| (shared.map(finite), lane_factors.map(finite)))
+            .collect();
+        let mut lanes = LaneProductSums::<4>::default();
+        for (shared, lane_factors) in &terms {
+            lanes.add_finite(*shared, *lane_factors);
+        }
+        for (lane, settled) in lanes.finish().into_iter().enumerate() {
+            // The f64 pass of `product_sum`: a product of the factors read so
+            // far outside the normal range, a sum outside the finite range,
+            // or a sum that cancels below one unit of its largest term.
+            let mut sum = 0.0_f64;
+            let mut largest = 0.0_f64;
+            let mut replays = false;
+            for (shared, lane_factors) in &terms {
+                let factors = [shared[0], shared[1], shared[2], lane_factors[lane]];
+                if factors.contains(&0.0) {
+                    continue;
+                }
+                let mut product = 1.0_f64;
+                for factor in factors {
+                    product *= factor;
+                    replays |= !product.is_normal();
+                }
+                sum += product;
+                largest = largest.max(product.abs());
+                replays |= !sum.is_finite();
+            }
+            replays |= largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+            match settled {
+                LaneSum::Replay => prop_assert!(replays, "lane {}", lane),
+                LaneSum::Settled(value) => {
+                    prop_assert!(!replays, "lane {}", lane);
+                    prop_assert_eq!(scaled_parts(value), scaled_parts(scaled_finite(sum)));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn each_lane_sums_as_product_sum_sums_its_own_terms(
         terms in proptest::collection::vec(
             (
@@ -651,5 +702,133 @@ proptest! {
             };
             prop_assert_eq!(shared, separate, "lane {}", lane);
         }
+    }
+}
+
+/// `fast_dot` as one early return per condition, in the order its
+/// documentation states them.
+fn fast_dot_by_cases<const N: usize>(
+    coefficients: [f64; N],
+    components: [f64; N],
+    products: [f64; N],
+) -> Option<FiniteReal> {
+    let mut sum = 0.0_f64;
+    let mut scale = 0.0_f64;
+    for index in 0..N {
+        let product = products[index];
+        let abs = product.abs();
+        if abs < f64::MIN_POSITIVE && coefficients[index] != 0.0 && components[index] != 0.0 {
+            return None;
+        }
+        scale = scale.max(abs);
+        sum += product;
+    }
+    if !sum.is_finite() {
+        return None;
+    }
+    if scale == 0.0 {
+        return Some(FiniteReal::ZERO);
+    }
+    if sum.abs() < scale * f64::EPSILON {
+        return super::exact_small_dot(coefficients, components, products);
+    }
+    FiniteReal::new(sum)
+}
+
+/// The bits of `finite_dot`, and of `fast_dot` over the same products.
+fn finite_dot_bits<const N: usize>(
+    coefficients: [f64; N],
+    components: [f64; N],
+) -> ((bool, u64), Option<u64>) {
+    let products = std::array::from_fn(|index| coefficients[index] * components[index]);
+    let finite = match super::finite_dot(coefficients, components) {
+        Ok(value) => (true, value.get().to_bits()),
+        Err(plain) => (false, plain.to_bits()),
+    };
+    let fast = super::fast_dot(coefficients, components, products);
+    (finite, fast.map(|value| value.get().to_bits()))
+}
+
+fn finite_dot_by_cases_bits<const N: usize>(
+    coefficients: [f64; N],
+    components: [f64; N],
+) -> ((bool, u64), Option<u64>) {
+    let products = std::array::from_fn(|index| coefficients[index] * components[index]);
+    let exact = || {
+        let plain = products
+            .into_iter()
+            .reduce(|sum, product| sum + product)
+            .unwrap_or(0.0);
+        if coefficients
+            .iter()
+            .chain(&components)
+            .any(|value| !value.is_finite())
+        {
+            return Err(plain);
+        }
+        let mut sum = ExactSignedSum::default();
+        for (coefficient, component) in coefficients.into_iter().zip(components) {
+            sum.add_product(coefficient, component);
+        }
+        sum.finite_sum().ok_or(plain)
+    };
+    let fast = fast_dot_by_cases(coefficients, components, products);
+    let finite = match fast.map_or_else(exact, Ok) {
+        Ok(value) => (true, value.get().to_bits()),
+        Err(plain) => (false, plain.to_bits()),
+    };
+    (finite, fast.map(|value| value.get().to_bits()))
+}
+
+/// A factor whose bits are `value`'s moved by up to three units in the last
+/// place, so that a product built from it nearly cancels its opposite.
+fn nudged(value: f64, units: i64) -> f64 {
+    f64::from_bits(value.to_bits().wrapping_add_signed(units))
+}
+
+proptest! {
+    #[test]
+    fn a_dot_of_two_states_the_bits_of_its_cases(
+        coefficients in [any_factor(), any_factor()],
+        components in [any_factor(), any_factor()],
+    ) {
+        prop_assert_eq!(
+            finite_dot_bits(coefficients, components),
+            finite_dot_by_cases_bits(coefficients, components)
+        );
+    }
+
+    #[test]
+    fn a_dot_of_three_states_the_bits_of_its_cases(
+        coefficients in [any_factor(), any_factor(), any_factor()],
+        components in [any_factor(), any_factor(), any_factor()],
+    ) {
+        prop_assert_eq!(
+            finite_dot_bits(coefficients, components),
+            finite_dot_by_cases_bits(coefficients, components)
+        );
+    }
+
+    #[test]
+    fn a_cancelling_dot_states_the_bits_of_its_cases(
+        [a, b, c] in [any_factor(), any_factor(), any_factor()],
+        units in [-3_i64..=3, -3_i64..=3],
+        swapped in proptest::bool::ANY,
+    ) {
+        // `a * b - b' * a'` with `a'` and `b'` near `a` and `b`, as a cross
+        // product component forms it, and the same pair beside a third term.
+        let (left, right) = if swapped { (b, a) } else { (a, b) };
+        let coefficients = [a, -nudged(right, units[0])];
+        let components = [b, nudged(left, units[1])];
+        prop_assert_eq!(
+            finite_dot_bits(coefficients, components),
+            finite_dot_by_cases_bits(coefficients, components)
+        );
+        let coefficients = [a, -nudged(right, units[0]), c];
+        let components = [b, nudged(left, units[1]), nudged(c, units[0]).recip()];
+        prop_assert_eq!(
+            finite_dot_bits(coefficients, components),
+            finite_dot_by_cases_bits(coefficients, components)
+        );
     }
 }

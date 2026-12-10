@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-format namespaces retained outside the format-neutral model.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -301,10 +302,13 @@ impl NativeField {
 pub struct NativeRecord {
     /// Globally unique record identity, serialized as the leading `id` member.
     id: crate::ids::Identity,
-    /// Canonical compact JSON object text: `id` first, then the codec-owned
-    /// fields in key order.
-    json: Box<str>,
-    /// Deepest container nesting in `json`, the outer record object included.
+    /// Canonical compact JSON object text of the codec-owned fields in key
+    /// order. The leading `id` member is left out when it is the identity
+    /// written without escapes, which [`Self::full_text`] writes back; an
+    /// identity that needs escapes stays in the text as stored.
+    text: Box<str>,
+    /// Deepest container nesting in the record text, the outer record object
+    /// included.
     /// Bounded by `MAX_NATIVE_NESTING_DEPTH + 1` (257).
     depth: usize,
 }
@@ -333,9 +337,9 @@ impl NativeRecord {
             max_field_depth = max_field_depth.max(field_depth);
         }
         fields.values_mut().for_each(hold_one_zero);
-        let json = render(&id, &fields);
+        let text = render(&id, &fields);
         let depth = 1 + max_field_depth;
-        Ok(Self { id, json, depth })
+        Ok(Self { id, text, depth })
     }
 
     /// Build a record from an admitted identity and fields that do not nest.
@@ -356,9 +360,9 @@ impl NativeRecord {
                 stored.insert(name, value.into_value());
             }
         }
-        let json = render(&id, &stored);
+        let text = render(&id, &stored);
         let depth = if has_list { 2 } else { 1 };
-        Self { id, json, depth }
+        Self { id, text, depth }
     }
 
     /// Build a record by serializing one codec-owned typed record.
@@ -383,7 +387,7 @@ impl NativeRecord {
         record: &T,
     ) -> Result<Self, NativeConvertError> {
         let record = Self::canonical(ctx, record)?;
-        ctx.retain_bytes(u64_from_index(record.json.len()), "serialize native record")?;
+        ctx.retain_bytes(u64_from_index(record.text_len()), "serialize native record")?;
         Ok(record)
     }
 
@@ -425,11 +429,15 @@ impl NativeRecord {
                 return Err(NativeConvertError::NonObject);
             };
             let (id, json) = members.into_record(out)?;
+            let text = match plain_id_end(&id, json) {
+                Some(end) => fields_text(json, end).into_boxed_str(),
+                None => json.into(),
+            };
             if out.capacity() > 64 * 1024 {
                 *out = Vec::new();
             }
             let depth = (MAX_NATIVE_NESTING_DEPTH + 1) - min_remaining;
-            Ok(Self { id, json, depth })
+            Ok(Self { id, text, depth })
         })
     }
 
@@ -485,14 +493,38 @@ impl NativeRecord {
         self.id.as_str()
     }
 
-    /// Length of the stored canonical record text.
+    /// Length of the canonical record text [`Self::full_text`] writes.
     pub(crate) fn text_len(&self) -> usize {
-        self.json.len()
+        match self.text.strip_prefix('{') {
+            Some(fields) if !self.text.starts_with(ID_MEMBER) => {
+                ID_MEMBER.len()
+                    + self.id.as_str().len()
+                    + 2
+                    + usize::from(fields != "}")
+                    + fields.len()
+            }
+            _ => self.text.len(),
+        }
     }
 
-    /// Borrow the stored canonical compact JSON object text.
-    pub(crate) fn json_text(&self) -> &str {
-        &self.json
+    /// The canonical compact JSON object text: `id` first, then the
+    /// codec-owned fields in key order.
+    pub(crate) fn full_text(&self) -> Cow<'_, str> {
+        match self.text.strip_prefix('{') {
+            Some(fields) if !self.text.starts_with(ID_MEMBER) => {
+                let mut text = String::with_capacity(self.text_len());
+                text.push_str(ID_MEMBER);
+                text.push('"');
+                text.push_str(self.id.as_str());
+                text.push('"');
+                if fields != "}" {
+                    text.push(',');
+                }
+                text.push_str(fields);
+                Cow::Owned(text)
+            }
+            _ => Cow::Borrowed(&self.text),
+        }
     }
 
     /// Parse the codec-owned fields, excluding `id`.
@@ -501,7 +533,7 @@ impl NativeRecord {
     /// member with [`field`](Self::field).
     /// Invalid stored text returns a conversion error naming this record.
     pub fn fields(&self) -> Result<Map<String, Value>, NativeConvertError> {
-        let value = replay::value(&self.json).map_err(|source| NativeConvertError::ReadRecord {
+        let value = replay::value(&self.text).map_err(|source| NativeConvertError::ReadRecord {
             id: self.id.clone(),
             source,
         })?;
@@ -554,10 +586,10 @@ impl NativeRecord {
         if name == "id" || !self.may_hold_field(name) {
             return None;
         }
-        replay::value(replay::member(&self.json, name)?).ok()
+        replay::value(replay::member(&self.text, name)?).ok()
     }
 
-    /// Cheap text check before parsing `self.json` for `name`: canonical
+    /// Cheap text check before parsing `self.text` for `name`: canonical
     /// compact JSON renders any unescaped ASCII key literally as `"name":`.
     fn may_hold_field(&self, name: &str) -> bool {
         let plain_ascii = name
@@ -573,10 +605,10 @@ impl NativeRecord {
             needle[name.len() + 1] = b'"';
             needle[name.len() + 2] = b':';
             if let Ok(needle) = std::str::from_utf8(&needle[..name.len() + 3]) {
-                return self.json.contains(needle);
+                return self.text.contains(needle);
             }
         }
-        self.json.contains(name)
+        self.text.contains(name)
     }
 
     /// Build a canonical record directly from pre-formatted canonical compact
@@ -594,14 +626,29 @@ impl NativeRecord {
         depth: usize,
     ) -> Result<Self, NativeConvertError> {
         let id = crate::ids::Identity::new(id).map_err(NativeConvertError::InvalidIdentity)?;
+        Self::from_canonical_identity(ctx, id, json, depth)
+    }
+
+    /// [`Self::from_canonical_flat`] for an identity the caller already
+    /// holds: the record shares its text instead of copying it.
+    #[inline]
+    pub fn from_canonical_identity(
+        ctx: &DecodeContext<'_>,
+        id: crate::ids::Identity,
+        mut json: String,
+        depth: usize,
+    ) -> Result<Self, NativeConvertError> {
         if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
             return Err(NativeConvertError::NonObject);
         }
         check_depth(ctx, depth)?;
         ctx.retain_bytes(u64_from_index(json.len()), "serialize native record")?;
+        if let Some(end) = plain_id_end(&id, &json) {
+            json = fields_text(&json, end);
+        }
         Ok(Self {
             id,
-            json: json.into_boxed_str(),
+            text: json.into_boxed_str(),
             depth,
         })
     }
@@ -627,16 +674,17 @@ impl NativeRecord {
         fast: impl FnOnce(&str) -> Option<T>,
     ) -> Result<T, NativeConvertError> {
         check_depth(ctx, self.depth)?;
-        let value = match fast(&self.json) {
+        let text = self.full_text();
+        let value = match fast(&text) {
             Some(value) => value,
-            None => cadmpeg_core::serde_erase::from_json_str(&self.json).map_err(|source| {
+            None => cadmpeg_core::serde_erase::from_json_str(&text).map_err(|source| {
                 NativeConvertError::ReadRecord {
                     id: self.id.clone(),
                     source,
                 }
             })?,
         };
-        privacy::observe::<T>(self.id(), &self.json);
+        privacy::observe::<T>(self.id(), &text);
         Ok(value)
     }
 
@@ -699,8 +747,7 @@ fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConver
 /// Append `text` as a quoted JSON string literal to `out`.
 #[inline]
 pub fn push_json_str(out: &mut String, text: &str) {
-    let bytes = text.as_bytes();
-    if !bytes.iter().any(|&b| b < 0x20 || b == b'"' || b == b'\\') {
+    if !needs_escape(text) {
         out.push('"');
         out.push_str(text);
         out.push('"');
@@ -793,19 +840,61 @@ impl Serialize for NativeRecord {
     /// the same way it indents every other document entity. It writes the
     /// constructors' order: `id` first, then the codec-owned fields by key.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        replay::transcode(&self.json, serializer)
+        replay::transcode(&self.full_text(), serializer)
     }
 }
 
-/// Canonical compact text of one record, with `id` first and fields by key.
+/// The leading `id` member of a canonical record text, up to its value.
+const ID_MEMBER: &str = "{\"id\":";
+
+/// Whether JSON writes `text` with escapes.
+fn needs_escape(text: &str) -> bool {
+    text.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\')
+}
+
+/// The byte offset in canonical record text `json` just past its leading
+/// `id` member, when that member is `id` written without escapes.
+fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
+    let id = id.as_str();
+    if needs_escape(id) {
+        return None;
+    }
+    let rest = json
+        .strip_prefix(ID_MEMBER)?
+        .strip_prefix('"')?
+        .strip_prefix(id)?
+        .strip_prefix('"')?;
+    matches!(rest.as_bytes().first(), Some(b',' | b'}')).then(|| json.len() - rest.len())
+}
+
+/// Canonical record text `json` without its leading `id` member, which ends
+/// at byte `end`.
+fn fields_text(json: &str, end: usize) -> String {
+    let rest = &json[end..];
+    let rest = rest.strip_prefix(',').unwrap_or(rest);
+    let mut text = String::with_capacity(1 + rest.len());
+    text.push('{');
+    text.push_str(rest);
+    text
+}
+
+/// Stored text of one record: its fields by key, after an `id` member only
+/// when the identity needs escapes.
 /// JSON values render into strings without a fallible serializer or writer.
 fn render(id: &crate::ids::Identity, fields: &Map<String, Value>) -> Box<str> {
     let mut json = String::with_capacity(64 + fields.len() * 24);
-    json.push_str("{\"id\":");
-    push_json_str(&mut json, id.as_str());
+    json.push('{');
+    let mut separate = needs_escape(id.as_str());
+    if separate {
+        json.push_str(&ID_MEMBER[1..]);
+        push_json_str(&mut json, id.as_str());
+    }
     let mut scratch = Vec::new();
     for (key, value) in fields {
-        json.push(',');
+        if separate {
+            json.push(',');
+        }
+        separate = true;
         push_json_str(&mut json, key);
         json.push(':');
         match value {

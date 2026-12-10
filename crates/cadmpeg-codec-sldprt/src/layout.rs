@@ -2627,6 +2627,38 @@ pub(crate) mod cut_list_sort_head {
     pub(crate) const ZEROS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
+/// Byte offsets for the `detail_folder_item_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 2 B.
+///
+/// ```text
+/// The bytes a detail folder writes after its 64-byte block tail when an object follows directly, before that object.
+/// ```
+pub(crate) mod detail_folder_item_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `one` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE: usize = 0;
+    /// Stated value of `one` (`u16`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_VALUE: u16 = 0x0001;
+}
+
+/// Byte offsets for the `stream_end_trailer` record.
+///
+/// Spec §2.2. Record length 8 B.
+///
+/// ```text
+/// The last eight bytes of a `ResolvedFeatures` stream whose last object is a favourite handle.
+/// ```
+pub(crate) mod stream_end_trailer {
+    /// Record length in bytes. Spec §2.2.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `marker` (`bytes[8]`). Spec §2.2.
+    pub(crate) const MARKER: usize = 0;
+    /// Stated value of `marker` (`bytes[8]`). Spec §2.2.
+    pub(crate) const MARKER_VALUE: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
+}
+
 /// Byte offsets for the `detail_cabinet_link_tail` record.
 ///
 /// Spec §2.3. Record length 4 B.
@@ -4344,6 +4376,36 @@ pub(crate) mod extrusion_compact_operation_trailer {
 pub(crate) mod extrusion_end_spec_header {
     /// Offset of `reversal` (`u32`, little-endian). Spec §2.
     pub(crate) const REVERSAL: usize = 12;
+}
+
+/// Byte offsets for the `extrusion_depth_dimension_travel` record.
+///
+/// Spec §2. Record length 129 B.
+///
+/// ```text
+/// Offsets from the f64 value of an extrusion depth dimension. The points and the direction are in model coordinates; the points are in metres.
+/// ```
+pub(crate) mod extrusion_depth_dimension_travel {
+    /// Offset of `value` (`f64`, little-endian). Spec §2.
+    pub(crate) const VALUE: usize = 0;
+    /// Offset of `trailer_zero_prefix` (`bytes[3]`). Spec §2.
+    pub(crate) const TRAILER_ZERO_PREFIX: usize = 8;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OBJECT_ID: usize = 11;
+    /// Offset of `zero_before_points` (`bytes[16]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POINTS: usize = 15;
+    /// Offset of `start_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const START_POINT: usize = 31;
+    /// Offset of `end_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const END_POINT: usize = 55;
+    /// Offset of `zero_after_points` (`bytes[24]`). Spec §2.
+    pub(crate) const ZERO_AFTER_POINTS: usize = 79;
+    /// Offset of `direction_marker` (`u16`, little-endian). Spec §2.
+    pub(crate) const DIRECTION_MARKER: usize = 103;
+    /// Stated value of `direction_marker` (`u16`). Spec §2.
+    pub(crate) const DIRECTION_MARKER_VALUE: u16 = 0x0001;
+    /// Offset of `direction` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const DIRECTION: usize = 105;
 }
 
 /// Byte offsets for the `pmark_record_head` record.

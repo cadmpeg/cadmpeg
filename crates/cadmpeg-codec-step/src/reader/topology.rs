@@ -2861,7 +2861,7 @@ fn drop_committed_surfaces(
     session: &mut CommitSession<'_, &mut CadIr>,
 ) -> Result<(), CodecError> {
     let mut refusal = None;
-    draft.geometry_mut().surfaces.retain(|surface| {
+    draft.retain::<Surface>(|surface| {
         if refusal.is_some() {
             return true;
         }
@@ -3985,10 +3985,16 @@ fn build_one(
             };
             let (start, end) = edge.curve_vertices();
             component_edge_vertices.insert(
-                scoped_edge_id(*edge_id, id, shell_step, scope_edges, scope_root).into_string(),
+                scoped_edge_id(*edge_id, id, shell_step, scope_edges, scope_root)
+                    .as_str()
+                    .to_owned(),
                 (
-                    scoped_vertex_id(start, id, shell_step, scope_edges, scope_root).into_string(),
-                    scoped_vertex_id(end, id, shell_step, scope_edges, scope_root).into_string(),
+                    scoped_vertex_id(start, id, shell_step, scope_edges, scope_root)
+                        .as_str()
+                        .to_owned(),
+                    scoped_vertex_id(end, id, shell_step, scope_edges, scope_root)
+                        .as_str()
+                        .to_owned(),
                 ),
             );
         }
@@ -3997,9 +4003,11 @@ fn build_one(
                 edge_id.as_str().to_owned(),
                 (
                     scoped_poly_vertex_id(*start, id, shell_step, scope_edges, scope_root)
-                        .into_string(),
+                        .as_str()
+                        .to_owned(),
                     scoped_poly_vertex_id(*end, id, shell_step, scope_edges, scope_root)
-                        .into_string(),
+                        .as_str()
+                        .to_owned(),
                 ),
             );
         }

@@ -267,7 +267,8 @@ impl Projection {
         breaks.push(hi);
         if breaks.len() > MAX_PROJECTED_PIECES {
             return Err(format!(
-                "the edge has more knot spans than the writer's limit of {MAX_PROJECTED_PIECES}"
+                "the edge has {} knot spans, and the writer takes fewer than {MAX_PROJECTED_PIECES}",
+                breaks.len() - 1
             ));
         }
         let mut projection = Self {
@@ -278,9 +279,6 @@ impl Projection {
         let mut start = None;
         for pair in breaks.windows(2) {
             let segment = local.clamped(pair[0], pair[1])?;
-            if segment.poles.len() != local.degree + 1 {
-                return Err("an edge segment is not one Bézier piece".into());
-            }
             let first = segment.poles[0];
             let start_angle = match start {
                 Some(angle) => angle,
@@ -386,17 +384,15 @@ impl Projection {
         }
     }
 
-    /// The pcurve in the parameters of the patch whose angular direction is
-    /// `axis` and whose height is its own parameter, running along the edge,
-    /// or backward when `reversed`.
+    /// The pcurve in the parameters of the cylinder's NURBS patch over the
+    /// angular interval `angles`, whose height is its own parameter, running
+    /// along the edge, or backward when `reversed`.
     pub(in crate::writer) fn pcurve(
         &self,
-        axis: &ArcAxis,
+        angles: [f64; 2],
         reversed: bool,
     ) -> Result<Spline, String> {
-        if axis.hyperbolic {
-            return Err("the angular direction is not circular".into());
-        }
+        let axis = &ArcAxis::new(angles[0], angles[1], false)?;
         let breaks = (1..axis.spans)
             .map(|index| Ok(axis.lo + 2.0 * axis.half * index_f64(index)?))
             .collect::<Result<Vec<_>, String>>()?;

@@ -242,7 +242,7 @@ fn generic_loop_integral(
             &mut integrand,
             piece.t0,
             piece.t1,
-            &crate::flux::outer_breaks(eval, chart, piece, along_u)?,
+            &crate::flux::outer_breaks(eval, chart, piece)?,
             target,
         )?;
         if !integral.converged {

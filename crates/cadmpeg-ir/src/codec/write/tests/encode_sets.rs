@@ -16,7 +16,7 @@ use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
 use super::{uniform_dispositions, NeutralEncoder};
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
 mod design;
@@ -88,7 +88,7 @@ struct PerFileEncoder;
 impl EncoderBackend for PerFileEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -366,7 +366,7 @@ struct HeldRecordsEncoder {
 impl EncoderBackend for HeldRecordsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -518,7 +518,7 @@ struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -809,7 +809,7 @@ struct PerFileCatalogEncoder;
 impl EncoderBackend for PerFileCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
@@ -1241,7 +1241,7 @@ struct EditedEncoder;
 impl EncoderBackend for EditedEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;

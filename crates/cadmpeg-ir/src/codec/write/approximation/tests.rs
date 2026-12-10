@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{chart_ending_on_edge_vertices, sample, Approximator, Axis, SEED_PATCHES};
+use super::{chart_ending_on_edge_vertices, sample, Approximator, Axis, FitBudget, SEED_PATCHES};
 use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::nurbs::NurbsCurve;
@@ -589,7 +589,7 @@ fn breaks_at_carrier_knots_fit_each_quadratic_span_at_the_seed() {
                 .get();
         Some(Point3::new(point.x, point.y, point.z - v))
     };
-    let mut samples = usize::MAX;
+    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
     let grid = sample(
         [
             Axis::new([0.0, 3.0], &[1.0, 2.0], SEED_PATCHES).unwrap(),
@@ -597,8 +597,7 @@ fn breaks_at_carrier_knots_fit_each_quadratic_span_at_the_seed() {
         ],
         false,
         RESIDUAL,
-        &mut samples,
-        usize::MAX,
+        &mut budget,
         &mut extrusion,
     )
     .expect("a cubic patch holds each quadratic span");
@@ -625,7 +624,7 @@ fn refinement_reuses_the_points_of_the_pass_before() {
         let ring = 10.0 + 2.0 * v.cos();
         Some(Point3::new(ring * u.cos(), ring * u.sin(), 2.0 * v.sin()))
     };
-    let mut samples = usize::MAX;
+    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
     let grid = sample(
         [
             Axis::new([0.0, 3.0], &[], SEED_PATCHES).unwrap(),
@@ -633,8 +632,7 @@ fn refinement_reuses_the_points_of_the_pass_before() {
         ],
         false,
         RESIDUAL,
-        &mut samples,
-        usize::MAX,
+        &mut budget,
         &mut torus,
     )
     .expect("cubic patches hold a torus to the residual limit");
@@ -646,7 +644,43 @@ fn refinement_reuses_the_points_of_the_pass_before() {
         "{asked} evaluations of {} points",
         distinct.len()
     );
-    assert_eq!(usize::MAX - samples, asked);
+    assert_eq!(usize::MAX - budget.samples, asked);
+}
+
+#[test]
+fn a_sharp_bend_refines_only_the_patches_around_it() {
+    let mut asked = 0_usize;
+    let mut bend = |u: f64, _: f64| {
+        asked += 1;
+        Some(Point3::new(u, (u - 0.3).hypot(0.01), 0.0))
+    };
+    let mut budget = FitBudget::new(usize::MAX, usize::MAX);
+    let grid = sample(
+        [
+            Axis::new([0.0, 1.0], &[], SEED_PATCHES).unwrap(),
+            Axis::new([0.0, 1.0], &[], 1).unwrap(),
+        ],
+        true,
+        RESIDUAL,
+        &mut budget,
+        &mut bend,
+    )
+    .expect("patches near the bend reach the residual limit");
+    // Knots past the clamped end knots: each patch end three times.
+    let knots = &grid.knots[0];
+    let breaks: Vec<f64> = knots[1..knots.len() - 1]
+        .iter()
+        .copied()
+        .step_by(3)
+        .collect();
+    let widths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let narrowest = widths.iter().copied().fold(f64::INFINITY, f64::min);
+    let widest = widths.iter().copied().fold(0.0, f64::max);
+    // Far from the bend the curve is a straight line, which one coarse patch holds.
+    assert!(widest >= 64.0 * narrowest, "{widths:?}");
+    let narrow_at = breaks[widths.iter().position(|&width| width == narrowest).unwrap()];
+    assert!((narrow_at - 0.3).abs() < 0.05, "{narrow_at}");
+    assert!(asked < 2_000, "{asked}");
 }
 
 /// Document with a unit cylinder about the Z axis and a bicubic spline surface `z = 0.3 x y`

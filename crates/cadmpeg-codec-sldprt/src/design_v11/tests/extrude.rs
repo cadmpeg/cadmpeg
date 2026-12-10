@@ -198,6 +198,7 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
                 start: None,
                 termination,
                 reversed: false,
+                travel: None,
             },
         );
     })
@@ -263,6 +264,7 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
                     start: Some(start),
                     termination: None,
                     reversed: false,
+                    travel: None,
                 },
             );
         });
@@ -509,6 +511,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
                     start: None,
                     termination: Some(termination.clone()),
                     reversed: reversal,
+                    travel: None,
                 },
             );
         });
@@ -527,6 +530,190 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             flagged && start == Some(0.0)
         );
     }
+}
+
+/// The travel that the depth dimension stores sets the side of a cut over
+/// its reversal flag, where the travel lies on the profile normal.
+#[test]
+fn the_stored_travel_sets_the_side_of_a_cut() {
+    let normal = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
+    let cut = |reversed, travel| {
+        boss(
+            &[("D1", "5")],
+            Some(Solid { start: 0.0 }),
+            |objects, record| {
+                objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        start: None,
+                        termination: Some(Termination::Blind { depth_m: None }),
+                        reversed,
+                        travel: Some(travel),
+                    },
+                );
+            },
+        )
+    };
+    for (reversed, travel, expected) in [
+        (
+            false,
+            [0.0, 0.0, -1.0],
+            normal(Some(Dimension::Literal(true))),
+        ),
+        (true, [0.0, 0.0, 1.0], normal(None)),
+    ] {
+        let boss = cut(reversed, travel);
+        assert_eq!(boss.extrude.direction, expected, "{travel:?}");
+        assert!(!boss.unread("the side of a reversed cut"));
+        assert!(!boss.unread("the direction of an extrude that its solid contradicts"));
+    }
+    let boss = cut(true, [1.0, 0.0, 0.0]);
+    assert!(boss.unread("the side of a reversed cut"));
+}
+
+/// The travel that the depth dimension stores sets which side of a
+/// two-direction extrude takes the first depth.
+#[test]
+fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
+    let two = Termination::BlindTwoDirections {
+        depth_m: None,
+        second: SecondDirection::Blind { depth_m: None },
+    };
+    for (travel, expected) in [
+        ([0.0, 0.0, 1.0], None),
+        ([0.0, 0.0, -1.0], Some(Dimension::Literal(true))),
+    ] {
+        let boss = boss(
+            &[("D1", "5"), ("D2", "12")],
+            Some(Solid { start: 0.0 }),
+            |objects, record| {
+                objects
+                    .operations
+                    .insert(record.to_owned(), BooleanOp::Join);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        start: None,
+                        termination: Some(two.clone()),
+                        reversed: true,
+                        travel: Some(travel),
+                    },
+                );
+            },
+        );
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{travel:?}"
+        );
+        let (start, end) = ends(&boss);
+        assert!(boss.holds(end, "D1") && boss.holds(start, "D2"));
+    }
+}
+
+/// The travel that the depth dimension stores of a one-direction join is a
+/// witness beside the solid, not a replacement of it: where the solid
+/// contradicts a travel against the normal, the side the solid shows holds and
+/// the contradiction is charged. Where the solid neither holds nor contradicts it,
+/// the stored travel stands without an assumption.
+#[test]
+fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
+    let one = Termination::Blind { depth_m: None };
+    for (reversal, travel, start, expected, contradicted, assumed) in [
+        // The solid lies along the normal, against the stored travel.
+        (false, [0.0, 0.0, -1.0], Some(0.0), None, true, false),
+        (true, [0.0, 0.0, -1.0], Some(0.0), None, true, false),
+        // The solid shows the side against the normal, over a stored travel along it.
+        (
+            false,
+            [0.0, 0.0, 1.0],
+            Some(10.0),
+            Some(Dimension::Literal(true)),
+            true,
+            false,
+        ),
+        // The solid agrees with the stored travel.
+        (
+            false,
+            [0.0, 0.0, -1.0],
+            Some(10.0),
+            Some(Dimension::Literal(true)),
+            false,
+            false,
+        ),
+        // The stored travel along the normal wins over flag 1 where the solid is silent.
+        (true, [0.0, 0.0, 1.0], Some(5.0), None, false, false),
+    ] {
+        let boss = boss(
+            &[("D1", "10")],
+            start.map(|start| Solid { start }),
+            |objects, record| {
+                objects
+                    .operations
+                    .insert(record.to_owned(), BooleanOp::Join);
+                objects.end_specs.insert(
+                    record.to_owned(),
+                    EndSpec {
+                        start: None,
+                        termination: Some(one.clone()),
+                        reversed: reversal,
+                        travel: Some(travel),
+                    },
+                );
+            },
+        );
+        assert_eq!(
+            boss.extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal { reversed: expected }),
+            "{reversal} {travel:?} {start:?}"
+        );
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
+            contradicted,
+            "{reversal} {travel:?} {start:?}"
+        );
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
+            assumed,
+            "{reversal} {travel:?} {start:?}"
+        );
+    }
+}
+
+/// The end caps of a two-direction join still confirm the first direction
+/// against the normal where the stored travel lies along it.
+#[test]
+fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
+    let two = Termination::BlindTwoDirections {
+        depth_m: None,
+        second: SecondDirection::Blind { depth_m: None },
+    };
+    let boss = boss(
+        &[("D1", "4"), ("D2", "6")],
+        Some(Solid { start: 4.0 }),
+        |objects, record| {
+            objects
+                .operations
+                .insert(record.to_owned(), BooleanOp::Join);
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    start: None,
+                    termination: Some(two.clone()),
+                    reversed: true,
+                    travel: Some([0.0, 0.0, 1.0]),
+                },
+            );
+        },
+    );
+    assert_eq!(
+        boss.extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    );
+    assert!(!boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed));
 }
 
 /// The solid is the active configuration's: the direction of an extrude in
@@ -552,6 +739,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
                 start: None,
                 termination: Some(Termination::Blind { depth_m: None }),
                 reversed,
+                travel: None,
             },
         );
         Read::new(
