@@ -392,7 +392,7 @@ The rotation is right-handed and orthonormal.
 A sketch placed on a planar face stores its attachment frame in the same
 `sketchMatrix` when the feature has no `plane` object. The matrix origin lies
 on the face surface plane and the matrix normal is collinear with the surface
-normal; the matrix stores the sign of the normal. The origin retains
+normal; the matrix stores the sign of the normal. The reader applies the stored sign for each face `orientation` value. The origin retains
 tangential translation, the x axis retains in-plane rotation and the normal
 carries the attachment sense.
 
@@ -470,6 +470,8 @@ and whose plane meets a ray of the profile at a smaller positive distance than
 the target prevents the target; the position of that intersection inside the
 face boundary does not matter. A plane parallel to the travel direction that
 crosses the profile prevents the target.
+
+A `UP_TO_NEXT` extrude with a nonempty `booleanScope` list has no settled target (ONSHAPE-003).
 
 A present `booleanScope` or `scope` parameter has a `queries` array. A nonempty
 scope list identifies target bodies at the consuming rollback. An empty
@@ -988,6 +990,17 @@ and `thickness2` are the normal and opposite-normal offsets;
 sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
 result Boolean. A `true` `keepTools` has no typed thicken disposition and
 charges `thicken.form-unsupported`.
+
+`chamfer` stores `chamferType` as `EQUAL_OFFSETS`, `TWO_OFFSETS`, or
+`OFFSET_ANGLE`, default `EQUAL_OFFSETS`; the edge query in `entities`; and
+`tangentPropagation`, default false. `EQUAL_OFFSETS` stores `width` and
+measures it on both faces of each edge. `TWO_OFFSETS` stores `width1` and
+`width2`, one on each face of the edge. `OFFSET_ANGLE` stores `width` and
+`angle`; `width` is measured on one face and the chamfer leaves that
+offset edge at `angle`. For the two sided types, `oppositeDirection`
+(default false) exchanges the two faces: `width1` and `width` move to
+the other face and `width2` moves to the first face. `oppositeDirection`
+has no effect on `EQUAL_OFFSETS`.
 
 `draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
 `pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
