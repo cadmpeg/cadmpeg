@@ -690,7 +690,11 @@ fn restate_refined_chart_pcurves(
             };
             let entry = departures.entry(index).or_insert(0.0);
             *entry = entry.max(departure);
-            let Some(stated) = pcurve.metadata.fit_tolerance().map(|stated| stated.get()) else {
+            let Some(stated) = pcurve
+                .metadata
+                .fit_tolerance()
+                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+            else {
                 continue;
             };
             if uses.get(&index) != Some(&1) || departure <= REFINED_CHORD_TOLERANCE_MM {
