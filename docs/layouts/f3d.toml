@@ -52104,6 +52104,45 @@ anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
 value = [0, 0, 0, 0, 0]
 
 [[record]]
+name = "sketch_conic_curve_members_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The frame ends with a nested class-member sequence of the base type"
+size = 19
+note = "Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19."
+
+[[record.field]]
+name = "class_tag_length"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the indexed header with the conic's record index"
+value = 3
+
+[[record.field]]
+name = "class_tag"
+offset = 4
+type = "bytes[3]"
+source = "spec"
+anchor = "the indexed header with the conic's record index"
+
+[[record.field]]
+name = "record_index"
+offset = 7
+type = "u32"
+source = "spec"
+anchor = "the indexed header with the conic's record index"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[8]"
+source = "spec"
+anchor = "the indexed header with the conic's record index, eight zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
 name = "sketch_item_relation_head"
 kind = "byte"
 section = "Records of a Sketch item"

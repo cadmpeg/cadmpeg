@@ -15245,6 +15245,22 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 | 33 | 4 | `scale_b` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
 | 37 | 5 | `zero_run_5` | `bytes[5]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `[0, 0, 0, 0, 0]` |
 
+## `sketch_conic_curve_members_head`
+
+Spec §3.1 · layout: byte offsets · size: 19 B
+
+Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `class_tag_length` | `u32` | little | spec | the indexed header with the conic's record index · value `3` |
+| 4 | 3 | `class_tag` | `bytes[3]` | little | spec | the indexed header with the conic's record index |
+| 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## `sketch_item_relation_head`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 24 B

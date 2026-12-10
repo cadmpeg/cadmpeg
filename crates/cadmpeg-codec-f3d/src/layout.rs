@@ -12694,6 +12694,48 @@ pub(crate) mod sketch_item_geometry_member_run_head {
     pub(crate) const MEMBER_COUNT: usize = 1;
 }
 
+/// Byte offsets for the `sketch_item_curve_tail_points` record.
+///
+/// Spec §Records of a Sketch item. Record length 42 B.
+///
+/// ```text
+/// The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows.
+/// ```
+pub(crate) mod sketch_item_curve_tail_points {
+    /// Offset of `pad` (`bytes[3]`). Spec §Records of a Sketch item.
+    pub(crate) const PAD: usize = 0;
+    /// Offset of `curve_flag_a` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const CURVE_FLAG_A: usize = 3;
+    /// Offset of `reference_flag_b` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const REFERENCE_FLAG_B: usize = 4;
+    /// Offset of `zero_pair` (`bytes[2]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_PAIR: usize = 5;
+    /// Offset of `construction_flag` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const CONSTRUCTION_FLAG: usize = 7;
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 11;
+    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `zero_run_4` (`bytes[4]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_4: usize = 12;
+    /// Offset of `projected_marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const PROJECTED_MARKER: usize = 16;
+}
+
+/// Byte offsets for the `sketch_conic_curve_members_head` record.
+///
+/// Spec §3.1. Record length 19 B.
+///
+/// ```text
+/// Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+/// ```
+pub(crate) mod sketch_conic_curve_members_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 19;
+    /// Offset of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+}
+
 /// Byte offsets for the `sketch_item_dimension_frame_linear` record.
 ///
 /// Spec §Records of a Sketch item. Record length 129 B.
