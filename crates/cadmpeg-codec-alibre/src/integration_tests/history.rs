@@ -355,6 +355,10 @@ fn a_variable_fillet_states_its_radius_at_each_end_of_the_edge() {
             expected_names(&["Sketch1", "Extrude2", "VarFillet3"]),
             "{name}"
         );
+        assert!(
+            has_loss(&result, AlibreLossCode::HistoryVariableFilletDirectionAssumed),
+            "{name}"
+        );
         let stations = variable_fillet_stations(ir);
         let [(first_at, first), (last_at, last)] = stations.as_slice() else {
             panic!("{name}: two stations");
