@@ -215,4 +215,4 @@ Need: Split a block with a plane tool, `keepBothSides` false and `keepFront` tru
 
 Conflict: The two sides give complementary kept bodies.
 
-Note: The decoder reads the front side as the side opposite the tool's oriented normal, reads an absent `keepFront` as false, and charges `history.split-side-assumed` for each one-side split.
+Note: The decoder reads the front side as the side the tool's oriented normal points to, reads an absent `keepFront` as false, and charges `history.split-side-assumed` for each one-side split.

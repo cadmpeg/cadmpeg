@@ -62,9 +62,9 @@ pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
     }
     Some(
         if crate::reader::features::parameter(source.record, "keepFront").is_err() {
-            "an absent keepFront is read as false; the front side is read as the side opposite the tool's oriented normal"
+            "an absent keepFront is read as false; the front side is read as the side the tool's oriented normal points to"
         } else {
-            "the front side is read as the side opposite the tool's oriented normal"
+            "the front side is read as the side the tool's oriented normal points to"
         },
     )
 }

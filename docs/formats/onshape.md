@@ -897,8 +897,8 @@ Face and edge tools select subentities; their owning bodies remain. A solid or
 unclassified tool requires `keepTools` true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
-false. The decoder reads the front side as the side opposite the tool's
-oriented normal and charges `history.split-side-assumed` for each one-side
+false. The decoder reads the front side as the side the tool's oriented
+normal points to and charges `history.split-side-assumed` for each one-side
 split (ONSHAPE-042).
 `FACE` cuts `faceTargets` with
 `faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
