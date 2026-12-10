@@ -90,23 +90,14 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         assert!(
             resolve("stream", &profile, &sketch, &curves, &entities, resolution, true)?.is_none()
         );
-        let mut losses = Vec::new();
-        let (selected, bridged) = resolve_assumed_boundary(
-            "stream",
-            &profile,
-            &sketch,
-            &curves,
-            &entities,
-            resolution,
-            None,
-            &mut losses,
+        let (selected, bridge) = resolve_assumed_boundary(
+            "stream", &profile, &sketch, &curves, &entities, resolution, None,
         )?;
-        assert_eq!(losses.len(), 1);
+        let bridge = bridge.expect("the arc-bridge loss");
         assert_eq!(
-            losses[0].code.local_code(),
+            bridge.code.local_code(),
             "feature.profile-arc-bridge-assumed"
         );
-        assert!(bridged);
         assert!(!work.assumed_flags()[12]);
         assert!(work
             .losses()

@@ -122,7 +122,8 @@ fn resolve_with_bridge(
     Ok(profile)
 }
 
-#[allow(clippy::too_many_arguments)] // The later-curve reading needs the Revolve axis.
+/// The selection of the arc-bridge reading, or else of the later-curve
+/// boundary reading, with the loss of an arc bridge.
 pub(super) fn resolve_assumed_boundary(
     stream: &str,
     profile: &DesignSketchProfileOperand,
@@ -131,23 +132,30 @@ pub(super) fn resolve_assumed_boundary(
     entities: &[SketchEntity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     axis: Option<&cadmpeg_ir::design::construction::AxisValue>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(Option<PlanarProfileRef>, bool), CodecError> {
+) -> Result<
+    (
+        Option<PlanarProfileRef>,
+        Option<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    CodecError,
+> {
     let bridged = resolve_arc_bridges(stream, profile, sketch, curves, entities, resolution)?;
     if bridged.is_some() {
         resolution.profile_work.finish_selection();
-        losses.push(
-            crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
-                .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
-        );
-        return Ok((bridged, true));
+        return Ok((
+            bridged,
+            Some(
+                crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
+                    .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
+            ),
+        ));
     }
     let selected =
         resolve_later_curve_boundary(stream, profile, sketch, curves, entities, resolution, axis)?;
     if selected.is_some() {
         resolution.profile_work.finish_selection();
     }
-    Ok((selected, false))
+    Ok((selected, None))
 }
 
 /// The face that every curve of a member list bounds when curves that the
