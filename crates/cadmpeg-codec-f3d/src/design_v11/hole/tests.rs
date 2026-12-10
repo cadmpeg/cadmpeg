@@ -243,26 +243,39 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
             container: None,
         }
     );
-    for document in vec![
-        plane_point_document(72, Some(5), [work_plane(73)], [plane_row(META, 72)]),
-        plane_point_document(43, Some(5), [work_plane(44)], []),
-        plane_point_document(40, None, [work_plane(41)], []),
-        plane_point_document(
-            72,
-            None,
-            [work_plane(73)],
-            [plane_row(META, 72), other_type_row(META, 72)],
-        ),
-        plane_point_document(72, None, [work_plane(73)], [other_type_row(META, 72)]),
-        plane_point_document(72, None, [work_plane(74)], [plane_row(META, 72)]),
-        plane_point_document(
-            72,
-            None,
-            [scope_at(DesignFeatureKind::Extrude, 73)],
-            [plane_row(META, 72)],
-        ),
-    ] {
-        assert!(document.stated().lost("the start face"));
+    let cases: [fn() -> Document; 8] = [
+        || plane_point_document(72, Some(5), [work_plane(73)], [plane_row(META, 72)]),
+        || plane_point_document(43, Some(5), [work_plane(44)], []),
+        || plane_point_document(40, None, [work_plane(41)], []),
+        || {
+            let mut two_components = plane_point_document(43, None, [work_plane(44)], []);
+            two_components
+                .records
+                .design_types
+                .push(crate::test_support::origin_types::component_row(META, [2]));
+            two_components
+        },
+        || {
+            plane_point_document(
+                72,
+                None,
+                [work_plane(73)],
+                [plane_row(META, 72), other_type_row(META, 72)],
+            )
+        },
+        || plane_point_document(72, None, [work_plane(73)], [other_type_row(META, 72)]),
+        || plane_point_document(72, None, [work_plane(74)], [plane_row(META, 72)]),
+        || {
+            plane_point_document(
+                72,
+                None,
+                [scope_at(DesignFeatureKind::Extrude, 73)],
+                [plane_row(META, 72)],
+            )
+        },
+    ];
+    for case in cases {
+        assert!(case().stated().lost("the start face"));
     }
     let mut faced = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]);
     faced.records.design_face_operands.push(face());
