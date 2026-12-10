@@ -15228,7 +15228,10 @@ The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 42 B
 
-The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows.
+The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

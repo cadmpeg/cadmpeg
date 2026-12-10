@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::sketch::{
-    decode_conic, SketchCurveClass, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE_GUID,
+    decode_conic, SketchCurveClass, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE,
     TXT_TAG_OUTLINE_CURVE_TOKEN,
 };
 use crate::records::sketch_geometry::SketchCurveGeometry;
@@ -242,12 +242,18 @@ fn conic_stream_with_tail(tail: &[u8]) -> (Vec<u8>, crate::metastream::MetaStrea
         types: vec![
             design_type(
                 SKETCH_CONIC_TYPE.0,
-                Some(SKETCH_CURVE_BASE_TYPE_GUID),
+                Some(SKETCH_CURVE_BASE_TYPE.0),
                 SKETCH_CONIC_TYPE.1,
                 SKETCH_CONIC_TYPE.2,
                 vec![9],
             ),
-            design_type(SKETCH_CURVE_BASE_TYPE_GUID, None, 9, "Geometry", Vec::new()),
+            design_type(
+                SKETCH_CURVE_BASE_TYPE.0,
+                None,
+                SKETCH_CURVE_BASE_TYPE.1,
+                SKETCH_CURVE_BASE_TYPE.2,
+                Vec::new(),
+            ),
         ],
         records: vec![primary_record(9, 0)],
         secondary_records: vec![primary_record(9, nested_at)],
@@ -303,16 +309,39 @@ fn a_conic_tail_of_another_shape_keeps_the_construction_state_unread() {
     .into_iter()
     .map(|tail| conic_stream_with_tail(&tail))
     .collect::<Vec<_>>();
-    let (mut bytes, meta) = conic_stream_with_tail(&curve_tail(0, 0, 1, 1));
-    let zero_run_at = usize::try_from(meta.secondary_records[0].bulk_offset).unwrap() + 11;
-    bytes[zero_run_at] = 1;
+    let base = || conic_stream_with_tail(&curve_tail(0, 0, 1, 1));
+    let nested_at = |meta: &crate::metastream::MetaStream| {
+        usize::try_from(meta.secondary_records[0].bulk_offset).unwrap()
+    };
+    // Head zero run, pad, zero pair, marker, four-byte zero run, first f32,
+    // five-byte zero run, container marker, container zero run.
+    for offset in [11, 19, 24, 30, 31, 48, 56, 61, 66] {
+        let (mut bytes, meta) = base();
+        let at = nested_at(&meta) + offset;
+        bytes[at] = if bytes[at] == 1 { 2 } else { 1 };
+        cases.push((bytes, meta));
+    }
+    let (mut bytes, meta) = base();
+    bytes.pop();
     cases.push((bytes, meta));
-    let (bytes, mut meta) = conic_stream_with_tail(&curve_tail(0, 0, 1, 1));
-    meta.types[1].type_guid = "00000000-0000-0000-0000-000000000001"
-        .to_owned()
-        .try_into()
-        .expect("type GUID");
+    let (mut bytes, meta) = base();
+    bytes.push(0);
     cases.push((bytes, meta));
+    let edits: [fn(&mut crate::metastream::MetaStream); 3] = [
+        |meta| {
+            meta.types[1].type_guid = "00000000-0000-0000-0000-000000000001"
+                .to_owned()
+                .try_into()
+                .expect("type GUID");
+        },
+        |meta| meta.types[1].version = 8,
+        |meta| meta.types[1].module = "MSketch".into(),
+    ];
+    for edit in edits {
+        let (bytes, mut meta) = base();
+        edit(&mut meta);
+        cases.push((bytes, meta));
+    }
     for (index, (bytes, meta)) in cases.iter().enumerate() {
         let (curve, losses) = decode_conic_stream(bytes, meta);
         assert_eq!(curve.construction, None, "case {index}");

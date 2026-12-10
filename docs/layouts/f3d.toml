@@ -52007,11 +52007,12 @@ value = [0, 0, 0, 0, 0]
 
 [[record]]
 name = "sketch_item_curve_tail_points"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
 kind = "byte"
 section = "Records of a Sketch item"
 anchor = "and 42 bytes after two or three"
 size = 42
-note = "The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows."
+note = "The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows."
 
 [[record.field]]
 name = "pad"

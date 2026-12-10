@@ -12699,9 +12699,11 @@ pub(crate) mod sketch_item_geometry_member_run_head {
 /// Spec §Records of a Sketch item. Record length 42 B.
 ///
 /// ```text
-/// The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`). The sketch container reference follows.
+/// The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
 /// ```
 pub(crate) mod sketch_item_curve_tail_points {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 42;
     /// Offset of `pad` (`bytes[3]`). Spec §Records of a Sketch item.
     pub(crate) const PAD: usize = 0;
     /// Offset of `curve_flag_a` (`u8`). Spec §Records of a Sketch item.
@@ -12720,6 +12722,16 @@ pub(crate) mod sketch_item_curve_tail_points {
     pub(crate) const ZERO_RUN_4: usize = 12;
     /// Offset of `projected_marker` (`u8`). Spec §Records of a Sketch item.
     pub(crate) const PROJECTED_MARKER: usize = 16;
+    /// Offset of `scale_a` (`f32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SCALE_A: usize = 29;
+    /// Stated value of `scale_a` (`f32`). Spec §Records of a Sketch item.
+    pub(crate) const SCALE_A_VALUE: f32 = 1.0;
+    /// Offset of `scale_b` (`f32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SCALE_B: usize = 33;
+    /// Stated value of `scale_b` (`f32`). Spec §Records of a Sketch item.
+    pub(crate) const SCALE_B_VALUE: f32 = 1.0;
+    /// Offset of `zero_run_5` (`bytes[5]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_5: usize = 37;
 }
 
 /// Byte offsets for the `sketch_conic_curve_members_head` record.

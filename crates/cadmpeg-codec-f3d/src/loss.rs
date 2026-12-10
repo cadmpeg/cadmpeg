@@ -684,10 +684,9 @@ pub(crate) enum F3dLossCode {
     SketchCurveUnprofiled,
     /// A sketch curve outside every closed profile loop bounds a region an Extrude selects.
     SketchCurveUnprofiledSelected,
-    /// Conic sketch curves whose frame does not end with a nested sketch-curve
-    /// tail with curve and reference flags `0`, projected-geometry byte `1`, and
-    /// a construction flag of `0` or `1` keep their construction state unread
-    /// and are read as profile geometry.
+    /// Conic sketch curves whose frame does not end with the nested
+    /// sketch-curve sequence in the form that DR-1243 gives keep their
+    /// construction state unread and are read as profile geometry.
     SketchConicConstructionAssumed,
     /// A sketch curve outside whole-entity loops bounds a closed planar region.
     SketchCurveRegionBoundary,
