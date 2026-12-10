@@ -290,3 +290,73 @@ fn a_loop_that_meets_as_stated_is_written_as_stated() {
         );
     }
 }
+
+/// The side line pcurves that run their edges' way and state no interval,
+/// moved by `offset` in u, with the downward seam pcurve one period below the
+/// upward one: the stated trims span two periods, beyond a written patch.
+fn cylinder_spanning_two_periods(offset: f64) -> CadIr {
+    let h = CYLINDER_HEIGHT;
+    cylinder_with_side_lines(&[
+        (
+            "side-bottom",
+            Point2::new(offset, 0.0),
+            Point2::new(1.0, 0.0),
+            None,
+            None,
+        ),
+        (
+            "side-seam-up",
+            Point2::new(offset, 0.0),
+            Point2::new(0.0, 1.0),
+            None,
+            None,
+        ),
+        (
+            "side-top",
+            Point2::new(offset, h),
+            Point2::new(1.0, 0.0),
+            None,
+            None,
+        ),
+        (
+            "side-seam-down",
+            Point2::new(offset - TAU, 0.0),
+            Point2::new(0.0, 1.0),
+            None,
+            None,
+        ),
+    ])
+}
+
+/// A face whose stated trims span more than a written patch is written once
+/// its moved trims close in one period and lie on their edges.
+#[test]
+fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
+    let ir = cylinder_spanning_two_periods(0.0);
+    let (decoded, losses) = written(&ir);
+    assert!(
+        !losses.iter().any(|loss| loss.contains("misses")),
+        "{losses:#?}"
+    );
+    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:#?}");
+    assert_loops_meet("two periods", &decoded);
+}
+
+/// A face whose stated trims span more than a written patch, and whose moved
+/// trims close but run off their edges, is not written.
+#[test]
+fn a_face_whose_moved_trims_miss_their_edges_stays_refused() {
+    let ir = cylinder_spanning_two_periods(0.01);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 2, "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("test:model:face#side") && loss.contains("is not written")),
+        "{losses:#?}"
+    );
+    assert!(
+        !losses.iter().any(|loss| loss.contains("misses")),
+        "{losses:#?}"
+    );
+}

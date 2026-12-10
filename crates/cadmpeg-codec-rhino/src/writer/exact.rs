@@ -92,6 +92,10 @@ impl Spline {
         [self.knots[self.degree], self.knots[self.poles.len()]]
     }
 
+    pub(super) fn knots(&self) -> &[f64] {
+        &self.knots
+    }
+
     pub(super) fn points(&self) -> Vec<Point3> {
         self.poles
             .iter()
