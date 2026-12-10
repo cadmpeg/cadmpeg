@@ -32,6 +32,8 @@
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
 
+**Note.** In the documents read, a sweep whose section scales along a straight path, by the sweep scale option or by a straight or arc guide curve, stores its side faces as planes or B-surfaces, and a section that becomes non-circular under a body scale gives swept surfaces with a null `scale`. None of these documents has a swept surface with a stated `scale`.
+
 ### DR-1017. Group feature kind and feature operands
 
 **Question.** Which field separates a mirror copy from a pattern in a `CLSID_JMGroup` feature, where do functions outside §5.3 and `CLSID_JMGroup` features store their profiles, and where does a feature store its extent and direction?
