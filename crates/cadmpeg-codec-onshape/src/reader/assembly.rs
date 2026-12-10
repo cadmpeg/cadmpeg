@@ -171,7 +171,7 @@ pub(super) fn read<'a>(
                 }
                 Err(error) => {
                     report.give_up_as(
-                        &format!("partstudios/{eid}"),
+                        &studio_prefix(eid),
                         eid,
                         (
                             crate::archive::cause_of(&error),
@@ -246,7 +246,8 @@ pub(super) fn read<'a>(
                         .clone()
                         .map_or(Storage::Embedded, |source| Storage::File {
                             document: ExternalDocument::path(format!(
-                                "partstudios/{eid}/export.step"
+                                "{}/export.step",
+                                studio_prefix(eid)
                             )),
                             source: Some(source),
                         });
@@ -674,6 +675,16 @@ impl Structure<'_, '_> {
         Some(([local(first)?, local(second)?], component))
     }
 }
+/// The bundle member prefix of a Part Studio element: a fetched external
+/// studio is already named by its `external/<n>` prefix.
+fn studio_prefix(eid: &str) -> String {
+    if eid.starts_with("external/") {
+        eid.to_owned()
+    } else {
+        format!("partstudios/{eid}")
+    }
+}
+
 fn element_id(eid: &str) -> bool {
     !eid.is_empty()
         && eid

@@ -497,7 +497,7 @@ impl Serialize for DigestNativeArena<'_, '_> {
 
         let records = self.records.as_slice();
         let workers = cadmpeg_core::parallelism();
-        let stored: usize = records.iter().map(|record| record.json_text().len()).sum();
+        let stored: usize = records.iter().map(|record| record.text_len()).sum();
         let mut seq = serializer.serialize_seq(Some(records.len()))?;
         let serial = |seq: &mut S::SerializeSeq, records: &[&NativeRecord]| {
             records.iter().try_for_each(|&record| {
@@ -522,7 +522,7 @@ impl Serialize for DigestNativeArena<'_, '_> {
                 chunks.push(first..at);
                 (first, bytes) = (at, 0);
             }
-            bytes += record.json_text().len();
+            bytes += record.text_len();
         }
         chunks.push(first..records.len());
         let mut written = Ok(());
@@ -562,7 +562,7 @@ impl NativeChunk {
     fn format(records: &[&NativeRecord]) -> Option<Self> {
         let reserve: usize = records
             .iter()
-            .map(|record| record.json_text().len().min(usize::MAX / 4) * 2 + 12)
+            .map(|record| record.text_len().min(usize::MAX / 4) * 2 + 12)
             .sum();
         let mut text = String::with_capacity(reserve);
         let mut nesting = Nesting {
@@ -575,7 +575,7 @@ impl NativeChunk {
                 text.extend(std::iter::repeat_n(' ', 2 * NATIVE_RECORD_INDENT_LEVEL));
             }
             let record = pretty_format_compact_json(
-                record.json_text(),
+                &record.full_text(),
                 NATIVE_RECORD_INDENT_LEVEL,
                 &mut text,
             );
@@ -885,7 +885,8 @@ impl Serialize for DigestNativeRecord<'_, '_> {
         PRETTY_SCRATCH.with(|scratch| {
             let mut buf = scratch.borrow_mut();
             buf.clear();
-            let text = self.record.json_text();
+            let text = self.record.full_text();
+            let text = &*text;
             let probing = crate::bounds::probe::probing();
             let nesting = if probing {
                 pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut Discarded)

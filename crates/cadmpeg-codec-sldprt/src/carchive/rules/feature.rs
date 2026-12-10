@@ -1249,9 +1249,13 @@ pub(crate) fn inkfolder(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `moMaterialFolder_c`.
+/// `moMaterialFolder_c`: the folder, a Unicode `CString` and a u32, or
+/// nothing when the next object starts at once.
 pub(crate) fn matfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moMaterialFolder_c")?;
+    if objat(r, r.p) {
+        return Ok(n);
+    }
     r.cstring()?;
     r.u32()?;
     Ok(n)
@@ -1640,9 +1644,13 @@ pub(crate) fn histfolder(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `moFavoriteFolder_c`.
+/// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
+/// alone before an object, or nothing when the next object starts at once.
 pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let n = feature(r, "moFavoriteFolder_c")?;
+    if objat(r, r.p) {
+        return Ok(n);
+    }
     if r.eq(r.p, &[1, 0, 0, 0]) && objat(r, r.p + 4) {
         r.skip(4);
         return Ok(n);
@@ -2604,7 +2612,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
         if reader.eq(reader.p + 4, &[0, 0]) && is76_bytes(&joined) && objat(reader, reader.p + 78) {
             reader.skip(78);
-        } else if drafted_block_behind(reader)? || short_block_behind(reader) {
+        } else if drafted_block_behind(reader)?
+            || short_block_behind(reader)
+            || block74_at(reader)
+            || vertex_block_at(reader)?
+        {
             // The reader stands inside the block's first bytes.
         } else {
             return Err(bad("extrusion 76-byte block"));
@@ -2628,6 +2640,12 @@ const SHORT_BLOCK: usize = 72;
 /// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
 /// write two zero bytes more than the favourite handle's tail accounts for.
 const DRAFTED_BLOCK_LEAD: usize = 2;
+/// i32 `-12345`, little-endian.
+const MINUS_12345: [u8; 4] = (-12345i32).to_le_bytes();
+/// Where the vertex of an up-to-vertex extrusion's block stands.
+const VERTEX_POINT: usize = 58;
+/// Length of the extrusion block that lacks the 76-byte block's first two zero bytes.
+const BLOCK74: usize = 74;
 /// Bytes that a short extrusion block leads with before the reader's position.
 const SHORT_BLOCK_LEAD: usize = 4;
 /// The distances from the reader back to the start of a short extrusion block: the lead of the
@@ -2748,6 +2766,49 @@ fn short_block_behind(reader: &mut Reader<'_>) -> bool {
         }
     }
     false
+}
+
+/// A 74-byte extrusion block at the reader that ends at an object: the 76-byte block without its
+/// first two zero bytes. Moves the reader behind it and returns whether it was there.
+fn block74_at(reader: &mut Reader<'_>) -> bool {
+    let mut joined = vec![0, 0];
+    joined.extend_from_slice(reader.slice(reader.p, BLOCK74));
+    if is76_bytes(&joined) && objat(reader, reader.p + BLOCK74) {
+        reader.p += BLOCK74;
+        return true;
+    }
+    false
+}
+
+/// The block of an extrusion that ends at a vertex, at the reader: `00 00 01 00 00`, five zero
+/// bytes, a little-endian u16, fourteen zero bytes, three i32 `-12345`, u32 `0`, a little-endian
+/// u32 identifier, twelve zero bytes, the vertex as three f64, then the 74-byte block and an
+/// object. Moves the reader behind it and returns whether it was there.
+fn vertex_block_at(reader: &mut Reader<'_>) -> Res<bool> {
+    let at = reader.p;
+    if !(reader.eq(at, &[0, 0, 1, 0, 0])
+        && reader.zeros(at + 5, 5)
+        && reader.zeros(at + 12, 14)
+        && (0..3).all(|i| reader.eq(at + 26 + 4 * i, &MINUS_12345))
+        && reader.zeros(at + 38, 4)
+        && reader.zeros(at + 46, 12))
+    {
+        return Ok(false);
+    }
+    let mut point = [0.0; 3];
+    for (i, value) in point.iter_mut().enumerate() {
+        *value = reader.pf64(at + VERTEX_POINT + 8 * i)?;
+    }
+    if !point.iter().all(|value| value.is_finite()) {
+        return Ok(false);
+    }
+    let saved = reader.p;
+    reader.p = at + VERTEX_POINT + 24;
+    if block74_at(reader) {
+        return Ok(true);
+    }
+    reader.p = saved;
+    Ok(false)
 }
 
 /// Whether a 72-byte extrusion block that ends at an object starts at `start`.
