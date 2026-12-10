@@ -5,7 +5,7 @@ use super::{
     into_support_sides, CoedgeDecodeInputs, CurveSenseRefs,
 };
 use crate::brep::records::{FaceSidedness, TolerantCoedgeExtension};
-use crate::brep::{AsmBrep, Carriers, Reachable};
+use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
 use crate::nurbs;
 use crate::nurbs::proc_curve::{
     EmbeddedSurfaceOffset, EmbeddedSurfaceOffsetLayout, ProceduralCurveConstruction,
@@ -119,7 +119,7 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
             .collect();
         let (_, inward) = super::super::topology::decode_analytic_carriers(&records).unwrap();
         let reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -208,9 +208,9 @@ fn tolerant_coedge_extension_retains_the_release_band() {
         }];
         let table = subtype_table(&records);
         let reach = Reachable {
-            coedges: HashSet::from([0]),
-            edges: HashSet::from([1]),
-            loops: HashSet::from([2]),
+            coedges: FastSet::from_iter([0]),
+            edges: FastSet::from_iter([1]),
+            loops: FastSet::from_iter([2]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -257,9 +257,9 @@ fn tolerant_coedge_source_refuses_nonfinite_interval() {
     }];
     let table = subtype_table(&records);
     let reach = Reachable {
-        coedges: HashSet::from([0]),
-        edges: HashSet::from([1]),
-        loops: HashSet::from([2]),
+        coedges: FastSet::from_iter([0]),
+        edges: FastSet::from_iter([1]),
+        loops: FastSet::from_iter([2]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -328,8 +328,8 @@ fn tolerant_vertex_uses_the_third_double_for_evaluation_and_unset_state() {
                 })
                 .collect();
             let reach = Reachable {
-                vertices: HashSet::from([0]),
-                points: HashSet::from([1]),
+                vertices: FastSet::from_iter([0]),
+                points: FastSet::from_iter([1]),
                 ..Reachable::default()
             };
             let mut out = AsmBrep::default();
@@ -391,8 +391,8 @@ fn tolerant_vertex_refuses_nonfinite_leading_tolerance_at_read() {
         })
         .collect();
     let reach = Reachable {
-        vertices: HashSet::from([0]),
-        points: HashSet::from([1]),
+        vertices: FastSet::from_iter([0]),
+        points: FastSet::from_iter([1]),
         ..Reachable::default()
     };
     let error = emit_vertices(
@@ -546,7 +546,7 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         let mut out = AsmBrep::default();
         let mut carriers = Carriers::default();
         let mut reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Reachable::default()
         };
         super::super::topology::walk_reachable_topology(
@@ -662,8 +662,8 @@ fn evaluated_and_absent_vertex_slots_have_distinct_native_tail_wires() {
             })
             .collect();
         let reach = Reachable {
-            vertices: HashSet::from([0]),
-            points: HashSet::from([1]),
+            vertices: FastSet::from_iter([0]),
+            points: FastSet::from_iter([1]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -1040,9 +1040,9 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
     ];
     let table = subtype_table(&records);
     let reach = Reachable {
-        coedges: HashSet::from([0, 3, 4]),
-        edges: HashSet::from([1]),
-        loops: HashSet::from([2]),
+        coedges: FastSet::from_iter([0, 3, 4]),
+        edges: FastSet::from_iter([1]),
+        loops: FastSet::from_iter([2]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -1109,9 +1109,9 @@ fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
         }];
         let table = subtype_table(&records);
         let reach = Reachable {
-            coedges: HashSet::from([0]),
-            edges: HashSet::from([1]),
-            loops: HashSet::from([2]),
+            coedges: FastSet::from_iter([0]),
+            edges: FastSet::from_iter([1]),
+            loops: FastSet::from_iter([2]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -1165,8 +1165,8 @@ fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
                 len: 0,
             }];
             let reach = Reachable {
-                edges: HashSet::from([0]),
-                vertices: HashSet::from([1, 2]),
+                edges: FastSet::from_iter([0]),
+                vertices: FastSet::from_iter([1, 2]),
                 ..Reachable::default()
             };
             let mut out = AsmBrep::default();
@@ -1276,7 +1276,7 @@ fn unknown_carrier_source_copy_refuses_retained_limit_before_emission() {
         len: bytes.len(),
     }];
     let reach = Reachable {
-        undecoded_carriers: HashSet::from([0]),
+        undecoded_carriers: FastSet::from_iter([0]),
         ..Reachable::default()
     };
     let arena = DecodeArena::new();
@@ -1733,9 +1733,9 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
                 .map(|r| (i64::try_from(r.index).unwrap(), r))
                 .collect::<HashMap<_, _>>();
             let reach = Reachable {
-                edges: HashSet::from([20]),
-                vertices: HashSet::from([30, 31, 32]),
-                curves: HashSet::from([10]),
+                edges: FastSet::from_iter([20]),
+                vertices: FastSet::from_iter([30, 31, 32]),
+                curves: FastSet::from_iter([10]),
                 ..Reachable::default()
             };
             let mut out = AsmBrep::default();

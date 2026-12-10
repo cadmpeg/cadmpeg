@@ -122,15 +122,6 @@ pub(crate) struct ProfileGeometryWork {
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<SharedArrangements>>,
-    entity_index: RefCell<Option<EntityIndexCache>>,
-}
-
-struct EntityIndexCache {
-    ptr: usize,
-    len: usize,
-    first_id: String,
-    last_id: String,
-    by_id: HashMap<String, usize>,
 }
 
 /// The arrangement that the profile lookups inside one
@@ -160,7 +151,29 @@ struct SharedArrangements {
     /// The endpoint scale of the borrowed entities, once a profile loop
     /// needs it.
     scale: Cell<Option<f64>>,
+    /// The index of the first borrowed entity of each id, once a lookup
+    /// needs it.
+    positions: std::cell::OnceCell<HashMap<String, usize>>,
+    /// The positions of the borrowed entities of each sketch, in slice
+    /// order, once a lookup needs them.
+    sketch_members: std::cell::OnceCell<
+        HashMap<cadmpeg_ir::design::ids::SketchId, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    >,
+    /// The profile layout of each key that a region test read.
+    layouts: RefCell<HashMap<ArrangementKey, ProfileLayoutBuild>>,
 }
+
+/// The boundaries of the profiles of one sketch, which of them strictly
+/// contains which, and the positions of the entities of each profile.
+struct ProfileLayout {
+    boundaries: Vec<ProfileBoundary>,
+    containment: Vec<Vec<bool>>,
+    profile_entities: Vec<Vec<usize>>,
+}
+
+/// A profile layout, `None` when a profile has no boundary, and whether its
+/// computation skipped a densification.
+type ProfileLayoutBuild = (Option<Rc<ProfileLayout>>, bool);
 
 impl SharedArrangements {
     /// Whether `key` names a sketch of the borrowed sketches over the
@@ -255,58 +268,17 @@ impl ProfileGeometryWork {
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
-            entity_index: RefCell::new(None),
         }
     }
 
-    /// Look up one sketch entity by id in `entities`, caching an index for the
-    /// borrowed entity slice across repeated profile-selection calls.
+    /// The first entity of `entities` with `id`, through
+    /// [`Self::entity_position`].
     pub(crate) fn find_entity<'a>(
         &self,
         entities: &'a [crate::design::sketches::SketchEntity],
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
-        entities.get(self.entity_index(entities, id)?)
-    }
-
-    /// The index of the first entity of `entities` with `id`, from the index
-    /// that [`Self::find_entity`] caches.
-    fn entity_index(
-        &self,
-        entities: &[crate::design::sketches::SketchEntity],
-        id: &cadmpeg_ir::design::ids::SketchEntityId,
-    ) -> Option<usize> {
-        let first_id = entities.first()?.id().as_str();
-        let last_id = entities.last()?.id().as_str();
-        let ptr = entities.as_ptr().addr();
-        let len = entities.len();
-        {
-            let borrowed = self.entity_index.borrow();
-            if let Some(cache) = borrowed.as_ref() {
-                if cache.ptr == ptr
-                    && cache.len == len
-                    && cache.first_id == first_id
-                    && cache.last_id == last_id
-                {
-                    return cache.by_id.get(id.as_str()).copied();
-                }
-            }
-        }
-        let mut by_id = HashMap::with_capacity(len);
-        for (index, entity) in entities.iter().enumerate() {
-            by_id
-                .entry(entity.id().as_str().to_owned())
-                .or_insert(index);
-        }
-        let result = by_id.get(id.as_str()).copied();
-        *self.entity_index.borrow_mut() = Some(EntityIndexCache {
-            ptr,
-            len,
-            first_id: first_id.to_owned(),
-            last_id: last_id.to_owned(),
-            by_id,
-        });
-        result
+        entities.get(self.entity_position(entities, id)?)
     }
 
     /// A same-sketch extrude profile group did not resolve to one selection.
@@ -376,10 +348,119 @@ impl ProfileGeometryWork {
             entities: (entities.as_ptr().addr(), entities.len()),
             built: HashMap::new(),
             scale: Cell::new(None),
+            positions: std::cell::OnceCell::new(),
+            sketch_members: std::cell::OnceCell::new(),
+            layouts: RefCell::new(HashMap::new()),
         }));
         let result = run();
         self.shared_arrangements.replace(outer);
         result
+    }
+
+    /// The index of the first entity of `entities` with `id`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds `entities`, the
+    /// positions of the borrowed slice are indexed once for the call.
+    fn entity_position(
+        &self,
+        entities: &[crate::design::sketches::SketchEntity],
+        id: &cadmpeg_ir::design::ids::SketchEntityId,
+    ) -> Option<usize> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return entities.iter().position(|entity| entity.id() == id);
+        };
+        shared
+            .positions
+            .get_or_init(|| {
+                let mut positions = HashMap::with_capacity(entities.len());
+                for (index, entity) in entities.iter().enumerate() {
+                    positions
+                        .entry(entity.id().as_str().to_owned())
+                        .or_insert(index);
+                }
+                positions
+            })
+            .get(id.as_str())
+            .copied()
+    }
+
+    /// The entities of `entities` that belong to `sketch`, in slice order.
+    /// Inside a [`Self::sharing_arrangements`] call that holds `entities`,
+    /// the borrowed entities are grouped by sketch once for the call.
+    fn sketch_members<'e>(
+        &self,
+        sketch: &crate::design::sketches::Sketch,
+        entities: &'e [crate::design::sketches::SketchEntity],
+    ) -> Vec<&'e crate::design::sketches::SketchEntity> {
+        let shared = self.shared_arrangements.borrow();
+        let Some(shared) = shared
+            .as_ref()
+            .filter(|shared| shared.entities == (entities.as_ptr().addr(), entities.len()))
+        else {
+            return entities
+                .iter()
+                .filter(|entity| entity.sketch == sketch.id)
+                .collect();
+        };
+        shared
+            .sketch_members
+            .get_or_init(|| {
+                let mut members = HashMap::<_, Vec<usize>, _>::default();
+                for (index, entity) in entities.iter().enumerate() {
+                    members
+                        .entry(entity.sketch.clone())
+                        .or_default()
+                        .push(index);
+                }
+                members
+            })
+            .get(&sketch.id)
+            .map_or_else(Vec::new, |positions| {
+                positions.iter().map(|&index| &entities[index]).collect()
+            })
+    }
+
+    /// The profile layout `compute` gives for `key`. Inside a
+    /// [`Self::sharing_arrangements`] call that holds the sketch and the
+    /// entities of `key`, it is computed once for the call, and each later
+    /// lookup sets the densification flag that the computation set.
+    fn profile_layout(
+        &self,
+        key: ArrangementKey,
+        compute: impl FnOnce() -> Result<Option<ProfileLayout>, CodecError>,
+    ) -> Result<Option<Rc<ProfileLayout>>, CodecError> {
+        let cached = self
+            .shared_arrangements
+            .borrow()
+            .as_ref()
+            .filter(|shared| shared.holds(key))
+            .and_then(|shared| shared.layouts.borrow().get(&key).cloned());
+        if let Some((layout, densification_skipped)) = cached {
+            if densification_skipped {
+                self.densification_skipped.set(true);
+            }
+            return Ok(layout);
+        }
+        let outer = self.densification_skipped.replace(false);
+        let layout = compute();
+        let skipped = self.densification_skipped.get();
+        self.densification_skipped.set(outer || skipped);
+        let layout = layout?.map(Rc::new);
+        if let Some(shared) = self
+            .shared_arrangements
+            .borrow()
+            .as_ref()
+            .filter(|shared| shared.holds(key))
+        {
+            shared
+                .layouts
+                .borrow_mut()
+                .insert(key, (layout.clone(), skipped));
+        }
+        Ok(layout)
     }
 
     /// The endpoint scale `compute` gives for `entities`. Inside a
@@ -2346,9 +2427,10 @@ fn curve_arrangement_faces_with_mode(
     ctx: &DecodeContext<'_>,
     mode: ArrangementMode,
 ) -> Result<Option<Vec<SketchArrangementFace>>, CodecError> {
-    let segments = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
+    let segments = work
+        .sketch_members(sketch, entities)
+        .into_iter()
+        .filter(|entity| !entity.construction)
         .filter_map(|entity| {
             if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
                 Some(ProfileBoundarySegment::Arc {
@@ -2452,9 +2534,10 @@ pub(super) fn atomic_sketch_regions(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<AtomicSketchRegion>>, CodecError> {
-    let segments = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
+    let segments = work
+        .sketch_members(sketch, entities)
+        .into_iter()
+        .filter(|entity| !entity.construction)
         .filter_map(|entity| {
             if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
                 Some(ProfileBoundarySegment::Arc {
@@ -2776,9 +2859,10 @@ fn sketch_arrangement_faces_with_nodes(
     let mut circles = Vec::new();
     let mut candidate_uses = Vec::new();
     if all_curves || sketch.profiles.is_empty() {
-        for entity in entities
-            .iter()
-            .filter(|entity| entity.sketch == sketch.id && !entity.construction)
+        for entity in work
+            .sketch_members(sketch, entities)
+            .into_iter()
+            .filter(|entity| !entity.construction)
             .filter(|entity| {
                 matches!(
                     &entity.geometry,
@@ -2802,7 +2886,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     for use_ in candidate_uses {
-        let index = geometric!(work.entity_index(entities, &use_.entity));
+        let index = geometric!(work.entity_position(entities, &use_.entity));
         let entity = &entities[index];
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
             circles.push((use_, index, center.get(), radius));
@@ -3311,11 +3395,10 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     if all_curves || sketch.profiles.is_empty() {
-        let outside = entities
-            .iter()
-            .filter(|entity| {
-                entity.sketch == sketch.id && !entity.construction && !arrangement_family(entity)
-            })
+        let outside = work
+            .sketch_members(sketch, entities)
+            .into_iter()
+            .filter(|entity| !entity.construction && !arrangement_family(entity))
             .map(outside_curve_bounds)
             .collect::<Vec<_>>();
         let mut relations = faces
@@ -4832,16 +4915,15 @@ fn signed_polygon_area(vertices: &[Point2]) -> f64 {
         * 0.5
 }
 
-pub(super) fn region_containing_points(
+/// The profile layout of `sketch` over `entities`. `None` when a profile has
+/// no boundary.
+fn profile_layout(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
-    points: &[Point3],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<crate::design::profiles::SketchProfileRegion>, CodecError> {
-    use crate::design::profiles::SketchProfileRegion;
-
+) -> Result<Option<ProfileLayout>, CodecError> {
     let mut boundaries = Vec::new();
     let sources = ProfileEntities::new(entities);
     for profile in &sketch.profiles {
@@ -4859,27 +4941,55 @@ pub(super) fn region_containing_points(
         }
         containment.push(row);
     }
-    let mut projected = Vec::new();
-    for point in points {
-        let projected_point = project_to_sketch(sketch, *point);
-        projected.push(projected_point);
-    }
     let profile_entities = sketch
         .profiles
         .iter()
         .map(|profile| {
             profile
                 .iter()
-                .filter_map(|use_| work.find_entity(entities, &use_.entity))
-                .collect::<Vec<_>>()
+                .filter_map(|use_| work.entity_position(entities, &use_.entity))
+                .collect()
         })
-        .collect::<Vec<_>>();
+        .collect();
+    Ok(Some(ProfileLayout {
+        boundaries,
+        containment,
+        profile_entities,
+    }))
+}
+
+pub(super) fn region_containing_points(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    points: &[Point3],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<crate::design::profiles::SketchProfileRegion>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
+
+    let Some(layout) = work.profile_layout(arrangement_key(sketch, entities, tolerance), || {
+        profile_layout(sketch, entities, tolerance, work, ctx)
+    })?
+    else {
+        return Ok(None);
+    };
+    let ProfileLayout {
+        boundaries,
+        containment,
+        profile_entities,
+    } = &*layout;
+    let mut projected = Vec::new();
+    for point in points {
+        let projected_point = project_to_sketch(sketch, *point);
+        projected.push(projected_point);
+    }
     let mut incidences = Vec::new();
     for point in &projected {
         let mut incident = HashSet::new();
         for (index, profile) in profile_entities.iter().enumerate() {
             for &entity in profile {
-                if point_on_sketch_entity(*point, entity, tolerance) {
+                if point_on_sketch_entity(*point, &entities[entity], tolerance) {
                     incident.insert(index);
                     break;
                 }
@@ -4888,7 +4998,7 @@ pub(super) fn region_containing_points(
         incidences.push(incident);
     }
     let region = |outer: usize| -> Result<Option<(usize, Vec<usize>)>, CodecError> {
-        let holes = immediate_containment_children(outer, &containment);
+        let holes = immediate_containment_children(outer, containment);
         Ok(projected
             .iter()
             .zip(&incidences)
@@ -4946,7 +5056,7 @@ pub(super) fn region_containing_points(
             .iter()
             .all(|other| other == *candidate || containment[*other][**candidate])
     }));
-    let holes = immediate_containment_children(outer, &containment);
+    let holes = immediate_containment_children(outer, containment);
     let mut converted_holes = Vec::new();
     for hole in holes {
         let hole = geometric!(u32::try_from(hole).ok());

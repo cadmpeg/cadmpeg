@@ -5,6 +5,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -712,8 +713,8 @@ pub(crate) struct AsmHistoricalTopologyDelta {
 #[cfg_attr(not(test), derive(Clone))]
 #[serde(try_from = "AsmHistoryRecordWire")]
 pub(crate) struct AsmHistoryRecord {
-    pub(crate) id: String,
-    pub(crate) parent: String,
+    pub(crate) id: SharedText,
+    pub(crate) parent: SharedText,
     pub(crate) revision_id: Option<i64>,
     pub(crate) byte_offset: u64,
     pub(crate) framing: AsmHistoryRecordFraming,
@@ -814,8 +815,8 @@ impl AsmHistoryRecord {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 struct AsmHistoryRecordWire {
-    id: String,
-    parent: String,
+    id: SharedText,
+    parent: SharedText,
     /// Construction-history revision identity paired from the ordered
     /// old-reference run; absent only for the stream terminator or an opaque
     /// snapshot whose pairing cannot be established.
@@ -902,10 +903,92 @@ impl From<AsmHistoryRecord> for AsmHistoryRecordWire {
     }
 }
 
+/// The text of a native record id or parent reference.
+///
+/// A clone shares the text: a record's parent shares its owner's id, and the
+/// native record and annotation of a record share its id
+/// ([`cadmpeg_ir::ids::Identity::from_shared`]). Validation as an identity
+/// happens where the native record is built, as for any other record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SharedText(Arc<str>);
+
+impl SharedText {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The shared text, for an identity that keeps the same allocation.
+    pub(crate) fn shared(&self) -> Arc<str> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl std::ops::Deref for SharedText {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for SharedText {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SharedText {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl From<&str> for SharedText {
+    fn from(text: &str) -> Self {
+        Self(Arc::from(text))
+    }
+}
+
+impl From<String> for SharedText {
+    fn from(text: String) -> Self {
+        Self(Arc::from(text))
+    }
+}
+
+impl PartialEq<str> for SharedText {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for SharedText {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for SharedText {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl Serialize for SharedText {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AsmBulletinBoard {
-    pub(crate) id: String,
-    pub(crate) parent: String,
+    pub(crate) id: SharedText,
+    pub(crate) parent: SharedText,
     pub(crate) byte_offset: u64,
     pub(crate) owner_ref: i64,
     pub(crate) number: i64,
@@ -916,8 +999,8 @@ pub(crate) struct AsmBulletinBoard {
 #[cfg_attr(not(test), derive(Clone))]
 #[serde(try_from = "AsmEntityChangeSerde")]
 pub(crate) struct AsmEntityChange {
-    pub(crate) id: String,
-    pub(crate) parent: String,
+    pub(crate) id: SharedText,
+    pub(crate) parent: SharedText,
     pub(crate) byte_offset: u64,
     pub(crate) kind: AsmEntityChangeKind,
 }
@@ -1007,8 +1090,8 @@ impl AsmEntityChange {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 struct AsmEntityChangeSerde {
-    id: String,
-    parent: String,
+    id: SharedText,
+    parent: SharedText,
     byte_offset: u64,
     kind: AsmEntityChangeKindWire,
     #[serde(

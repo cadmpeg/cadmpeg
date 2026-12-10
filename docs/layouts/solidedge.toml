@@ -279,12 +279,11 @@ source = "spec"
 anchor = "| 20 | `u16` `1` |"
 
 [[record.field]]
-name = "marker_absent"
+name = "relation_word"
 offset = 22
 type = "u16"
-value = 0xFFFF
 source = "spec"
-anchor = "| 22 | `u16` `0xFFFF` |"
+anchor = "| 22 | `u16` relation word |"
 
 [[record.field]]
 name = "metadata"

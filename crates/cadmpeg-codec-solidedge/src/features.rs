@@ -638,6 +638,13 @@ pub(crate) fn project<'a>(
         ));
         return Ok(());
     };
+    if types.finite_relations() > 0 {
+        losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
+            "{} type declaration(s) store a finite relation word; the class relationship it \
+             selects is not read",
+            types.finite_relations()
+        )));
+    }
     let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM cluster does not match its space map; the feature order is not transferred",
