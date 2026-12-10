@@ -551,7 +551,7 @@ impl<'q> Qualify<'q> {
 
 /// The charges that serializing each kept native row of the last graph
 /// made.
-type Charges = Vec<Option<Rc<DecodeTrace>>>;
+type Charges = Vec<Option<std::sync::Arc<DecodeTrace>>>;
 
 /// Charges the serialization of the kept rows of a native arena into the
 /// arena `name`, as [`cadmpeg_asm::brep::transfer::transfer_into_ir`]
@@ -584,7 +584,7 @@ fn charge_native<T: Row + serde::Serialize>(
                     NativeNamespace::default().set_arena(ctx, name, std::slice::from_ref(&row))
                 });
                 serialized?;
-                Rc::new(trace)
+                std::sync::Arc::new(trace)
             }
             None => {
                 let trace = last[reused]

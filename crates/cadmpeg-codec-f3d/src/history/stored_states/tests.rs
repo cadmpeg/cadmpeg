@@ -111,6 +111,7 @@ fn read_head(
         },
         &BTreeSet::new(),
         &mut Collected::default(),
+        None,
     )
 }
 
@@ -220,6 +221,7 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
                 },
                 &BTreeSet::from([want.clone()]),
                 &mut states,
+                None,
             )
             .expect("no ceiling")
             .expect("history read");
@@ -258,6 +260,7 @@ fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states
                     },
                     &BTreeSet::from([want.clone()]),
                     &mut states,
+                    None,
                 )
                 .expect("no ceiling")
                 .expect("history read");
@@ -313,6 +316,7 @@ fn read_unnamed(
             },
             wanted,
             &mut states,
+            None,
         )
         .expect("no ceiling")
         .map(|read| (read, states))
@@ -430,6 +434,7 @@ fn read_states(
             },
             wanted,
             &mut states,
+            None,
         )
         .expect("no ceiling");
     assert!(read.is_ok(), "{:?}", read.err());
@@ -497,6 +502,7 @@ fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
                 },
                 &wanted,
                 &mut sink,
+                None,
             )
             .expect("no ceiling")
     });
@@ -532,6 +538,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                 },
                 &wanted,
                 &mut states,
+                None,
             )
             .expect("no ceiling");
         assert!(read.is_ok(), "{:?}", read.err());
@@ -677,6 +684,7 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                         },
                         &wanted,
                         sink,
+                        None,
                     )
                     .expect("no ceiling")
                     .map(drop)
@@ -695,4 +703,93 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
         };
         assert_eq!(stated(built.states), stated(decoded.0));
     }
+}
+
+/// The states `wanted` of the history `bytes` whose head bodies `current`
+/// are current, read on `ctx` with what [`super::prefetch`] decodes on
+/// `checkpoint`, and whether the prefetch decoded the head.
+fn read_prefetched(
+    ctx: &DecodeContext<'_>,
+    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
+    bytes: &[u8],
+    current: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+    wanted: &BTreeSet<Want>,
+) -> (Result<Read, String>, Collected) {
+    let blob = blob(bytes);
+    let held = super::HeadBodies {
+        prefix: "",
+        current,
+        keys: &BTreeSet::new(),
+        unnamed: false,
+        unconsumed: &BTreeSet::new(),
+    };
+    let prefetched = super::prefetch(checkpoint, &Tolerances::default(), &blob, &held)
+        .expect("the history and its head decode ahead");
+    assert!(prefetched.head.is_some());
+    let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+    let mut states = Collected::default();
+    let read = reader
+        .read(ctx, &blob, &held, wanted, &mut states, Some(prefetched))
+        .expect("no ceiling");
+    (read, states)
+}
+
+#[test]
+fn a_read_that_takes_its_prefetched_head_reads_and_charges_what_it_reads_without() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
+        states
+            .into_iter()
+            .map(|(want, records)| (want, records.map(StateRecords::stated)))
+            .collect::<Vec<_>>()
+    };
+    let plain = crate::test_support::with_decode_context(|ctx| {
+        let states = read_states(ctx, &bytes, &current, &wanted);
+        (stated(states), ctx.usage())
+    });
+    let prefetched = crate::test_support::with_decode_context(|ctx| {
+        let checkpoint = ctx.checkpoint();
+        let (read, states) = read_prefetched(ctx, &checkpoint, &bytes, &current, &wanted);
+        assert!(read.is_ok(), "{:?}", read.err());
+        (stated(states.0), ctx.usage())
+    });
+    assert_eq!(plain.0.len(), CHANGES.states);
+    assert_eq!(prefetched, plain);
+}
+
+#[test]
+fn a_prefetched_head_that_no_longer_fits_is_decoded_again_and_refused_as_without() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let total = retained(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        assert!(read_head(ctx, &bytes, &reader).expect("no ceiling").is_ok());
+    });
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = total;
+    // The prefetch decodes where the allowance holds the whole read, and
+    // the read runs after a charge leaves one byte less.
+    let read = |prefetch: bool| {
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let checkpoint = ctx.checkpoint();
+            ctx.retain_bytes(1, "test charge").expect("one byte fits");
+            let read = if prefetch {
+                read_prefetched(ctx, &checkpoint, &bytes, &BTreeSet::new(), &BTreeSet::new()).0
+            } else {
+                let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+                read_head(ctx, &bytes, &reader).expect("no ceiling")
+            };
+            assert_eq!(ctx.resource_refusal(), None);
+            (read.map(|read| read.head), ctx.retained_bytes_available())
+        })
+    };
+    let without = read(false);
+    assert!(
+        without
+            .0
+            .as_ref()
+            .is_err_and(|reason| reason.ends_with("does not fit the decode's resource limits left")),
+        "{without:?}"
+    );
+    assert_eq!(read(true), without);
 }

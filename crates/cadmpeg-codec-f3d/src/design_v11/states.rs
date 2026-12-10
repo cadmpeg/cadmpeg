@@ -107,6 +107,7 @@ macro_rules! topology_arenas {
     };
 }
 
+mod ahead;
 mod steps;
 
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
@@ -1725,65 +1726,134 @@ impl<'r> Reader<'r, '_> {
             .collect::<HashSet<_>>();
         let records = Current::new(current.records());
         let native = std::cell::OnceCell::new();
+        let prefix = history_prefix(self.scope.definition.as_str());
+        let keys = consumed.iter().map(Consumed::keys).collect::<Vec<_>>();
+        let unconsumed = consumed
+            .iter()
+            .map(Consumed::unconsumed)
+            .collect::<Vec<_>>();
+        let bodies = (0..histories.len())
+            .map(|index| stored_states::HeadBodies {
+                prefix: &prefix,
+                current: &held[index],
+                keys: &keys[index],
+                unnamed: owners[index].is_some(),
+                unconsumed: &unconsumed[index],
+            })
+            .collect::<Vec<_>>();
+        let heads = heads
+            .iter()
+            .map(|head| {
+                head.map(|state| Want {
+                    state,
+                    consumed: BTreeSet::new(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let read = (0..histories.len())
+            .map(|index| {
+                bodies[index].projected() || wants.iter().any(|wants| wants[index] != heads[index])
+            })
+            .collect::<Vec<_>>();
+        let order = (0..histories.len())
+            .filter(|&index| read[index])
+            .collect::<Vec<_>>();
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        for (index, history) in histories.iter().enumerate() {
-            let head = heads[index].map(|state| Want {
-                state,
-                consumed: BTreeSet::new(),
-            });
-            let keys = consumed[index].keys();
-            let unconsumed = consumed[index].unconsumed();
-            let bodies = stored_states::HeadBodies {
-                prefix: &history_prefix(self.scope.definition.as_str()),
-                current: &held[index],
-                keys: &keys,
-                unnamed: owners[index].is_some(),
-                unconsumed: &unconsumed,
-            };
-            let projected = bodies.projected();
-            if !projected && wants.iter().all(|wants| wants[index] == head) {
-                out.push(Err("its states are not read".to_owned()));
-                continue;
+        // Each history read decodes its states and head first, which no
+        // read before it changes; workers decode those of the next histories
+        // while the reads before them run. A read takes them where the decode
+        // accepts their resource operations at its turn.
+        let workers = if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+            1
+        } else {
+            cadmpeg_core::parallelism()
+        };
+        let weights = order
+            .iter()
+            .map(|&index| histories[index].blob.bytes.len())
+            .collect::<Vec<_>>();
+        let window = weights.iter().copied().max().unwrap_or(0);
+        let ahead = ahead::Ahead::new(weights, window, self.ctx.checkpoint());
+        let tolerances = self.ir.tolerances;
+        crate::scoped::scope(|scope| {
+            let _stop = ahead::StopOnDrop(&ahead);
+            if workers > 1 {
+                for _ in 0..workers {
+                    let (ahead, order, bodies) = (&ahead, &order, &bodies);
+                    scope.spawn(move || {
+                        ahead.work(|at, checkpoint| {
+                            let index = order[at];
+                            stored_states::prefetch(
+                                checkpoint,
+                                &tolerances,
+                                &histories[index].blob,
+                                &bodies[index],
+                            )
+                        });
+                    });
+                }
             }
-            let wanted = wants
-                .iter()
-                .filter_map(|wants| wants[index].clone())
-                .filter(|want| projected || Some(want) != head.as_ref())
-                .collect();
-            let (targets, items) = reach.targets(head.as_ref(), wants, index, projected);
-            let mut stepper = Stepper::new(targets, projected, &records, &names, &history.space);
-            stepper.set_revision_budget(revision_work.clone());
-            stepper.set_stop(Box::new(CarryStop {
-                ctx: self.ctx,
-                ir: self.ir,
-                fidelity: self.fidelity,
-                native: &native,
-                carried: HashMap::new(),
-            }));
-            let walk = reader
-                .read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)?
-                .and_then(|read| {
-                    if Some(read.head) != heads[index] {
-                        return Err(format!(
-                            "its walk starts at state {}, which is not its latest state",
-                            read.head
-                        ));
-                    }
-                    if stepper.head_differs() {
-                        return Err(
-                            "the records of its head differ from the current geometry".to_owned()
-                        );
-                    }
-                    Ok(Walk {
-                        read,
-                        steps: stepper.finish(),
-                    })
-                });
-            reach.walked(&walk, &items, head.as_ref(), wants, index);
-            out.push(walk);
-        }
-        Ok(out)
+            let mut taken = 0;
+            for (index, history) in histories.iter().enumerate() {
+                let bodies = &bodies[index];
+                let head = &heads[index];
+                if !read[index] {
+                    out.push(Err("its states are not read".to_owned()));
+                    continue;
+                }
+                let early = (workers > 1)
+                    .then(|| ahead.take(taken, self.ctx.checkpoint()))
+                    .flatten()
+                    .flatten();
+                taken += 1;
+                let projected = bodies.projected();
+                let wanted = wants
+                    .iter()
+                    .filter_map(|wants| wants[index].clone())
+                    .filter(|want| projected || Some(want) != head.as_ref())
+                    .collect();
+                let (targets, items) = reach.targets(head.as_ref(), wants, index, projected);
+                let mut stepper =
+                    Stepper::new(targets, projected, &records, &names, &history.space);
+                stepper.set_revision_budget(revision_work.clone());
+                stepper.set_stop(Box::new(CarryStop {
+                    ctx: self.ctx,
+                    ir: self.ir,
+                    fidelity: self.fidelity,
+                    native: &native,
+                    carried: HashMap::new(),
+                }));
+                let walk = reader
+                    .read(
+                        self.ctx,
+                        &history.blob,
+                        bodies,
+                        &wanted,
+                        &mut stepper,
+                        early,
+                    )?
+                    .and_then(|read| {
+                        if Some(read.head) != head.as_ref().map(|head| head.state) {
+                            return Err(format!(
+                                "its walk starts at state {}, which is not its latest state",
+                                read.head
+                            ));
+                        }
+                        if stepper.head_differs() {
+                            return Err("the records of its head differ from the current geometry"
+                                .to_owned());
+                        }
+                        Ok(Walk {
+                            read,
+                            steps: stepper.finish(),
+                        })
+                    });
+                reach.walked(&walk, &items, head.as_ref(), wants, index);
+                out.push(walk);
+            }
+            Ok(out)
+        })
     }
 
     /// Pushes to `out` the evaluation of the state after each item of the

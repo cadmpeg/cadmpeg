@@ -226,7 +226,7 @@ pub(crate) fn decode_state(
     records: &[Record],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
-    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers,
     stream: &str,
 ) -> Result<AsmBrep, CodecError> {
     let asm = cadmpeg_asm::brep::decode_with_carriers(
@@ -249,7 +249,7 @@ pub(crate) fn decode_state_as_model(
     records: &[Record],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
-    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers,
     stream: &str,
 ) -> Result<AsmBrep, CodecError> {
     let asm = cadmpeg_asm::brep::decode_model_with_carriers(

@@ -20,7 +20,6 @@
 //! The rows of each arena take the order that the decode of the whole table
 //! gives them: the order of the passes that emit them, then of the records.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
@@ -186,7 +185,7 @@ pub struct Decoded {
 /// What the decode of one unit gave besides its rows.
 struct Unit {
     /// The resource operations of its decode.
-    trace: Rc<DecodeTrace>,
+    trace: Arc<DecodeTrace>,
     stats: Stats,
     /// Whether a record of the unit refers to a slot that its table does
     /// not hold, which a later table may fill.
@@ -428,13 +427,13 @@ fn merge<T>(
 
 /// The stream whose record tables a [`StreamUnits`] decodes.
 #[derive(Clone, Copy)]
-pub struct Source<'s, 't> {
+pub struct Source<'s> {
     /// The bytes of the stream.
     pub bytes: &'s [u8],
     /// Its kernel header.
     pub header: Option<&'s crate::kernel_header::KernelHeader>,
     /// The decoded carriers that its record tables share.
-    pub carriers: &'s super::carriers::StreamCarriers<'t>,
+    pub carriers: &'s super::carriers::StreamCarriers,
     /// The name of the stream.
     pub stream: &'s str,
     /// The ids of its rows.
@@ -469,7 +468,7 @@ impl StreamUnits {
         &mut self,
         ctx: &DecodeContext<'_>,
         records: &[Record],
-        source: Source<'_, '_>,
+        source: Source<'_>,
     ) -> Result<Decoded, CodecError> {
         let last = self.graph.take();
         let decoded = match last {
@@ -490,7 +489,7 @@ impl StreamUnits {
         ctx: &DecodeContext<'_>,
         records: &[Record],
         mut last: AsmBrep,
-        source: Source<'_, '_>,
+        source: Source<'_>,
     ) -> Result<Decoded, CodecError> {
         if records
             .windows(2)
@@ -665,7 +664,7 @@ impl StreamUnits {
             units.push((
                 label,
                 Unit {
-                    trace: Rc::new(trace),
+                    trace: Arc::new(trace),
                     stats: std::mem::take(&mut graph.stats),
                     open: dangling.contains(&root),
                 },
@@ -834,7 +833,7 @@ impl Clone for StreamUnits {
                 .iter()
                 .map(|unit| {
                     unit.as_ref().map(|unit| Unit {
-                        trace: Rc::clone(&unit.trace),
+                        trace: Arc::clone(&unit.trace),
                         stats: unit.stats.clone(),
                         open: unit.open,
                     })

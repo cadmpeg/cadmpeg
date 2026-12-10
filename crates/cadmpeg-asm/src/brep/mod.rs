@@ -601,7 +601,7 @@ pub fn decode_with_carriers(
     records: &[Record],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
-    carriers: &carriers::StreamCarriers<'_>,
+    carriers: &carriers::StreamCarriers,
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
@@ -624,7 +624,7 @@ pub fn decode_model_with_carriers(
     records: &[Record],
     bytes: &[u8],
     header: Option<&crate::kernel_header::KernelHeader>,
-    carriers: &carriers::StreamCarriers<'_>,
+    carriers: &carriers::StreamCarriers,
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
@@ -714,7 +714,7 @@ fn decode_graph(
     stream: &str,
     format: IdFormat,
     purpose: Purpose<'_>,
-    shared: Option<&carriers::StreamCarriers<'_>>,
+    shared: Option<&carriers::StreamCarriers>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
     let mut out = AsmBrep {

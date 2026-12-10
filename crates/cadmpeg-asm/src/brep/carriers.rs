@@ -28,8 +28,8 @@ use crate::sab::Token;
 
 /// The subtype table of one stream and the carriers decoded from the
 /// records of its record tables.
-pub struct StreamCarriers<'t> {
-    table: &'t SubtypeTable,
+pub struct StreamCarriers {
+    table: SubtypeTable,
     /// The reaches of the definitions of `table` that the decoded tables
     /// reference.
     reach: RefCell<ReferenceReach>,
@@ -43,13 +43,13 @@ pub struct StreamCarriers<'t> {
     pcurves: Decoded<(PcurveNurbs, bool)>,
 }
 
-impl<'t> StreamCarriers<'t> {
+impl StreamCarriers {
     /// No decoded carriers of the stream whose subtype table is `table`.
     #[must_use]
-    pub fn new(table: &'t SubtypeTable) -> Self {
+    pub fn new(table: SubtypeTable) -> Self {
         Self {
+            reach: RefCell::new(ReferenceReach::new(&table)),
             table,
-            reach: RefCell::new(ReferenceReach::new(table)),
             tables: Cell::new(0),
             procedural_surfaces: Decoded::default(),
             surface_caches: Decoded::default(),
@@ -63,8 +63,8 @@ impl<'t> StreamCarriers<'t> {
 
     /// The subtype table of the stream.
     #[must_use]
-    pub fn table(&self) -> &'t SubtypeTable {
-        self.table
+    pub fn table(&self) -> &SubtypeTable {
+        &self.table
     }
 
     /// The reaches of the definitions of the subtype table that the decoded
@@ -94,7 +94,7 @@ impl<'t> StreamCarriers<'t> {
 #[derive(Clone, Copy)]
 pub(super) struct CarrierDecodes<'a> {
     pub(super) table: &'a SubtypeTable,
-    pub(super) shared: Option<&'a StreamCarriers<'a>>,
+    pub(super) shared: Option<&'a StreamCarriers>,
 }
 
 impl CarrierDecodes<'_> {

@@ -82,7 +82,7 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) by_index: &'a HashMap<i64, &'record Record>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     /// The decoded carriers of the stream that the decode shares.
-    pub(super) shared: Option<&'a super::carriers::StreamCarriers<'a>>,
+    pub(super) shared: Option<&'a super::carriers::StreamCarriers>,
     pub(super) purpose: DecodePurpose,
     pub(super) format: IdFormat,
 }

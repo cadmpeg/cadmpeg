@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::BodyId;
@@ -26,6 +26,7 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::UnknownRecord;
 
+use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::units::{Decoded, Origins, Source, StreamUnits, NEW};
 use cadmpeg_asm::brep::AsmBrep;
 
@@ -241,6 +242,140 @@ impl HeadBodies<'_> {
     }
 }
 
+/// The states of one history and its record archive, with the carriers
+/// that the decodes of its record tables share.
+pub(crate) struct Loaded {
+    states: Vec<AsmDeltaState>,
+    archive: super::HistoricalRecordArchive,
+    active_count: i64,
+    /// The revision ids of the archived records, in order.
+    archived_ids: Vec<i64>,
+    carriers: StreamCarriers,
+}
+
+impl Loaded {
+    /// The states and record archive of the history of `blob`, as a task
+    /// of `ctx`, or why they are not read.
+    fn decode(
+        ctx: &DecodeContext<'_>,
+        blob: &Blob<'_>,
+        header: &cadmpeg_asm::kernel_header::KernelHeader,
+    ) -> Result<Result<Self, String>, CodecError> {
+        let unbound = task(ctx, "the history and its record archive", |ctx| {
+            Ok(
+                super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
+                    .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
+            )
+        })?;
+        let (states, archive) = match unbound {
+            Ok(unbound) => unbound,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        let Some(active_count) = super::archived_active_record_count(&states)?
+            .or_else(|| super::insert_only_active_record_count(&states))
+            .and_then(|count| i64::try_from(count).ok())
+        else {
+            return Ok(Err("the active record count is not stated".to_owned()));
+        };
+        let archived_ids = states
+            .iter()
+            .flat_map(|state| &state.records)
+            .filter_map(|record| record.revision_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let subtypes =
+            super::history_bodies::archive_subtypes(&archive, header.save_format_version);
+        Ok(Ok(Self {
+            states,
+            archive,
+            active_count,
+            archived_ids,
+            carriers: StreamCarriers::new(subtypes),
+        }))
+    }
+}
+
+/// The states of one history and its head, decoded on a checkpoint ahead of
+/// the walk that reads them, with the resource operations of their decode.
+pub(crate) struct Prefetched {
+    loaded: Loaded,
+    /// The operations of the decode of `loaded`.
+    trace: DecodeTrace,
+    /// The head, where its decode completes without a refusal.
+    head: Option<EarlyHead>,
+}
+
+/// The head of a history decoded ahead of its walk.
+struct EarlyHead {
+    /// The number of slots of its record table.
+    slots: usize,
+    /// The operations of its decode, which charges no work budget.
+    trace: DecodeTrace,
+    found: Result<(Head, StateRecords), String>,
+    progress: Progress,
+}
+
+/// Decodes the states of the history of `blob` and its head, as
+/// [`StateReader::read`] does first, on `checkpoint` and under
+/// `tolerances`, where they decode without a refusal or an error. The walk
+/// takes them where its context accepts their operations, and decodes them
+/// again otherwise, so what it reads is what it reads without them.
+pub(crate) fn prefetch(
+    checkpoint: &DecodeCheckpoint,
+    tolerances: &Tolerances,
+    blob: &Blob<'_>,
+    held: &HeadBodies<'_>,
+) -> Option<Prefetched> {
+    let header = cadmpeg_asm::asm_header::parse(blob.bytes)?;
+    let arena = DecodeArena::new();
+    let ctx = checkpoint.resume(&arena);
+    let loaded = Loaded::decode(&ctx, blob, &header.metadata).ok()?.ok()?;
+    if ctx.resource_refusal().is_some() {
+        return None;
+    }
+    let trace = ctx.take_trace();
+    // The walk visits the head first, with each active slot at its own
+    // revision.
+    let versions = (0..loaded.active_count)
+        .map(|slot| (slot, slot))
+        .collect::<super::binding::FastMap<_, _>>();
+    let head = {
+        let arena = DecodeArena::new();
+        let ctx = ctx.checkpoint().resume(&arena);
+        let unbounded = WorkBudget::new(usize::MAX);
+        let decoder = StateDecoder::new(
+            blob,
+            held.prefix,
+            &header.metadata,
+            (&loaded.archive, &loaded.carriers),
+            tolerances,
+            &unbounded,
+        );
+        #[cfg(test)]
+        decoder.check_state(&ctx, |ctx| {
+            Ok(decoder
+                .head(ctx, &versions, held, false)?
+                .map(|(head, records)| (head, records.stated())))
+        });
+        let found = decoder.head(&ctx, &versions, held, false);
+        match found {
+            Ok(found) if ctx.resource_refusal().is_none() => Some(EarlyHead {
+                slots: versions.len(),
+                trace: ctx.take_trace(),
+                found,
+                progress: decoder.progress(),
+            }),
+            _ => None,
+        }
+    };
+    Some(Prefetched {
+        loaded,
+        trace,
+        head,
+    })
+}
+
 impl StateReader {
     /// A reader under `tolerances` whose states may decode `work` table
     /// entries.
@@ -267,53 +402,37 @@ impl StateReader {
         held: &HeadBodies<'_>,
         wanted: &BTreeSet<Want>,
         sink: &mut dyn Sink,
+        prefetched: Option<Prefetched>,
     ) -> Result<Result<Read, String>, CodecError> {
         let prefix = held.prefix;
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
-        let unbound = task(ctx, "the history and its record archive", |ctx| {
-            Ok(
-                super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
-                    .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
-            )
-        })?;
-        let (states, archive) = match unbound {
-            Ok(unbound) => unbound,
-            Err(reason) => return Ok(Err(reason)),
+        let (loaded, mut early) = match prefetched {
+            Some(prefetched) if ctx.accept_trace(&prefetched.trace) => {
+                (prefetched.loaded, prefetched.head)
+            }
+            _ => match Loaded::decode(ctx, blob, &header.metadata)? {
+                Ok(loaded) => (loaded, None),
+                Err(reason) => return Ok(Err(reason)),
+            },
         };
-        let Some(active_count) = super::archived_active_record_count(&states)?
-            .or_else(|| super::insert_only_active_record_count(&states))
-            .and_then(|count| i64::try_from(count).ok())
-        else {
-            return Ok(Err("the active record count is not stated".to_owned()));
-        };
-        let archived_ids = states
-            .iter()
-            .flat_map(|state| &state.records)
-            .filter_map(|record| record.revision_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let subtypes =
-            super::history_bodies::archive_subtypes(&archive, header.metadata.save_format_version);
-        let decoder = StateDecoder {
+        let Loaded {
+            states,
+            archive,
+            active_count,
+            archived_ids,
+            carriers,
+        } = &loaded;
+        let (states, active_count) = (states.as_slice(), *active_count);
+        let decoder = StateDecoder::new(
             blob,
             prefix,
-            header: &header.metadata,
-            carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&subtypes),
-            archive: &archive,
-            tolerances: &self.tolerances,
-            budget: &self.work,
-            table: std::cell::RefCell::default(),
-            patch: std::cell::RefCell::default(),
-            prior: std::cell::RefCell::default(),
-            sequence: std::cell::Cell::new(0),
-            #[cfg(test)]
-            last: std::cell::RefCell::default(),
-            #[cfg(test)]
-            shadow: std::cell::Cell::new(None),
-        };
+            &header.metadata,
+            (archive, carriers),
+            &self.tolerances,
+            &self.work,
+        );
         let mut revisions = BTreeSet::new();
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
@@ -322,9 +441,9 @@ impl StateReader {
         let mut unread = None::<String>;
         let mut ambiguous = Ambiguous::default();
         let complete = super::walk_entity_versions_hashed(
-            &states,
+            states,
             active_count,
-            &archived_ids,
+            archived_ids,
             |index, versions| {
                 if failure.is_some() || (head.is_some() && sink.done()) {
                     return;
@@ -359,15 +478,23 @@ impl StateReader {
                     );
                 }
                 if head.is_none() {
-                    match task(ctx, "its head", |ctx| {
-                        #[cfg(test)]
-                        decoder.check_state(ctx, |ctx| {
-                            Ok(decoder
-                                .head(ctx, versions, held)?
-                                .map(|(head, records)| (head, records.stated())))
-                        });
-                        decoder.head(ctx, versions, held)
-                    }) {
+                    let found = match early.take() {
+                        // The head charges the work budget first, before
+                        // its table decodes.
+                        Some(early)
+                            if early.slots == versions.len()
+                                && self.work.charge_by(versions.len()) =>
+                        {
+                            if ctx.accept_trace(&early.trace) {
+                                decoder.resume(early.progress);
+                                Ok(early.found)
+                            } else {
+                                decoder.read_head(ctx, versions, held, false)
+                            }
+                        }
+                        _ => decoder.read_head(ctx, versions, held, true),
+                    };
+                    match found {
                         Ok(found) => {
                             head = Some(found.map(|(found, records)| {
                                 sink.head(records.records, records.sequence);
@@ -474,7 +601,7 @@ struct StateDecoder<'a> {
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     /// The carriers that the decoded states share.
-    carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
+    carriers: &'a StreamCarriers,
     archive: &'a super::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
@@ -505,17 +632,100 @@ enum Decode {
     State,
 }
 
+/// What the decodes of a history leave for the next record table.
+#[derive(Default)]
+struct Progress {
+    table: table::RecordTable,
+    patch: Option<patch::Patch>,
+    sequence: u64,
+    #[cfg(test)]
+    last: Option<Topology>,
+}
+
+impl<'a> StateDecoder<'a> {
+    /// A decoder of the record tables of `blob` that has decoded none.
+    fn new(
+        blob: &'a Blob<'a>,
+        prefix: &'a str,
+        header: &'a cadmpeg_asm::kernel_header::KernelHeader,
+        (archive, carriers): (&'a super::HistoricalRecordArchive, &'a StreamCarriers),
+        tolerances: &'a Tolerances,
+        budget: &'a WorkBudget,
+    ) -> Self {
+        Self {
+            blob,
+            prefix,
+            header,
+            carriers,
+            archive,
+            tolerances,
+            budget,
+            table: std::cell::RefCell::default(),
+            patch: std::cell::RefCell::default(),
+            prior: std::cell::RefCell::default(),
+            sequence: std::cell::Cell::new(0),
+            #[cfg(test)]
+            last: std::cell::RefCell::default(),
+            #[cfg(test)]
+            shadow: std::cell::Cell::new(None),
+        }
+    }
+
+    /// Takes up the decodes that `progress` left, as if this decoder had
+    /// made them.
+    fn resume(&self, progress: Progress) {
+        *self.table.borrow_mut() = progress.table;
+        *self.patch.borrow_mut() = progress.patch;
+        self.sequence.set(progress.sequence);
+        #[cfg(test)]
+        {
+            *self.last.borrow_mut() = progress.last;
+        }
+    }
+
+    /// What its decodes leave for the next record table.
+    fn progress(self) -> Progress {
+        Progress {
+            table: self.table.into_inner(),
+            patch: self.patch.into_inner(),
+            sequence: self.sequence.get(),
+            #[cfg(test)]
+            last: self.last.into_inner(),
+        }
+    }
+
+    /// The head of [`Self::head`] as a task of `ctx`.
+    fn read_head(
+        &self,
+        ctx: &DecodeContext<'_>,
+        versions: &super::binding::FastMap<i64, i64>,
+        held: &HeadBodies<'_>,
+        charge: bool,
+    ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
+        task(ctx, "its head", |ctx| {
+            #[cfg(test)]
+            self.check_state(ctx, |ctx| {
+                Ok(self
+                    .head(ctx, versions, held, charge)?
+                    .map(|(head, records)| (head, records.stated())))
+            });
+            self.head(ctx, versions, held, charge)
+        })
+    }
+}
+
 impl StateDecoder<'_> {
     /// The head and the records its current bodies reach, or why it is not
-    /// read.
+    /// read. Where `charge` is true, its table charges the work budget.
     fn head(
         &self,
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
         held: &HeadBodies<'_>,
+        charge: bool,
     ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
         let current = held.current;
-        let (asm, origins) = match self.brep(ctx, versions, true)? {
+        let (asm, origins) = match self.brep(ctx, versions, charge)? {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
         };
@@ -686,7 +896,7 @@ impl StateDecoder<'_> {
                 table,
                 self.blob.bytes,
                 self.header,
-                &self.carriers,
+                self.carriers,
                 self.blob.stream,
             )
             .map(|asm| (asm, None));
@@ -701,7 +911,7 @@ impl StateDecoder<'_> {
             Source {
                 bytes: self.blob.bytes,
                 header: Some(self.header),
-                carriers: &self.carriers,
+                carriers: self.carriers,
                 stream: self.blob.stream,
                 format: crate::ids::ID_FORMAT,
             },
@@ -726,7 +936,7 @@ impl StateDecoder<'_> {
             table,
             self.blob.bytes,
             self.header,
-            &self.carriers,
+            self.carriers,
             self.blob.stream,
         )
         .map(|asm| (asm, None))
