@@ -983,6 +983,7 @@ pub(crate) enum F3dLossCode {
     FeatureTrimMemberTypeAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
     FeatureFaceOperandFallbackContradicted,
+    FeatureFaceOperandFallbackReplacedByRecipeEdge,
     /// An Extrude to-face termination keeps its native group: its recipe face and
     /// the derived preceding-face set disagree and no stored cap decides.
     FeatureExtrudeTargetDisputed,
@@ -2004,6 +2005,9 @@ impl F3dLossCode {
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
+            Self::FeatureFaceOperandFallbackReplacedByRecipeEdge => {
+                "feature.face-operand-fallback-replaced-by-recipe-edge"
+            }
             Self::FeatureFaceOperandFallbackContradicted => {
                 "feature.face-operand-fallback-contradicted"
             }
@@ -2706,6 +2710,7 @@ impl F3dLossCode {
             | Self::FeatureShellGroupRolesAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
+            | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
             | Self::FeaturePatternInstanceSearchCapped
@@ -3284,6 +3289,7 @@ impl F3dLossCode {
             | Self::FeatureShellGroupRolesAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
+            | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
             | Self::FeatureOccurrencePathUnresolved
@@ -4003,6 +4009,7 @@ mod tests {
                 "feature.shell-prefix-flag-assumed",
                 "feature.trim-member-type-assumed",
                 "feature.face-operand-fallback-contradicted",
+                "feature.face-operand-fallback-replaced-by-recipe-edge",
                 "feature.extrude-target-disputed",
                 "feature.pattern-instance-search-capped",
                 "geometry.brep-blob-undecoded",

@@ -858,14 +858,23 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             topology,
             topology_queries,
         )?;
-        withdrawals
-            .admits(
-                operand,
-                std::slice::from_ref(&face),
-                topology,
-                topology_queries,
-            )
-            .then_some(face)
+        if !withdrawals.admits(
+            operand,
+            std::slice::from_ref(&face),
+            topology,
+            topology_queries,
+        ) {
+            return None;
+        }
+        if !operand.resolved_face_slots.is_empty() && operand.resolved_face_slots != [face] {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
+                    "Extrude face operand {} drops standing fallback face slots {:?} and selects recipe-edge face slot {face}, assuming the named edges bound the selected face.",
+                    operand.id, operand.resolved_face_slots
+                )),
+            );
+        }
+        Some(face)
     });
     if let Some(face) = alternate_start_face {
         let selected = vec![historical_face_id(face)?];
