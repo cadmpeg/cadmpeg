@@ -888,6 +888,11 @@ mod tests {
                 distance: Some(length(unit)),
                 distance_from_dimension: false,
             }),
+            Operation::Chamfer(Chamfer {
+                edges: crate::decode::operation::Edges::Unread,
+                distance: Some(length(unit)),
+                distance_from_dimension: true,
+            }),
             Operation::Thicken(Thicken {
                 faces: Faces::Unread,
                 offset: Some((length(unit), ThickenSide::Forward)),
