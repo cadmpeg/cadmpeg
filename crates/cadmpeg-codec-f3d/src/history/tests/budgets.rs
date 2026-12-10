@@ -30,8 +30,8 @@ fn insert_only_state(node_index: i64, next_ref: Option<i64>, inserted: &[i64]) -
         partner_ref: None,
         owner_ref: 0,
         bulletin_boards: vec![AsmBulletinBoard {
-            id: board_id.clone(),
-            parent: state_id.clone(),
+            id: board_id.clone().into(),
+            parent: state_id.clone().into(),
             byte_offset: offset,
             owner_ref: 0,
             number: 2,
@@ -39,16 +39,16 @@ fn insert_only_state(node_index: i64, next_ref: Option<i64>, inserted: &[i64]) -
                 .iter()
                 .enumerate()
                 .map(|(index, new_ref)| AsmEntityChange {
-                    id: format!("change-{node_index}-{index}"),
-                    parent: board_id.clone(),
+                    id: format!("change-{node_index}-{index}").into(),
+                    parent: board_id.clone().into(),
                     byte_offset: u64_from_index(index),
                     kind: AsmEntityChangeKind::Insert { new: *new_ref },
                 })
                 .collect(),
         }],
         records: vec![AsmHistoryRecord {
-            id: format!("record-{node_index}"),
-            parent: state_id,
+            id: format!("record-{node_index}").into(),
+            parent: state_id.into(),
             revision_id: None,
             byte_offset: offset,
             framing: AsmHistoryRecordFraming::Framed {

@@ -168,6 +168,27 @@ fn through_all_cutout_cuts_through_all() {
 }
 
 #[test]
+fn through_next_protrusion_ends_at_the_next_face() {
+    let result = extrusion(EXTRUDE, 14.0, 2.0, Slot::Dim(0.005));
+    let extrude = extrude_of(&result);
+    assert_eq!(*one_sided(extrude), Limit::Next);
+    assert!(!reversed(extrude));
+}
+
+#[test]
+fn from_to_extent_stays_unresolved_with_its_kind() {
+    let result = extrusion(EXTRUDE, 15.0, 2.0, Slot::Empty);
+    let notes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "feature.extent-unread")
+        .collect();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
+}
+
+#[test]
 fn finite_cutout_against_the_normal() {
     let result = extrusion(CUTOUT, 13.0, 1.0, Slot::Dim(0.004));
     let extrude = extrude_of(&result);
