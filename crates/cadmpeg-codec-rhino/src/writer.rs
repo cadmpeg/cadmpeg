@@ -1656,7 +1656,7 @@ fn prepare_write(
                 )));
             }
         }
-        let written_edges = if scope_findings.split.is_empty() {
+        let written_edges = if scope_findings.split.is_empty() && scope_findings.seams.is_empty() {
             BTreeSet::new()
         } else {
             scope_pieces
@@ -1682,6 +1682,16 @@ fn prepare_write(
                     split.pieces.join(", "),
                     split.gap,
                     split.tolerance
+                )));
+            }
+        }
+        for seam in &scope_findings.seams {
+            if written_edges.contains(seam.edge.as_str()) {
+                losses.push(RhinoLossCode::WriterSeamEdgeAdded.note(format!(
+                    "face {} of {} is written with the seam edge {}, the generator line between \
+                     its ring vertices {} and {}, used twice in the one loop that its two \
+                     loops become",
+                    seam.face, scope.identity, seam.edge, seam.vertices[0], seam.vertices[1]
                 )));
             }
         }
