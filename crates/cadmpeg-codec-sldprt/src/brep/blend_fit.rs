@@ -931,8 +931,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     }
 
     /// The parameter where `curve` is nearest `point`, by Newton steps on
-    /// `t·(p − c)` with a secant once the sign changes, inside the stored
-    /// spine's domain.
+    /// `t·(p − c)` with a secant once the sign changes or the steps converge
+    /// linearly, inside the stored spine's domain.
     fn nearest_on(
         &self,
         point: Point3,
@@ -948,6 +948,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let mut previous: Option<(f64, f64)> = None;
         let step = TRACK_DIFFERENCE_STEP;
         let mut rounded = None;
+        let mut within_curve: Option<(f64, (f64, Point3, cadmpeg_ir::math::Vector3))> = None;
         for _ in 0..MAX_NEAREST_STEPS {
             let at = curve(s)?;
             let (ahead, behind) = ((s + step).min(upper), (s - step).max(lower));
@@ -972,13 +973,24 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             let rounding = super::evaluation::rounding_scale(after)
                 + super::evaluation::rounding_scale(before);
             let uncertainty = rounding * offset.norm() / (width * speed.sqrt());
-            if (projected * speed.sqrt()).abs() <= uncertainty {
+            let tangential = (projected * speed.sqrt()).abs();
+            if tangential <= uncertainty {
                 rounded = Some((s, at, derivative));
             }
-            if outward || (projected * speed.sqrt()).abs() <= NEAREST_STEP_TOLERANCE_MM {
+            if tangential <= SPINE_CACHE_TOLERANCE_MM
+                && within_curve
+                    .as_ref()
+                    .is_none_or(|(best, _)| tangential < *best)
+            {
+                within_curve = Some((tangential, (s, at, derivative)));
+            }
+            if outward || tangential <= NEAREST_STEP_TOLERANCE_MM {
                 *self.last_parameter.borrow_mut() = Some(s);
                 return Some((s, at, derivative));
             }
+            // A step without the curvature term never spans more than the
+            // distance to `point`; no other step goes farther.
+            let reach = offset.norm() / speed.sqrt();
             let delta = match previous {
                 Some((last_s, last_projected))
                     if projected.is_sign_negative() != last_projected.is_sign_negative() =>
@@ -986,6 +998,20 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     let secant = projected * (s - last_s) / (last_projected - projected);
                     if secant.is_finite() {
                         secant
+                    } else {
+                        projected
+                    }
+                }
+                // A residual that shrank without halving shows the steps
+                // converging linearly, as near a centre of curvature, where
+                // the secant through the last two parameters converges faster.
+                Some((last_s, last_projected))
+                    if projected.abs() > 0.5 * last_projected.abs()
+                        && projected.abs() < last_projected.abs() =>
+                {
+                    let secant = projected * (s - last_s) / (last_projected - projected);
+                    if secant.is_finite() {
+                        secant.clamp(-reach, reach)
                     } else {
                         projected
                     }
@@ -1000,8 +1026,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     };
                     let denominator = speed - curving;
                     let newton = derivative.dot(offset) / denominator;
+                    // A curvature estimate that nearly cancels the speed, as
+                    // rounding in the second difference can, would step much
+                    // farther than the reach.
                     if denominator > 0.0 && newton.is_finite() {
-                        newton
+                        newton.clamp(-reach, reach)
                     } else {
                         projected
                     }
@@ -1010,10 +1039,14 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             previous = Some((s, projected));
             s = (s + delta).clamp(lower, upper);
         }
-        if let Some((s, _, _)) = rounded {
+        // The curve's own points are held only to the cached spine's
+        // departure from solved centres, so a residual within it is as near
+        // as the curve can place the point.
+        let found = rounded.or(within_curve.map(|(_, found)| found));
+        if let Some((s, _, _)) = found {
             *self.last_parameter.borrow_mut() = Some(s);
         }
-        rounded
+        found
     }
 
     /// The point of the blend's pipe surface nearest `point` and the unit
@@ -1601,6 +1634,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return None;
         }
         let mut current = self.spine_point(s)?;
+        let mut last_step = f64::INFINITY;
         for _ in 0..MAX_CENTER_STEPS {
             let mut planes = [(current, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0)); 2];
             for slot in 0..2 {
@@ -1662,8 +1696,14 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             if step <= CENTER_STEP_TOLERANCE_MM.max(super::evaluation::rounding_scale(current)) {
                 return Some(current);
             }
+            last_step = step;
         }
-        None
+        // A side that is itself a blend places its feet only to the
+        // accuracy of its own centre curve, so the steps stop shrinking above
+        // the tolerance. Once they run out, a final step within that accuracy
+        // has converged.
+        let nested = members.iter().any(|side| matches!(side, Side::Blend(_)));
+        (nested && last_step <= SPINE_CACHE_TOLERANCE_MM).then_some(current)
     }
 
     fn spine_point(&self, s: f64) -> Option<Point3> {
@@ -2031,6 +2071,43 @@ mod tests {
             let expected = Point3::new(50.0 + 20.0 * angle.cos(), 50.0 + 20.0 * angle.sin(), 0.0);
             assert!(foot.distance(expected) < 1.0e-6);
         }
+    }
+
+    #[test]
+    fn nearest_on_a_curve_with_a_step_below_its_accuracy_converges() {
+        // The curve steps along itself by less than the cached spine's
+        // departure at the nearest parameter, so no parameter reaches the
+        // convergence tolerance.
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let spine = line(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
+            1.0,
+            &solved_spines,
+        );
+        let nearest = 0.0123;
+        let jump = 0.5 * super::SPINE_CACHE_TOLERANCE_MM;
+        let (_, foot, _) = geometry
+            .nearest_on(Point3::new(1000.0 * nearest, 3.0, 0.0), |s| {
+                let x = 1000.0 * s + if s < nearest { -jump } else { jump };
+                Some(Point3::new(x, 0.0, 0.0))
+            })
+            .unwrap();
+        let expected = Point3::new(1000.0 * nearest, 0.0, 0.0);
+        assert!(
+            foot.distance(expected) <= super::SPINE_CACHE_TOLERANCE_MM,
+            "{foot:?}"
+        );
     }
 
     #[test]

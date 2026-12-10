@@ -8,6 +8,8 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 /// `dim_type` of a round's radius dimension.
 const ROUND_DIMENSION_KIND: u32 = 3;
+/// `dim_type` of a chamfer's distance dimension.
+const CHAMFER_DISTANCE_DIMENSION_KIND: u32 = 9;
 /// `dim_type` of an angular dimension. Its value is in degrees.
 pub(crate) const ANGULAR_DIMENSION_TYPE: u32 = 21;
 
@@ -139,6 +141,24 @@ pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> Ro
             })
             .map(|row| row.value),
     )
+}
+
+/// The setback that the dimension rows state for chamfer `feature_id`: the
+/// value of its only dimension row, when that row is a distance row with a
+/// positive value. A feature with another row kind or with several rows
+/// states none.
+pub(crate) fn chamfer_distance(
+    dimensions: &[ModelDimension],
+    feature_id: u32,
+) -> Option<PositiveReal> {
+    let mut owned = dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id));
+    let row = owned.next()?;
+    if owned.next().is_some() || row.dim_type != CHAMFER_DISTANCE_DIMENSION_KIND {
+        return None;
+    }
+    PositiveReal::new(row.value?)
 }
 
 /// The rows of the `<count>` slots after

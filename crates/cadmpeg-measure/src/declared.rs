@@ -27,6 +27,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::report::{BodyMeasures, MeasureReport, ShellRole};
 use crate::select::Selection;
+use crate::session::cut::BodyReads;
 use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
 use crate::value::{Point, Quantity, Scalar};
 
@@ -199,6 +200,7 @@ pub fn declared_findings(
         return Ok(Vec::new());
     }
     let resolved = resolve_declared(ir);
+    let reads = body_reads(ir, &resolved);
     let report = if resolved.scope.is_empty() {
         None
     } else {
@@ -223,7 +225,7 @@ pub fn declared_findings(
         };
         Some(
             Measurer::new(input, options)
-                .measure(ctx, &selection)
+                .measure_reading(ctx, &selection, Some(&reads))
                 .map_err(|error| match error {
                     MeasureError::Codec(error) => error,
                     other => CodecError::Malformed(other.to_string()),
@@ -236,6 +238,40 @@ pub fn declared_findings(
         .map(|row| (row.body().as_str(), row))
         .collect();
     Ok(findings_from_rows(ir, resolved, &rows))
+}
+
+/// What the comparisons of `ir`'s declared measures read of each member
+/// body.
+pub(crate) fn body_reads<'ir>(
+    ir: &CadIr,
+    resolved: &ResolvedDeclared<'ir>,
+) -> BTreeMap<&'ir str, BodyReads> {
+    let mut reads: BTreeMap<&'ir str, BodyReads> = BTreeMap::new();
+    for (measure, members) in ir.model.declared_measures.iter().zip(&resolved.members) {
+        let read = match measure.quantity {
+            DeclaredQuantity::Volume { .. } => BodyReads {
+                volume: true,
+                ..BodyReads::default()
+            },
+            DeclaredQuantity::SolidArea { .. }
+            | DeclaredQuantity::SheetArea { .. }
+            | DeclaredQuantity::WettedArea { .. } => BodyReads {
+                area: true,
+                ..BodyReads::default()
+            },
+            DeclaredQuantity::SolidCentroid { .. } | DeclaredQuantity::SheetCentroid { .. } => {
+                BodyReads {
+                    every: true,
+                    ..BodyReads::default()
+                }
+            }
+        };
+        for &body in members.iter().flatten() {
+            let entry = reads.entry(body.id.as_str()).or_default();
+            *entry = entry.union(read);
+        }
+    }
+    reads
 }
 
 /// The identities the target names.

@@ -2925,6 +2925,32 @@ Parsed by:
 | 0 | 2 | `flag` | `u16` | little | spec | can be u16 `1` |
 | 2 | 8 | `zeros` | `bytes[8]` | little | spec | the eight bytes after it are zero · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
+## `detail_folder_item_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 2 B
+
+The bytes a detail folder writes after its 64-byte block tail when an object follows directly, before that object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `one` | `u16` | little | spec | a little-endian u16 `1` and then that object · value `1` |
+
+## `stream_end_trailer`
+
+Spec §2.2 · layout: byte offsets · size: 8 B
+
+The last eight bytes of a `ResolvedFeatures` stream whose last object is a favourite handle.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/reader.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `marker` | `bytes[8]` | little | spec | the eight bytes i32 `-1` and u32 `0` · value `[255, 255, 255, 255, 0, 0, 0, 0]` |
+
 ## `detail_cabinet_link_tail`
 
 Spec §2.3 · layout: byte offsets · size: 4 B

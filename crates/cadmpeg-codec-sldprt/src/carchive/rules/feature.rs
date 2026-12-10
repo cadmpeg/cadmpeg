@@ -21,6 +21,7 @@ use crate::layout::corner_relief_tail as relief_tail;
 use crate::layout::cut_list_folder_tail as cut_tail;
 use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::detail_cabinet_link_tail as cabinet_link;
+use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
 use crate::layout::extrusion_drafted_short_tail as drafted_tail;
@@ -494,6 +495,15 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             selected = Some(length);
             break;
         }
+    }
+    if selected.is_none()
+        && class == "moDetailFolder_c"
+        && reader
+            .pu16(kind + BLOCK_END + folder_item_tail::ONE)
+            .is_ok_and(|word| word == folder_item_tail::ONE_VALUE)
+        && objat(reader, kind + BLOCK_END + folder_item_tail::LEN)
+    {
+        selected = Some(BLOCK_END + folder_item_tail::LEN);
     }
     let length = selected.unwrap_or(preferred);
     if length != preferred || selected.is_none() {
@@ -2106,12 +2116,21 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.skip(11);
     reader.ptr(Some(&["suObList"]))?;
-    reader.skip(if class == "moCirPattern_c" { 228 } else { 192 });
+    let block = pattern_block(reader, class);
+    reader.skip(block.length);
     reader.ptr(Some(&["suObList"]))?;
-    reader.expect_zeros(
-        if class == "moMirrorPattern_c" { 13 } else { 11 },
-        "pattern zero run",
-    )?;
+    if block.flagged {
+        reader.expect_zeros(11, "pattern zero run")?;
+        reader.expect_bytes(&[1], "pattern flag byte")?;
+        if class == "moMirrorPattern_c" {
+            reader.expect_zeros(2, "pattern zero run after flag")?;
+        }
+    } else {
+        reader.expect_zeros(
+            if class == "moMirrorPattern_c" { 13 } else { 11 },
+            "pattern zero run",
+        )?;
+    }
     display_objects(reader)?;
     if class == "moLPattern_c" {
         reader.u32()?;
@@ -2126,7 +2145,12 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         let mut x_value = vec![0; 13];
         x_value.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
         x_value.extend_from_slice(&[0; 12]);
-        reader.expect_bytes(&x_value, "lpattern 1 1")?;
+        if block.flagged && reader.zeros(reader.p, x_value.len()) {
+            // The later form writes the two u32 words as zero.
+            reader.skip(x_value.len());
+        } else {
+            reader.expect_bytes(&x_value, "lpattern 1 1")?;
+        }
         display_objects(reader)?;
         let mut zeros_ = 0;
         while reader.p + zeros_ < reader.len() && reader.byte(reader.p + zeros_)? == 0 {
@@ -2151,6 +2175,10 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             return Err(bad("cirpattern flag byte"));
         }
         reader.note_pattern_axis(&tail, flag);
+        if block.flagged && reader.eq(reader.p, &[0]) && isclass(reader, reader.p + 1, DISPLAY)? {
+            // The later form writes one zero byte before the display objects.
+            reader.skip(1);
+        }
         display_objects(reader)?;
         reader.expect_bytes(
             &[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -2174,6 +2202,41 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         return Ok(count);
     }
     Err(bad("pattern form not read (EV-17)"))
+}
+
+/// The fixed block of a feature pattern, between its third and fourth
+/// `suObList`.
+struct PatternBlock {
+    /// Its length in bytes.
+    length: usize,
+    /// Whether the pattern writes the later form: a block of 197 bytes for a
+    /// mirror pattern (192 in the earlier form), 233 for a circular pattern
+    /// (228) and 233 for a linear pattern (192), and a flag byte `01` after the
+    /// eleven zero bytes that follow the fourth `suObList`.
+    flagged: bool,
+}
+
+/// The block of the pattern `class` whose third `suObList` has just been
+/// read: the first length of the class's two forms at which the fourth
+/// `suObList` follows.
+fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
+    let (earlier, later) = match class {
+        "moCirPattern_c" => (228, 233),
+        "moLPattern_c" => (192, 233),
+        _ => (192, 197),
+    };
+    for length in [earlier, later] {
+        if isclass(reader, reader.p + length, &["suObList"]).unwrap_or(false) {
+            return PatternBlock {
+                length,
+                flagged: length == later,
+            };
+        }
+    }
+    PatternBlock {
+        length: earlier,
+        flagged: false,
+    }
 }
 
 /// `while isclass(r, r.p, DISPLAY): objs.append(r.ptr()[1])`.
@@ -2607,6 +2670,10 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         && objat(reader, reader.p + 40)
     {
         drafted_block(reader)?;
+    } else if block_after_zero_word(reader) {
+        // Four zero bytes precede the 76-byte block in `swVersion` 20000.
+        reader.skip(4);
+        reader.skip(76);
     } else if !is76(reader, reader.p) {
         let mut joined = reader.slice(reader.p, 4).to_vec();
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
@@ -2633,6 +2700,15 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.ptr(None)?;
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
+}
+
+/// Whether four zero bytes, then the 76-byte block of an extrusion and an object, follow at the reader,
+/// with no block at the reader itself.
+fn block_after_zero_word(reader: &Reader<'_>) -> bool {
+    !is76(reader, reader.p)
+        && reader.zeros(reader.p, 4)
+        && is76(reader, reader.p + 4)
+        && objat(reader, reader.p + 80)
 }
 
 /// Length of the short extrusion block of older files.
@@ -3690,7 +3766,14 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     } else {
         None
     };
-    r.skip(short.unwrap_or(l));
+    // Files of `swVersion` 20000 write four more zero bytes before the next object.
+    let later = (ver_or(r, 0) >= 20000
+        && fl & 0x10080 == 0
+        && !objat(r, r.p + l)
+        && r.zeros(r.p + l, 4)
+        && objat(r, r.p + l + 4))
+    .then_some(l + 4);
+    r.skip(short.or(later).unwrap_or(l));
     if fl & 0x10000 != 0 {
         r.skip(35);
         if fl & 1 != 0 && r.eq(r.p, &[0, 0, 0, 0, 0xff, 0xfe, 0xff]) {

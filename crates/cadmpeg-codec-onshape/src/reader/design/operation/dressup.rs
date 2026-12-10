@@ -29,11 +29,11 @@ use crate::reader::topology::InputState;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The assumption a chamfer with two setbacks states: the first lies on
-/// the face whose loop runs along the edge's own direction (§6.4), swapped
-/// by the stored `oppositeDirection`.
+/// The assumption a sided chamfer states: with `oppositeDirection` false
+/// the first setback lies on the face whose loop runs along the edge's own
+/// direction.
 pub(super) const CHAMFER_SIDE: &str =
-    "the first chamfer setback is read on the face whose loop runs along the edge, swapped by oppositeDirection (ONSHAPE-013)";
+    "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
 
 /// The assumption a variable fillet states when an item names only one end
 /// of a selected edge: the other end takes the feature's `radius`.
