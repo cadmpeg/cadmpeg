@@ -252,9 +252,16 @@ impl<'a> Vectors<'a> {
             let (tag, first_use) = tokens[token];
             let (at, name) = declarations[declaration];
             at.is_none_or(|at| at < first_use)
-                && joined.get(&tag).is_none_or(|joined| *joined == name)
+                && joined.get(&tag).is_none_or(|joined| joined.contains(name))
         });
-        let mut classes = joined;
+        let mut classes = joined
+            .iter()
+            .filter_map(|(&tag, names)| {
+                let mut names = names.iter();
+                let name = *names.next()?;
+                names.next().is_none().then_some((tag, name))
+            })
+            .collect::<HashMap<_, _>>();
         for ((tag, _), only) in tokens.into_iter().zip(only) {
             if let Some((_, name)) = only.and_then(|declaration| declarations.get(declaration)) {
                 classes.insert(tag, name);
@@ -263,14 +270,16 @@ impl<'a> Vectors<'a> {
         classes
     }
 
-    /// The class of each tag whose hops join faces of one class: a hop joins
-    /// a `FACE_ID_2001` list of its producer and time stamp whose fields are
-    /// the hop's own words.
+    /// The classes that each tag can name by the faces its hops join: a hop
+    /// joins a `FACE_ID_2001` list of its producer and time stamp whose
+    /// fields are the hop's own words. A tag's classes are those of the lists
+    /// that every one of its joining hops joins; a tag whose hops share no
+    /// list has none.
     fn joined<'f>(
         &self,
         hops: &BTreeMap<usize, Hop<'a>>,
         faces: impl Iterator<Item = &'f [u32]>,
-    ) -> HashMap<u16, &'static str> {
+    ) -> HashMap<u16, BTreeSet<&'static str>> {
         let mut by_stamp = HashMap::<(u32, u32), Vec<(&'static str, &[u32])>>::new();
         for list in faces {
             let &[code, producer, timestamp, 0, ref fields @ ..] = list else {
@@ -305,14 +314,8 @@ impl<'a> Vectors<'a> {
                     .or_insert(names);
             }
         }
+        votes.retain(|_, names| !names.is_empty());
         votes
-            .into_iter()
-            .filter_map(|(tag, names)| {
-                let mut names = names.into_iter();
-                let name = names.next()?;
-                names.next().is_none().then_some((tag, name))
-            })
-            .collect()
     }
 
     fn words(&self, at: usize, count: usize) -> Option<Vec<u32>> {

@@ -110,6 +110,34 @@ fn a_face_with_the_words_of_a_hop_names_its_class() {
 }
 
 #[test]
+fn faces_that_a_hop_equals_in_two_classes_limit_its_tag_to_those_classes() {
+    // The end face's words begin with the one word of a side face, so its
+    // hop equals the lists of both classes. The other tag is a side face by
+    // its join alone, and the end-face tag precedes it.
+    let vectors: [&[Option<Hop<'_>>]; 2] = [
+        &[
+            Some((Declared(END), [9, 100], &[1, 0])),
+            Some((Declared(SIDE), [9, 100], &[4])),
+        ],
+        &[
+            Some((Tag(0x118), [9, 100], &[1, 0])),
+            Some((Tag(0x11b), [9, 100], &[4])),
+        ],
+    ];
+    let end: &[u32] = &[40, 9, 100, 0, 1, 0];
+    let side: &[u32] = &[74, 9, 100, 0, 4];
+    let first: &[u32] = &[74, 9, 100, 0, 1];
+    assert_eq!(
+        hops(&lane(&vectors), &[FILLET], &[end, side, first])[1],
+        Some(vec![end.to_vec(), side.to_vec()])
+    );
+    // A class that no list of the tag's hops has is not its class: with the
+    // end face gone, the hop equals the side face alone, and both tags then
+    // name the side class, which only one of them can have.
+    assert_eq!(hops(&lane(&vectors), &[FILLET], &[side, first])[1], None);
+}
+
+#[test]
 fn faces_that_give_a_tag_two_classes_name_none() {
     let lane = lane(&[&[Some((Tag(0x140), [9, 100], &[2]))]]);
     assert_eq!(
