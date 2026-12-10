@@ -105,7 +105,7 @@ fn lane(bytes: Vec<u8>) -> crate::records::FeatureInputLane {
 fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
     let lane = lane(stream([0.5, 2.0, 0.5], &[]));
     assert_eq!(
-        lane_scales(Vec::new(), &lane),
+        lane_scales(Vec::new(), &lane, &mut Vec::new()),
         vec![("Scale1".to_owned(), [0.5, 2.0, 0.5])]
     );
     let walked = ScaleTail {
@@ -113,7 +113,7 @@ fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
         factors: [3.0; 3],
     };
     assert_eq!(
-        lane_scales(vec![walked], &lane),
+        lane_scales(vec![walked], &lane, &mut Vec::new()),
         vec![("Scale1".to_owned(), [3.0; 3])]
     );
 }
@@ -122,5 +122,55 @@ fn a_lane_takes_the_walked_factors_before_the_factors_at_the_stream_end() {
 fn a_lane_without_a_scale_at_its_end_gives_no_factors() {
     let mut lane = lane(stream([0.5, 2.0, 0.5], &[]));
     lane.classes[1] = class("moExtrusion_c", 10);
-    assert_eq!(lane_scales(Vec::new(), &lane), Vec::new());
+    assert_eq!(lane_scales(Vec::new(), &lane, &mut Vec::new()), Vec::new());
+}
+
+#[test]
+fn duplicate_walked_names_drop_factors_without_tail_recovery() {
+    for count in [2, 3] {
+        let lane = lane(stream([0.5, 2.0, 0.5], &[]));
+        let walked = (0..count)
+            .map(|index| ScaleTail {
+                name: Some("Scale1".into()),
+                factors: [f64::from(index + 1); 3],
+            })
+            .collect();
+        let mut losses = Vec::new();
+        assert!(lane_scales(walked, &lane, &mut losses).is_empty());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0],
+            crate::loss::SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
+                "Scale name \"Scale1\" occurs on {count} walked scale objects; factors are unread."
+            ))
+        );
+    }
+}
+
+#[test]
+fn scale_factors_require_one_history_feature_of_the_name() {
+    use crate::test_support::datums::{history, plane_record};
+    for duplicate in [false, true] {
+        let mut scale = plane_record("Scale1", 1, 0, None);
+        scale.input_class = Some("moScale_c".into());
+        let mut features = vec![scale];
+        if duplicate {
+            features.push(plane_record("Scale1", 2, 1, None));
+        }
+        let mut histories = vec![history(features)];
+        let lane = lane(Vec::new());
+        let walked = vec![ScaleTail {
+            name: Some("Scale1".into()),
+            factors: [3.0; 3],
+        }];
+        let mut losses = Vec::new();
+        super::store_scales(lane_scales(walked, &lane, &mut losses), &mut histories);
+        assert!(losses.is_empty());
+        for feature in &histories[0].features {
+            assert_eq!(
+                feature.properties.get("ScaleFactors").map(String::as_str),
+                if duplicate { None } else { Some("3,3,3") }
+            );
+        }
+    }
 }

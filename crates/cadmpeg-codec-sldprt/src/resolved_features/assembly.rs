@@ -128,19 +128,8 @@ pub(crate) fn lanes(
                 body
             }));
             sheet_allowances.extend(allowances);
-            let scales = super::scale_tail::lane_scales(tails.scales, &lane);
-            for (name, [x, y, z]) in scales {
-                let mut features = histories
-                    .iter_mut()
-                    .flat_map(|history| &mut history.features)
-                    .filter(|feature| feature.name == name);
-                if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
-                    feature.properties.insert(
-                        cadmpeg_core::nonblank_literal!("ScaleFactors"),
-                        format!("{x},{y},{z}"),
-                    );
-                }
-            }
+            let scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
                     .iter_mut()

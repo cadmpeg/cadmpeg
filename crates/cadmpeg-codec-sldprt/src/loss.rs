@@ -282,6 +282,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputClassMapUnreconciled,
     FeatureBoundingBoxBodyListNative,
     FeatureDetailCabinetTailUnresolved,
+    /// Multiple walked scale objects carry the same name.
+    FeatureScaleNameDuplicate,
     FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
@@ -906,6 +908,7 @@ impl SldprtLossCode {
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
@@ -1273,6 +1276,7 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
@@ -1711,6 +1715,7 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleNameDuplicate
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
@@ -2023,6 +2028,7 @@ mod tests {
                 "feature.input-archive-walk-stopped",
                 "feature.input-class-map-unreconciled",
                 "feature.bounding-box-body-list-native",
+                "feature.scale-name-duplicate",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",

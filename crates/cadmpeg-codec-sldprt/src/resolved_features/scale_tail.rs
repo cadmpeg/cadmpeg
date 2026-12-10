@@ -2,7 +2,10 @@
 //! The scale factors of a `moScale_c` object that ends its stream (sldprt.md
 //! §2.3).
 
+use crate::loss::SldprtLossCode;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::report::loss::LossNote;
+use std::collections::BTreeMap;
 
 use crate::carchive::reader::ScaleTail;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
@@ -65,13 +68,27 @@ pub(crate) fn final_factors(
 pub(crate) fn lane_scales(
     walked: Vec<ScaleTail>,
     lane: &FeatureInputLane,
+    losses: &mut Vec<LossNote>,
 ) -> Vec<(String, [f64; 3])> {
-    let mut scales = walked
-        .into_iter()
-        .filter_map(|scale| Some((scale.name?, scale.factors)))
-        .collect::<Vec<_>>();
+    let mut named = BTreeMap::new();
+    for scale in walked {
+        if let Some(name) = scale.name {
+            let entry = named.entry(name).or_insert((0usize, scale.factors));
+            entry.0 += 1;
+        }
+    }
+    let mut scales = Vec::new();
+    for (name, (count, factors)) in &named {
+        if *count == 1 {
+            scales.push((name.clone(), *factors));
+        } else {
+            losses.push(SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
+                "Scale name {name:?} occurs on {count} walked scale objects; factors are unread."
+            )));
+        }
+    }
     if let Some(last) = lane.names.iter().max_by_key(|name| name.offset) {
-        if !scales.iter().any(|(name, _)| *name == last.value) {
+        if !named.contains_key(&last.value) {
             let tail = final_factors(
                 &lane.native_payload,
                 &lane.classes,
@@ -82,6 +99,24 @@ pub(crate) fn lane_scales(
         }
     }
     scales
+}
+
+pub(crate) fn store_scales(
+    scales: Vec<(String, [f64; 3])>,
+    histories: &mut [crate::records::FeatureHistory],
+) {
+    for (name, [x, y, z]) in scales {
+        let mut features = histories
+            .iter_mut()
+            .flat_map(|history| &mut history.features)
+            .filter(|feature| feature.name == name);
+        if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+            feature.properties.insert(
+                cadmpeg_core::nonblank_literal!("ScaleFactors"),
+                format!("{x},{y},{z}"),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
