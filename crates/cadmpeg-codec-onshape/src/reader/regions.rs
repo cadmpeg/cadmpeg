@@ -469,18 +469,19 @@ fn line_interval(
         let [a, b] = rows(vertex, "derivedFrom")? else {
             return Err(refused.into());
         };
-        let mut partner = None;
+        let mut names = Vec::with_capacity(2);
         for curve in [a, b] {
             kind(curve, "EDGE", "SKETCH_ENTITY")?;
             if operation(curve, ".wireOp")? != native {
                 return Err(refused.into());
             }
-            let name = text(curve, "sketchEntityId")?;
-            if name != source {
-                partner = Some(name);
-            }
+            names.push(text(curve, "sketchEntityId")?);
         }
-        let partner = partner.ok_or(refused)?;
+        let partner = match names.as_slice() {
+            [first, second] if *first == source && *second != source => *second,
+            [first, second] if *second == source && *first != source => *first,
+            _ => return Err(refused.into()),
+        };
         let other = solved
             .entity(&id("entity", &format!("{native}/{partner}")))
             .ok_or("a sketch-region trimming curve has no solved geometry")?;

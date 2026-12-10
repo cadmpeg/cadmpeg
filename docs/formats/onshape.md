@@ -328,7 +328,8 @@ select the material side of each boundary.
 Region selections can restrict the parameter interval of an exact curve.
 A boundary edge of a line carries two `INTERSECT` vertices in its own
 `TOPOLOGY` disambiguation, each with the sides `-1` and `1`. Each vertex names
-the line and one other sketch line. The other line crosses the stored segment
+the line and one other sketch line. A vertex that does not name the line
+exactly once retains the native operation. The other line crosses the stored segment
 of the line inside its own stored segment. The boundary keeps the part of the
 line between the two crossings, as fractions of the stored segment from its
 start to its end. A crossing at an end of the segment is that end.

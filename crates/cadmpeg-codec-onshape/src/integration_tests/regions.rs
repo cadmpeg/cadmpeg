@@ -371,6 +371,33 @@ fn a_line_trim_vertex_that_misses_its_partner_segment_refuses_the_region() {
     review::validate(result);
 }
 
+#[test]
+fn a_line_trim_vertex_that_does_not_name_its_boundary_line_refuses_the_region() {
+    let bytes = changed(|response| {
+        let [mut overlap, _] = overlap_faces(response, 0.004);
+        let first_vertex = &mut overlap["disambiguationData"][0]["entities"][0][0]
+            ["disambiguationData"][0]["entities"][0][0];
+        first_vertex["derivedFrom"][0]["sketchEntityId"] = json!("a_top");
+        replace_query(selected(response), &overlap);
+    });
+    let result = review::decode(&bytes);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(
+                |loss| loss.code.to_string() == "onshape/history.not-supported"
+                    && loss
+                        .message
+                        .contains("intersection trimming is not supported")
+            ),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
 // A square plate with a round hole. One query unions the plate face, which keeps the hole, and
 // the face of the disc that fills it.
 #[test]
