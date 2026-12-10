@@ -512,7 +512,7 @@ fn a_rejected_canal_point_computes_no_column() {
 /// `ρ(cos θ, sin θ, cos θ)` with `ρ = RADIUS − BALL`, and the face spans
 /// `θ ∈ [π/2, π]`, where the signed section angle has the opposite sign to
 /// that at `θ = 0`.
-fn crossed_rod_round() -> CadIr {
+pub(crate) fn crossed_rod_round() -> CadIr {
     let rho = RADIUS - BALL;
     let rail_radius = RADIUS.hypot(rho);
     let mut builder = Builder::new();
@@ -692,4 +692,89 @@ fn a_missing_ruled_directrix_keeps_the_member_unavailable() {
         },
     );
     assert!(report.faces().iter().any(|face| matches!(face.measures().area(), crate::value::Quantity::Unavailable(value) if value.reason() == crate::reason::UnavailableReason::CarrierProceduralUnevaluated)));
+}
+
+/// The canal chart of the one face of `ir`.
+fn with_canal(
+    ir: &CadIr,
+    check: impl FnOnce(&crate::canonical::surface::canal::CanalChart<'_>, &crate::context::Eval<'_, '_>),
+) {
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let owners = Owners::new(ir);
+    let face = &ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let Chart::Canal(canal) = carrier.chart().unwrap() else {
+        panic!("a canal chart");
+    };
+    let ctx = crate::test_support::builders::service_context();
+    let pass = PassAllowance::new(1 << 30);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    check(canal, &eval);
+    ctx.finish_session().expect("session stays unrefused");
+}
+
+/// The largest relative gap between the spine partial `B_t` and the
+/// central difference of the chart point with step `h`, over `(t, s)`.
+fn spine_partial_gap(ir: &CadIr, spine: &[f64], h: f64) -> f64 {
+    let mut worst = 0.0_f64;
+    with_canal(ir, |canal, eval| {
+        for &t in spine {
+            for s in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let exact = canal.partials(eval, t, s).unwrap().du;
+                let ahead = canal.partials(eval, t + h, s).unwrap().point;
+                let behind = canal.partials(eval, t - h, s).unwrap().point;
+                let difference = ahead.vector_from(behind).scale(0.5 / h);
+                let gap = (exact - difference).norm() / exact.norm();
+                worst = worst.max(gap);
+            }
+        }
+    });
+    worst
+}
+
+#[test]
+fn the_spine_partial_of_a_canal_is_the_derivative_of_its_point() {
+    // A central difference with step `h` is within `h²·|B_ttt|/6` of the
+    // derivative; the points it differences are exact to the centre
+    // resolution.
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (ir, spine, h) in [
+        (plane_fillet(), vec![0.1, 0.5, 0.9], 1.0e-4),
+        (floor_wall_fillet(), vec![0.2, 0.7, 1.3], 1.0e-4),
+        (
+            crossed_rod_round(),
+            vec![quarter + 0.3, quarter + 0.9, quarter + 1.4],
+            1.0e-4,
+        ),
+    ] {
+        let gap = spine_partial_gap(&ir, &spine, h);
+        assert!(gap < 1.0e-7, "{gap}");
+    }
+}
+
+#[test]
+fn the_spine_partial_of_a_fillet_between_planes_is_the_spine_speed() {
+    with_canal(&plane_fillet(), |canal, eval| {
+        for t in [0.0, 0.3, 1.0] {
+            for s in [0.0, 0.4, 1.0] {
+                let du = canal.partials(eval, t, s).unwrap().du;
+                assert!(
+                    (du - Vector3::new(0.0, LENGTH, 0.0)).norm() <= 1.0e-12 * LENGTH,
+                    "{du:?}"
+                );
+            }
+        }
+    });
 }
