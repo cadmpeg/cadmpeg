@@ -333,12 +333,31 @@ fn a_degenerate_curve_at_a_collapsed_side_is_written_as_the_curveless_pole_is() 
     assert_eq!(pole.points, vec![[0.5, 1.0, 0.0]; 2]);
 }
 
+/// The stated pcurve of the point edge leaves the collapsed side, so it is
+/// off its edge and the face's trace replaces it: the edgeuse's trim curve is
+/// the side `v = 1` that collapses to the apex (spec §17.2), from `(1, 1)` to
+/// `(0, 1)`.
 #[test]
-fn a_degenerate_curve_whose_pcurve_leaves_the_collapsed_side_keeps_mains_refusal() {
+fn a_degenerate_curve_whose_pcurve_leaves_the_collapsed_side_takes_the_collapsed_side() {
     let apex = Point3::new(0.5, 1.0, 0.0);
     let point = CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
         DegenerateCurve::try_new(apex).expect("finite point"),
     ));
-    let written = converted(&apex_sheet(Some(&point), [0.0, 0.9]));
-    assert_eq!(written, Err("edge 2 has no curve".to_owned()));
+    let written = converted(&apex_sheet(Some(&point), [0.0, 0.9])).expect("the traced pole");
+    let pole = &written.nurbs_pcurves[written.oriented_edges[2].pcurve.expect("a trim curve").1];
+    let [first, .., last] = pole.points.as_slice() else {
+        panic!("{pole:?}");
+    };
+    for (found, expected) in [(first, [1.0, 1.0]), (last, [0.0, 1.0])] {
+        assert!(
+            (found[0] - expected[0]).abs() <= 1e-9 && (found[1] - expected[1]).abs() <= 1e-9,
+            "{pole:?}"
+        );
+    }
+    assert!(
+        pole.points
+            .iter()
+            .all(|point| (point[1] - 1.0).abs() <= 1e-9),
+        "{pole:?}"
+    );
 }

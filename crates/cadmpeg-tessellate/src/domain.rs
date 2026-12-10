@@ -201,8 +201,9 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
     // strip narrower than the frame's width, bounds no area.
     let mut flat = false;
     for ring in rings {
+        // A ring of one point, the loop of one degenerate edge, bounds no
+        // area and leaves the face its domain, as a vertex loop does.
         if ring.nodes.len() < 2 {
-            flat = true;
             continue;
         }
         match kind_unless_narrow(&ring, frame)? {
