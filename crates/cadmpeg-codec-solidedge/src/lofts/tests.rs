@@ -13,7 +13,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::sketches::sketch_id;
-use crate::test_support::{loft_document, loft_document_with, Member2d, ProfileFrame, LOFT_SET};
+use crate::test_support::loft::{loft_document, loft_document_with, LOFT_SET};
+use crate::test_support::{Member2d, ProfileFrame};
 use crate::SolidEdgeCodec;
 
 /// A section on the plane z = `height` metres, normal +Z.
