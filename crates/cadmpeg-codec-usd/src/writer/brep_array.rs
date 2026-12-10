@@ -105,7 +105,10 @@ impl Writer<'_> {
     /// order, unless an earlier call meshed those of `body`. The bodies
     /// after it hold up to twice the faces exported from the previous
     /// call's bodies, and at most [`AHEAD_FACES`], so that bodies exported
-    /// out of arena order waste little work.
+    /// out of arena order waste little work. The faces of each body that
+    /// its fallback mesh meshes besides those, on carriers other than
+    /// NURBS surfaces, are meshed in the same call under the display
+    /// limits.
     fn mesh_ahead(&mut self, body: &Body) {
         if let Some(faces) = self.ahead.bodies.remove(&body.id) {
             self.ahead.taken += faces;
@@ -129,9 +132,11 @@ impl Writer<'_> {
                 break;
             }
             let faces = records::export_meshed(self.ir, &self.index, next);
+            let fallback = self.fallback_meshed(next, &faces);
             total += faces.len();
             bodies.insert(&next.id, faces.len());
             batches.push((faces, super::brep::pcurve_options(&self.index, next)));
+            batches.push((fallback, super::brep::mesh_options(&self.index, next)));
         }
         let taken = bodies.remove(&body.id).unwrap_or_default();
         self.ahead = Ahead { bodies, taken };
@@ -519,6 +524,29 @@ fn curves<const N: usize>(
         "",
         real_item,
     );
+}
+
+impl<'ir> Writer<'ir> {
+    /// The faces of `body` on carriers other than NURBS surfaces that its
+    /// fallback mesh meshes and its B-rep export, which meshes `exported`,
+    /// does not.
+    fn fallback_meshed(
+        &self,
+        body: &Body,
+        exported: &[&'ir cadmpeg_ir::ids::FaceId],
+    ) -> Vec<&'ir cadmpeg_ir::ids::FaceId> {
+        if !self.tessellations(&body.id).is_empty() {
+            return Vec::new();
+        }
+        let exported: std::collections::HashSet<_> = exported.iter().copied().collect();
+        self.body_faces(body)
+            .into_iter()
+            .filter(|(face, surface)| {
+                surface.and_then(super::nurbs_surface).is_none() && !exported.contains(&face.id)
+            })
+            .map(|(face, _)| &face.id)
+            .collect()
+    }
 }
 
 #[cfg(test)]

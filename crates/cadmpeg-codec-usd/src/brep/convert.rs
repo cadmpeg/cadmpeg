@@ -1792,7 +1792,13 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     }
     let pcurve =
         |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
-    let Ordered { serial, parallel } = Schedule::default().ordered(
+    // The pcurves of one body are a small batch, so they start on the
+    // workers at once.
+    let Ordered { serial, parallel } = Schedule {
+        serial_span: std::time::Duration::ZERO,
+        ..Schedule::default()
+    }
+    .ordered(
         owners.len(),
         &pcurve,
         || Some(()),
