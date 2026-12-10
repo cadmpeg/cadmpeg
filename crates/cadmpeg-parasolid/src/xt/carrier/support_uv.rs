@@ -3522,9 +3522,19 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             }
             // A lane completed against a blend admits its spine's tolerance
             // at the ends; the pcurve states its own departure from the edge
-            // curve, at least the edge tolerance.
-            let fit_tolerance = match candidate.2 {
-                Some(_) => completed_pcurve_departure(
+            // curve and from the edge's vertices, at least the edge tolerance.
+            let end_miss = candidate_endpoints
+                .get(&key)
+                .and_then(Option::as_ref)
+                .map(|ends| {
+                    let along = Point3::distance(ends[0], edge_endpoints[0])
+                        .max(Point3::distance(ends[1], edge_endpoints[1]));
+                    let across = Point3::distance(ends[0], edge_endpoints[1])
+                        .max(Point3::distance(ends[1], edge_endpoints[0]));
+                    along.min(across)
+                });
+            let fit_tolerance = match (candidate.2, end_miss) {
+                (Some(_), Some(end_miss)) => completed_pcurve_departure(
                     &model_index,
                     &key.0,
                     &key.1,
@@ -3533,10 +3543,13 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     geometry_budget,
                 )?
                 .map(|departure| {
-                    (departure + LINEAR_RESOLUTION_MM).max(edge_tolerance.unwrap_or(0.0))
+                    (departure + LINEAR_RESOLUTION_MM)
+                        .max(end_miss)
+                        .max(edge_tolerance.unwrap_or(0.0))
                 })
+                .map(|stated| fit_tolerance.map_or(stated, |raised| raised.min(stated)))
                 .or(fit_tolerance),
-                None => fit_tolerance,
+                _ => fit_tolerance,
             };
             let parameter_range = (super::pcurves::pcurve_parameter_range(&candidate.0)
                 != Some(candidate.1))
