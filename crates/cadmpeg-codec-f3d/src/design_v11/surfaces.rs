@@ -165,7 +165,10 @@ pub(super) fn extend(
         "the extended edges",
     );
     let distance = stored.distance.get() * MM_PER_CM;
-    let limit = Length::new(distance).map(|length| {
+    let limit = (distance > 0.0)
+        .then(|| Length::new(distance))
+        .flatten()
+        .map(|length| {
         ExtendLimit::Distance(source.owned(
             length,
             distance,
