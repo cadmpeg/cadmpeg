@@ -528,8 +528,8 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
     let (current, wanted) = head_bodies_and_states(&bytes);
     let states =
         crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
-    // Each state changes the bodies of at most one state's board; the
-    // first state holds only the bodies it changes.
+    // Each state updates edges of earlier bodies or inserts or deletes a
+    // tool body; the face rows of a body whose edges change stay equal.
     let narrowed = states
         .iter()
         .filter_map(|(_, records)| records.as_ref().ok())
@@ -540,7 +540,7 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
                 .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
         })
         .count();
-    assert_eq!(narrowed + 1, CHANGES.states);
+    assert_eq!(narrowed, CHANGES.states);
 }
 
 /// The wanted states that a read gives, in order, where the sink releases
