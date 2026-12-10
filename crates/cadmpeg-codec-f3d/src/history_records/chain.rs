@@ -1205,6 +1205,26 @@ impl AsmHistoricalTopology {
             || !self.coedge_pcurves.is_empty()
             || !self.curve_axes.is_empty()
     }
+    /// Whether a family of this topology holds `slot`.
+    pub(crate) fn has_slot(&self, slot: i64) -> bool {
+        [
+            &self.bodies,
+            &self.regions,
+            &self.shells,
+            &self.faces,
+            &self.loops,
+            &self.coedges,
+            &self.edges,
+            &self.vertices,
+            &self.points,
+            &self.surfaces,
+            &self.curves,
+            &self.pcurves,
+        ]
+        .into_iter()
+        .any(|family| family.binary_search(&slot).is_ok())
+    }
+
     pub(crate) fn slots(&self) -> BTreeSet<i64> {
         [
             &self.bodies,
@@ -1754,6 +1774,7 @@ impl AsmHistory {
     }
 
     /// Revisions of topology slots.
+    #[cfg(test)]
     pub(crate) fn entity_versions(&self, state: &AsmDeltaState) -> Vec<AsmEntityVersion> {
         let Some(topology) = self.topology(state) else {
             return Vec::new();

@@ -697,6 +697,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let histories = std::slice::from_ref(&history);
     let states = super::super::history_states::history_state_index(&history);
     let mut cache = TouchCache::new();
+    let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
         for (body, expected) in [(1, true), (2, false)] {
             let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
@@ -708,7 +709,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
                     (59, 64),
                     body,
                     &work,
-                    &mut cache,
+                    (&mut cache, &mut revisions),
                 ),
                 expected
             );
@@ -785,6 +786,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let histories = std::slice::from_ref(&history);
     let states = super::super::history_states::history_state_index(&history);
     let mut cache = TouchCache::new();
+    let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
     let initial = work.remaining();
     assert!(!changed_after_with_cache(
@@ -794,7 +796,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         (59, 64),
         2,
         &work,
-        &mut cache,
+        (&mut cache, &mut revisions),
     ));
     let miss = initial - work.remaining();
     let cached = work.remaining();
@@ -805,7 +807,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         (59, 64),
         2,
         &work,
-        &mut cache,
+        (&mut cache, &mut revisions),
     ));
     let hit = cached - work.remaining();
     assert_eq!(hit, history.states().len() + 2);
@@ -817,6 +819,7 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         &history.states()[0],
         1,
         &comparison,
+        &mut Revisions::new(&history),
     ));
     assert_eq!(
         miss - hit,
