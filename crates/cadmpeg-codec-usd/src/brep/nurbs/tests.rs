@@ -95,6 +95,42 @@ fn a_segment_at_the_domain_ends_is_the_curve() {
 }
 
 #[test]
+fn a_segment_to_the_end_of_an_unclamped_domain_keeps_its_points() {
+    let quadratic = Nurbs {
+        degree: 2,
+        knots: vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        points: vec![[0.0, 0.0], [1.0, 2.0], [2.0, -1.0], [3.0, 1.0]],
+        weights: vec![1.0, 2.0, 0.5, 1.5],
+    };
+    let cubic = Nurbs {
+        degree: 3,
+        knots: vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+        points: vec![[0.0, 0.0], [1.0, 2.0], [2.0, -1.0], [3.0, 1.0], [4.0, 0.5]],
+        weights: vec![1.0, 2.0, 0.5, 1.5, 1.0],
+    };
+    for (curve, start, end) in [
+        (&quadratic, 2.0, 4.0),
+        (&quadratic, 2.5, 4.0),
+        (&cubic, 3.0, 5.0),
+        (&cubic, 4.5, 5.0),
+    ] {
+        let segment = curve.segment(start, end).expect("segment");
+        assert_eq!(segment.domain(), Some([start, end]));
+        assert_eq!(
+            segment.knots.len(),
+            segment.points.len() + segment.degree + 1
+        );
+        for step in 0..=20 {
+            let t = start + (end - start) * f64::from(step) / 20.0;
+            assert!(close(
+                curve.point_at(t).expect("curve"),
+                segment.point_at(t).expect("segment")
+            ));
+        }
+    }
+}
+
+#[test]
 fn the_nearest_parameter_finds_a_curve_point() {
     let curve = cubic();
     let target = curve.point_at(0.63).expect("point");
