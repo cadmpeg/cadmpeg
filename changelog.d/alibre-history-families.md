@@ -1,1 +1,1 @@
-Alibre states the new-body output of an initial extrusion, revolution, or loft. Unsupported sketch constraint entities keep their sketch readable. Chamfers retain their distance and angle parameters, edge signatures, and native controls.
+Alibre states the new-body output of an initial extrusion, revolution, loft, or sweep. Unsupported sketch constraint entities keep their sketch readable. Chamfers retain their distance and angle parameters, edge signatures, and native controls.
