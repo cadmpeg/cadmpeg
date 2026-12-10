@@ -109,7 +109,7 @@ macro_rules! topology_arenas {
 
 mod steps;
 
-use steps::{Change, Current, Source, Stepper, Steps, Target};
+use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
 pub(crate) struct Scope {
@@ -1724,6 +1724,7 @@ impl<'r> Reader<'r, '_> {
             .map(EntityRef::id)
             .collect::<HashSet<_>>();
         let records = Current::new(current.records());
+        let native = std::cell::OnceCell::new();
         let mut out = Vec::with_capacity(histories.len());
         for (index, history) in histories.iter().enumerate() {
             let head = heads[index].map(|state| Want {
@@ -1757,6 +1758,13 @@ impl<'r> Reader<'r, '_> {
                 &history.space,
             );
             stepper.set_revision_budget(revision_work.clone());
+            stepper.set_stop(Box::new(CarryStop {
+                ctx: self.ctx,
+                ir: self.ir,
+                fidelity: self.fidelity,
+                native: &native,
+                carried: HashMap::new(),
+            }));
             let read = match reader.read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)? {
                 Ok(read) => read,
                 Err(reason) => {
@@ -2092,22 +2100,8 @@ impl<'r> Reader<'r, '_> {
         if held.is_empty() {
             return Ok(Ok(()));
         }
-        let mut referenced = BTreeSet::new();
-        macro_rules! visit {
-            ($($field:ident $arm:ident),*) => {$(
-                for record in &delta.records.$field {
-                    record.visit_references(self.ctx, &mut |target| {
-                        if held.contains_key(target) {
-                            referenced.insert(target.to_owned());
-                        }
-                        Ok(())
-                    })?;
-                }
-            )*};
-        }
-        topology_arenas!(visit);
         let mut additions = Vec::new();
-        for id in referenced {
+        for id in referenced(self.ctx, &delta.records, &held)? {
             let unknown = held[id.as_str()];
             if let Some(retained) = self.fidelity.retained_record(&id) {
                 if same_bytes(retained, unknown) {
@@ -2215,21 +2209,103 @@ impl<'r, 'c> Carrying<'r, 'c> {
     /// The ids of the document's native unknown records.
     fn native(&mut self) -> &HashSet<&'r str> {
         let ir = self.ir;
-        self.native.get_or_insert_with(|| {
-            ir.native
-                .namespace("f3d")
-                .and_then(|namespace| namespace.arenas().get("unknowns"))
-                .into_iter()
-                .flatten()
-                .map(cadmpeg_ir::native::NativeRecord::id)
-                .collect()
-        })
+        self.native.get_or_insert_with(|| native_ids(ir))
     }
 
     /// The record ids of the document's geometry.
     fn document(&mut self) -> &BTreeSet<&'r str> {
         let ir = self.ir;
         self.document.get_or_insert_with(|| ids(&ir.geometry, None))
+    }
+}
+
+/// The ids of the document's native unknown records.
+fn native_ids(ir: &CadIr) -> HashSet<&str> {
+    ir.native
+        .namespace("f3d")
+        .and_then(|namespace| namespace.arenas().get("unknowns"))
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id)
+        .collect()
+}
+
+/// The ids of `held` that a record of `records` references.
+fn referenced(
+    ctx: &DecodeContext<'_>,
+    records: &Topology,
+    held: &HashMap<&str, &UnknownRecord>,
+) -> Result<BTreeSet<String>, CodecError> {
+    let mut referenced = BTreeSet::new();
+    macro_rules! visit {
+        ($($field:ident $arm:ident),*) => {$(
+            for record in &records.$field {
+                record.visit_references(ctx, &mut |target| {
+                    if held.contains_key(target) {
+                        referenced.insert(target.to_owned());
+                    }
+                    Ok(())
+                })?;
+            }
+        )*};
+    }
+    topology_arenas!(visit);
+    Ok(referenced)
+}
+
+/// The checks of [`Reader::carry`] on the native records that the steps of
+/// one history reference, against the document and against the records
+/// that the earlier steps of the history carry.
+struct CarryStop<'r, 'c> {
+    ctx: &'r DecodeContext<'c>,
+    ir: &'r CadIr,
+    fidelity: &'r SourceFidelity,
+    native: &'r std::cell::OnceCell<HashSet<&'r str>>,
+    /// The first record with each id that an earlier step carries.
+    carried: HashMap<String, UnknownRecord>,
+}
+
+impl StepStop for CarryStop<'_, '_> {
+    fn stops(&mut self, change: &StateDelta, source: &Source) -> bool {
+        let held = source
+            .unknowns
+            .iter()
+            .map(|unknown| (unknown.id().as_str(), unknown))
+            .collect::<HashMap<_, _>>();
+        if held.is_empty() {
+            return false;
+        }
+        let Ok(referenced) = referenced(self.ctx, &change.records, &held) else {
+            return false;
+        };
+        for id in referenced {
+            let unknown = held[id.as_str()];
+            if let Some(retained) = self.fidelity.retained_record(&id) {
+                if same_bytes(retained, unknown) {
+                    continue;
+                }
+                return true;
+            }
+            if self
+                .native
+                .get_or_init(|| native_ids(self.ir))
+                .contains(id.as_str())
+            {
+                return true;
+            }
+            match self.carried.entry(id) {
+                std::collections::hash_map::Entry::Occupied(earlier) => {
+                    let earlier = earlier.get().data();
+                    if !(earlier.is_some() && earlier == unknown.data()) {
+                        return true;
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(unknown.clone());
+                }
+            }
+        }
+        false
     }
 }
 

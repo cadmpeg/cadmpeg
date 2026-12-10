@@ -42,8 +42,8 @@ use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
     omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
-    unresolved, unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks,
-    Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails, Walk,
+    unresolved, unstated, unstated_starts, wants, CarryStop, Chain, Consumed, Entry, History, Kind,
+    Marks, Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -512,10 +512,22 @@ fn read(
     }
 }
 
+/// What a walk checks of the native records of each step, to take no
+/// state after a step that the evaluations stop at.
+struct Stopping<'r, 'c> {
+    ctx: &'r DecodeContext<'c>,
+    ir: &'r CadIr,
+    fidelity: &'r SourceFidelity,
+}
+
 /// The walks of `reads` along the targets of `wants`, whose states keep
 /// the unnamed bodies of the head of each history with one of `owners` and
-/// the bodies of the keys of `consumed` that no item consumes.
+/// the bodies of the keys of `consumed` that no item consumes. With
+/// `stopping`, a walk takes no state after a step that the evaluations
+/// stop at, as the reader's walk does.
+#[allow(clippy::too_many_arguments)]
 fn walks(
+    stopping: Option<&Stopping<'_, '_>>,
     reads: &[Result<HistoryRead, String>],
     histories: &[History<'_>],
     wants: &[Vec<Option<Want>>],
@@ -530,6 +542,7 @@ fn walks(
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
+    let native = std::cell::OnceCell::new();
     reads
         .iter()
         .enumerate()
@@ -544,8 +557,20 @@ fn walks(
                 &names,
                 &histories[at].space,
             );
+            if let Some(stopping) = stopping {
+                stepper.set_stop(Box::new(CarryStop {
+                    ctx: stopping.ctx,
+                    ir: stopping.ir,
+                    fidelity: stopping.fidelity,
+                    native: &native,
+                    carried: std::collections::HashMap::new(),
+                }));
+            }
             stepper.head(fixture.head_records.clone(), 0);
             for (found, records) in &fixture.states {
+                if stopping.is_some() && stepper.done() {
+                    break;
+                }
                 let records = records
                     .as_ref()
                     .map_err(Clone::clone)
@@ -601,6 +626,8 @@ struct Outcome {
     losses: Vec<LossNote>,
     /// The decode context holds a resource refusal after the walk.
     refused: bool,
+    /// The number of steps of each walk.
+    steps: Vec<usize>,
 }
 
 /// The evaluations of the items of `design`, of kinds `kinds`, from the
@@ -626,6 +653,24 @@ fn run(
 
 /// [`run`] in a decode under `policy`.
 fn run_under(
+    policy: &DecodePolicy,
+    design: &Design,
+    kinds: Vec<Kind>,
+    stored: &[Stored],
+    reads: &[Result<HistoryRead, String>],
+    consumed: &[Consumed],
+    fidelity: &SourceFidelity,
+) -> Outcome {
+    run_stopping(
+        true, policy, design, kinds, stored, reads, consumed, fidelity,
+    )
+}
+
+/// [`run_under`], with walks that take each state of `reads` where
+/// `stopping` does not hold.
+#[allow(clippy::too_many_arguments)]
+fn run_stopping(
+    stopping: bool,
     policy: &DecodePolicy,
     design: &Design,
     kinds: Vec<Kind>,
@@ -665,9 +710,25 @@ fn run_under(
         .expect("the current state");
     let held = vec![design.scope.bodies.clone(); histories.len()];
     let owners = history_owners(&held, &current);
+    let stops = Stopping {
+        ctx: &ctx,
+        ir: &design.ir,
+        fidelity,
+    };
     let walks = walks(
-        reads, &histories, &wants, &heads, &owners, consumed, &current,
+        stopping.then_some(&stops),
+        reads,
+        &histories,
+        &wants,
+        &heads,
+        &owners,
+        consumed,
+        &current,
     );
+    let steps = walks
+        .iter()
+        .map(|walk| walk.as_ref().map_or(0, |walk| walk.steps.changes.len()))
+        .collect();
     let chain = Chain {
         entries: &entries,
         planned: &planned,
@@ -719,6 +780,7 @@ fn run_under(
         carried,
         losses,
         refused: ctx.resource_refusal().is_some(),
+        steps,
     }
 }
 
