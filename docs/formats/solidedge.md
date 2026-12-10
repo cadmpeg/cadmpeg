@@ -398,13 +398,9 @@ profile items.
 ### 5.3 Feature profile
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
-`JMCutoutFunction`, `JMRevolvedProtrusionFunction`,
-`JMMultiSweepProtrusionFunction` or `JMBaseTabFunction` stores the identifier
-of its profile as the `u32` 72 bytes after the end of its function name
-(§4.2). For
-`JMMultiSweepProtrusionFunction` that profile is the sweep path, and the
-`u32` 104 bytes after the end of the function name is the identifier of the
-section profile. A feature with function
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction` or
+`JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
+bytes after the end of its function name (§4.2). A feature with function
 `JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
 bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
@@ -437,6 +433,24 @@ Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
 sections.
+
+A feature with function `JMMultiSweepProtrusionFunction` stores two lists of
+profiles. The first list holds the trace curves and the second holds the
+section profiles. A list starts with a 12-byte header: the `u32` `0x80000010`,
+the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
+first list starts 60 bytes after the end of the function name. `n` entries
+follow the header. An entry has 20 bytes: the `u32` identifier of a
+`CLSID_JProfile` object and the 16-byte class identifier of that object. The
+header of the second list follows the last entry of the first list.
+
+The first trace curve is the sweep path. Each further trace curve is a guide
+curve of the sweep. A sweep with a single trace curve and a single section has
+the section identifier 104 bytes after the end of the function name. The
+decoder states each listed profile as a sketch of the feature. It states the
+sweep of the first section along the first trace curve with the further
+trace curves as guides. A list that does not fit in the feature block adds
+`sketch.unread`; a profile that is not a stated sketch adds
+`feature.extent-unread`.
 
 ## 6. Feature extents
 
