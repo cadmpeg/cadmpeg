@@ -23,6 +23,7 @@ pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     scope: &super::states::Scope,
+    marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     for pair in scope.members.windows(2) {
@@ -69,7 +70,7 @@ pub(super) fn resolve(
             continue;
         };
         let mut updated = std::mem::take(picks).into_vec();
-        for pick in &mut updated {
+        for (position, pick) in updated.iter_mut().enumerate() {
             if !matches!(pick.target, PickTarget::Native { .. })
                 || (pick.resolved.is_none()
                     && pick
@@ -81,14 +82,20 @@ pub(super) fn resolve(
                 continue;
             }
             ctx.charge_entities(1, "resolve F3D input face witness")?;
-            resolve_pick(
+            if resolve_pick(
                 pick,
                 state.as_ref().map(ResolvedState::records),
                 &bodies,
                 &ir.tolerances,
                 feature,
                 losses,
-            );
+            ) {
+                marks.push(super::exactness::Mark {
+                    feature: feature.clone(),
+                    field: format!("value.face.picks.value.{position}.resolved"),
+                    exactness: cadmpeg_ir::Exactness::Inferred,
+                });
+            }
         }
         *picks = Members::new(updated).map_err(CodecError::malformed)?;
     }
@@ -176,25 +183,25 @@ fn resolve_pick(
     tolerances: &Tolerances,
     feature: &FeatureId,
     losses: &mut Vec<LossNote>,
-) {
+) -> bool {
     if pick.resolved.is_some() {
         if let Some(state) = state {
             retain_resolved_witness(pick, state, bodies);
         }
-        return;
+        return false;
     }
     let Some(state) = state else {
         losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
             "feature {feature}: the input face witness has no resolved state."
         )));
-        return;
+        return false;
     };
     let Some(witness) = pick
         .witness
         .as_ref()
         .and_then(|witness| witness.surface.as_ref())
     else {
-        return;
+        return false;
     };
     let mut considered = 0usize;
     let mut skipped = 0usize;
@@ -236,7 +243,7 @@ fn resolve_pick(
     }
     if matching == 1 {
         pick.resolved = matched.map(|face| vec![EntityRef::Face(face)]);
-        return;
+        return pick.resolved.is_some();
     }
     let shared = if matching > 1 {
         format!("; {matching} faces share the witness carrier")
@@ -246,6 +253,7 @@ fn resolve_pick(
     losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
         "feature {feature}: {considered} faces of base bodies considered, {skipped} skipped for placement, {matching} matching{shared}."
     )));
+    false
 }
 
 fn same_surface(

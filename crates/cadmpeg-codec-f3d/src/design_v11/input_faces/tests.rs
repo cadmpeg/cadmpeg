@@ -442,10 +442,23 @@ mod validated {
     }
 
     fn resolve_and_validate(stored: Option<bool>) -> (CadIr, Vec<LossNote>, usize) {
+        let (ir, losses, findings, _) = resolve_marked(stored);
+        (ir, losses, findings)
+    }
+
+    fn resolve_marked(
+        stored: Option<bool>,
+    ) -> (
+        CadIr,
+        Vec<LossNote>,
+        usize,
+        Vec<crate::design_v11::exactness::Mark>,
+    ) {
         let (mut ir, scope) = document(stored);
         let mut losses = Vec::new();
+        let mut marks = Vec::new();
         crate::test_support::with_decode_context(|ctx| {
-            resolve(ctx, &mut ir, &scope, &mut losses).unwrap();
+            resolve(ctx, &mut ir, &scope, &mut marks, &mut losses).unwrap();
         });
         let findings = cadmpeg_ir::validate::validate_neutral(&ir)
             .unwrap()
@@ -453,7 +466,18 @@ mod validated {
             .iter()
             .filter(|finding| finding.rule.as_str() == RULE)
             .count();
-        (ir, losses, findings)
+        (ir, losses, findings, marks)
+    }
+
+    #[test]
+    fn a_pick_resolved_by_its_witness_is_marked_inferred() {
+        let (ir, _, _, marks) = resolve_marked(Some(true));
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].feature, ir.design.features[1].id);
+        assert_eq!(marks[0].field, "value.face.picks.value.0.resolved");
+        assert_eq!(marks[0].exactness, cadmpeg_ir::Exactness::Inferred);
+        assert!(resolve_marked(Some(false)).3.is_empty());
+        assert!(resolve_marked(None).3.is_empty());
     }
 
     #[test]

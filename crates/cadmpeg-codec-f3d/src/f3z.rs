@@ -433,6 +433,7 @@ fn finalize_result(
                             &walk,
                             scope,
                             &tails,
+                            &mut projected.marks,
                             &mut body.losses,
                         )
                     });

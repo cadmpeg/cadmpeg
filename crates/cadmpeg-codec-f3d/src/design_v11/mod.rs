@@ -696,7 +696,7 @@ pub(crate) fn project_with_states(
         }
         (Some(root), Some(walk)) => {
             (carried, projected_ends) =
-                states::project(ctx, ir, records, walk, &root, &tails, losses)?;
+                states::project(ctx, ir, records, walk, &root, &tails, &mut marks, losses)?;
             state_picks::resolve(
                 ir,
                 records,

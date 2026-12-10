@@ -154,6 +154,7 @@ pub(crate) fn project(
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
+    marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<UnknownRecord>, usize), CodecError> {
     let arena = DecodeArena::new();
@@ -188,7 +189,7 @@ pub(crate) fn project(
         Ok(()) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            super::input_faces::resolve(ctx, ir, scope, losses)?;
+            super::input_faces::resolve(ctx, ir, scope, marks, losses)?;
             Ok((carried, projected_ends))
         }
         Err(reason) => {
