@@ -1545,15 +1545,22 @@ impl ExportPlan {
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
     pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        let errors: Vec<_> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.severity >= Severity::Error)
-            .collect();
+        let errors = error_findings(report);
         if errors.is_empty() {
             return errors;
         }
         let locator = FindingLocator::new(ir, errors.iter().copied());
+        self.carried_located(&locator, errors)
+    }
+
+    /// The findings of `errors` that this payload carries, located by
+    /// `locator`, which indexes at least their ids
+    /// ([`Self::carried_errors`]).
+    fn carried_located<'r>(
+        &self,
+        locator: &FindingLocator<'_, 'r>,
+        errors: Vec<&'r Finding>,
+    ) -> Vec<&'r Finding> {
         errors
             .into_iter()
             .filter(|finding| {
@@ -1571,8 +1578,12 @@ impl ExportPlan {
     /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let carried = self.carried_errors(ir, report);
-        let locator = FindingLocator::new(ir, carried.iter().copied());
+        let errors = error_findings(report);
+        if errors.is_empty() {
+            return;
+        }
+        let locator = FindingLocator::new(ir, errors.iter().copied());
+        let carried = self.carried_located(&locator, errors);
         let notes: Vec<LossNote> = carried
             .iter()
             .map(|finding| {
@@ -2210,6 +2221,15 @@ fn drop_records_past_the_bounds(
         ));
     }
     Ok(losses)
+}
+
+/// The findings of `report` at or above [`Severity::Error`], in report order.
+fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
+    report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity >= Severity::Error)
+        .collect()
 }
 
 #[cfg(test)]

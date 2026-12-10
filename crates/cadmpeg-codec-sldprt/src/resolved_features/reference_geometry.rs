@@ -2216,6 +2216,7 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
     const UNIT_TOLERANCE: f64 = 1e-9;
     const ORIGIN_ZERO_TOLERANCE_MM: f64 = 1e-9;
     const DIRECTION_ZERO_TOLERANCE: f64 = 1e-12;
+    const PARAMETER_TOLERANCE: f64 = 1e-9;
 
     let scalar = |bytes: &[u8], offset: usize| {
         let value = View::f64_le_at(bytes, offset)?;
@@ -2224,8 +2225,8 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
     let candidate = |bytes: &[u8]| {
         let first = Vector3::new(scalar(bytes, 0)?, scalar(bytes, 8)?, scalar(bytes, 16)?);
         let second = Vector3::new(scalar(bytes, 24)?, scalar(bytes, 32)?, scalar(bytes, 40)?);
-        let _first_parameter = scalar(bytes, 48)?;
-        let _second_parameter = scalar(bytes, 56)?;
+        let first_parameter = scalar(bytes, 48)?;
+        let second_parameter = scalar(bytes, 56)?;
         let stored_direction =
             Vector3::new(scalar(bytes, 64)?, scalar(bytes, 72)?, scalar(bytes, 80)?);
         let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
@@ -2252,6 +2253,11 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         if aligned < 1.0 - UNIT_TOLERANCE {
             return None;
         }
+        // The two parameters are the line coordinates of the two end points along the stored
+        // direction, so the end-point separation equals their difference. A window that
+        // starts on a neighbouring scalar of a frame reads shifted values and fails this.
+        let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
+            <= PARAMETER_TOLERANCE;
         let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
         let origin = Point3::new(
             (first.x - projection * direction.x) * NATIVE_TO_IR,
@@ -2261,23 +2267,33 @@ fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
         let canonical_zero =
             |value: f64, tolerance: f64| if value.abs() <= tolerance { 0.0 } else { value };
         Some((
-            Point3::new(
-                canonical_zero(origin.x, ORIGIN_ZERO_TOLERANCE_MM),
-                canonical_zero(origin.y, ORIGIN_ZERO_TOLERANCE_MM),
-                canonical_zero(origin.z, ORIGIN_ZERO_TOLERANCE_MM),
+            (
+                Point3::new(
+                    canonical_zero(origin.x, ORIGIN_ZERO_TOLERANCE_MM),
+                    canonical_zero(origin.y, ORIGIN_ZERO_TOLERANCE_MM),
+                    canonical_zero(origin.z, ORIGIN_ZERO_TOLERANCE_MM),
+                ),
+                Vector3::new(
+                    canonical_zero(direction.x, DIRECTION_ZERO_TOLERANCE),
+                    canonical_zero(direction.y, DIRECTION_ZERO_TOLERANCE),
+                    canonical_zero(direction.z, DIRECTION_ZERO_TOLERANCE),
+                ),
             ),
-            Vector3::new(
-                canonical_zero(direction.x, DIRECTION_ZERO_TOLERANCE),
-                canonical_zero(direction.y, DIRECTION_ZERO_TOLERANCE),
-                canonical_zero(direction.z, DIRECTION_ZERO_TOLERANCE),
-            ),
+            parametrized,
         ))
     };
+    let candidates = payload
+        .windows(88)
+        .filter_map(candidate)
+        .collect::<Vec<_>>();
+    // Overlapping windows over the zeros of an axis along a coordinate direction can read a
+    // second, shifted frame. Prefer the frames whose parameters agree with their end points.
+    let preferred = candidates.iter().any(|(_, parametrized)| *parametrized);
     let mut unique = None;
-    for bytes in payload.windows(88) {
-        let Some(frame) = candidate(bytes) else {
+    for (frame, parametrized) in candidates {
+        if preferred && !parametrized {
             continue;
-        };
+        }
         match unique {
             Some(existing)
                 if reference_axis_frame_key(&existing) != reference_axis_frame_key(&frame) =>

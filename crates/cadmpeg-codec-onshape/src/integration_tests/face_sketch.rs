@@ -258,6 +258,36 @@ fn face_sketch_places_cap_face_and_tilted_face_from_the_stored_matrix() {
     }
 }
 
+// The stored matrix normal is the attachment sense. The rollback face orientation does not
+// change it, and a normal opposite to the surface normal is kept.
+#[test]
+fn face_sketch_attachment_sense_is_the_stored_normal_for_each_face_orientation() {
+    let up = json!([
+        0.0, -1.0, 0.0, 0.02, 1.0, 0.0, 0.0, 0.03, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
+    ]);
+    let down = json!([
+        1.0, 0.0, 0.0, 0.02, 0.0, -1.0, 0.0, 0.03, 0.0, 0.0, -1.0, 0.005, 0.0, 0.0, 0.0, 1.0
+    ]);
+    for orientation in [true, false] {
+        for (matrix, x_axis, z) in [(&up, [0.0, 1.0, 0.0], 1.0), (&down, [1.0, 0.0, 0.0], -1.0)] {
+            let bytes = face_sketch_bundle([0.0, 0.0, 1.0], orientation);
+            let (model, report) = read(&with_sketch_matrix(bytes, matrix)).unwrap();
+            assert_eq!(
+                design_kinds(&model),
+                ["sketch", "extrude", "sketch"],
+                "orientation={orientation} z={z}: {:?}",
+                report.losses()
+            );
+            assert_frame(
+                &sketch_frame(&model),
+                [20.0, 30.0, 5.0],
+                [0.0, 0.0, z],
+                x_axis,
+            );
+        }
+    }
+}
+
 #[test]
 fn face_sketch_matrix_with_missing_or_non_finite_entries_keeps_the_sketch_native() {
     let element = |index: usize, value: Value| {
