@@ -1855,6 +1855,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.tolerant_edges_without_curve += source.stats.tolerant_edges_without_curve;
     target.stats.ambiguous_pcurve_parameters += source.stats.ambiguous_pcurve_parameters;
     target.stats.marker_conflict_edges += source.stats.marker_conflict_edges;
+    target.stats.wrapper_contained_ranges += source.stats.wrapper_contained_ranges;
     target.stats.off_surface_nurbs_pcurves += source.stats.off_surface_nurbs_pcurves;
     target
         .stats
@@ -3780,6 +3781,16 @@ pub(crate) fn brep_losses(
              curve attribute disagree on orientation.",
             s.marker_conflict_edges
         )));
+    }
+    if s.wrapper_contained_ranges > 0 {
+        losses.push(
+            SldprtLossCode::GeometryWrapperRangeContainedAssumed.note(format!(
+            "{} edge(s) on a bounded-curve wrapper whose range ends match the edge vertices in \
+             neither order take the range and direction of the part of the curve between their \
+             vertices that the wrapper range holds.",
+            s.wrapper_contained_ranges
+        )),
+        );
     }
     if s.ambiguous_pcurve_parameters > 0 {
         losses.push(SldprtLossCode::GeometryPcurveAmbiguous.note(format!(
