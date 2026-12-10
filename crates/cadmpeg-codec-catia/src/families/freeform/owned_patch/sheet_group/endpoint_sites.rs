@@ -328,6 +328,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plane_refit_requires_an_independent_body_local_shared_edge_witness() {
+        use super::super::super::{line_pcurve, Use};
+        use cadmpeg_ir::geometry::{
+            analytic::PlaneSurface, nurbs::NurbsCurve, SolvedSurfaceGeometry,
+        };
+        use cadmpeg_ir::math::Vector3;
+        let patch = |face, body, edge, point: Point3| {
+            let end = Point3::new(point.x + 1.0, point.y, point.z);
+            Patch {
+                face,
+                body,
+                forward: true,
+                sense_inferred: false,
+                surface_fit: None,
+                recovery: SheetBoundaryRecovery::default(),
+                priority: 0,
+                inner_starts: vec![],
+                surface: SolvedSurfaceGeometry::Plane(
+                    PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("plane"),
+                ),
+                sides: vec![Use {
+                    edge,
+                    vertices: [(7, point), (8, end)],
+                    curve: NurbsCurve::from_lanes(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        vec![point, end],
+                        None,
+                        false,
+                    )
+                    .expect("edge"),
+                    pcurve: line_pcurve([0.0, 1.0], [[point.x, point.y], [end.x, end.y]])
+                        .expect("pcurve"),
+                    forward: true,
+                    inferred_accuracy: None,
+                    lift_error_mm: 0.0,
+                }],
+            }
+        };
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let station = Point3::new(0.003, 0.0, 0.0);
+        let source = || patch(1, (0, 10), 5, origin);
+        let peer = || patch(2, (0, 10), 5, station);
+        let mut sites = EndpointSites::default();
+        sites.record((0, 10), 1, (7, 5, station, true, false));
+        assert!(sites
+            .plane_refit_sites(std::slice::from_ref(&source()))
+            .is_empty());
+        assert_eq!(
+            sites.plane_refit_sites(&[source(), peer()]),
+            BTreeMap::from([(1, BTreeMap::from([(7, station)]))])
+        );
+        for unrelated in [
+            patch(2, (0, 20), 5, station),
+            patch(2, (0, 10), 6, station),
+            patch(1, (0, 10), 5, station),
+            patch(2, (0, 10), 5, Point3::new(0.02, 0.0, 0.0)),
+        ] {
+            assert!(sites.plane_refit_sites(&[source(), unrelated]).is_empty());
+        }
+        let mut nonprimary = EndpointSites::default();
+        nonprimary.record((0, 10), 1, (7, 5, station, false, false));
+        assert!(nonprimary.plane_refit_sites(&[source(), peer()]).is_empty());
+        let mut conflicting = EndpointSites::default();
+        for dx in [-0.75 * ANCHOR_AGREEMENT_MM, 0.75 * ANCHOR_AGREEMENT_MM] {
+            conflicting.record(
+                (0, 10),
+                1,
+                (7, 5, Point3::new(station.x + dx, 0.0, 0.0), true, false),
+            );
+        }
+        assert!(conflicting
+            .plane_refit_sites(&[source(), peer()])
+            .values()
+            .all(BTreeMap::is_empty));
+    }
+
+    #[test]
     fn boundary_station_requires_one_face_and_two_edges() {
         let point = Point3::new(0.0015, 0.0, 0.0);
         let mut sites = vec![
