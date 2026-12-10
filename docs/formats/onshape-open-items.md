@@ -204,3 +204,15 @@ Question: Do centered patterns store per-side or total counts and extents?
 Known: Linear and circular patterns store `isCentered`, `instanceCount` and a distance or angle. A second linear run stores the corresponding `Two` controls.
 
 Need: Save a five-instance pattern with centering disabled and enabled. Compare the parameter rows and instance placements. Repeat with a circular pattern and a second linear direction.
+
+## ONSHAPE-043 — Sketch text metrics and baseline
+
+Question: What units and glyph metric does `ascent` use, which sense does the baseline vector have, and how does `fontName` identify a font?
+
+Known: `BTMSketchTextEntity-1761` stores string fields `text` and `fontName`, numeric fields `baselineStartX`, `baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`, and common entity fields `entityId`, `isConstruction`, `parameters` and `controlBoxIds`. Sketch coordinates use metres. The IR text height is cap height.
+
+Need: Create text with flat capital letters and ascenders. Change its font, height and rotation separately. Compare the baseline fields and `ascent` with the glyph outlines and the selected font.
+
+Conflict: Font ascent and cap height can differ.
+
+Note: The decoder reads ascent in metres as cap height, the baseline vector in the text advance direction, and the font name as the IR font identifier. It charges `sketch.text-assumed`.
