@@ -1532,3 +1532,29 @@ fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() 
         assert!(unread.contains("the factors of a scale"), "{unread}");
     }
 }
+
+#[test]
+fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9"/><Revolve Name="Turn" Type="Revolve" id="10"/></Keywords>"#,
+        &[("moExtrusion_c", "Boss", 9), ("moRevolution_c", "Turn", 10)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let (timeline, _, typed) = typed_timeline(&ir, &native);
+    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss").definition.operation else {
+        panic!("extrude")
+    };
+    assert_eq!(extrude.output.body, Some(BodyForm::Solid));
+    let feature = timeline_feature(&timeline, "Turn");
+    let Operation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("revolve")
+    };
+    assert_eq!(revolve.output.body, Some(BodyForm::Solid));
+    assert_eq!(revolve.output.boolean, None);
+    assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
+}
