@@ -370,54 +370,52 @@ impl ItemBudget<'_> {
     }
 
     /// The column of the canal of blend `blend` under `placement` at spine
-    /// parameter `t`. A column this slice computed before is returned again
-    /// and charges the work it charged, when the slice can pay that work;
-    /// otherwise `compute` runs again.
-    pub(crate) fn canal_column(
+    /// parameter `t` that this slice kept, charging the work it charged.
+    /// `None`, charging nothing, when the slice kept no such column or
+    /// cannot pay that work: the column is then computed again.
+    pub(crate) fn known_canal_column(
         &self,
         ctx: &DecodeContext<'_>,
         (blend, placement): (usize, Placement),
         t: f64,
-        compute: impl FnOnce() -> Measure<CanalColumn>,
-    ) -> Measure<CanalColumn> {
-        let canal = self
-            .columns
-            .borrow()
+    ) -> Option<CanalColumn> {
+        let reused = self.columns.borrow();
+        let canal = reused
+            .canals
+            .iter()
+            .position(|known| *known == (blend, placement))?;
+        let (column, units) = reused.columns.get(&(canal, t.to_bits())).copied()?;
+        drop(reused);
+        self.repay(ctx, units).then_some(column)
+    }
+
+    /// Keep `column`, the column of the canal of blend `blend` under
+    /// `placement` at spine parameter `t`, whose computation charged
+    /// `units` as [`Self::charged`] records them.
+    pub(crate) fn keep_canal_column(
+        &self,
+        (blend, placement): (usize, Placement),
+        t: f64,
+        column: CanalColumn,
+        units: usize,
+    ) {
+        let mut reused = self.columns.borrow_mut();
+        let known = reused
             .canals
             .iter()
             .position(|known| *known == (blend, placement));
+        let canal = known.or_else(|| {
+            (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
+                reused.canals.push((blend, placement));
+                reused.canals.len() - 1
+            })
+        });
         if let Some(canal) = canal {
-            let known = self
-                .columns
-                .borrow()
-                .columns
-                .get(&(canal, t.to_bits()))
-                .copied();
-            if let Some((column, units)) = known {
-                if self.repay(ctx, units) {
-                    return Ok(column);
-                }
+            if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                reused.columns.clear();
             }
+            reused.columns.insert((canal, t.to_bits()), (column, units));
         }
-        let (result, units) = self.charged(ctx, compute);
-        if let (Ok(column), Some(units)) = (&result, units) {
-            let mut reused = self.columns.borrow_mut();
-            let canal = canal.or_else(|| {
-                (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
-                    reused.canals.push((blend, placement));
-                    reused.canals.len() - 1
-                })
-            });
-            if let Some(canal) = canal {
-                if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
-                    reused.columns.clear();
-                }
-                reused
-                    .columns
-                    .insert((canal, t.to_bits()), (*column, units));
-            }
-        }
-        result
     }
 
     /// Run `compute` under this slice, with the work units it charged when
