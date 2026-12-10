@@ -569,6 +569,90 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
     assert_eq!(String::from_utf8(solid.parameter_text()).unwrap(), expected);
 }
 
+/// `PROP1` and `PROP2` follow the Global minimum resolution that the written
+/// file states: control points within it of one plane define that plane, and
+/// ends closer than it coincide; ends exactly that far apart do not.
+#[test]
+fn type_126_claims_follow_the_written_minimum_resolution() {
+    let resolution = 0.1;
+    let cases = [
+        (
+            "planar-within-resolution",
+            Point3::new(2.0, 1.0, 0.05),
+            [1, 0],
+        ),
+        (
+            "closed-within-resolution",
+            Point3::new(0.05, 0.0, 0.0),
+            [1, 1],
+        ),
+        ("ends-at-the-resolution", Point3::new(0.1, 0.0, 0.0), [1, 0]),
+    ];
+    for (name, last, expected) in cases {
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+                last,
+            ],
+            None,
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut ir = CadIr::empty();
+        ir.tolerances.linear =
+            cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar"),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            source_object: None,
+        });
+        let plan = IgesCodec
+            .plan(
+                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                    IgesVersion::V5_3.descriptor().id.as_str(),
+                )),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut written = Vec::new();
+        plan.write_to(&mut written)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let decoded = IgesCodec
+            .decode(&mut Cursor::new(written), &DecodeOptions::default())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(
+            decoded.ir().tolerances.linear.get(),
+            resolution,
+            "{name}: Global minimum resolution"
+        );
+        let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+            .iter()
+            .find(|record| {
+                record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)
+            })
+            .unwrap_or_else(|| panic!("{name}: missing Type 126 entity"));
+        let parameters = crate::test_support::native_parameters(&decoded, entity);
+        let parameters = parameters.as_array().unwrap();
+        for (index, expected_value) in expected.into_iter().enumerate() {
+            assert_eq!(
+                parameters[index + 3]["value"]["value"].as_i64(),
+                Some(expected_value),
+                "{name}: Type 126 property {}",
+                index + 1
+            );
+        }
+        assert!(
+            decoded.report().losses.is_empty(),
+            "{name}: {:?}",
+            decoded.report().losses
+        );
+    }
+}
+
 #[test]
 fn encode_nurbs_declares_actual_planarity_and_closedness() {
     let cases = [
@@ -638,6 +722,40 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
             [0, 1, 1, 0],
         ),
         (
+            "planar-within-resolution",
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(2.0, 1.0, 0.001),
+                ],
+                None,
+                false,
+            )
+            .expect("valid planar-within-resolution NURBS"),
+            [1, 0, 1, 0],
+        ),
+        (
+            "closed-within-resolution",
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.001, 0.0, 0.0),
+                ],
+                None,
+                false,
+            )
+            .expect("valid closed-within-resolution NURBS"),
+            [1, 1, 1, 0],
+        ),
+        (
             "equal-weight-rational",
             NurbsCurve::from_lanes(
                 1,
@@ -677,8 +795,8 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
                 record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)
             })
             .unwrap_or_else(|| panic!("{name}: missing Type 126 entity"));
-        let fields = entity.fields().unwrap();
-        let parameters = fields["parameters"].as_array().unwrap();
+        let parameters = crate::test_support::native_parameters(&decoded, entity);
+        let parameters = parameters.as_array().unwrap();
         for (index, expected_value) in expected.into_iter().enumerate() {
             assert_eq!(
                 parameters[index + 3]["value"]["value"].as_i64(),

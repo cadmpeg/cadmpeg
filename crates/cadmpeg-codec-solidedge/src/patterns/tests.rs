@@ -75,12 +75,7 @@ fn pattern(result: &DecodeResult) -> &Pattern {
 }
 
 fn unresolved(result: &DecodeResult) -> bool {
-    operation(result)
-        == &FeatureOperation::Unresolved {
-            family: OperationFamily::Pattern,
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-        }
+    operation(result) == &FeatureOperation::unresolved(OperationFamily::Pattern)
 }
 
 fn near(a: f64, b: f64) -> bool {

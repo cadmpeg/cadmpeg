@@ -4,6 +4,7 @@
 use std::fmt::Debug;
 
 use super::context::DecodeContext;
+use super::fork::ForkAccount;
 
 /// A destination that receives the canonical JSON a decode renders of the
 /// document it returns, so that a caller who writes that document writes
@@ -31,6 +32,10 @@ impl<'a> DecodeContext<'a> {
     /// The spool that receives the canonical JSON of the decoded document.
     #[must_use]
     pub fn spool(&self) -> Option<&'a dyn Spool> {
+        if self.spool.is_none() {
+            self.budget
+                .abandon_fork_if(ForkAccount::spool, "spool decoded document");
+        }
         self.spool
     }
 }

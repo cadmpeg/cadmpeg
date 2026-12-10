@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod spatial;
+
 use super::face_property_is_admitted;
 use crate::feature::{
     PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, FACE_COLLECTION_TYPE,
@@ -471,3 +473,171 @@ fn native_validation_checks_point_tail_save_version() -> TestResult {
 }
 
 mod non_geometric;
+
+fn presentation_findings(data: &super::NativeData) -> Vec<String> {
+    let raw_records = data
+        .records
+        .iter()
+        .map(|record| {
+            (
+                (record.token.as_str(), record.ordinal),
+                record.type_id.as_str(),
+            )
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut findings = Vec::new();
+    super::validate_presentation(
+        &cadmpeg_ir::document::CadIr::empty(),
+        data,
+        &raw_records,
+        &mut findings,
+    );
+    findings
+        .into_iter()
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn compact_presentation_references_count_stored_records() -> TestResult {
+    // Stored records at block ordinals 0, 3, and 7; the collection is at 7.
+    for (version, references, unresolved) in [
+        (10_u8, [1_u32, 2], 0_usize),
+        (13, [2, 3], 0),
+        (10, [2, 4], 1),
+        (16, [1, 2], 1),
+    ] {
+        let mut data = empty_data();
+        for (ordinal, type_id) in [
+            (0_u32, "11111111111111111111111111111111"),
+            (3, "22222222222222222222222222222222"),
+            (7, "0786eb48d2110c076000f99ac5361ab0"),
+        ] {
+            data.records.push(json::from_value(cadmpeg_core::json!({
+                "id": format!("inventor:rse:record#graphics-{ordinal}"),
+                "token": "graphics", "ordinal": ordinal, "selector": 0, "type_index": 0,
+                "type_id": type_id,
+                "payload_offset": 0, "payload_len": 0, "payload_sha256": "",
+                "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": ""
+            }))?);
+        }
+        data.pm_graphics_style_collections
+            .push(json::from_value(cadmpeg_core::json!({
+                "id": "inventor:presentation:graphics-style-collection#graphics-7",
+                "segment_token": "graphics", "record_ordinal": 7,
+                "segment_version_major": version,
+                "style_references": references,
+                "style_reference_qualifiers": [false, false],
+                "list_metadata": [2, 0]
+            }))?);
+        let findings = presentation_findings(&data);
+        assert_eq!(
+            findings.len(),
+            unresolved,
+            "{version} {references:?}: {findings:?}"
+        );
+    }
+    Ok(())
+}
+
+fn segment_meta(token: &str, segment_id: &str, major: u8) -> crate::native::SegmentMetaRecord {
+    crate::native::SegmentMetaRecord {
+        id: format!("inventor:rse:segment-meta#{token}"),
+        token: token.to_owned(),
+        version: 8,
+        kind: "am_dc".to_owned(),
+        display_name: String::new(),
+        segment_id: segment_id.to_owned(),
+        header_values: [0, 0, 0, 0, 0x0302, u16::from(major), 0, 0],
+        state_words: [0; 3],
+        created: String::new(),
+        modified: String::new(),
+        body_form: 1,
+        expanded_body_len: 0,
+        expanded_body_sha256: String::new(),
+        table_prefix: [0; 7],
+        block_count: 0,
+        type_count: 0,
+        terminal_id: String::new(),
+    }
+}
+
+fn registry_entry(ordinal: u32, segment_id: &str) -> crate::native::SegmentRegistryRecord {
+    crate::native::SegmentRegistryRecord {
+        id: format!("inventor:rse:registry-entry#{ordinal}"),
+        ordinal,
+        display_name: String::new(),
+        segment_id: segment_id.to_owned(),
+        revision_id: String::new(),
+        type_name: String::new(),
+        object_count: 0,
+        node_count: 0,
+    }
+}
+
+#[test]
+fn segment_majors_come_from_metadata_that_joins_one_registry_entry() {
+    let mut data = empty_data();
+    data.metadata = vec![
+        segment_meta("old", "a", 15),
+        segment_meta("current", "b", 31),
+        segment_meta("twice", "c", 14),
+        segment_meta("absent", "d", 13),
+    ];
+    data.registry = vec![
+        registry_entry(0, "a"),
+        registry_entry(1, "b"),
+        registry_entry(2, "c"),
+        registry_entry(3, "c"),
+    ];
+    let majors = super::segment_majors(&data);
+    assert_eq!(majors.len(), 2);
+    assert_eq!(majors.get("old"), Some(&15));
+    assert_eq!(majors.get("current"), Some(&31));
+}
+
+#[test]
+fn a_record_type_resolves_by_its_paged_index() -> TestResult {
+    let record = |type_index: u32, type_id: &str| {
+        json::from_value::<crate::native::RseRecordRecord>(cadmpeg_core::json!({
+            "id": "inventor:rse:record#segment-1", "token": "segment", "ordinal": 1,
+            "selector": 0x20c, "type_index": type_index, "type_id": type_id,
+            "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
+            "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
+        }))
+    };
+    let meta = |index: u32, type_id: &str| crate::native::MetaTypeRecord {
+        id: format!("inventor:rse:meta-type#segment-{index}"),
+        token: "segment".into(),
+        index,
+        type_id: type_id.into(),
+        fields: [(0, 0); 2],
+    };
+    let count = |data: &super::NativeData, message: &str| {
+        let mut findings = Vec::new();
+        super::validate_segments(data, &mut findings);
+        findings
+            .iter()
+            .filter(|finding| finding.message.contains(message))
+            .count()
+    };
+    let unresolved = "does not resolve in its metadata table";
+    let unfollowed = "type index does not follow its selector";
+    let mut data = empty_data();
+    data.meta_types = (0..300)
+        .map(|index| match index {
+            12 => meta(index, "low"),
+            268 => meta(index, "paged"),
+            _ => meta(index, "other"),
+        })
+        .collect();
+    data.records = vec![record(268, "paged")?];
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
+    data.records = vec![record(268, "low")?];
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (1, 0));
+    data.records = vec![record(12, "low")?];
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 1));
+    data.meta_types.truncate(268);
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
+    Ok(())
+}

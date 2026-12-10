@@ -76,6 +76,8 @@ Decode refusals report `strict_decode_rejected` at stage `decode`; write refusal
 
 `convert` decodes only as deeply as the output requires: STEP, IGES, and Rhino outputs decode geometry and skip design intent. Pass `--full-decode` (or any `--reject-lossy` flag) to decode the full source.
 
+`convert` checks the document before it writes, but runs only the measurement findings that can be errors (declared-quantity comparisons). Pass `--geometry-findings` to add the orientation, order and closure findings that `cadmpeg check` reports; they are warnings and change neither the output nor the exit status.
+
 ## Inspect, dump, and check
 
 Inspect a container without decoding its model:
@@ -165,7 +167,7 @@ cadmpeg diff part.step part_rt.step --geometry
 cadmpeg diff part.step part_rt.step --geometry --tsv
 ```
 
-Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
+Area, volume, centroid, bounding box, shell closure, and orientation compare within combined value errors and a relative floor (`--geometry-tolerance REL`, default `1e-9`). Verdicts are `agree`, `disagree`, or `inconclusive` (`disagree` and `inconclusive` exit `1`). `--tsv` prints one row per value; `--json` attaches a `geometry` section. Bodies that no geometric match pairs then pair by signature (kind, counts and faces per surface kind); the text marks such a pair `(signature)`, the TSV adds a `signature_pair` row, and the JSON pair has `pairing` `signature`. Matching runs within a pair allowance scaled by `--limits`. See [docs/measurement.md][measurement].
 
 ## Measure models
 

@@ -13,6 +13,7 @@ use std::rc::Rc;
 use crate::CodecError;
 
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+use super::fork::{ForkAccount, POOLED};
 use super::policy::{
     DecodePolicy, DECOMPRESSED_TOTAL_BASE, DECOMPRESSED_TOTAL_PER_INPUT_BYTE, RETAINED_BASE,
     RETAINED_PER_INPUT_BYTE,
@@ -32,6 +33,8 @@ pub(super) struct DecodeBudget {
     /// What XML parses left unread, one note per operation and cause.
     xml_notes: RefCell<Vec<XmlNote>>,
     pub(super) trace: RefCell<Option<Vec<super::transaction::Event>>>,
+    /// The pool account of a forked context.
+    pub(super) fork: Option<Rc<ForkAccount>>,
 }
 
 impl DecodeBudget {
@@ -140,7 +143,76 @@ impl DecodeBudget {
             fuse: Cell::new(None),
             xml_notes: RefCell::new(Vec::new()),
             trace: RefCell::new(None),
+            fork: None,
         }
+    }
+
+    /// The counters of the pooled dimensions.
+    pub(super) fn pooled(&self) -> [u64; 3] {
+        [
+            self.decompressed.get(),
+            self.retained.get(),
+            self.entities.get(),
+        ]
+    }
+
+    /// What the pooled dimensions can still charge: the decompressed bytes
+    /// under the total ceiling, which bounds every decompressed charge, the
+    /// retained bytes under their allowance, and the entities.
+    pub(super) fn headroom(&self) -> [u64; 3] {
+        let [decompressed, retained, entities] = self.pooled();
+        [
+            (
+                self.policy.limits.max_decompressed_bytes_total,
+                decompressed,
+            ),
+            (self.retained_allowance(), retained),
+            (self.policy.limits.max_entities, entities),
+        ]
+        .map(|(limit, used)| {
+            let Some(left) = limit.checked_sub(used) else {
+                return 0;
+            };
+            left
+        })
+    }
+
+    /// Draws `amount` of `dimension` from the pool of a forked context.
+    /// A fork that cannot draw it is fused and does not commit.
+    fn draw(&self, dimension: ResourceDimension, amount: u64) -> Result<(), ResourceLimit> {
+        match &self.fork {
+            Some(fork) if !fork.draw(dimension, amount) => {
+                Err(self.refuse_resource(ForkAccount::refusal(dimension, amount)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Draws the growth of the pooled counters from `before` to `after`.
+    pub(super) fn draw_growth(&self, before: [u64; 3], after: [u64; 3]) -> bool {
+        POOLED
+            .into_iter()
+            .zip(before.into_iter().zip(after))
+            .all(|(dimension, (before, after))| {
+                after
+                    .checked_sub(before)
+                    .is_some_and(|growth| self.draw(dimension, growth).is_ok())
+            })
+    }
+
+    /// Fuses a forked context whose session has what `held` reads from the
+    /// fork's account and the fork lacks. Returns the refusal, or `None`
+    /// outside a fork or where the session lacks it too.
+    pub(super) fn abandon_fork_if(
+        &self,
+        held: impl FnOnce(&ForkAccount) -> bool,
+        operation: &'static str,
+    ) -> Option<ResourceLimit> {
+        let fork = self.fork.as_ref().filter(|fork| held(fork))?;
+        fork.abandon();
+        let mut refusal = ForkAccount::refusal(ResourceDimension::InputBytes, 0);
+        refusal.operation = operation;
+        Some(self.refuse_resource(refusal))
     }
 
     pub(super) fn fused(&self) -> Option<ResourceLimit> {
@@ -266,6 +338,7 @@ impl DecodeBudget {
                 operation,
             ));
         }
+        self.draw(dimension, amount)?;
         used.set(before + amount);
         #[cfg(feature = "test-support")]
         super::test_support::record_charge(dimension, operation, amount);
@@ -443,9 +516,29 @@ impl DecodeBudget {
         if let Some(limit) = refusal {
             return Err(limit);
         }
+        self.draw(ResourceDimension::RetainedBytes, bytes)?;
+        self.draw(ResourceDimension::Entities, entities)?;
         self.retained.set(retained + bytes);
         self.entities.set(entity_count + entities);
         Ok(())
+    }
+
+    /// The nesting levels [`Self::enter_nested`] admits below the current
+    /// depth before it refuses, without charging any: none once the budget
+    /// is fused.
+    pub(super) fn nesting_headroom(&self) -> u64 {
+        if self.fuse.get().is_some() {
+            return 0;
+        }
+        let Some(headroom) = self
+            .policy
+            .limits
+            .max_recursion_depth
+            .checked_sub(self.recursion_depth.get())
+        else {
+            return 0;
+        };
+        headroom
     }
 
     pub(super) fn enter_nested(

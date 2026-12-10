@@ -19,10 +19,11 @@ pub(crate) const HOLE_TAP_CLEARANCE: u32 = 1;
 /// consecutive ordinals. Each operand is bound to its scope reference entry.
 /// A further face operand, or a direct persistent face selection on a carrier
 /// that sketch points do not place, can name an extent face, so it refuses the
-/// form.
+/// form. The test leaves out the face operand at the record `skipped`.
 pub(crate) fn hole_start_faces_only(
     scope: &DesignParameterScope,
     face_operands: &[DesignFaceOperand],
+    skipped: Option<u32>,
 ) -> Option<bool> {
     use crate::records::recipes::ConstructionRecipeKind;
     let stream = native_stream(&scope.id)?;
@@ -36,6 +37,7 @@ pub(crate) fn hole_start_faces_only(
         .filter(|operand| {
             native_stream(&operand.id) == Some(stream)
                 && operand.scope_record_index == scope.record_index
+                && Some(operand.record_index()) != skipped
         })
         .collect();
     faces.sort_by_key(|operand| operand.scope_reference_ordinal);

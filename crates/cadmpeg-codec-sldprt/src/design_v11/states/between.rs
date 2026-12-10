@@ -11,9 +11,10 @@ mod resolved;
 mod tests;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::sync::{Condvar, Mutex, PoisonError};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
@@ -28,12 +29,12 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::deltas::replay::{MainLine, Written};
+use cadmpeg_parasolid::deltas::replay::{Delta, MainLine, Replay, TransmitError, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::{admit_state, resolved_stateless, stateless, topology_ids, topology_len, Reach, Scope};
-use crate::brep::replay_solves::ReplaySolves;
+use crate::brep::replay_solves::{lock, ReplaySolves};
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
@@ -174,6 +175,7 @@ pub(in crate::design_v11) fn states(
 ) -> Result<Between, CodecError> {
     let reader = Reader {
         ctx,
+        workers: cadmpeg_core::parallelism().min(MAX_STATE_WORKERS),
         names,
         definition: scope.definition,
         features: scope.features,
@@ -460,6 +462,8 @@ struct Output<'a> {
 
 struct Reader<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
+    /// The threads that read the states between features.
+    workers: usize,
     names: &'a Names<'a>,
     definition: &'a ProductDefinitionId,
     /// The timeline.
@@ -518,45 +522,13 @@ impl Reader<'_, '_> {
         } else {
             end
         };
-        let read = |transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
-            self.read(site, transmit, mark, prefix)
-        };
+        let (names, solves) = (self.names, self.solves);
+        let read =
+            |ctx: &DecodeContext<'_>, transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
+                read_state(ctx, names, solves, site, transmit, mark, prefix)
+            };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
-    }
-
-    fn read(
-        &self,
-        site: &Site<'_>,
-        transmit: &PrimaryRecords<'_>,
-        mark: u32,
-        prefix: &Prefix,
-    ) -> Result<Result<Read, String>, CodecError> {
-        let decoded = match crate::decode::replayed_states::decode_state(
-            self.ctx,
-            site.section,
-            site.qualifier.as_deref(),
-            transmit,
-            self.solves,
-        )? {
-            Ok(decoded) => decoded,
-            Err(reason) => return Ok(Err(reason)),
-        };
-        let records = Reach::new(self.ctx, &decoded.geometry)?.state(self.ctx, &decoded.bodies)?;
-        let names = self.names.state_entries(
-            Persistent {
-                faces: &decoded.faces,
-                bodies: &decoded.body_identities,
-            },
-            &records,
-            &decoded.bodies,
-            |id| prefix.includes(mark, id),
-        );
-        Ok(Ok(Read {
-            held: HeldState { records, names },
-            annotations: decoded.annotations,
-            losses: decoded.losses,
-        }))
     }
 
     fn replay(
@@ -565,25 +537,76 @@ impl Reader<'_, '_> {
         line: &MainLine<'_>,
         primary: &PrimaryRecords<'_>,
         joined: &mut Joined,
-        mut read: impl FnMut(
-            &PrimaryRecords<'_>,
-            u32,
-            &Prefix,
-        ) -> Result<Result<Read, String>, CodecError>,
+        read: impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult + Sync,
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
-        let mut replay = match line.replay(primary) {
+        let replay = match line.replay(primary) {
             Ok(replay) => replay,
             Err(error) => {
                 joined.refuse(&format!("the replay refuses ({error})"));
                 return Ok(());
             }
         };
+        let scout = match line.replay(primary) {
+            Ok(scout) if self.workers > 1 => scout,
+            _ => {
+                return self.replay_from(
+                    end,
+                    line,
+                    replay,
+                    joined,
+                    &mut |_, replay, mark, prefix| {
+                        write_and_read(self.ctx, &read, replay, mark, prefix)
+                    },
+                    output,
+                )
+            }
+        };
+        let queue = Queue::default();
+        let prefix = joined.prefix.clone();
+        std::thread::scope(|scope| {
+            for _ in 0..self.workers {
+                scope.spawn(|| queue.work(&read, &prefix));
+            }
+            let _closing = Closing(&queue);
+            let mut ahead = Ahead {
+                queue: &queue,
+                scout: Some(scout),
+                deltas: line.deltas(),
+                next: 0,
+                pending: joined.states.keys().copied().collect(),
+                changed: starts_changed(end, &replay),
+                capacity: self.workers * STATES_PER_WORKER,
+                issued: BTreeSet::new(),
+            };
+            self.replay_from(
+                end,
+                line,
+                replay,
+                joined,
+                &mut |index, replay, mark, prefix| match ahead.take(self.ctx, index) {
+                    Some(state) => Ok(state),
+                    None => write_and_read(self.ctx, &read, replay, mark, prefix),
+                },
+                output,
+            )
+        })
+    }
+
+    fn replay_from(
+        &self,
+        end: &End<'_>,
+        line: &MainLine<'_>,
+        mut replay: Replay<'_, '_>,
+        joined: &mut Joined,
+        state_after: &mut StateAfter<'_>,
+        output: &mut Output<'_>,
+    ) -> Result<(), CodecError> {
+        let mut changed = starts_changed(end, &replay);
         let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
         let mut chain = None;
-        let mut changed = end.held.has_bodies() == replay.state().is_empty();
         let mut generated = None;
-        for delta in line.deltas() {
+        for (index, delta) in line.deltas().iter().enumerate() {
             if joined.states.is_empty() {
                 break;
             }
@@ -598,27 +621,22 @@ impl Reader<'_, '_> {
             };
             let id = evaluation_id(end.configuration, &feature);
             let (content, annotations) = if changed {
-                let written = replay.write();
-                let state = match written
-                    .as_ref()
-                    .map_err(|error| *error)
-                    .and_then(Written::records)
-                {
-                    Ok(transmit) => match read(&transmit, mark, &joined.prefix)? {
-                        Ok(state) => state,
-                        Err(reason) => {
-                            joined.unread.feature(
-                                &format!("their state does not decode ({reason})"),
-                                &feature,
-                            );
-                            continue;
-                        }
-                    },
+                let state = match state_after(index, &replay, mark, &joined.prefix) {
+                    Ok(state) => state,
                     Err(error) => {
                         joined.unread.feature(
                             &format!("the replay writes no transmit of their state ({error})"),
                             &feature,
                         );
+                        continue;
+                    }
+                };
+                let state = match state? {
+                    Ok(state) => state,
+                    Err(reason) => {
+                        joined
+                            .unread
+                            .feature(&format!("their state does not decode ({reason})"), &feature);
                         continue;
                     }
                 };
@@ -757,6 +775,268 @@ struct Read {
     held: HeldState,
     annotations: Annotations,
     losses: Vec<LossNote>,
+}
+
+type ReadResult = Result<Result<Read, String>, CodecError>;
+
+fn read_state(
+    ctx: &DecodeContext<'_>,
+    names: &Names<'_>,
+    solves: &ReplaySolves,
+    site: &Site<'_>,
+    transmit: &PrimaryRecords<'_>,
+    mark: u32,
+    prefix: &Prefix,
+) -> ReadResult {
+    let decoded = match crate::decode::replayed_states::decode_state(
+        ctx,
+        site.section,
+        site.qualifier.as_deref(),
+        transmit,
+        solves,
+    )? {
+        Ok(decoded) => decoded,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let records = Reach::new(ctx, &decoded.geometry)?.state(ctx, &decoded.bodies)?;
+    let names = names.state_entries(
+        Persistent {
+            faces: &decoded.faces,
+            bodies: &decoded.body_identities,
+        },
+        &records,
+        &decoded.bodies,
+        |id| prefix.includes(mark, id),
+    );
+    Ok(Ok(Read {
+        held: HeldState { records, names },
+        annotations: decoded.annotations,
+        losses: decoded.losses,
+    }))
+}
+
+/// The read of the state after the delta at an index, given the main replay at
+/// that state, or the error of writing it.
+type StateAfter<'s> = dyn for<'a, 'r> FnMut(usize, &Replay<'a, 'r>, u32, &Prefix) -> Result<ReadResult, TransmitError>
+    + 's;
+
+/// Whether the replay starts from a state that holds bodies when the stored end
+/// state does not, or the reverse.
+fn starts_changed(end: &End<'_>, replay: &Replay<'_, '_>) -> bool {
+    end.held.has_bodies() == replay.state().is_empty()
+}
+
+/// Write the replayed state and read it on `ctx`.
+fn write_and_read(
+    ctx: &DecodeContext<'_>,
+    read: &impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
+    replay: &Replay<'_, '_>,
+    mark: u32,
+    prefix: &Prefix,
+) -> Result<ReadResult, TransmitError> {
+    let written = replay.write()?;
+    Ok(read(ctx, &written.records()?, mark, prefix))
+}
+
+/// States a second replay writes ahead of the replay loop for worker
+/// threads to read. The second replay predicts the states the loop reads by
+/// assuming that each read succeeds; the loop reads any other state itself.
+/// Each read starts from the decode budget when its state was written and
+/// records its operations. The loop accepts them in replay order, or reads
+/// the state again where they do not apply, so the output and each resource
+/// refusal are those of the serial replay.
+struct Ahead<'q, 'a, 'r> {
+    queue: &'q Queue,
+    scout: Option<Replay<'a, 'r>>,
+    deltas: &'a [Delta<'r>],
+    /// The index of the next delta the scout applies.
+    next: usize,
+    /// The marks the loop has yet to reach.
+    pending: BTreeSet<u32>,
+    changed: bool,
+    /// The states written and not yet taken that the workers may hold.
+    capacity: usize,
+    /// The delta indices of the states written and not yet taken.
+    issued: BTreeSet<usize>,
+}
+
+/// States each worker may hold, queued, read or waiting to be taken.
+const STATES_PER_WORKER: usize = 2;
+/// Threads that read states at once. Each holds the decode of a whole
+/// state, so more threads add memory faster than they save time.
+// resource-cap: MAX_STATE_WORKERS = N
+const MAX_STATE_WORKERS: usize = 8;
+
+impl Ahead<'_, '_, '_> {
+    /// The read of the state after delta `index`, when the scout wrote it and
+    /// its operations apply to `ctx`.
+    fn take(&mut self, ctx: &DecodeContext<'_>, index: usize) -> Option<ReadResult> {
+        self.issued = self.issued.split_off(&index);
+        {
+            let mut shared = lock(&self.queue.shared);
+            shared.jobs.retain(|job| job.index >= index);
+            shared.done = shared.done.split_off(&index);
+        }
+        self.issue(ctx);
+        if !self.issued.remove(&index) {
+            return None;
+        }
+        let outcome = self.queue.wait(index);
+        self.issue(ctx);
+        let (result, trace) = outcome?;
+        ctx.accept_trace(&trace).then_some(result)
+    }
+
+    /// Write the states the loop is predicted to read until the workers hold
+    /// `capacity` of them.
+    fn issue(&mut self, ctx: &DecodeContext<'_>) {
+        let Some(scout) = &mut self.scout else {
+            return;
+        };
+        let mut jobs = Vec::new();
+        let mut stopped = false;
+        while self.issued.len() < self.capacity {
+            let Some(delta) = self.deltas.get(self.next) else {
+                stopped = true;
+                break;
+            };
+            if self.pending.is_empty() || scout.step().is_err() {
+                stopped = true;
+                break;
+            }
+            let index = self.next;
+            self.next += 1;
+            self.changed |= !delta.is_empty();
+            let mark = delta.target().identifier();
+            if !self.pending.remove(&mark) || !self.changed {
+                continue;
+            }
+            if let Ok(written) = scout.write() {
+                self.changed = false;
+                self.issued.insert(index);
+                jobs.push(Job {
+                    index,
+                    mark,
+                    written,
+                    checkpoint: ctx.checkpoint(),
+                });
+            }
+        }
+        if stopped {
+            self.scout = None;
+        }
+        if !jobs.is_empty() {
+            lock(&self.queue.shared).jobs.extend(jobs);
+            self.queue.signal.notify_all();
+        }
+    }
+}
+
+/// A state written for a worker to read.
+struct Job {
+    index: usize,
+    mark: u32,
+    written: Written,
+    checkpoint: DecodeCheckpoint,
+}
+
+/// A read, and the decode operations it recorded; `None` when the written
+/// state does not frame back, which the loop reports itself.
+type Outcome = Option<(ReadResult, DecodeTrace)>;
+
+/// The states written for the workers and the reads they finished.
+#[derive(Default)]
+struct Queue {
+    shared: Mutex<Shared>,
+    signal: Condvar,
+}
+
+#[derive(Default)]
+struct Shared {
+    jobs: VecDeque<Job>,
+    done: BTreeMap<usize, Outcome>,
+    /// The loop has ended; the workers stop.
+    closed: bool,
+    /// A worker stopped on a panic; the loop reads its states itself.
+    failed: bool,
+}
+
+impl Queue {
+    fn work(
+        &self,
+        read: &impl Fn(&DecodeContext<'_>, &PrimaryRecords<'_>, u32, &Prefix) -> ReadResult,
+        prefix: &Prefix,
+    ) {
+        let _failing = Failing(self);
+        loop {
+            let job = {
+                let mut shared = lock(&self.shared);
+                loop {
+                    if let Some(job) = shared.jobs.pop_front() {
+                        break Some(job);
+                    }
+                    if shared.closed {
+                        break None;
+                    }
+                    shared = self
+                        .signal
+                        .wait(shared)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let Some(job) = job else {
+                return;
+            };
+            let outcome = job.written.records().ok().map(|transmit| {
+                let arena = DecodeArena::new();
+                let local = job.checkpoint.resume(&arena);
+                let result = read(&local, &transmit, job.mark, prefix);
+                (result, local.take_trace())
+            });
+            lock(&self.shared).done.insert(job.index, outcome);
+            self.signal.notify_all();
+        }
+    }
+
+    /// The outcome of the read of the state after delta `index`, once a
+    /// worker finishes it; `None` when a worker panicked.
+    fn wait(&self, index: usize) -> Outcome {
+        let mut shared = lock(&self.shared);
+        loop {
+            if let Some(outcome) = shared.done.remove(&index) {
+                return outcome;
+            }
+            if shared.failed {
+                return None;
+            }
+            shared = self
+                .signal
+                .wait(shared)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// Stops the workers when the replay loop ends.
+struct Closing<'q>(&'q Queue);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.shared).closed = true;
+        self.0.signal.notify_all();
+    }
+}
+
+/// Tells the loop that a worker panicked, so that it stops waiting for it.
+struct Failing<'q>(&'q Queue);
+
+impl Drop for Failing<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            lock(&self.0.shared).failed = true;
+            self.0.signal.notify_all();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

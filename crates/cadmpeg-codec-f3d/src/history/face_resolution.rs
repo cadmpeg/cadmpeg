@@ -250,7 +250,7 @@ pub(super) fn resolve_split_tool_face(
     stable_ref(face.as_str())
 }
 
-pub(super) fn effective_faces(
+pub(crate) fn effective_faces(
     reference: &crate::records::dimensions::DesignRecipeReference,
 ) -> &[cadmpeg_ir::ids::FaceId] {
     if reference.candidate_faces.is_empty() {
@@ -544,7 +544,7 @@ pub(super) fn cyclic_point_subsequence(
     reversed_matches
 }
 
-pub(super) fn active_brep_face_matches_source(
+pub(crate) fn active_brep_face_matches_source(
     face: &cadmpeg_ir::ids::FaceId,
     source: &str,
 ) -> bool {

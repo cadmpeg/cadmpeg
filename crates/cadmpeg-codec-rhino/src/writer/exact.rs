@@ -651,7 +651,14 @@ pub(super) fn analytic_patch(
             )
         }
         SolvedSurfaceGeometry::Torus(torus) => {
-            let major = torus.major_radius().get();
+            // A reversed parameter frame places the point at azimuth `u + π`
+            // and latitude `π − v`, which is the point at `(u, v)` of the
+            // profile circle centred at the negated major radius.
+            let major = if torus.parameter_frame_reversed() {
+                -torus.major_radius().get()
+            } else {
+                torus.major_radius().get()
+            };
             let minor = torus.minor_radius().get();
             (
                 torus.center().get(),
@@ -1010,6 +1017,8 @@ pub(super) fn pcurve_geometry(spline: Spline) -> Result<PcurveGeometry, String> 
         nurbs: spline.into_pcurve()?,
     })
 }
+
+pub(super) mod projected;
 
 #[cfg(test)]
 mod tests;

@@ -1359,7 +1359,7 @@ pub(crate) fn decode_parameter_owners(
     if parameters
         .iter()
         .all(|parameter| parameter.owner_record_index().is_none())
-        && !has_pipe_type(scan)?
+        && !has_standalone_scalar_scope(scan)?
     {
         return Ok(DecodedParameterOwners::default());
     }
@@ -1414,14 +1414,13 @@ pub(crate) fn decode_parameter_owners(
         }
     }
     let mut out = Vec::new();
-    // Pipe scalar owners are canonical records of their scope; they are read
-    // from their registered type even when no parameter links to them.
+    // Read standalone scalar owners through their registered scope type.
     let mut emitted = HashMap::new();
     for (stream, (entry, records, _)) in &streams {
-        for owner in pipe_scalar_owners(scan, &entry.name, records)? {
+        for (owner, flagged) in standalone_scalar_owners(scan, &entry.name, records)? {
             let key = (stream.clone(), owner.record_index());
             if let std::collections::hash_map::Entry::Vacant(slot) = emitted.entry(key) {
-                slot.insert(out.len());
+                slot.insert((out.len(), flagged));
                 out.push(owner);
             }
         }
@@ -1440,9 +1439,14 @@ pub(crate) fn decode_parameter_owners(
         };
         let scope = native_stream(&parameter.id)
             .ok_or_else(|| malformed("has no Design stream identity"))?;
-        if let Some(ordinal) = emitted.get(&(scope.to_owned(), owner_index)).copied() {
+        if let Some((ordinal, flagged)) = emitted.get(&(scope.to_owned(), owner_index)).copied() {
             if out[ordinal].parameter_record_index() != parameter.record_index {
                 return Err(malformed("does not link back to its referencing parameter"));
+            }
+            if flagged {
+                if let Some((entry, _, _)) = streams.get(scope) {
+                    *trailer_flag_counts.entry(entry.name.clone()).or_default() += 1;
+                }
             }
             continue;
         }
@@ -1530,40 +1534,49 @@ pub(crate) fn decode_parameter_owners(
     })
 }
 
-/// Whether any Design `MetaStream` registers the `Pipe` type.
-fn has_pipe_type(scan: &ContainerScan) -> Result<bool, CodecError> {
+fn is_standalone_scalar_scope(data: &crate::records::entity_header::SegmentTypeData) -> bool {
+    crate::records::feature::path_features::pipe::is_pipe(data)
+        || super::scopes::parameter_scope::scan_kind(data.type_guid.as_str())
+            == Some(crate::records::feature::scope::DesignFeatureKind::Thread)
+}
+
+/// Whether a Design stream registers a scope with standalone scalar owners.
+fn has_standalone_scalar_scope(scan: &ContainerScan) -> Result<bool, CodecError> {
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        if super::meta::metadata_for_bulk_stream(scan, &entry.name)?.is_some_and(|meta| {
-            meta.types
-                .iter()
-                .any(crate::records::feature::path_features::pipe::is_pipe)
-        }) {
+        if super::meta::metadata_for_bulk_stream(scan, &entry.name)?
+            .is_some_and(|meta| meta.types.iter().any(is_standalone_scalar_scope))
+        {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Scalar owners of uniquely registered `Pipe` scopes in one Design stream.
+/// Last local ordinal of a Thread scope's standalone scalar owner: the
+/// scope stores its offset and its length.
+const LAST_THREAD_OWNER_ORDINAL: u32 = 1;
+
+/// Scalar owners of uniquely registered Pipe and Thread scopes in one Design stream,
+/// each with its compact-trailer flag.
 ///
 /// An owner frame is admitted when its entity has one type registration, it
 /// parses as a 103- or 104-byte parameter owner, it is the only indexed frame
-/// with that extent, and its owning scope is a uniquely registered Pipe with
+/// with that extent, and its owning scope is uniquely registered with
 /// one primary frame.
-fn pipe_scalar_owners(
+fn standalone_scalar_owners(
     scan: &ContainerScan,
     entry_name: &str,
     records: &IndexedRecordOffsets,
-) -> Result<Vec<DesignParameterOwner>, CodecError> {
+) -> Result<Vec<(DesignParameterOwner, bool)>, CodecError> {
     use crate::records::feature::path_features::pipe;
     let Some(meta) = super::meta::metadata_for_bulk_stream(scan, entry_name)? else {
         return Ok(Vec::new());
     };
-    if !meta.types.iter().any(pipe::is_pipe) {
+    if !meta.types.iter().any(is_standalone_scalar_scope) {
         return Ok(Vec::new());
     }
     let bytes = scan.entry_bytes(entry_name)?;
@@ -1577,12 +1590,15 @@ fn pipe_scalar_owners(
         }
     }
     let unique = |id: u64| registrations.get(&id) == Some(&1);
-    let mut pipe_frames = HashMap::<u64, usize>::new();
+    // Primary-frame count of each standalone scalar scope, and whether it is a Thread.
+    let mut scope_frames = HashMap::<u64, (usize, bool)>::new();
     for frame in frames
         .iter()
-        .filter(|frame| pipe::is_pipe(frame.design_type) && unique(frame.entity_id))
+        .filter(|frame| is_standalone_scalar_scope(frame.design_type) && unique(frame.entity_id))
     {
-        *pipe_frames.entry(frame.entity_id).or_default() += 1;
+        let slot = scope_frames.entry(frame.entity_id).or_default();
+        slot.0 += 1;
+        slot.1 = !crate::records::feature::path_features::pipe::is_pipe(frame.design_type);
     }
     let mut out = Vec::new();
     for frame in frames
@@ -1595,8 +1611,11 @@ fn pipe_scalar_owners(
         else {
             continue;
         };
+        let Some(&(1, thread)) = scope_frames.get(&u64::from(parsed.scope_record_index)) else {
+            continue;
+        };
         if !matches!(parsed.frame_length, 103 | 104)
-            || pipe_frames.get(&u64::from(parsed.scope_record_index)) != Some(&1)
+            || (thread && parsed.local_ordinal > LAST_THREAD_OWNER_ORDINAL)
             || records
                 .frames(parsed.record_index)
                 .filter(|(start, end)| *start == frame.start && *end == frame.member_end)
@@ -1605,8 +1624,9 @@ fn pipe_scalar_owners(
         {
             continue;
         }
+        let flagged = parsed.trailer_flag;
         if let Some(owner) = parsed.into_record(entry_name, u64_from_index(frame.start)) {
-            out.push(owner);
+            out.push((owner, flagged));
         }
     }
     Ok(out)
@@ -2239,114 +2259,139 @@ pub(crate) struct ParameterCompanionInputs<'a, S: std::hash::BuildHasher> {
 pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
     companions: Vec<DesignParameterCompanion>,
     inputs: &ParameterCompanionInputs<'_, S>,
-) -> Result<Vec<DesignParameterCompanion>, CodecError> {
+) -> Vec<DesignParameterCompanion> {
     let bounds = CompanionBounds::new(
         inputs.parameters,
         inputs.owners,
         inputs.scopes,
         inputs.headers,
     );
+    let owned = CompanionOwnedRecords::new(inputs);
     let mut bound = Vec::new();
     for companion in companions {
-        bound.push(match companion_payload(&companion, inputs, &bounds)? {
-            Some(payload) => companion.bound(payload),
-            None => companion,
-        });
+        bound.push(
+            match companion_payload(&companion, inputs.stream_lengths, &bounds, &owned) {
+                Some(payload) => companion.bound(payload),
+                None => companion,
+            },
+        );
     }
-    Ok(bound)
+    bound
+}
+
+/// The entity headers, scope preambles and construction recipes that cut and
+/// fill a companion's interval, indexed by stream.
+struct CompanionOwnedRecords<'a> {
+    /// Entity headers of each stream as (byte offset, entity suffix), sorted
+    /// by offset.
+    entities: HashMap<&'a str, Vec<(u64, u64)>>,
+    /// The greatest byte offset of a scope bound to a sketch entity, by
+    /// stream and entity suffix.
+    last_sketch_scope: HashMap<(&'a str, u64), u64>,
+    /// Construction recipes of each stream in a stable sort by offset.
+    recipes: HashMap<&'a str, Vec<&'a ConstructionRecipe>>,
+}
+
+impl<'a> CompanionOwnedRecords<'a> {
+    fn new<S: std::hash::BuildHasher>(inputs: &ParameterCompanionInputs<'a, S>) -> Self {
+        let mut entities = HashMap::<_, Vec<_>>::new();
+        for entity in inputs.entities {
+            if let Some(stream) = native_stream(&entity.id) {
+                entities
+                    .entry(stream)
+                    .or_default()
+                    .push((entity.byte_offset, entity.entity_id.suffix()));
+            }
+        }
+        for rows in entities.values_mut() {
+            rows.sort_unstable();
+        }
+        let mut last_sketch_scope = HashMap::<_, u64>::new();
+        for scope in inputs.scopes {
+            let (Some(stream), Some(binding)) = (native_stream(&scope.id), scope.sketch_entity())
+            else {
+                continue;
+            };
+            let last = last_sketch_scope
+                .entry((stream, binding.entity_id.suffix()))
+                .or_insert(scope.byte_offset());
+            *last = (*last).max(scope.byte_offset());
+        }
+        let mut recipes = HashMap::<_, Vec<_>>::new();
+        for recipe in inputs.recipes {
+            if let Some(stream) = native_stream(&recipe.id) {
+                recipes.entry(stream).or_default().push(recipe);
+            }
+        }
+        for rows in recipes.values_mut() {
+            rows.sort_by_key(|recipe| recipe.byte_offset);
+        }
+        Self {
+            entities,
+            last_sketch_scope,
+            recipes,
+        }
+    }
+
+    /// The offset of the first entity header of `stream` in `start..end`
+    /// whose sketch entity binds a scope at or after `end`.
+    fn scope_preamble(&self, stream: &str, start: u64, end: u64) -> Option<u64> {
+        let rows = self.entities.get(stream)?;
+        let first = rows.partition_point(|&(offset, _)| offset < start);
+        rows[first..]
+            .iter()
+            .take_while(|&&(offset, _)| offset < end)
+            .find(|&&(_, suffix)| {
+                self.last_sketch_scope
+                    .get(&(stream, suffix))
+                    .is_some_and(|&scope| scope >= end)
+            })
+            .map(|&(offset, _)| offset)
+    }
+
+    /// The recipes of `stream` that start in `start..end`, by offset.
+    fn recipes(&self, stream: &str, start: u64, end: u64) -> &[&'a ConstructionRecipe] {
+        let Some(rows) = self.recipes.get(stream) else {
+            return &[];
+        };
+        let first = rows.partition_point(|recipe| recipe.byte_offset < start);
+        let last = rows.partition_point(|recipe| recipe.byte_offset < end);
+        rows.get(first..last).unwrap_or_default()
+    }
 }
 
 /// Resolve the byte interval and nested recipes one companion owns.
 fn companion_payload<S: std::hash::BuildHasher>(
     companion: &DesignParameterCompanion,
-    inputs: &ParameterCompanionInputs<'_, S>,
+    stream_lengths: &HashMap<String, usize, S>,
     bounds: &CompanionBounds<'_>,
-) -> Result<Option<crate::records::parameters::DesignCompanionPayload>, CodecError> {
-    let ParameterCompanionInputs {
-        scopes,
-        entities,
-        recipes,
-        stream_lengths,
-        ..
-    } = inputs;
-    let Some(stream) = native_stream(companion.id()) else {
-        return Ok(None);
-    };
-    let Some(stream_length) = stream_lengths.get(stream).copied() else {
-        return Ok(None);
-    };
-    let Some((start, mut end)) = bounds.interval(companion, stream_length) else {
-        return Ok(None);
-    };
+    owned: &CompanionOwnedRecords<'_>,
+) -> Option<crate::records::parameters::DesignCompanionPayload> {
+    let stream = native_stream(companion.id())?;
+    let stream_length = stream_lengths.get(stream).copied()?;
+    let (start, mut end) = bounds.interval(companion, stream_length)?;
     // Entity headers precede their owning scope record. A parameter companion
     // immediately before a new scope does not own that scope's preamble even
     // though no indexed sibling separates the two records. Bind the preamble
     // through the scope's entity identity, not by an assumed class-tag or byte
     // length.
-    let Ok(preamble_limit) = u64::try_from(end) else {
-        return Ok(None);
-    };
-    end = scopes
+    if let Some(preamble) = owned
+        .scope_preamble(stream, u64_from_index(start), u64_from_index(end))
+        .and_then(|offset| usize::try_from(offset).ok())
+    {
+        end = preamble;
+    }
+    let byte_offset = u64::try_from(start).ok()?;
+    let byte_length = u64::try_from(end - start).ok()?;
+    let owned_ids = owned
+        .recipes(stream, u64_from_index(start), u64_from_index(end))
         .iter()
-        .filter(|scope| {
-            native_stream(&scope.id) == Some(stream)
-                && scope.byte_offset() >= preamble_limit
-                && scope.sketch_entity().is_some()
-        })
-        .filter_map(|scope| {
-            entities
-                .iter()
-                .filter(|entity| {
-                    native_stream(&entity.id) == Some(stream)
-                        && scope.sketch_entity().is_some_and(|binding| {
-                            binding.entity_id.suffix() == entity.entity_id.suffix()
-                        })
-                        && entity.byte_offset >= u64_from_index(start)
-                        && entity.byte_offset < u64_from_index(end)
-                })
-                .filter_map(|entity| usize::try_from(entity.byte_offset).ok())
-                .min()
-        })
-        .min()
-        .unwrap_or(end);
-    let Ok(byte_offset) = u64::try_from(start) else {
-        return Ok(None);
-    };
-    let Ok(byte_length) = u64::try_from(end - start) else {
-        return Ok(None);
-    };
-    let mut owned = Vec::new();
-    for recipe in recipes.iter().filter(|recipe| {
-        native_stream(&recipe.id) == Some(stream)
-            && recipe.byte_offset >= u64_from_index(start)
-            && recipe.byte_offset < u64_from_index(end)
-    }) {
-        owned.push(recipe);
-    }
-    owned.sort_by(|left, right| {
-        let left_key = {
-            let recipe = left;
-            recipe.byte_offset
-        };
-        let right_key = {
-            let recipe = right;
-            recipe.byte_offset
-        };
-        left_key.cmp(&right_key)
-    });
-    let mut owned_ids = Vec::new();
-    for recipe in owned {
-        let id = String::from_utf8(recipe.id.as_bytes().to_vec())
-            .map_err(|_| CodecError::malformed("F3D companion recipe ID must be UTF-8"))?;
-
-        owned_ids.push(id);
-    }
-    Ok(Some(
-        crate::records::parameters::DesignCompanionPayload::new(
-            byte_offset,
-            byte_length,
-            owned_ids,
-        ),
+        .map(|recipe| recipe.id.clone())
+        .collect();
+    Some(crate::records::parameters::DesignCompanionPayload::new(
+        byte_offset,
+        byte_length,
+        owned_ids,
     ))
 }
 

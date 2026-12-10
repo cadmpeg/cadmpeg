@@ -8,7 +8,7 @@
 //! its angle at every knot; length parameters map unchanged.
 
 use super::{
-    AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, Form,
+    AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
@@ -250,7 +250,7 @@ fn axes(frame: &super::Frame) -> (V3, V3, V3, V3) {
 
 /// The NURBS form of analytic curve `curve` over `[start, end]`, with the
 /// map from its parameter.
-fn analytic_curve(
+pub(crate) fn analytic_curve(
     curve: &AnalyticCurve,
     start: f64,
     end: f64,
@@ -409,16 +409,23 @@ fn pcurve_points(brep: &Brep, face: usize) -> Option<Vec<[f64; 2]>> {
     Some(out)
 }
 
+/// Whole turns added to the angles of the pcurve of an oriented edge: the
+/// oriented edge and the turns of each angle.
+type Turns = Vec<(usize, [f64; 2])>;
+
 /// The control points of the exact pcurves of `face` on a surface of
-/// revolution, in record parameters, or `None` when an oriented edge has no
-/// record pcurve to choose its angle branches.
+/// revolution, in record parameters, and the [`Turns`] that join them, or
+/// `None` when an oriented edge has no record pcurve to choose its angle
+/// branches. Each pcurve after the first of a loop is moved by the whole
+/// turns that start it where the one before ends, unless the two meet on
+/// the axis, where the angle has no value.
 fn exact_points(
     brep: &Brep,
     face: usize,
     surface: &AnalyticSurface,
     converted: &Brep,
     tolerance: f64,
-) -> Option<Vec<[f64; 2]>> {
+) -> Option<(Vec<[f64; 2]>, Turns)> {
     if !matches!(
         surface.kind,
         SurfaceKind::Cylinder | SurfaceKind::Cone | SurfaceKind::Sphere | SurfaceKind::Torus
@@ -427,6 +434,7 @@ fn exact_points(
     }
     let identity = [ParamMap::Identity, ParamMap::Identity];
     let mut out = Vec::new();
+    let mut turns = Vec::new();
     for loop_ in brep
         .faces
         .get(face)?
@@ -434,33 +442,75 @@ fn exact_points(
         .iter()
         .filter_map(|index| brep.loops.get(*index))
     {
-        for oriented in loop_
-            .oriented_edges
-            .iter()
-            .filter_map(|index| brep.oriented_edges.get(*index))
-        {
+        let mut end: Option<[f64; 2]> = None;
+        for index in &loop_.oriented_edges {
+            let oriented = brep.oriented_edges.get(*index)?;
             let guide = match oriented.pcurve? {
                 (Catalog::Nurbs, index) => brep.nurbs_pcurves.get(index)?.clone(),
                 (Catalog::Analytic, index) => {
                     analytic_pcurve(brep.analytic_pcurves.get(index)?).ok()?.0
                 }
             };
-            let traced = projected_pcurve(
+            let curve = converted.nurbs_curves.get(oriented.edge)?;
+            let range = converted.edges.get(oriented.edge)?.range;
+            let mut traced = projected_pcurve(
                 surface,
                 &guide,
-                converted.nurbs_curves.get(oriented.edge)?,
-                converted.edges.get(oriented.edge)?.range,
+                curve,
+                range,
                 oriented.orientation,
                 &identity,
                 tolerance,
             )?;
+            let start = *traced.points.first()?;
+            let first = if oriented.orientation {
+                range[0]
+            } else {
+                range[1]
+            };
+            let shift = match end {
+                Some(end) if !on_axis(surface, evaluate(curve, first)?) => {
+                    std::array::from_fn(|axis| {
+                        if axis < periodic_axes(surface) {
+                            ((end[axis] - start[axis]) / std::f64::consts::TAU).round()
+                                * std::f64::consts::TAU
+                        } else {
+                            0.0
+                        }
+                    })
+                }
+                _ => [0.0; 2],
+            };
+            if shift != [0.0; 2] {
+                traced.points = shifted(&traced.points, shift);
+                turns.push((*index, shift));
+            }
+            end = traced.points.last().copied();
             out.extend(traced.points);
         }
         if let Some(vertex) = loop_.vertex.and_then(|vertex| brep.vertices.get(vertex)) {
             out.push(inverse(surface, *vertex, [0.0, 0.0])?);
         }
     }
-    Some(out)
+    Some((out, turns))
+}
+
+/// The angle directions of `surface`: the U angle about the axis, and on a
+/// torus the V angle about the tube too.
+fn periodic_axes(surface: &AnalyticSurface) -> usize {
+    if surface.kind == SurfaceKind::Torus {
+        2
+    } else {
+        1
+    }
+}
+
+/// `points` moved by `shift`.
+fn shifted(points: &[[f64; 2]], shift: [f64; 2]) -> Vec<[f64; 2]> {
+    points
+        .iter()
+        .map(|point| [point[0] + shift[0], point[1] + shift[1]])
+        .collect()
 }
 
 /// The control points of the edge curves of `face`, in 3D.
@@ -626,14 +676,14 @@ fn extruded(
 
 /// The parameter box of `face` on `surface`, from its pcurves when every
 /// oriented edge has one, and otherwise from the surface's natural range and
-/// the edge curves.
+/// the edge curves, with the [`Turns`] of its exact pcurves.
 fn face_box(
     brep: &Brep,
     face: usize,
     surface: &AnalyticSurface,
     converted: &Brep,
     tolerance: f64,
-) -> Result<ParamBox, String> {
+) -> Result<(ParamBox, Turns), String> {
     let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
     let points = edge_points(brep, face, &converted.nurbs_curves);
     let projected = |direction: V3| {
@@ -643,8 +693,10 @@ fn face_box(
                 .map(|point| dot(sub(*point, origin), direction)),
         )
     };
-    let pcurves = exact_points(brep, face, surface, converted, tolerance)
-        .or_else(|| pcurve_points(brep, face));
+    let (pcurves, turns) = match exact_points(brep, face, surface, converted, tolerance) {
+        Some((points, turns)) => (Some(points), turns),
+        None => (pcurve_points(brep, face), Vec::new()),
+    };
     let from_pcurves = |axis: usize| {
         pcurves
             .as_ref()
@@ -653,7 +705,7 @@ fn face_box(
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
-    Ok(match surface.kind {
+    let parameter_box = match surface.kind {
         SurfaceKind::Plane => [
             projected(x_axis).ok_or_else(missing)?,
             projected(y_axis).ok_or_else(missing)?,
@@ -711,7 +763,8 @@ fn face_box(
                     .ok_or_else(missing)?,
             ]
         }
-    })
+    };
+    Ok((parameter_box, turns))
 }
 
 /// The parameter domain of a NURBS profile curve.
@@ -727,16 +780,16 @@ fn profile_domain(brep: &Brep, profile: Reference) -> Option<[f64; 2]> {
 }
 
 /// The NURBS surface of `face`, whose carrier is `surface`, over its
-/// parameter box.
+/// parameter box, with the [`Turns`] of its pcurves.
 fn analytic_surface(
     brep: &Brep,
     face: usize,
     surface: &AnalyticSurface,
     converted: &Brep,
     tolerance: f64,
-) -> Result<Surface, String> {
+) -> Result<(Surface, Turns), String> {
     let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
-    let [u_range, v_range] = face_box(brep, face, surface, converted, tolerance)?;
+    let ([u_range, v_range], turns) = face_box(brep, face, surface, converted, tolerance)?;
     let param = |index: usize| {
         surface.params.get(index).copied().ok_or_else(|| {
             format!(
@@ -751,7 +804,7 @@ fn analytic_surface(
             .ok_or_else(|| format!("a {} surface has no profile curve", surface.kind.token()))?;
         curve_nurbs(brep, profile, range[0], range[1])
     };
-    Ok(match surface.kind {
+    let nurbs = match surface.kind {
         SurfaceKind::Plane => {
             let corner = |a: f64, b: f64| add(origin, add(scaled(x_axis, a), scaled(y_axis, b)));
             Surface {
@@ -843,7 +896,8 @@ fn analytic_surface(
                 maps: [map, profile_map],
             }
         }
-    })
+    };
+    Ok((nurbs, turns))
 }
 
 /// `record` as a curve of the NURBS helpers.
@@ -1046,6 +1100,15 @@ fn mapped_pcurve(
     out.points.iter().all(|point| finite(*point)).then_some(out)
 }
 
+/// Whether `point` lies on the axis of `surface`, where the angle about
+/// the axis has no value.
+fn on_axis(surface: &AnalyticSurface, point: V3) -> bool {
+    let (origin, x_axis, y_axis, _) = axes(&surface.frame);
+    let d = sub(point, origin);
+    let radial = dot(d, x_axis).portable_hypot(dot(d, y_axis));
+    radial <= surface.params.first().copied().unwrap_or(1.0).abs() * f64::EPSILON.sqrt()
+}
+
 /// The record parameters of the point on `surface` nearest `point`, with
 /// each angle on the branch nearest the matching coordinate of `guide`.
 /// The angle about the axis at a point on the axis is the guide's.
@@ -1058,9 +1121,7 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         let turns = ((near - angle) / std::f64::consts::TAU).round();
         angle + turns * std::f64::consts::TAU
     };
-    let on_axis =
-        radial <= surface.params.first().copied().unwrap_or(1.0).abs() * f64::EPSILON.sqrt();
-    let u = if on_axis {
+    let u = if on_axis(surface, point) {
         guide[0]
     } else {
         branch(dy.portable_atan2(dx), guide[0])
@@ -1076,9 +1137,83 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     })
 }
 
+/// Samples of an edge that fix the angle branches of its projected pcurve.
+/// The angles of neighbouring samples must differ by less than half a
+/// turn, which holds for an edge of fewer than this many half turns.
+const BRANCH_SAMPLES: usize = 32;
+
+/// The record parameters of `point(fraction)` at [`BRANCH_SAMPLES`] even
+/// steps of the fraction over `[0, 1]`, each angle on the branch nearest
+/// the sample before, then moved by the whole turns that put the most
+/// samples on the branch nearest `guide(fraction)`. A guide can stray by
+/// half a turn at a sample, where a record pcurve has a stray end point,
+/// and the samples stay continuous.
+fn angle_branches(
+    surface: &AnalyticSurface,
+    point: &dyn Fn(f64) -> Option<V3>,
+    guide: &dyn Fn(f64) -> Option<[f64; 2]>,
+) -> Option<Vec<[f64; 2]>> {
+    let count = cadmpeg_core::convert::f64_from_index(BRANCH_SAMPLES)?;
+    let fractions: Vec<f64> = (0..=BRANCH_SAMPLES)
+        .map(|index| cadmpeg_core::convert::f64_from_index(index).map(|index| index / count))
+        .collect::<Option<_>>()?;
+    let guides: Vec<[f64; 2]> = fractions
+        .iter()
+        .map(|fraction| guide(*fraction))
+        .collect::<Option<_>>()?;
+    let mut samples: Vec<[f64; 2]> = Vec::with_capacity(fractions.len());
+    for (fraction, guided) in fractions.iter().zip(&guides) {
+        let near = samples.last().copied().unwrap_or(*guided);
+        samples.push(inverse(surface, point(*fraction)?, near)?);
+    }
+    let periodic = if surface.kind == SurfaceKind::Torus {
+        2
+    } else {
+        1
+    };
+    for axis in 0..periodic {
+        let mut turns: Vec<f64> = samples
+            .iter()
+            .zip(&guides)
+            .map(|(sample, guided)| ((guided[axis] - sample[axis]) / std::f64::consts::TAU).round())
+            .collect();
+        turns.sort_by(f64::total_cmp);
+        let shift = turns
+            .chunk_by(|a, b| a == b)
+            .max_by_key(|run| run.len())
+            .and_then(|run| run.first().copied())?;
+        for sample in &mut samples {
+            sample[axis] += shift * std::f64::consts::TAU;
+        }
+    }
+    Some(samples)
+}
+
+/// The value at `fraction` of the polyline through `samples` at even steps
+/// of the fraction over `[0, 1]`.
+fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
+    let last = samples.len().checked_sub(1)?;
+    let at = fraction.clamp(0.0, 1.0) * cadmpeg_core::convert::f64_from_index(last)?;
+    let low = (0..last)
+        .rev()
+        .find(|index| {
+            cadmpeg_core::convert::f64_from_index(*index).is_some_and(|index| index <= at)
+        })
+        .unwrap_or(0);
+    let weight = at - cadmpeg_core::convert::f64_from_index(low)?;
+    let (a, b) = (
+        samples.get(low)?,
+        samples.get(low + 1).unwrap_or(&samples[low]),
+    );
+    Some(std::array::from_fn(|axis| {
+        a[axis] + (b[axis] - a[axis]) * weight
+    }))
+}
+
 /// The pcurve of an oriented edge on an analytic surface of revolution: the
-/// inverse image of its edge curve, with each angle on the branch of the
-/// record pcurve `guide`, traced within `tolerance`.
+/// inverse image of its edge curve, traced within `tolerance`. Each angle
+/// is on the branch of [`angle_branches`] from the record pcurve `guide`,
+/// and the angle at a point on the axis is the guide's.
 fn projected_pcurve(
     surface: &AnalyticSurface,
     guide: &NurbsCurveRecord<2>,
@@ -1092,15 +1227,28 @@ fn projected_pcurve(
         *guide.knots.get(guide.order - 1)?,
         *guide.knots.get(guide.points.len())?,
     ];
-    let image = |fraction: f64| {
+    let point = |fraction: f64| {
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
         } else {
             range[1] - (range[1] - range[0]) * fraction
         };
-        let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
-        let near = evaluate(guide, along)?;
-        let point = evaluate(curve, t)?;
+        evaluate(curve, t)
+    };
+    let guided = |fraction: f64| {
+        evaluate(
+            guide,
+            guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction,
+        )
+    };
+    let branches = angle_branches(surface, &point, &guided)?;
+    let image = |fraction: f64| {
+        let point = point(fraction)?;
+        let near = if on_axis(surface, point) {
+            guided(fraction)?
+        } else {
+            along_samples(&branches, fraction)?
+        };
         inverse(surface, point, near).map(|uv| mapped_point(uv, maps))
     };
     traced(&image, 0.0, 1.0, tolerance)
@@ -1535,10 +1683,30 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         valid: brep.valid,
         ..Brep::default()
     };
+    let mut degenerate = Vec::new();
     for (index, edge) in brep.edges.iter().enumerate() {
-        let curve = edge
-            .curve
-            .ok_or_else(|| format!("edge {index} has no curve"))?;
+        let Some(curve) = edge.curve else {
+            let [start, end] = edge.vertices;
+            let position = (start == end)
+                .then(|| brep.vertices.get(start).copied())
+                .flatten()
+                .ok_or_else(|| format!("edge {index} has no curve"))?;
+            out.nurbs_curves.push(NurbsCurveRecord {
+                order: 2,
+                points: vec![position, position],
+                weights: vec![1.0, 1.0],
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                form: Form::Open,
+            });
+            out.edges.push(EdgeRecord {
+                curve: Some((Catalog::Nurbs, index)),
+                range: [0.0, 1.0],
+                same_sense: true,
+                ..edge.clone()
+            });
+            degenerate.push(index);
+            continue;
+        };
         let [start, end] = edge.range;
         let (mut record, map) = curve_nurbs(brep, curve, start, end)?;
         let mut range = [map.apply(start), map.apply(end)];
@@ -1566,16 +1734,20 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     }
     let tolerance = trace_tolerance(&out);
     let mut maps = Vec::new();
+    let mut turns = vec![[0.0; 2]; brep.oriented_edges.len()];
     for (index, face) in brep.faces.iter().enumerate() {
-        let surface = match face.surface {
-            (Catalog::Nurbs, surface) => Surface {
-                record: brep
-                    .nurbs_surfaces
-                    .get(surface)
-                    .cloned()
-                    .ok_or_else(|| format!("no NURBS surface {surface}"))?,
-                maps: [ParamMap::Identity, ParamMap::Identity],
-            },
+        let (surface, joined) = match face.surface {
+            (Catalog::Nurbs, surface) => (
+                Surface {
+                    record: brep
+                        .nurbs_surfaces
+                        .get(surface)
+                        .cloned()
+                        .ok_or_else(|| format!("no NURBS surface {surface}"))?,
+                    maps: [ParamMap::Identity, ParamMap::Identity],
+                },
+                Vec::new(),
+            ),
             (Catalog::Analytic, surface) => {
                 let record = brep
                     .analytic_surfaces
@@ -1584,6 +1756,11 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
                 analytic_surface(brep, index, record, &out, tolerance)?
             }
         };
+        for (oriented, shift) in joined {
+            if let Some(slot) = turns.get_mut(oriented) {
+                *slot = shift;
+            }
+        }
         if !surface.record.points.iter().all(|point| finite(*point)) {
             return Err(format!("the surface of face {index} is not finite"));
         }
@@ -1608,8 +1785,13 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
+    for index in &degenerate {
+        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, *index) {
+            return Err(format!("edge {index} has no curve"));
+        }
+    }
     let pcurve =
-        |index: usize| oriented_pcurve(brep, &out, &maps, tolerance, index, owners[index]?);
+        |index: usize| oriented_pcurve(brep, &out, &maps, &turns, tolerance, index, owners[index]?);
     let Ordered { serial, parallel } = Schedule::default().ordered(
         owners.len(),
         &pcurve,
@@ -1621,6 +1803,10 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             Some(curve) => pcurves.push(curve),
             None => trimmed = false,
         }
+    }
+    // A degenerate edge reads back as a pole only with its trim curve.
+    if let (false, Some(index)) = (trimmed, degenerate.first()) {
+        return Err(format!("edge {index} has no curve"));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();
@@ -1639,12 +1825,194 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     Ok(Converted { brep: out, trimmed })
 }
 
+/// Whether edge `index` of `brep`, which has no curve and one vertex at both
+/// ends, is degenerate (spec §17.2): it has at least one oriented edge, and
+/// the pcurve of each one maps to within the B-rep tolerance, or the edge's
+/// when that is larger, of the vertex on the surface of its face, by
+/// [`on_pole_circle`] on a sphere or cone and by [`on_collapsed_side`] on a
+/// NURBS surface.
+fn stays_at_vertex(
+    brep: &Brep,
+    out: &Brep,
+    maps: &[((Catalog, usize), [ParamMap; 2])],
+    owners: &[Option<usize>],
+    tolerance: f64,
+    index: usize,
+) -> bool {
+    let Some(edge) = brep.edges.get(index) else {
+        return false;
+    };
+    let Some(vertex) = brep.vertices.get(edge.vertices[0]).copied() else {
+        return false;
+    };
+    let reach = edge.tolerance.unwrap_or(0.0).max(brep.tolerance);
+    let mut uses = brep
+        .oriented_edges
+        .iter()
+        .enumerate()
+        .filter(|(_, oriented)| oriented.edge == index)
+        .peekable();
+    if uses.peek().is_none() {
+        return false;
+    }
+    uses.all(|(at, oriented)| {
+        let stays = || {
+            let face = owners.get(at).copied().flatten()?;
+            let curve = match oriented.pcurve? {
+                (Catalog::Nurbs, pcurve) => brep.nurbs_pcurves.get(pcurve)?.clone(),
+                (Catalog::Analytic, pcurve) => {
+                    analytic_pcurve(brep.analytic_pcurves.get(pcurve)?).ok()?.0
+                }
+            };
+            match brep.faces.get(face)?.surface {
+                (Catalog::Analytic, surface) => Some(on_pole_circle(
+                    brep.analytic_surfaces.get(surface)?,
+                    &curve,
+                    vertex,
+                    reach,
+                )),
+                (Catalog::Nurbs, _) => {
+                    let (_, surface_maps) = maps.get(face)?;
+                    let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
+                    Some(on_collapsed_side(
+                        out.nurbs_surfaces.get(face)?,
+                        &curve,
+                        vertex,
+                        reach,
+                    ))
+                }
+            }
+        };
+        stays() == Some(true)
+    })
+}
+
+/// Whether every point of `curve`, in the record parameters of a sphere or
+/// cone, maps to within `reach` of `vertex`: the curve has positive weights
+/// and one `v` on all its control points, so its image lies on the circle of
+/// that latitude or height. That circle lies within its radius of its center
+/// on the axis, and the radius plus the distance from the center to `vertex`
+/// is at most `reach`.
+fn on_pole_circle(
+    surface: &AnalyticSurface,
+    curve: &NurbsCurveRecord<2>,
+    vertex: V3,
+    reach: f64,
+) -> bool {
+    let Some(v) = curve.points.first().map(|point| point[1]) else {
+        return false;
+    };
+    if !curve.weights.iter().all(|weight| *weight > 0.0)
+        || !curve.points.iter().all(|point| point[1] == v)
+    {
+        return false;
+    }
+    let (origin, _, _, axis) = axes(&surface.frame);
+    let Some(radius) = surface.params.first().copied() else {
+        return false;
+    };
+    let (center, ring) = match surface.kind {
+        SurfaceKind::Sphere => {
+            let (sin, cos) = v.portable_sin_cos();
+            (
+                add(origin, scaled(axis, radius * sin)),
+                (radius * cos).abs(),
+            )
+        }
+        SurfaceKind::Cone => {
+            let Some(angle) = surface.params.get(1).copied() else {
+                return false;
+            };
+            (
+                add(origin, scaled(axis, v)),
+                (radius + v * angle.portable_tan()).abs(),
+            )
+        }
+        _ => return false,
+    };
+    let gap = sub(center, vertex);
+    ring + dot(gap, gap).sqrt() <= reach
+}
+
+/// Whether every point of `curve` maps to within `reach` of `vertex` on
+/// `surface`: the curve has positive weights and keeps one parameter at a
+/// clamped end of the surface domain, inside the domain of the other
+/// parameter, and the control points of the surface on that side all lie
+/// within `reach` of `vertex` with positive weights. The surface on that side
+/// is then a convex combination of those control points.
+fn on_collapsed_side(
+    surface: &NurbsSurfaceRecord,
+    curve: &NurbsCurveRecord<2>,
+    vertex: V3,
+    reach: f64,
+) -> bool {
+    let Some(first) = curve.points.first() else {
+        return false;
+    };
+    if !curve.weights.iter().all(|weight| *weight > 0.0) {
+        return false;
+    }
+    let knots = [&surface.u_knots, &surface.v_knots];
+    let orders = [surface.u_order, surface.v_order];
+    let counts = [surface.u_count, surface.v_count];
+    let domain = |axis: usize| {
+        Some([
+            *knots[axis].get(orders[axis].checked_sub(1)?)?,
+            *knots[axis].get(counts[axis])?,
+        ])
+    };
+    let clamped = |axis: usize, at: f64| {
+        let ends = [
+            knots[axis].get(..orders[axis]),
+            knots[axis].get(counts[axis]..),
+        ];
+        ends.into_iter()
+            .map(|end| end.is_some_and(|end| end.iter().all(|knot| *knot == at)))
+            .collect::<Vec<bool>>()
+    };
+    (0..2).any(|axis| {
+        let other = 1 - axis;
+        let value = first[axis];
+        let (Some(span), Some(across)) = (domain(axis), domain(other)) else {
+            return false;
+        };
+        let held = curve.points.iter().all(|point| {
+            point[axis] == value && across[0] <= point[other] && point[other] <= across[1]
+        });
+        let ends = clamped(axis, value);
+        let row = match (value == span[0] && ends[0], value == span[1] && ends[1]) {
+            (true, _) => 0,
+            (false, true) => match counts[axis].checked_sub(1) {
+                Some(row) => row,
+                None => return false,
+            },
+            (false, false) => return false,
+        };
+        held && (0..counts[other]).all(|step| {
+            let at = if axis == 0 {
+                row * surface.v_count + step
+            } else {
+                step * surface.v_count + row
+            };
+            match (surface.points.get(at), surface.weights.get(at)) {
+                (Some(point), Some(weight)) if *weight > 0.0 => {
+                    let gap = sub(*point, vertex);
+                    dot(gap, gap).sqrt() <= reach
+                }
+                _ => false,
+            }
+        })
+    })
+}
+
 /// The NURBS pcurve of oriented edge `index` of `brep` on face `face`, in
-/// the converted B-rep `out` whose surfaces carry `maps`.
+/// the converted B-rep `out` whose surfaces carry `maps`. On a surface of
+/// revolution, its angles take the whole `turns` that join it to its loop.
 fn oriented_pcurve(
     brep: &Brep,
     out: &Brep,
     maps: &[((Catalog, usize), [ParamMap; 2])],
+    turns: &[[f64; 2]],
     tolerance: f64,
     index: usize,
     face: usize,
@@ -1689,7 +2057,13 @@ fn oriented_pcurve(
     match revolved {
         Some(surface) => projected_pcurve(
             surface,
-            &curve,
+            &match turns.get(index).copied() {
+                Some(shift) if shift != [0.0; 2] => NurbsCurveRecord {
+                    points: shifted(&curve.points, shift),
+                    ..curve
+                },
+                _ => curve,
+            },
             edge_curve,
             range,
             oriented.orientation,

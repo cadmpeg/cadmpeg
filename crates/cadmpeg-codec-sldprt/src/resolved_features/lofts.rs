@@ -1,0 +1,311 @@
+//! Ordered loft sections and guide curves of `moBlend_c` records.
+
+use super::component_paths::{component_feature_precedes, is_profile_feature_object};
+use super::scalars::FeatureObjectNames;
+use super::selections::{component_child_prefix_at, component_profile_record_at};
+use super::sweeps::read::{class_body, wire_contact_end};
+use crate::classification::{native_object_class, NativeClassKind};
+use crate::layout::{loft_section_tail as tail, sweep_component_suffix as suffix};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use cadmpeg_core::decode::View;
+use std::collections::HashSet;
+
+const COUNT: usize = std::mem::size_of::<u16>();
+const SECTION_COUNT: usize = std::mem::size_of::<u32>() + COUNT;
+pub(crate) const MIN_SECTIONS: u16 = 2;
+
+/// The section and guide operands of one loft record.
+#[derive(Debug, Clone, PartialEq)]
+struct Operands {
+    /// Section source IDs in stored order.
+    sections: Vec<u32>,
+    /// The guide-curve count, or why the guide curves do not read.
+    guides: Result<usize, &'static str>,
+}
+
+/// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
+/// source ID and the offset after the operand.
+fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
+    let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
+    let prefix = class_body(payload, child, "moCompProfile_c")?;
+    let (source, record_end) = component_profile_record_at(payload, prefix)?;
+    let suffix_start = record_end.checked_add(tail::LEN)?;
+    let end = suffix_start.checked_add(suffix::LEN)?;
+    let frame = payload.get(record_end..suffix_start)?;
+    let closing = payload.get(suffix_start..end)?;
+    (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
+        && View::f64_le_at(frame, tail::UNIT)? == 1.0
+        && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
+        && closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
+        && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
+        .then_some((source, end))
+}
+
+/// A guide curve: a `moWireContact_c` followed by a `moGeneralCurveRef_w`
+/// whose `moCompEntGroup_c` child opens with the ten-byte child prefix and
+/// holds no section source record.
+fn guide_at(payload: &[u8], offset: usize) -> bool {
+    (|| {
+        let body = class_body(payload, offset, "moWireContact_c")?;
+        let reference = wire_contact_end(payload, body)?;
+        let child = class_body(payload, reference, "moGeneralCurveRef_w")?;
+        let prefix = class_body(payload, child, "moCompEntGroup_c")?;
+        (component_child_prefix_at(payload, prefix)
+            && component_profile_record_at(payload, prefix).is_none())
+        .then_some(())
+    })()
+    .is_some()
+}
+
+fn closes_component(payload: &[u8], end: usize) -> bool {
+    end.checked_sub(suffix::LEN)
+        .and_then(|start| payload.get(start..end))
+        .is_some_and(|closing| {
+            closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
+                && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE
+        })
+}
+
+/// The guide-curve count at `count`, when its guide curves follow it
+/// consecutively: the first immediately, each other immediately after the
+/// component-reference suffix that closes the one before it, and a suffix
+/// after the start of the last.
+fn guide_count(payload: &[u8], count: usize) -> Option<usize> {
+    let declared = usize::from(View::u16_le_at(payload, count)?);
+    let mut at = count.checked_add(COUNT)?;
+    for index in 0..declared {
+        if index > 0 {
+            at = (at + 1..payload.len()).find(|&next| guide_at(payload, next))?;
+            if !closes_component(payload, at) {
+                return None;
+            }
+        } else if !guide_at(payload, at) {
+            return None;
+        }
+    }
+    if declared > 0 && !(at + 1..=payload.len()).any(|end| closes_component(payload, end)) {
+        return None;
+    }
+    Some(declared)
+}
+
+/// Whether a non-zero u32 and a u16 of the same value end at `at`.
+fn counts_before(payload: &[u8], at: usize) -> bool {
+    let (Some(wide), Some(count)) = (
+        at.checked_sub(SECTION_COUNT)
+            .and_then(|start| View::u32_le_at(payload, start)),
+        at.checked_sub(COUNT)
+            .and_then(|start| View::u16_le_at(payload, start)),
+    ) else {
+        return false;
+    };
+    count != 0 && wide == u32::from(count)
+}
+
+/// The operands of the loft whose name record is at `start`: those that
+/// begin at the first section-shaped operand before `bound` that two equal
+/// section counts precede. The object ends at the first name record after
+/// that operand, `next_name`.
+fn read_operands(
+    payload: &[u8],
+    start: usize,
+    bound: usize,
+    next_name: impl Fn(usize) -> usize,
+) -> Option<Operands> {
+    let scoped = payload.get(..bound.min(payload.len()))?;
+    let first = (start.checked_add(SECTION_COUNT)?..scoped.len())
+        .find(|&at| counts_before(scoped, at) && section_at(scoped, at).is_some())?;
+    operands_at(scoped, first, next_name)
+}
+
+/// The operands whose first section operand is at `first`.
+fn operands_at(
+    scoped: &[u8],
+    first: usize,
+    next_name: impl Fn(usize) -> usize,
+) -> Option<Operands> {
+    let payload = scoped.get(..next_name(first).min(scoped.len()))?;
+    let count = View::u16_le_at(payload, first - COUNT)?;
+    if count < MIN_SECTIONS || View::u32_le_at(payload, first - SECTION_COUNT)? != u32::from(count)
+    {
+        return None;
+    }
+    let mut sections = Vec::new();
+    let mut cursor = first;
+    for _ in 0..count {
+        let (source, next) = section_at(payload, cursor)?;
+        sections.push(source);
+        cursor = next;
+    }
+    Some(Operands {
+        sections,
+        guides: guide_count(payload, cursor).ok_or("its guide-curve records are unreadable"),
+    })
+}
+
+/// The first name record after `offset` whose object `ends` selects.
+fn next_name(lane: &FeatureInputLane, offset: usize, ends: impl Fn(Option<u32>) -> bool) -> usize {
+    lane.names
+        .iter()
+        .filter(|name| ends(name.object_id.and_then(ObjectId::value)))
+        .filter_map(|name| usize::try_from(name.offset).ok())
+        .filter(|at| *at > offset)
+        .min()
+        .unwrap_or(lane.native_payload.len())
+}
+
+enum Unread {
+    /// No lane holds the loft record.
+    Absent,
+    /// Why the loft keeps no sections.
+    Reason(&'static str),
+}
+
+/// The operands every lane that holds `feature` agrees on. Lanes that agree
+/// on the sections and differ on the guide curves give the sections.
+fn consensus(
+    feature: &Feature,
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Result<Operands, Unread> {
+    let Some(source) = feature.source_value() else {
+        return Err(Unread::Reason("it has no object identifier"));
+    };
+    let held = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|candidate| candidate.parent == feature.parent)
+        .filter(|candidate| is_profile_feature_object(candidate))
+        .filter_map(Feature::source_value)
+        .filter(|id| *id < source)
+        .collect::<HashSet<_>>();
+    let mut votes = Vec::new();
+    for lane in lanes {
+        let names = FeatureObjectNames::new(&lane.names);
+        if !names.has_candidate(feature) {
+            continue;
+        }
+        let reading = match names.of(feature) {
+            Some(name)
+                if name
+                    .object_id
+                    .and_then(ObjectId::value)
+                    .is_some_and(|id| id != source) =>
+            {
+                Err("its name record names another object")
+            }
+            name => name
+                .and_then(|name| usize::try_from(name.offset).ok())
+                .and_then(|start| {
+                    let bound = next_name(lane, start, |id| {
+                        id.is_none_or(|id| id > source || !held.contains(&id))
+                    });
+                    read_operands(&lane.native_payload, start, bound, |first| {
+                        next_name(lane, first, |_| true)
+                    })
+                })
+                .ok_or("its section records are unreadable"),
+        };
+        votes.push(reading);
+    }
+    let Some(first) = votes.first() else {
+        return Err(Unread::Absent);
+    };
+    let first = first.clone().map_err(Unread::Reason)?;
+    if !votes.iter().all(|reading| {
+        reading
+            .as_ref()
+            .is_ok_and(|reading| reading.sections == first.sections)
+    }) {
+        return Err(Unread::Reason(
+            "its configurations do not agree on its section records",
+        ));
+    }
+    let guides = if votes
+        .iter()
+        .flatten()
+        .all(|reading| reading.guides == first.guides)
+    {
+        first.guides
+    } else {
+        Err("its configurations do not agree on its guide-curve records")
+    };
+    Ok(Operands {
+        sections: first.sections,
+        guides,
+    })
+}
+
+/// The record of the sketch that the section with source ID `source` names.
+fn section_producer(
+    source: u32,
+    consumer: &Feature,
+    histories: &[FeatureHistory],
+) -> Result<String, String> {
+    let mut matches = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| {
+            feature.source_value() == Some(source) && feature.parent == consumer.parent
+        });
+    let Some(producer) = matches.next() else {
+        return Err(format!("section {source} names no feature of its history"));
+    };
+    if matches.next().is_some() {
+        return Err(format!("section {source} names several features"));
+    }
+    if !is_profile_feature_object(producer) {
+        return Err(format!("section {source} names no sketch"));
+    }
+    if !component_feature_precedes(producer.into(), consumer.into()) {
+        return Err(format!("section {source} names a later feature"));
+    }
+    Ok(producer.id.clone())
+}
+
+fn is_loft(feature: &Feature) -> bool {
+    native_object_class(feature.input_class.as_deref().unwrap_or_default()) == NativeClassKind::Loft
+}
+
+/// The operands of a loft that its lanes store.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LoftOperands {
+    /// For each section in stored order, the record of its sketch or why it
+    /// names none; or why the section records do not read.
+    pub(crate) sections: Result<Vec<Result<String, String>>, String>,
+    /// The guide-curve count, or why the guide curves do not read.
+    pub(crate) guides: Result<usize, &'static str>,
+}
+
+/// The operands of the loft `record` that every lane that holds it stores.
+pub(crate) fn operands(
+    record: &Feature,
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Option<LoftOperands> {
+    if !is_loft(record) {
+        return None;
+    }
+    let operands = match consensus(record, histories, lanes) {
+        Ok(operands) => operands,
+        Err(Unread::Absent) => return None,
+        Err(Unread::Reason(reason)) => {
+            return Some(LoftOperands {
+                sections: Err(reason.to_owned()),
+                guides: Err(reason),
+            })
+        }
+    };
+    let sections = operands
+        .sections
+        .iter()
+        .map(|section| section_producer(*section, record, histories))
+        .collect();
+    Some(LoftOperands {
+        sections: Ok(sections),
+        guides: operands.guides,
+    })
+}
+
+#[cfg(test)]
+mod tests;
