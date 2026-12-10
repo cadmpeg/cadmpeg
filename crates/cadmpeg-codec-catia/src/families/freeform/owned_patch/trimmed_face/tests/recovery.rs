@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::Vector3;
 
 mod cylinder_limits;
+mod ruled_windows;
 
 fn cylinder_section() -> ProceduralSurfaceDefinition {
     let derivative = |z| RollingBallJetDerivative {

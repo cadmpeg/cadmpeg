@@ -18,6 +18,7 @@ cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
 cadmpeg_core::named_optional_field!(deserialize_tail_marker, u8, "tail_marker");
 cadmpeg_core::named_optional_field!(deserialize_construction, bool, "construction");
+cadmpeg_core::named_optional_field!(deserialize_fixed, bool, "fixed");
 cadmpeg_core::named_optional_field!(deserialize_base_id, u64, "base_id");
 cadmpeg_core::named_optional_field!(deserialize_closure, SketchPointClosureSerde, "closure");
 cadmpeg_core::named_optional_field!(deserialize_entity_genesis, u64, "entity_genesis");
@@ -1583,6 +1584,14 @@ pub(crate) struct SketchCurveIdentity {
         deserialize_with = "deserialize_construction"
     )]
     pub(crate) construction: Option<bool>,
+    /// Whether the third pad byte after two point references of a planar
+    /// line that stores a unit auxiliary normal marks the line as fixed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_fixed"
+    )]
+    pub(crate) fixed: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -493,3 +493,53 @@ fn work_plane_validator_admits_recipe_inputs_only_on_a_tangent_placement() {
         }
     });
 }
+
+#[test]
+fn work_plane_validator_refuses_an_unresolved_construction_on_a_typed_frame() {
+    use crate::design::decode::placement_construction::work_planes::bind;
+    use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignWorkPlaneConstruction};
+    use crate::test_support::work_plane::{placements, scope};
+    crate::test_support::with_decode_context(|service_ctx| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let placement = placements().remove(0);
+        let mut scope = scope(&placement);
+        assert!(bind(
+            std::slice::from_mut(&mut scope),
+            std::slice::from_ref(&placement)
+        )
+        .is_empty());
+        let native = crate::native::F3dNative {
+            design_placement_constructions: vec![placement],
+            ..Default::default()
+        };
+        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        assert!(super::super::work_geometry::valid_work_plane_construction(
+            &ctx,
+            &scope,
+            "f3d:Design/BulkStream.dat"
+        ));
+        let recipe: DesignVertexRecipe = json::from_value(cadmpeg_core::json!({
+            "record_index": 2, "byte_offset": 10, "class_tag": "369", "paired_byte_offset": 20,
+            "paired_class_tag": "261", "recipe_record_index": 5, "recipe_record_byte_offset": 30,
+            "recipe_id": "f3d:design:recipe#1", "recipe_prefix_offset": 41,
+            "recipe_prefix_bytes": "00ff", "recipe_references": [],
+            "recipe_program_offset": 43, "recipe_program": [0], "next_record_index": 7, "next_byte_offset": 50
+        }))
+        .unwrap();
+        scope
+            .work_plane_frame_mut()
+            .unwrap()
+            .work_plane_construction = Some(
+            DesignWorkPlaneConstruction::try_new(
+                21,
+                Box::new([recipe.clone(), recipe.clone(), recipe]),
+            )
+            .unwrap(),
+        );
+        assert!(!super::super::work_geometry::valid_work_plane_construction(
+            &ctx,
+            &scope,
+            "f3d:Design/BulkStream.dat"
+        ));
+    });
+}

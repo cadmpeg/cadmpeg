@@ -395,6 +395,10 @@ pub(crate) enum SketchConstraintDefinition {
     Vertical {
         entity: SketchEntityId,
     },
+    /// An entity locked in place.
+    Fixed {
+        entity: SketchEntityId,
+    },
     /// Two different points on one line along `axis`.
     SameCoordinate {
         first: SketchLocus,
@@ -586,6 +590,7 @@ impl SketchConstraintDefinition {
             | Self::Symmetric { .. }
             | Self::Horizontal { .. }
             | Self::Vertical { .. }
+            | Self::Fixed { .. }
             | Self::Parallel { .. }
             | Self::Perpendicular { .. }
             | Self::Tangent { .. }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod extrusions;
+mod placed_pcurves;
 mod point_edges;
 mod reversed_torus;
 

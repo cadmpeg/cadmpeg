@@ -1197,7 +1197,7 @@ impl std::hash::Hasher for CapSlotHasher {
 type FastSlotMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<CapSlotHasher>>;
 
 /// Borrowed O(1) lookup index over one [`AsmHistoricalTopology`].
-struct HistoricalTopologyIndex<'a> {
+pub(super) struct HistoricalTopologyIndex<'a> {
     face_surfaces: FastSlotMap<i64, OneOrMany<i64>>,
     surface_planes: FastSlotMap<i64, OneOrMany<&'a AsmHistoricalPlane>>,
     vertex_points: FastSlotMap<i64, OneOrMany<i64>>,
@@ -1215,7 +1215,7 @@ struct HistoricalTopologyIndex<'a> {
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
-    fn new(topology: &'a AsmHistoricalTopology) -> Self {
+    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         use std::hash::BuildHasherDefault;
         let mut face_surfaces = FastSlotMap::with_capacity_and_hasher(
             topology.face_surfaces.len(),
@@ -1510,7 +1510,7 @@ fn face_cap_reading_indexed(
     (area > tolerance * tolerance).then(|| Cap::new(loops, pieces, corners, area, measured))
 }
 
-fn oriented_loops_indexed(
+pub(super) fn oriented_loops_indexed(
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
 ) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {

@@ -199,6 +199,7 @@ pub(super) fn valid_work_plane_construction(
     if typed_operand {
         let solved = records::feature::scope::DesignWorkPlaneTransform {
             input_selections: None,
+            work_plane_construction: None,
             ..frame.clone()
         };
         return crate::design::decode::placement_construction::work_planes::solved_frame(
@@ -218,13 +219,52 @@ pub(super) fn valid_work_plane_construction(
                         (placement.fields.ref_type.value, selections),
                     )
                 })
-            });
+            })
+            && frame
+                .work_plane_construction
+                .as_ref()
+                .is_none_or(|construction| {
+                    construction
+                        .inputs()
+                        .iter()
+                        .all(|input| input.resolution.is_some())
+                        && valid_three_point_plane(
+                        ctx,
+                        scope,
+                        native_stream,
+                        construction,
+                        crate::design::decode::operands::work_constructions::placement_reference(
+                            scope, placements,
+                        ),
+                    )
+                });
     }
     if frame.input_selections.is_some() {
         return false;
     }
     let Some(construction) = &frame.work_plane_construction else {
         return true;
+    };
+    valid_three_point_plane(
+        ctx,
+        scope,
+        native_stream,
+        construction,
+        scope.work_plane_reference(),
+    )
+}
+
+/// Whether `construction` is the three-point construction of `scope` whose
+/// construction reference is `reference`.
+fn valid_three_point_plane(
+    ctx: &Ctx,
+    scope: &records::feature::scope::DesignParameterScope,
+    native_stream: &str,
+    construction: &records::feature::work_geometry::DesignWorkPlaneConstruction,
+    reference: Option<u32>,
+) -> bool {
+    let Some(frame) = scope.work_plane_frame() else {
+        return false;
     };
     let placement_record_index = &construction.placement_record_index;
     let inputs = construction.inputs();
@@ -255,11 +295,7 @@ pub(super) fn valid_work_plane_construction(
             inputs[1].record_index(),
             inputs[2].record_index(),
         ] == [*first, *second, *third]
-        && scope.work_plane_reference() == Some(*extra_offset)
-        && scope
-            .work_plane_frame()
-            .and_then(|frame| frame.reference.as_ref())
-            .is_some()
+        && reference == Some(*extra_offset)
         && transform_offset > placement_header.byte_offset
         && inputs.iter().all(|input| {
             valid_vertex_recipe(ctx, scope, native_stream, input.record_index(), input)

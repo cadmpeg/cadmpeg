@@ -42,7 +42,7 @@ use crate::select::Selection;
 use crate::surface::SurfaceInput;
 use crate::value::{Quantity, Scalar, Unavailable, Unit};
 use crate::witness::WitnessInput;
-use cut::{measured_until, BodyReads, Every, FaceCut};
+use cut::{measure_witness_neighbourhood, measured_until, BodyReads, Every, FaceCut};
 
 /// The document a measurement pass reads.
 #[derive(Clone, Copy)]
@@ -644,9 +644,11 @@ impl<'ir> Measurer<'ir> {
                 .filter(|face_id| needed_faces.remove(face_id))
                 .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
                 .collect();
-            let cut = FaceCut::new(body_reads, || {
-                crate::body::open_shells_by_faces(owners, &edges, body)
-            });
+            let cut = FaceCut::new(
+                body_reads,
+                || crate::body::open_shells_by_faces(owners, &edges, body),
+                || crate::body::shells_open_by_edges(owners, &edges, body),
+            );
             let measured = measured_until(
                 ctx,
                 &pass,
@@ -654,10 +656,36 @@ impl<'ir> Measurer<'ir> {
                 workers,
                 &body_faces,
                 measure_face,
-                cut,
+                cut.clone(),
             )?;
+            let cut = cut.read_all(
+                body_faces
+                    .iter()
+                    .zip(measured.iter().map(|(result, _)| result)),
+            );
+            let read = measured.len();
             for (&(face_id, _), (result, _)) in body_faces.iter().zip(measured) {
                 faces.insert(face_id, result);
+            }
+            if read < body_faces.len() && !cut.witnessed().is_empty() {
+                measure_witness_neighbourhood(
+                    owners,
+                    &edges,
+                    cut.witnessed(),
+                    &mut faces,
+                    |missing| {
+                        let measured = measured_until(
+                            ctx,
+                            &pass,
+                            ItemKind::Face,
+                            workers,
+                            missing,
+                            measure_face,
+                            Every,
+                        )?;
+                        Ok(measured.into_iter().map(|(result, _)| result).collect())
+                    },
+                )?;
             }
         }
         let needed_faces: Vec<(&'ir str, &'ir Face)> =

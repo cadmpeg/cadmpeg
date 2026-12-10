@@ -749,7 +749,7 @@ Type `008c10e1d11102e680006db1e13554c7` binds a circular entity to its center-po
 
 Type `58850511d211e39560000cb38932edb0` encodes a distance dimension. After the constraint header it stores `value:u32`, two entity references, and six f64 values. The constraint-header parameter drives the Euclidean distance between the two entities: between two points, from a point to a line's carrier, or between two parallel line carriers. When an operand is a line whose entity flags include bit `0x8000`, the parameter value is twice that distance.
 
-Type `100a0d59d111cae680006fb1e13554c7` encodes an angle dimension between two lines. After the constraint header it stores `value:u32`, two line references, two f64 values, and `flags:u16`. The constraint-header parameter, in radians, is the angle between the two line directions or its supplement.
+Type `100a0d59d111cae680006fb1e13554c7` encodes an angle dimension between two lines. After the constraint header it stores `value:u32`, two line references, two f64 values, and `flags:u16`. The constraint-header parameter, in radians, is the angle between the two line directions or its supplement. The reader states the ordered line operands and parameter as a neutral angle dimension. The sector selector remains native as `inventor:angle-flags:<flags>` and carries the loss `sketch.design-constraint-native`.
 
 Types `bf70e821d011d0d20008ccbc0663dc09`, `b07b170fd11196e680006fb1e13554c7`, `c0a3558fd1115ee0800066b1e13554c7`, `5052da64d1115ee0800066b1e13554c7`, `e07b9a5ad1115de0800066b1e13554c7`, and `107cdd0dd1119ce680006fb1e13554c7` encode midpoint, fix, horizontal-alignment, vertical-alignment, collinear, and symmetric relations. Their constraint-header parameter is null. After the constraint header:
 
@@ -1793,7 +1793,23 @@ upper f64
 lower f64
 ```
 
-A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. A thread, counterbore, or countersink note is a hole note of open item DE-15.
+A text with the field `<HDIA>` displays the hole diameter, whose nominal value is the nominal parameter of the record. `hole_tolerance_form` 0 is the untoleranced form, 3 is equal bilateral ±`abs(upper)`, and 4 is the deviations `lower` and `upper`, in internal centimetres. Counterbore and countersink notes are hole notes of open item DE-15.
+
+In a thread hole note, two counted UTF-16LE texts precede the first run of four hole parameters, and the thread fields follow it:
+
+```text
+size counted UTF-16LE
+designation counted UTF-16LE
+hole parameters reference[4]   264d8790d011f8d10008cabc0663dc09
+bytes[3]
+tap_drill counted UTF-16LE
+class counted UTF-16LE
+byte u8
+value u32
+text counted UTF-16LE
+```
+
+Its text shows `<THDCD>`. Open item DE-15 gives the reading of its diameter.
 
 A leader annotation has owner type `a7d4b06f6d472bf657d38bab5ce59050`. Its feature label selects that owner.
 

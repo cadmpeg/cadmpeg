@@ -327,6 +327,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             offset: 0,
         }],
         face_selection: Some(selection),
+        plane_selection: None,
         locations: vec![DesignHoleLocation {
             record_index: 56,
             position: crate::test_support::reals(point),
