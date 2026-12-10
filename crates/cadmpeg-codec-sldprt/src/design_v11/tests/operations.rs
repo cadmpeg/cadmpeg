@@ -1546,7 +1546,8 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
     )
     .unwrap();
     let (timeline, _, typed) = typed_timeline(&ir, &native);
-    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss").definition.operation else {
+    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss").definition.operation
+    else {
         panic!("extrude")
     };
     assert_eq!(extrude.output.body, Some(BodyForm::Solid));
