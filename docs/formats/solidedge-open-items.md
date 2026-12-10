@@ -52,7 +52,7 @@
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
-### DR-1015. Navigator final state word
+### DR-1259. Navigator final state word
 
 **Question.** How does the final word encode saved feature state?
 

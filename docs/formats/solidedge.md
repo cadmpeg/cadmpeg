@@ -270,7 +270,7 @@ little-endian `u32` values.
 | entries | `M` pairs of `0` and an object identifier |
 | final word | |
 
-The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1015). The reader does not use it.
+The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
 One more `u32` can follow the final word. The object then ends. The first
 three entries are the three base reference planes, of class
