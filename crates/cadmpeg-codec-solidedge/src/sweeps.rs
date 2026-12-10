@@ -9,11 +9,17 @@
 
 use std::collections::BTreeMap;
 
+use crate::extents::double_slot;
+use crate::layout::sweep_scale;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::shared::Law;
+use cadmpeg_ir::design::ops::swept::ScalingLaw;
 use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepGuide, SweepSection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::extents::{output, profile_selection, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
@@ -21,7 +27,43 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_FUNCTION};
 
+fn scale(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Option<ScalingLaw>, String> {
+    let start = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        sweep_scale::START,
+        "sweep start scale",
+    )?;
+    let finish = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        sweep_scale::END,
+        "sweep end scale",
+    )?;
+    if start == 1.0 && finish == 1.0 {
+        return Ok(None);
+    }
+    let start = FiniteReal::new(start).ok_or_else(|| "non-finite sweep start scale".to_owned())?;
+    let end = FiniteReal::new(finish).ok_or_else(|| "non-finite sweep end scale".to_owned())?;
+    Ok(Some(ScalingLaw::Law(Law::Linear {
+        start: Some(Dimension::Literal(start)),
+        end: Some(Dimension::Literal(end)),
+    })))
+}
+
 fn sweep(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    losses: &mut Vec<LossNote>,
     ir: &CadIr,
     owner: &FeatureId,
     object: &Object<'_>,
@@ -47,13 +89,20 @@ fn sweep(
             extent: None,
         });
     }
+    let scaling = match scale(cluster, types, object, lists.end) {
+        Ok(value) => value,
+        Err(reason) => {
+            losses.push(SolidEdgeLossCode::FeatureSweepScaleUnread.note(reason));
+            None
+        }
+    };
     Ok(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(profile_selection(&section)?),
         path: profile_selection(&path)?,
         controls: SweepControls {
             orientation: None,
             twist: None,
-            scaling: None,
+            scaling,
         },
         guides: guide_curves,
         extent: None,
@@ -96,7 +145,7 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
-        match sweep(ir, &id, &object, end) {
+        match sweep(cluster, types, losses, ir, &id, &object, end) {
             Ok(operation) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;

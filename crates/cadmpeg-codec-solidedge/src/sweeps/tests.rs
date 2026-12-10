@@ -178,3 +178,60 @@ fn a_sweep_without_a_section_stays_unresolved() {
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
+
+#[test]
+fn scale_law_follows_both_variable_profile_lists() {
+    use crate::test_support::sweep::scaled_sweep_document;
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::Law;
+    use cadmpeg_ir::design::ops::swept::ScalingLaw;
+    let path = path();
+    let section = square();
+    for count in [1, 2, 3] {
+        for finish in [2.0, 3.0] {
+            let result = decode(scaled_sweep_document(
+                &vec![(&PATH_FRAME, path.as_slice()); count],
+                &vec![(&SECTION_FRAME, section.as_slice()); count],
+                Some([1.0, finish]),
+            ));
+            let Some(ScalingLaw::Law(Law::Linear {
+                start: Some(Dimension::Literal(start)),
+                end: Some(Dimension::Literal(end)),
+            })) = &sweep_of(&result).controls.scaling
+            else {
+                panic!("expected linear scaling");
+            };
+            assert_eq!(start.get(), 1.0);
+            assert_eq!(end.get(), finish);
+            assert!(!codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
+        }
+    }
+}
+
+#[test]
+fn unread_scale_retains_sweep_and_reports_loss() {
+    use crate::test_support::sweep::scaled_sweep_document;
+    let path = path();
+    let section = square();
+    for scales in [None, Some([f64::NAN, 2.0]), Some([1.0, f64::INFINITY])] {
+        let result = decode(scaled_sweep_document(
+            &[(&PATH_FRAME, &path)],
+            &[(&SECTION_FRAME, &section)],
+            scales,
+        ));
+        assert!(sweep_of(&result).controls.scaling.is_none());
+        assert!(codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
+    }
+}
+
+#[test]
+fn unit_scale_pair_has_no_scale_law() {
+    let path = path();
+    let section = square();
+    let result = decode(sweep_document(
+        &[(&PATH_FRAME, &path)],
+        &[(&SECTION_FRAME, &section)],
+    ));
+    assert!(sweep_of(&result).controls.scaling.is_none());
+    assert!(!codes(&result).contains(&"feature.sweep-scale-unread".to_owned()));
+}

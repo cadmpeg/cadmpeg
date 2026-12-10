@@ -1172,3 +1172,35 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` name count `n` |"
+
+[[record]]
+name = "sweep_scale"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sweeps.rs"
+section = "5.3"
+anchor = "The sweep scale pair"
+size = 632
+
+[[record.gap]]
+offset = 0
+size = 600
+note = "Unstated fields after the section list."
+
+[[record.field]]
+name = "start"
+offset = 600
+type = "u32"
+source = "spec"
+anchor = "the start reference is at byte 600"
+
+[[record.gap]]
+offset = 604
+size = 24
+note = "Unstated fields between scale references."
+
+[[record.field]]
+name = "end"
+offset = 628
+type = "u32"
+source = "spec"
+anchor = "the end reference is at byte 628"

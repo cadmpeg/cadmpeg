@@ -392,3 +392,13 @@ pub(crate) mod parts_lite_body_entry {
     /// Offset of `name_count` (`u32`, little-endian). Spec §12.2.
     pub(crate) const NAME_COUNT: usize = 28;
 }
+
+/// Byte offsets for the `sweep_scale` record.
+///
+/// Spec §5.3. Record length 632 B.
+pub(crate) mod sweep_scale {
+    /// Offset of `start` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const START: usize = 600;
+    /// Offset of `end` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const END: usize = 628;
+}

@@ -513,3 +513,20 @@ Parsed by:
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |
+
+## `sweep_scale`
+
+Spec §5.3 · layout: byte offsets · size: 632 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sweeps.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 600 | 4 | `start` | `u32` | little | spec | the start reference is at byte 600 |
+| 628 | 4 | `end` | `u32` | little | spec | the end reference is at byte 628 |
+
+Unstated regions:
+
+- `0..600` (600 B): Unstated fields after the section list.
+- `604..628` (24 B): Unstated fields between scale references.

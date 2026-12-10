@@ -23,6 +23,14 @@ pub(crate) type SweepGroup<'a> = (&'a ProfileFrame, &'a [Member2d]);
 /// given (§5.3). Each list starts 12 bytes before its first entry with a
 /// header of the count; the section list follows the trace list.
 pub(crate) fn sweep_document(traces: &[SweepGroup<'_>], sections: &[SweepGroup<'_>]) -> Vec<u8> {
+    scaled_sweep_document(traces, sections, Some([1.0, 1.0]))
+}
+
+pub(crate) fn scaled_sweep_document(
+    traces: &[SweepGroup<'_>],
+    sections: &[SweepGroup<'_>],
+    scales: Option<[f64; 2]>,
+) -> Vec<u8> {
     let mut body = part_body("JMMultiSweepProtrusionFunction");
     let mut extra = Vec::new();
     let mut list = |body: &mut Vec<u8>, groups: &[SweepGroup<'_>], set: fn(u32) -> u32| {
@@ -39,6 +47,21 @@ pub(crate) fn sweep_document(traces: &[SweepGroup<'_>], sections: &[SweepGroup<'
     body.resize(body.len() + 60, 0);
     list(&mut body, traces, sweep_trace_set);
     list(&mut body, sections, sweep_section_set);
-    body.resize(body.len() + 8, 0);
-    feature_with_groups(body, extra, &SKETCH_CLASSES)
+    let end = body.len();
+    body.resize(end + 632, 0);
+    let mut classes = SKETCH_CLASSES.to_vec();
+    classes.push("Double Value Object");
+    if let Some(scales) = scales {
+        for (index, (offset, value)) in [600, 628].into_iter().zip(scales).enumerate() {
+            let id = 4000 + u32::try_from(index).unwrap();
+            body[end + offset..end + offset + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(super::Object {
+                id,
+                form: 14,
+                flags: 0,
+                body: value.to_le_bytes().to_vec(),
+            });
+        }
+    }
+    feature_with_groups(body, extra, &classes)
 }

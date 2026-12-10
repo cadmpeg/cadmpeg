@@ -68,6 +68,7 @@ const SWEEP_LIST_ENTRY: usize = 20;
 pub(crate) struct SweepProfiles {
     pub(crate) traces: Vec<u32>,
     pub(crate) sections: Vec<u32>,
+    pub(crate) end: usize,
 }
 
 /// The entries of the list whose header starts at `at`, and the offset after
@@ -100,8 +101,12 @@ pub(crate) fn sweep_profiles(object: &Object<'_>, end: usize) -> Option<SweepPro
         .checked_add(PROFILE_AFTER_NAME)?
         .checked_sub(SWEEP_LIST_HEADER)?;
     let (traces, next) = sweep_list(object.bytes, header)?;
-    let (sections, _) = sweep_list(object.bytes, next)?;
-    Some(SweepProfiles { traces, sections })
+    let (sections, end) = sweep_list(object.bytes, next)?;
+    Some(SweepProfiles {
+        traces,
+        sections,
+        end,
+    })
 }
 
 /// The function of a swept protrusion, whose profiles are two lists (§5.3).
