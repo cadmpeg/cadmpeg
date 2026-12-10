@@ -21,9 +21,8 @@ const PLACEMENT_TYPE_GUID: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
 /// One marked input reference is as wide as the marked scope backlink that
 /// ends the carrier.
 const INPUT_REFERENCE_LEN: usize = counted::LEN - counted::SCOPE_BACKLINK;
-/// The largest input count of a version-16 carrier whose frame the decoder
-/// reads.
-const MAX_INPUTS: u32 = 4;
+/// The input counts of a version-16 carrier whose frame the decoder reads.
+const INPUT_COUNTS: std::ops::RangeInclusive<u32> = 1..=4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointOriginCarrierEvidence {
@@ -112,7 +111,7 @@ impl DirectJointOriginCarrier {
     }
 
     /// The version-16 carrier of `length` bytes, whose input run holds one
-    /// reference per 11 bytes beyond the one-input form, up to `MAX_INPUTS`.
+    /// reference per 11 bytes beyond the one-input form, for each count in `INPUT_COUNTS`.
     fn counted(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let (record_index, start) = Self::location(scope)?;
         let extra = length.checked_sub(counted::LEN)?;
@@ -120,7 +119,7 @@ impl DirectJointOriginCarrier {
             return None;
         }
         let inputs = u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok()?;
-        if inputs > MAX_INPUTS {
+        if !INPUT_COUNTS.contains(&inputs) {
             return None;
         }
         Some(Self {
