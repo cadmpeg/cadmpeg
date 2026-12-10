@@ -5,6 +5,7 @@ mod acceptance;
 mod aggregates;
 mod body_boxes;
 mod boundaries;
+mod canal_solids;
 mod closed_nurbs;
 mod compare;
 mod cone_apex_rings;
