@@ -139,15 +139,26 @@ pub(crate) fn bind(
                     placement.fields.inferred_z_axis.value
                 )));
             }
+            let mut withheld = false;
             if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-                let construction = slot
+                let bound = slot
                     .as_mut()
+                    .filter(|bound| bound.work_plane_construction.is_some());
+                let carried = bound.is_some();
+                let construction = bound
                     .filter(|bound| frame.as_ref().is_some_and(|frame| same_frame(bound, frame)))
                     .and_then(|bound| bound.work_plane_construction.take());
+                withheld = carried && construction.is_none();
                 *slot = frame.map(|frame| DesignWorkPlaneTransform {
                     work_plane_construction: construction,
                     ..frame
                 });
+            }
+            if withheld {
+                losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+                    "WorkPlane {} withholds the three-point construction of its placement because the frame it was bound with is not the solved frame of that placement.",
+                    scope.id
+                )));
             }
         }
         if scope.work_plane_frame().is_none() {

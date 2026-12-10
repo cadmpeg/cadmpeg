@@ -798,23 +798,30 @@ fn work_plane_keeps_a_construction_bound_on_its_solved_frame_only() {
                 ..frame
             });
         }
-        assert!(super::bind(
+        let losses = super::bind(
             std::slice::from_mut(&mut bound),
-            std::slice::from_ref(&placement)
-        )
-        .is_empty());
-        bound
+            std::slice::from_ref(&placement),
+        );
+        (bound, losses)
     };
-    let kept = bound(frame.clone());
+    let (kept, losses) = bound(frame.clone());
+    assert!(losses.is_empty(), "{losses:#?}");
     assert_eq!(kept.work_plane_construction(), Some(&construction));
     assert_eq!(
         kept.work_plane_transform(),
         Some(frame.work_plane_transform)
     );
-    let moved = bound(DesignWorkPlaneTransform {
+    let (moved, losses) = bound(DesignWorkPlaneTransform {
         work_plane_transform_offset: frame.work_plane_transform_offset + 1,
         ..frame.clone()
     });
+    let [withheld] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        withheld.code,
+        crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.kind()
+    );
     assert_eq!(moved.work_plane_construction(), None);
     assert_eq!(moved.work_plane_frame(), Some(&frame));
 }

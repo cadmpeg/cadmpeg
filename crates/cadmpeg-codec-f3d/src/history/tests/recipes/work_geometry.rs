@@ -529,19 +529,35 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
     .unwrap();
     let bind = |frame_reference: Option<u32>, histories: &[crate::history_records::AsmHistory]| {
         let mut scopes = vec![extrude.clone(), plane(frame_reference)];
-        crate::history::vertex_recipes::bind_vertex_recipe_history(
+        let losses = crate::history::vertex_recipes::bind_vertex_recipe_history(
             &mut scopes,
             std::slice::from_ref(&timeline),
             histories,
         )
         .expect("authored WorkPlane history");
-        scopes.remove(1)
+        (scopes.remove(1), losses)
     };
 
     // The three recipes select one vertex, so they do not define the plane.
-    for histories in [std::slice::from_ref(&history), &[]] {
-        assert!(bind(None, histories).work_plane_construction().is_none());
-        let referenced = bind(Some(299), histories);
+    for (histories, reason) in [
+        (
+            std::slice::from_ref(&history),
+            "its three vertices are not distinct",
+        ),
+        (&[][..], "no history holds its preceding history state once"),
+    ] {
+        let (unreferenced, losses) = bind(None, histories);
+        assert!(unreferenced.work_plane_construction().is_none());
+        let [withheld] = losses.as_slice() else {
+            panic!("one loss: {losses:#?}");
+        };
+        assert_eq!(
+            withheld.code,
+            crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.kind()
+        );
+        assert!(withheld.message.contains(reason), "{}", withheld.message);
+        let (referenced, losses) = bind(Some(299), histories);
+        assert!(losses.is_empty(), "{losses:#?}");
         let construction = referenced
             .work_plane_construction()
             .expect("a referenced frame keeps its construction");

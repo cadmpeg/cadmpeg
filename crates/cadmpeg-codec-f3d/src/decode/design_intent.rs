@@ -1458,11 +1458,12 @@ struct RelatedDesignOutcome {
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
 /// candidates of every vertex recipe that a `WorkPlane` or `WorkPoint`
 /// construction carries, then the historical vertex those candidates select.
+/// Returns the losses of the constructions that the binding withholds.
 pub(super) fn bind_work_construction_inputs(
     scan: &ContainerScan,
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     inputs: WorkConstructionInputs<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
     crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
         scan,
         scopes,
@@ -2090,16 +2091,18 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
-        scan,
-        &mut design.design_parameter_scopes,
-        &design.design_record_headers,
-        &prereqs.construction_recipes,
-        &prereqs.design_parameter_owners,
-        &prereqs.design_parameters,
-        &design.design_placement_constructions,
-    )?;
-    bind_work_construction_inputs(
+    profile_losses.extend(
+        crate::design::decode::operands::work_constructions::bind_work_plane_constructions(
+            scan,
+            &mut design.design_parameter_scopes,
+            &design.design_record_headers,
+            &prereqs.construction_recipes,
+            &prereqs.design_parameter_owners,
+            &prereqs.design_parameters,
+            &design.design_placement_constructions,
+        )?,
+    );
+    profile_losses.extend(bind_work_construction_inputs(
         scan,
         &mut design.design_parameter_scopes,
         WorkConstructionInputs {
@@ -2111,7 +2114,7 @@ fn extend_related_design_records(
             timelines,
             histories: &design.asm_histories,
         },
-    )?;
+    )?);
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,

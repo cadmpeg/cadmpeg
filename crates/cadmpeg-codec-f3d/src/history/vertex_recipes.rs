@@ -13,12 +13,17 @@ use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
 /// Resolve persistent vertex recipes in the last history-bearing feature state
-/// that precedes their owning construction in authored timeline order.
+/// that precedes their owning construction in authored timeline order, and
+/// the losses of the three-point constructions withheld for want of a checked
+/// resolution.
 pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+    const NO_VERTEX: &str =
+        "a vertex operand selects no unique common vertex in the preceding history state";
+    let mut losses = Vec::new();
     let held = crate::history_records::HeldTopologies::new(histories);
     let mut topology_queries = TopologyQueryCache::default();
     let source_ordinals =
@@ -108,43 +113,51 @@ pub(crate) fn bind_vertex_recipe_history(
         };
         construction.clear_resolution();
         let resolution = (|| {
-            let state_id = state_id?;
-            let (history, state) = unique_history_state(histories, state_id)?;
-            let topology = held.topology(history, state)?;
+            let state_id = state_id.ok_or("no authored feature before it has a history state")?;
+            let (history, state) = unique_history_state(histories, state_id)
+                .ok_or("no history holds its preceding history state once")?;
+            let topology = held
+                .topology(history, state)
+                .ok_or("its preceding history state holds no topology")?;
             let [first, second, third] = construction.inputs();
             let candidates = [
-                vertex_recipe_candidate(first, topology, &mut topology_queries)?,
-                vertex_recipe_candidate(second, topology, &mut topology_queries)?,
-                vertex_recipe_candidate(third, topology, &mut topology_queries)?,
+                vertex_recipe_candidate(first, topology, &mut topology_queries).ok_or(NO_VERTEX)?,
+                vertex_recipe_candidate(second, topology, &mut topology_queries)
+                    .ok_or(NO_VERTEX)?,
+                vertex_recipe_candidate(third, topology, &mut topology_queries).ok_or(NO_VERTEX)?,
             ];
             if !three_point_plane_matches(
                 transform.map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
                 candidates.map(|(_, position)| position),
             ) {
-                return None;
+                return Err("its three vertices are not distinct non-collinear vertices on the solved placement plane with a parallel normal");
             }
             let [Some(first), Some(second), Some(third)] = candidates.map(|(vertex, _)| {
                 crate::records::feature::work_geometry::DesignVertexResolution::new(
                     state_id, vertex,
                 )
             }) else {
-                return None;
+                return Err("a selected vertex has a negative slot");
             };
-            Some([first, second, third])
+            Ok([first, second, third])
         })();
         match resolution {
-            Some(resolution) => construction
+            Ok(resolution) => construction
                 .try_set_resolution(resolution)
                 .map_err(cadmpeg_core::CodecError::malformed)?,
-            None if checked_only => {
+            Err(reason) if checked_only => {
                 if let Some(frame) = scope.work_plane_frame_mut() {
                     frame.work_plane_construction = None;
                 }
+                losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+                    "WorkPlane {} withholds the three-point construction of its placement because {reason}; it states its solved frame.",
+                    scope.id
+                )));
             }
-            None => {}
+            Err(_) => {}
         }
     }
-    Ok(())
+    Ok(losses)
 }
 
 /// Resolve edge-treatment corner recipes in their bound feature-input state.

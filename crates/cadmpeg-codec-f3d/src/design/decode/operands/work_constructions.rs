@@ -628,9 +628,33 @@ pub(crate) fn placement_reference(
         .and_then(|target| u32::try_from(target).ok())
 }
 
+/// Give `scope`, whose frame comes from its placement construction, that
+/// solved frame with `construction`; else the loss of the withheld
+/// construction.
+pub(crate) fn bind_placement_three_point(
+    scope: &mut DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+    construction: DesignWorkPlaneConstruction,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let Some(frame) = solved_frame(scope, placements) else {
+        return Some(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+            "WorkPlane {} withholds the three-point construction of its placement because no unique checked solved frame binds its placement.",
+            scope.id
+        )));
+    };
+    if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
+        *slot = Some(DesignWorkPlaneTransform {
+            work_plane_construction: Some(construction),
+            ..frame
+        });
+    }
+    None
+}
+
 /// Bind the exact three-vertex construction carried by a `WorkPlane` scope. A
 /// scope whose frame comes from its placement construction takes that solved
-/// frame with the construction.
+/// frame with the construction. Returns the losses of the constructions that
+/// no solved frame takes.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -639,7 +663,8 @@ pub(crate) fn bind_work_plane_constructions(
     owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
     placements: &[DesignPlacementConstruction],
-) -> Result<(), CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -713,18 +738,10 @@ pub(crate) fn bind_work_plane_constructions(
             DesignWorkPlaneConstruction::try_new(*placement_record_index, Box::new(inputs))
                 .map_err(CodecError::malformed)?;
         if typed {
-            let Some(frame) = solved_frame(scope, placements) else {
-                continue;
-            };
-            if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-                *slot = Some(DesignWorkPlaneTransform {
-                    work_plane_construction: Some(construction),
-                    ..frame
-                });
-            }
+            losses.extend(bind_placement_three_point(scope, placements, construction));
         } else if let Some(frame) = scope.work_plane_frame_mut() {
             frame.work_plane_construction = Some(construction);
         }
     }
-    Ok(())
+    Ok(losses)
 }
