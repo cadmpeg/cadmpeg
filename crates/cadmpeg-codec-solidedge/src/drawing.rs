@@ -225,7 +225,7 @@ fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)
     let x = read([ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z])?;
     let unit = |v: [f64; 3]| {
         v.iter().all(|n| n.is_finite())
-            && (v.iter().map(|n| n * n).sum::<f64>().sqrt() - 1.0).abs() <= 1e-9
+            && (v.iter().map(|n| n * n).sum::<f64>().sqrt() - 1.0).abs() <= UNIT_LENGTH_TOLERANCE
     };
     if !unit(direction)
         || !unit(x)
@@ -235,7 +235,7 @@ fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)
             .map(|(a, b)| a * b)
             .sum::<f64>()
             .abs()
-            > 1e-9
+            > ORTHOGONALITY_TOLERANCE
     {
         return None;
     }
@@ -661,6 +661,11 @@ use crate::layout::{
 };
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::UnitVector2;
+
+/// The largest deviation from length 1 of a stored view direction.
+const UNIT_LENGTH_TOLERANCE: f64 = 1e-9;
+/// The largest dot product of the two stored view directions.
+const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;
 
 fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
     let read = |at| View::f64_le_at(raw, at);

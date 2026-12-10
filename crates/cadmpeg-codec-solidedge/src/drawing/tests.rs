@@ -752,7 +752,7 @@ fn spline_reads_expanded_knots_and_millimetre_poles() {
     let tail = knots_at + knot_count * 8;
     let mut raw = vec![0; tail + st::LEN];
     raw[0] = 0x7f;
-    raw[sp::COUNT..sp::COUNT + 4].copy_from_slice(&4u32.to_le_bytes());
+    raw[sp::COUNT..][..4].copy_from_slice(&4u32.to_le_bytes());
     for (i, [x, y]) in [[0.0f64, 0.0], [0.01, 0.02], [0.03, 0.02], [0.04, 0.0]]
         .into_iter()
         .enumerate()
