@@ -983,3 +983,43 @@ fn six_lane_sweep_reads_its_section_orientation_after_the_operation() {
     prologue.push((152, 1));
     assert_eq!(six_lane_sweep_orientation(&prologue), None);
 }
+
+#[test]
+fn to_object_revolve_retains_non_final_inline_scope_reference() {
+    use crate::layout::marked_to_object_revolve_prologue as layout;
+
+    let members = vec![31, 40, 44, 53, 57, 60, 65, 70];
+    let scope = typed_revolve_scope(397, members);
+    let owners = [typed_revolve_owner(TYPED_REVOLVE_ANGLE_OWNER, 0, 0.0)];
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"334", 30);
+    bytes.resize(layout::OWNER_REFERENCE, 0);
+    bytes[layout::MARKER] = 1;
+    bytes[layout::OPERATION..layout::OPERATION + 4].copy_from_slice(&4u32.to_le_bytes());
+    bytes[layout::EXTENT_KIND..layout::EXTENT_KIND + 4].copy_from_slice(&1u32.to_le_bytes());
+    bytes[layout::SOLID] = 1;
+    push_reference(&mut bytes, u64::from(TYPED_REVOLVE_ANGLE_OWNER), false);
+    push_reference(&mut bytes, 44, false);
+    bytes.push(0);
+    let reference_at = bytes.len();
+    push_reference(&mut bytes, 60, false);
+    push_reference(&mut bytes, 65, false);
+    let construction = super::to_object_revolve_construction(&bytes, &scope, &owners, 0)
+        .expect("to-object Revolve with an ordered scope reference");
+    let crate::records::feature::path_features::DesignRevolveTravel::ToTargets(targets) =
+        construction.travel
+    else {
+        panic!("to-object travel");
+    };
+    assert_eq!(targets.side_one.value, 65);
+    assert!(targets.side_two.is_none());
+    assert_eq!(construction.operation, DesignExtrudeOperation::NewBody);
+    assert_eq!(
+        super::referenced_revolve_reference_loss(&bytes, &scope, &construction)
+            .unwrap()
+            .code,
+        crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.kind()
+    );
+    bytes[reference_at + 1..reference_at + 5].copy_from_slice(&99u32.to_le_bytes());
+    assert!(super::to_object_revolve_construction(&bytes, &scope, &owners, 0).is_none());
+}

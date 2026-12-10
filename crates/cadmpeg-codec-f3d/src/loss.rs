@@ -112,6 +112,8 @@ pub(crate) enum F3dLossCode {
     WorkPlaneConstructionUnread,
     /// An offset work plane states its offset but not the plane it offsets.
     WorkPlaneOffsetParentUnread,
+    /// An offset plane's parent is derived with the solved plane's orientation.
+    WorkPlaneOffsetParentInferred,
     /// A work plane states the roles of its inputs from its placement rule
     /// without resolving the inputs.
     WorkPlaneInputRolesUnchecked,
@@ -922,7 +924,7 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeExtentNative,
     /// An Extrude face extent has fewer termination groups than its side count.
     FeatureExtrudeTerminationMissing,
-    /// A marker-one `Revolve` scope has a token-independent frame length outside its documented set.
+    /// A `Revolve` scope uses documented fields with an assumed frame length or reference order.
     FeatureRevolveLayoutAssumed,
     /// A Revolve scope frame matches no admitted Revolve form; its
     /// construction stays undecoded.
@@ -1357,6 +1359,7 @@ impl F3dLossCode {
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
+            Self::WorkPlaneOffsetParentInferred => "work-plane.offset-parent-inferred",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
@@ -2295,6 +2298,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
@@ -3019,6 +3023,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
@@ -3573,6 +3578,7 @@ mod tests {
                 "work-plane.inferred-axis-assumed",
                 "work-plane.construction-unread",
                 "work-plane.offset-parent-unread",
+                "work-plane.offset-parent-inferred",
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",

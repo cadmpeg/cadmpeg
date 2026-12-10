@@ -135,6 +135,41 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
     })())
 }
 
+fn offset_parent_witness(
+    plane: &PlaneValue,
+    distance: f64,
+) -> Option<cadmpeg_ir::design::selection::Witness> {
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
+    use cadmpeg_ir::math::Vector3;
+    let normal = Vector3::from(plane.normal);
+    let origin = plane.origin.get().translated(normal, -distance);
+    let surface = PlaneSurface::try_new(origin, normal, Vector3::from(plane.x_axis)).ok()?;
+    Some(cadmpeg_ir::design::selection::Witness {
+        surface: Some(InlineSurface::Plane(surface)),
+        ..Default::default()
+    })
+}
+
+fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
+        return None;
+    };
+    let value = source
+        .held("AlongDistance")
+        .into_iter()
+        .find(|parameter| parameter.id == *id)
+        .and_then(evaluated)?;
+    let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
+    let mut pick = selections::picked(PickTarget::Native { within: None });
+    pick.witness = Some(witness);
+    source.mark(
+        "value.element.value.inputs.0.reference.value.picks.value.0.witness",
+        cadmpeg_ir::Exactness::Inferred,
+    );
+    Some(source.selection(vec![pick], "the parent plane"))
+}
+
 /// The evaluated number of `parameter`.
 fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Option<f64> {
     match parameter.value {
@@ -672,18 +707,29 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 )),
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
                 None => match plane_offset(source) {
-                    Some(Ok(distance)) => Ok((
-                        Some((F3dLossCode::WorkPlaneOffsetParentUnread,
-                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())),
-                        vec![ConstructionInput {
-                            value: Some(distance),
-                            ..body::input(
-                                selections::unread(),
-                                Some((Subject::Whole, Relation::Offset)),
-                            )
-                        }],
-                    )),
-                    Some(Err(reason)) => Err(format!("; its offset is not stated because {reason}")),
+                    Some(Ok(distance)) => {
+                        let parent = offset_parent(source, &distance);
+                        let note = if parent.is_some() {
+                            (F3dLossCode::WorkPlaneOffsetParentInferred,
+                             "the parent plane is derived from the solved plane by subtracting AlongDistance along its normal; the parent is assumed to have the solved plane's orientation".to_owned())
+                        } else {
+                            (F3dLossCode::WorkPlaneOffsetParentUnread,
+                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned())
+                        };
+                        Ok((
+                            Some(note),
+                            vec![ConstructionInput {
+                                value: Some(distance),
+                                ..body::input(
+                                    parent.unwrap_or_else(selections::unread),
+                                    Some((Subject::Whole, Relation::Offset)),
+                                )
+                            }],
+                        ))
+                    }
+                    Some(Err(reason)) => {
+                        Err(format!("; its offset is not stated because {reason}"))
+                    }
                     None => Err(String::new()),
                 },
             };
