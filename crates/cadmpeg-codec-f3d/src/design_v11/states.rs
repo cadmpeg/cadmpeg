@@ -1726,6 +1726,7 @@ impl<'r> Reader<'r, '_> {
         let records = Current::new(current.records());
         let native = std::cell::OnceCell::new();
         let mut out = Vec::with_capacity(histories.len());
+        let mut reach = Reach::default();
         for (index, history) in histories.iter().enumerate() {
             let head = heads[index].map(|state| Want {
                 state,
@@ -1750,13 +1751,8 @@ impl<'r> Reader<'r, '_> {
                 .filter_map(|wants| wants[index].clone())
                 .filter(|want| projected || Some(want) != head.as_ref())
                 .collect();
-            let mut stepper = Stepper::new(
-                targets(head, wants, index, projected),
-                projected,
-                &records,
-                &names,
-                &history.space,
-            );
+            let (targets, items) = reach.targets(head.as_ref(), wants, index, projected);
+            let mut stepper = Stepper::new(targets, projected, &records, &names, &history.space);
             stepper.set_revision_budget(revision_work.clone());
             stepper.set_stop(Box::new(CarryStop {
                 ctx: self.ctx,
@@ -1765,31 +1761,27 @@ impl<'r> Reader<'r, '_> {
                 native: &native,
                 carried: HashMap::new(),
             }));
-            let read = match reader.read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)? {
-                Ok(read) => read,
-                Err(reason) => {
-                    out.push(Err(reason));
-                    continue;
-                }
-            };
-
-            if Some(read.head) != heads[index] {
-                out.push(Err(format!(
-                    "its walk starts at state {}, which is not its latest state",
-                    read.head
-                )));
-                continue;
-            }
-            if stepper.head_differs() {
-                out.push(Err(
-                    "the records of its head differ from the current geometry".to_owned(),
-                ));
-                continue;
-            }
-            out.push(Ok(Walk {
-                read,
-                steps: stepper.finish(),
-            }));
+            let walk = reader
+                .read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)?
+                .and_then(|read| {
+                    if Some(read.head) != heads[index] {
+                        return Err(format!(
+                            "its walk starts at state {}, which is not its latest state",
+                            read.head
+                        ));
+                    }
+                    if stepper.head_differs() {
+                        return Err(
+                            "the records of its head differ from the current geometry".to_owned()
+                        );
+                    }
+                    Ok(Walk {
+                        read,
+                        steps: stepper.finish(),
+                    })
+                });
+            reach.walked(&walk, &items, head.as_ref(), wants, index);
+            out.push(walk);
         }
         Ok(out)
     }
@@ -2309,26 +2301,78 @@ impl StepStop for CarryStop<'_, '_> {
     }
 }
 
+/// The last plan item whose evaluation the chain can reach, as the walks
+/// so far show it.
+struct Reach(usize);
+
+impl Default for Reach {
+    fn default() -> Self {
+        Self(usize::MAX)
+    }
+}
+
+impl Reach {
+    /// The [`targets`] of the history `at` that the evaluations the chain
+    /// can reach step into, with their plan items.
+    fn targets(
+        &self,
+        head: Option<&Want>,
+        wants: &[Vec<Option<Want>>],
+        at: usize,
+        unnamed: bool,
+    ) -> (Vec<Option<Want>>, Vec<usize>) {
+        let (mut targets, mut items) = targets(head.cloned(), wants, at, unnamed);
+        items.truncate(items.partition_point(|item| *item <= self.0));
+        targets.truncate(items.len() + 1);
+        (targets, items)
+    }
+
+    /// Takes the plan item at which the chain stops for `walk`, the walk of
+    /// the history `at` along the targets of `items`: the item of the change
+    /// the walk shows the evaluations stop at, or for a history that is not
+    /// walked, the first item that steps it.
+    fn walked(
+        &mut self,
+        walk: &Result<Walk, String>,
+        items: &[usize],
+        head: Option<&Want>,
+        wants: &[Vec<Option<Want>>],
+        at: usize,
+    ) {
+        let stop = match walk {
+            Ok(walk) => walk.steps.stops_at.map(|change| items[change]),
+            Err(_) => wants.iter().position(|wants| wants[at].as_ref() != head),
+        };
+        if let Some(stop) = stop {
+            self.0 = self.0.min(stop);
+        }
+    }
+}
+
 /// The targets that the plan steps the history `at` through: `head`, then
 /// each state of `wants` that differs from the one before it. Where the
 /// states keep the `unnamed` bodies of the head and the first want is the
-/// head, that want is a target of its own.
+/// head, that want is a target of its own. With them, the index of the
+/// plan item whose evaluation takes the step into each later target.
 fn targets(
     head: Option<Want>,
     wants: &[Vec<Option<Want>>],
     at: usize,
     unnamed: bool,
-) -> Vec<Option<Want>> {
+) -> (Vec<Option<Want>>, Vec<usize>) {
     let mut out = vec![head.clone()];
+    let mut items = Vec::new();
     if unnamed && head.is_some() && wants.first().is_some_and(|wants| wants[at] == head) {
         out.push(head);
+        items.push(0);
     }
-    for wants in wants {
+    for (item, wants) in wants.iter().enumerate() {
         if out.last() != Some(&wants[at]) {
             out.push(wants[at].clone());
+            items.push(item);
         }
     }
-    out
+    (out, items)
 }
 
 /// Adds the records and removals of `change` to `delta`.

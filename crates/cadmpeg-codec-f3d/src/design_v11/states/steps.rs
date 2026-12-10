@@ -59,6 +59,10 @@ pub(super) struct Steps {
     /// Its first change steps from the head into the head state with the
     /// unnamed bodies of the head.
     pub(super) unnamed: bool,
+    /// The change at which the evaluations stop, where the walk shows it:
+    /// a step that fails or that the stop check stops at, or the first
+    /// target that is not read.
+    pub(super) stops_at: Option<usize>,
 }
 
 /// The records of a target that a step reads.
@@ -145,11 +149,10 @@ impl Sink for Stepper<'_> {
         self.head_records = records;
     }
 
-    /// The evaluations stop at or before the last step, so no later state
-    /// is used.
+    /// No later state is used: the evaluations stop at or before the last
+    /// step, or the last step reaches the last target.
     fn done(&self) -> bool {
-        matches!(self.stop, Stopping::Stopped)
-            || matches!(self.changes.last(), Some(Change::Failed(_)))
+        self.stopped() || self.changes.len() + 1 >= self.targets.len()
     }
 
     /// Takes the state `want`, or why it is not read, and steps into each
@@ -248,6 +251,12 @@ impl<'c> Stepper<'c> {
         }
     }
 
+    /// The evaluations stop at or before the last step.
+    fn stopped(&self) -> bool {
+        matches!(self.stop, Stopping::Stopped)
+            || matches!(self.changes.last(), Some(Change::Failed(_)))
+    }
+
     /// Takes no step after one that `stop` says the evaluations stop at.
     pub(super) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
         self.stop = Stopping::Checked(stop);
@@ -272,7 +281,13 @@ impl<'c> Stepper<'c> {
             self.settled = true;
             self.advance();
         }
+        let stops_at = if self.stopped() {
+            self.changes.len().checked_sub(1)
+        } else {
+            Some(self.changes.len()).filter(|read| read + 1 < self.targets.len())
+        };
         Steps {
+            stops_at,
             unnamed: self
                 .targets
                 .get(1)
@@ -289,7 +304,7 @@ impl<'c> Stepper<'c> {
             .and_then(Option::as_ref)
             .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
-            if self.done() {
+            if self.stopped() {
                 return;
             }
             let target = target.clone();
