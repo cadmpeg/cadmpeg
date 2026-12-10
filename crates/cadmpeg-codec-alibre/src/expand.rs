@@ -324,7 +324,9 @@ pub(crate) fn decode_assembly<'a>(
             inclusions.len(),
             numbers(&inclusions)
         );
-        build.losses.push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
+        build
+            .losses
+            .push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
     }
     scope(&mut build, active);
     let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
