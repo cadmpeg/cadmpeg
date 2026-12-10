@@ -657,6 +657,7 @@ pub(super) fn emit_topology(
             .or_else(|| carrier_candidates.first().copied());
         let mut curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let mut param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
+        let stored_trim = param_range.is_some();
         if curve.is_none() {
             let lifted = (|| -> Result<Option<_>, CodecError> {
                 let Some(xmt) = curve_xmt else {
@@ -903,6 +904,12 @@ pub(super) fn emit_topology(
                     param_range = None;
                 }
             }
+        }
+        if param_range.is_none() && synthesized_start && !stored_trim && start == end {
+            param_range = curve
+                .as_ref()
+                .and_then(|carrier| curve_indices.get(carrier).copied())
+                .and_then(|index| full_turn_range(&ir.geometry.curves[index].geometry));
         }
         // The stored senses order an edge without a range only relative to its curve record, so
         // its vertices can still sit on an open spline in the reverse order.
@@ -2104,6 +2111,17 @@ pub(super) fn curve_tag(geometry: &SolvedCurveGeometry) -> &'static str {
 /// and the negative missing-tolerance sentinel is refused by its sign.
 pub(crate) fn decoded_tolerance(value: f64) -> Option<cadmpeg_ir::scalar::PositiveLength> {
     cadmpeg_ir::scalar::PositiveLength::new(value * 1000.0)
+}
+
+/// The range of a null-vertex closed edge on a bare circle or ellipse: the
+/// full revolution `[0, 2π]`, whose ends are the synthesized vertex at
+/// parameter zero.
+fn full_turn_range(geometry: &CurveGeometry) -> Option<[f64; 2]> {
+    matches!(
+        geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
+    )
+    .then_some([0.0, std::f64::consts::TAU])
 }
 
 struct ClosedEdge<'inputs> {
