@@ -95,6 +95,14 @@ impl LaneRefusals {
         std::mem::take(&mut self.notes)
     }
 
+    /// Append previously collected refusal notes in order.
+    pub(crate) fn extend(
+        &mut self,
+        notes: impl IntoIterator<Item = cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        self.notes.extend(notes);
+    }
+
     /// How many refusals the sink holds, with each refusal of a record
     /// given up.
     ///
@@ -200,6 +208,36 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_ruled_sheet_extension(
+        &mut self,
+        face: usize,
+        original: [f64; 2],
+        recovered: [f64; 2],
+        max_extension_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRuledSheetExtended.note(format!(
+                "For emitted sheet face at source offset {face}, inferred ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
+                recovered[0], recovered[1], original[0], original[1],
+            )),
+        );
+    }
+
+    pub(crate) fn push_rolling_result_window(
+        &mut self,
+        source_offset: usize,
+        stated: [f64; 2],
+        chart_end: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRollingResultWindowInferred.note(format!(
+                "Retained the rolling-ball chart [0, {chart_end}] at source offset \
+                 {source_offset} instead of the stated result V window [{}, {}]",
+                stated[0], stated[1],
+            )),
+        );
+    }
+
     pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
         let needle = format!("at source offset {source_offset}:");
         let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
@@ -211,7 +249,6 @@ impl LaneRefusals {
             self.notes.remove(pos);
         }
     }
-
     pub(crate) fn push_body_selection(&mut self, resolved: bool, excluded: usize) {
         let note = if resolved {
             crate::loss::CatiaLossCode::TopologyUnselectedBodiesRetained.note(format!(
@@ -254,6 +291,18 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_trim_interval_from_carrier_bounds(
+        &mut self,
+        record: usize,
+        bounds: [f64; 2],
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyTrimIntervalFromCarrierBounds.note(format!(
+                "For scalar trim record at byte {record}, inferred the varying interval [{}, {}] from the carrier bounds.", bounds[0], bounds[1]
+            )),
+        );
+    }
+
     pub(crate) fn push_endpoint_station_reading_inferred(
         &mut self,
         record: usize,
@@ -269,6 +318,19 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
                 "For incidence allocation {record} and curve allocation {curve}, chose the {reading} reading of an ambiguous three-lane endpoint station; native parameter {parameter}."
+            )),
+        );
+    }
+
+    pub(crate) fn push_sampled_endpoint_station_inferred(
+        &mut self,
+        incidence: usize,
+        map: usize,
+        parameter: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
+                "For incidence allocation {incidence} and map allocation {map}, interpolated endpoint parameter {parameter} between adjacent native map samples."
             )),
         );
     }
@@ -359,6 +421,24 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_extrusion_parameter_map(
+        &mut self,
+        source: usize,
+        from: [f64; 2],
+        result: [f64; 2],
+        ring_bounds: Option<[[f64; 2]; 2]>,
+        extended_base: bool,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
+                "Inferred the class-14 offset-extrusion affine source/result correspondence \
+                 {from:?} to {result:?} at offset {source}; included face-ring rectangle \
+                 {ring_bounds:?} in the retained chart; evaluated beyond the declared \
+                 base chart: {extended_base}"
+            )),
+        );
+    }
+
     pub(crate) fn push_conic_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
@@ -387,6 +467,32 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPlaneNormalInferred.note(format!(
                 "For standard plane surface {target:#x} at offset {pos}, inferred the axis-aligned normal sign from zero-thickness face bounds relative to the part AABB center."
+            )),
+        );
+    }
+
+    pub(crate) fn push_allocation_reference_reading(
+        &mut self,
+        source: usize,
+        record: usize,
+        value: u32,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) {
+        let target = |position: Option<usize>| {
+            position.map_or_else(|| "none".to_owned(), |position| position.to_string())
+        };
+        let reading = if end.is_some() {
+            "allocation-end"
+        } else {
+            "slot-start fallback"
+        };
+        let selected = target(end.or(start));
+        let start = target(start);
+        let end = target(end);
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceAllocationReferenceReadingInferred.note(format!(
+                "Logical source {source}, allocation record at byte {record}: selected {reading} target {selected} for reference {value}; slot-start target {start}, allocation-end target {end}."
             )),
         );
     }

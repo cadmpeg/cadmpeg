@@ -16,6 +16,8 @@ use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_bytes::put_vec3;
 use crate::test_support::test_bytes::record;
 use crate::test_support::test_bytes::zlib_compress;
+use crate::test_support::test_deltas::circle_topology_partition_stream;
+use crate::test_support::test_deltas::ellipse_topology_partition_stream;
 use crate::test_support::test_deltas::topology_with_escaped_geometry_envelopes;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_prt::prt_with_named_payloads;
@@ -314,6 +316,151 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 1);
     assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+fn decode_with_null_vertex_fin(mut stream: Vec<u8>) -> cadmpeg_ir::document::CadIr {
+    let fin = stream
+        .windows(4)
+        .position(|window| window == [0, 17, 0, 7])
+        .expect("fin record");
+    put_ref(&mut stream, fin + 12, 1);
+    let mut input = Cursor::new(prt_with_partition(&stream));
+    NxCodec
+        .decode(&mut input, &DecodeOptions::default())
+        .unwrap()
+        .ir()
+        .clone()
+}
+
+#[test]
+fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
+    for stream in [
+        circle_topology_partition_stream(),
+        ellipse_topology_partition_stream(),
+    ] {
+        let ir = decode_with_null_vertex_fin(stream);
+        let edge = ir.geometry.edges.first().expect("closed edge");
+        assert!(edge
+            .start()
+            .is_some_and(|start| start.as_str().contains("closed-edge")));
+        assert_eq!(edge.start(), edge.end());
+        assert_eq!(
+            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            Some([0.0, std::f64::consts::TAU])
+        );
+        assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+            .expect("validate the neutral model")
+            .is_ok());
+    }
+}
+
+#[test]
+fn closed_edges_keep_no_range_outside_the_full_turn_rule() {
+    let on_line = decode_with_null_vertex_fin(topology_partition_stream());
+    let with_vertex = {
+        let mut input = Cursor::new(prt_with_partition(&circle_topology_partition_stream()));
+        NxCodec
+            .decode(&mut input, &DecodeOptions::default())
+            .unwrap()
+            .ir()
+            .clone()
+    };
+    for ir in [on_line, with_vertex] {
+        let edge = ir.geometry.edges.first().expect("closed edge");
+        assert_eq!(edge.start(), edge.end());
+        assert_eq!(edge.param_range(), None);
+    }
+}
+
+#[test]
+fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
+    let mut stream = circle_topology_partition_stream();
+    let edge = stream
+        .windows(4)
+        .position(|window| window == [0, 16, 0, 8])
+        .expect("edge record");
+    put_ref(&mut stream, edge + 24, 13);
+    let mut trim = record(133, 85);
+    put_ref(&mut trim, 2, 13);
+    trim[18] = b'+';
+    put_ref(&mut trim, 19, 12);
+    put_f64(&mut trim, 69, std::f64::consts::FRAC_PI_2);
+    put_f64(
+        &mut trim,
+        77,
+        std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU,
+    );
+    stream.extend(trim);
+    let ir = decode_with_null_vertex_fin(stream);
+    let edge = ir.geometry.edges.first().expect("closed edge");
+    let start = edge.start().expect("closed edge start");
+    assert!(start.as_str().contains("closed-edge"));
+    assert_eq!(edge.end(), Some(start));
+    let position = vertex_position(&ir, start);
+    assert!(position.x.abs() < 1e-9 && (position.y - 10.0).abs() < 1e-9 && position.z.abs() < 1e-9);
+    assert_ne!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, std::f64::consts::TAU])
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+fn vertex_position(
+    ir: &cadmpeg_ir::document::CadIr,
+    vertex: &cadmpeg_ir::ids::VertexId,
+) -> cadmpeg_ir::math::Point3 {
+    let point = &ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|candidate| &candidate.id == vertex)
+        .expect("vertex")
+        .point;
+    ir.geometry
+        .points
+        .iter()
+        .find(|candidate| &candidate.id == point)
+        .expect("vertex point")
+        .position()
+        .get()
+}
+
+#[test]
+fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
+    let mut stream = circle_topology_partition_stream();
+    let fin = stream
+        .windows(4)
+        .position(|window| window == [0, 17, 0, 7])
+        .expect("fin record");
+    put_ref(&mut stream, fin + 14, 20);
+    let point = stream
+        .windows(4)
+        .position(|window| window == [0, 29, 0, 11])
+        .expect("vertex point");
+    put_vec3(&mut stream, point + 16, [-0.01, 0.0, 0.0]);
+    let mut partner = record(17, 23);
+    put_ref(&mut partner, 2, 20);
+    put_ref(&mut partner, 6, 1);
+    put_ref(&mut partner, 8, 1);
+    put_ref(&mut partner, 10, 1);
+    put_ref(&mut partner, 12, 10);
+    put_ref(&mut partner, 14, 7);
+    put_ref(&mut partner, 16, 8);
+    put_ref(&mut partner, 18, 12);
+    partner[22] = b'-';
+    stream.extend(partner);
+    let ir = decode_with_null_vertex_fin(stream);
+    let edge = ir.geometry.edges.first().expect("closed edge");
+    assert_ne!(edge.start(), edge.end());
+    assert_ne!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, std::f64::consts::TAU])
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1057,8 +1204,7 @@ fn decode_transfers_point_plane_cylinder_line() {
     );
     assert_eq!(
         {
-            let note =
-                &result.source_fidelity().annotations.exactness()[&unknowns[0].id.to_string()];
+            let note = &result.source_fidelity().annotations.exactness()[unknowns[0].id.as_str()];
             note.fields().get("links").copied().unwrap_or(note.entity())
         },
         Exactness::Derived

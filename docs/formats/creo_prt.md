@@ -4630,6 +4630,19 @@ of §9.1. `dim_type` `3` is a radius and `21` is an angle in degrees. The
 feature-level dimensions. A dimension element with `dim_type` 3 and `feat_id`
 equal to a round feature id states a design radius of that round. The legacy
 constant-radius rule applies to the set of these elements.
+`dim_type` `9` is the distance of a chamfer. A chamfer feature whose
+`dim_array` elements are exactly one element with `dim_type` 9, a positive
+`value`, and that feature's `feat_id` states one chamfer distance in that
+`value`. Whether that distance is the setback depends on the chamfer's
+dimension scheme, which the decoder does not read (DE-40). The decoder reads
+the single distance as the setback on both faces and charges
+`feature.chamfer-distance-assumed`. A chamfer with another `dim_type` among its
+elements, with more than one element, or with a non-positive or unreadable
+`value` states no distance the decoder reads. The distance `value` is in the
+model length unit, like the round radius, and scales to millimetres with the
+rest of the feature's lengths. The generated cone measurement of an
+equal-distance chamfer takes precedence over this dimension; the decoder does
+not compare the two.
 The complete visible crv_array rows whose feat_id equals the round feature id
 are its result-edge identities only when every crv_id is unique. An absent or
 ambiguous row set does not select edges.
@@ -5191,6 +5204,13 @@ The section-location frame also admits a compact identity rotation with a
 zero origin. Its axes are the model X, Y, and Z axes. This interpretation
 belongs to the section-location field; it does not select an interpretation
 of a placement record or another frame owner.
+The section-location frame also admits a compact rotation body (§3.4) whose
+columns form any right-handed signed basis. Column zero is the section x axis,
+column one is the section y axis, and column two is the section normal; a
+left-handed basis states no frame. The twelve-slot local system of this frame
+is the x axis, the y axis, the normal, and the origin. The body
+`0f 18 e6 0f 18 10 18 e6` is the x axis `[1, 0, 0]`, the y axis `[0, 0, -1]`,
+the normal `[0, 1, 0]`, and the origin `[0, 0, 0]`.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The

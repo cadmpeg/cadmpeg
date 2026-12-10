@@ -44,8 +44,7 @@ enum ShapePayloadForm {
 }
 
 /// One exact-shape property bound to its side entry.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "ShapePayloadRecordWire")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ShapePayloadRecord {
     /// Stable payload identity.
     pub(crate) id: String,
@@ -237,25 +236,6 @@ impl<'a> Tables<'a> {
 }
 
 impl ShapeSet {
-    fn section_counts(&self) -> BTreeMap<String, usize> {
-        [
-            ("Locations", self.locations.len()),
-            ("Curve2ds", self.curve2ds.len()),
-            ("Curves", self.curves.len()),
-            ("Polygon3D", self.polygons3d.len()),
-            (
-                "PolygonOnTriangulations",
-                self.polygons_on_triangulations.len(),
-            ),
-            ("Surfaces", self.surfaces.len()),
-            ("Triangulations", self.triangulations.len()),
-            ("TShapes", self.tshapes.len()),
-        ]
-        .into_iter()
-        .map(|(name, count)| (name.to_owned(), count))
-        .collect()
-    }
-
     fn shape_type_counts(&self) -> BTreeMap<String, usize> {
         const KINDS: [&str; 8] = [
             "vertex",
@@ -604,218 +584,6 @@ fn validate_optional_index(index: usize, length: usize, label: &str) -> Result<(
 
 fn validate_location_ref(location: LocationRef, length: usize, label: &str) -> Result<(), String> {
     validate_optional_index(location.index(), length, label)
-}
-
-#[derive(Deserialize)]
-struct ShapePayloadRecordWire {
-    id: String,
-    property: String,
-    entry: String,
-    form: ShapePayloadForm,
-    text: Option<TextFactsWire>,
-    binary: Option<BinaryFactsWire>,
-}
-
-#[derive(Deserialize)]
-struct TextFactsWire {
-    topology_version: u8,
-    section_counts: BTreeMap<String, usize>,
-    shape_types: BTreeMap<String, usize>,
-    locations: Vec<TextLocation>,
-    curve2ds: Vec<TextCurve2d>,
-    curves: Vec<TextCurve>,
-    surfaces: Vec<TextSurface>,
-    polygons3d: Vec<TextPolygon3d>,
-    polygons_on_triangulations: Vec<TextPolygonOnTriangulation>,
-    triangulations: Vec<TextTriangulation>,
-    tshapes: TextTShapes,
-    roots: Vec<TextShapeUse>,
-}
-
-#[derive(Deserialize)]
-struct BinaryFactsWire {
-    topology_version: u8,
-    locations: Vec<TextLocation>,
-    curve2ds: Vec<TextCurve2d>,
-    curves: Vec<TextCurve>,
-    polygons3d: Vec<TextPolygon3d>,
-    polygons_on_triangulations: Vec<TextPolygonOnTriangulation>,
-    surfaces: Vec<TextSurface>,
-    triangulations: Vec<TextTriangulation>,
-    tshapes: TextTShapes,
-    roots: Vec<TextShapeUse>,
-}
-
-/// The retained wire shape, borrowed from the record it states.
-///
-/// Reading owns the tables it builds; writing needs no copy of them. The text
-/// form states two censuses beside its tables, and they are derived, so only
-/// they are owned here.
-#[derive(Serialize)]
-struct ShapePayloadRecordOut<'a> {
-    id: &'a str,
-    property: &'a str,
-    entry: &'a str,
-    form: ShapePayloadForm,
-    text: Option<TextFactsOut<'a>>,
-    binary: Option<BinaryFactsOut<'a>>,
-}
-
-#[derive(Serialize)]
-struct TextFactsOut<'a> {
-    topology_version: u8,
-    section_counts: BTreeMap<String, usize>,
-    shape_types: BTreeMap<String, usize>,
-    locations: &'a [TextLocation],
-    curve2ds: &'a [TextCurve2d],
-    curves: &'a [TextCurve],
-    surfaces: &'a [TextSurface],
-    polygons3d: &'a [TextPolygon3d],
-    polygons_on_triangulations: &'a [TextPolygonOnTriangulation],
-    triangulations: &'a [TextTriangulation],
-    tshapes: &'a TextTShapes,
-    roots: &'a [TextShapeUse],
-}
-
-#[derive(Serialize)]
-struct BinaryFactsOut<'a> {
-    topology_version: u8,
-    locations: &'a [TextLocation],
-    curve2ds: &'a [TextCurve2d],
-    curves: &'a [TextCurve],
-    polygons3d: &'a [TextPolygon3d],
-    polygons_on_triangulations: &'a [TextPolygonOnTriangulation],
-    surfaces: &'a [TextSurface],
-    triangulations: &'a [TextTriangulation],
-    tshapes: &'a TextTShapes,
-    roots: &'a [TextShapeUse],
-}
-
-impl<'a> BinaryFactsOut<'a> {
-    fn new(facts: &'a ShapeSet, version: BinaryTopologyVersion) -> Self {
-        Self {
-            topology_version: version.number(),
-            locations: &facts.locations,
-            curve2ds: &facts.curve2ds,
-            curves: &facts.curves,
-            polygons3d: &facts.polygons3d,
-            polygons_on_triangulations: &facts.polygons_on_triangulations,
-            surfaces: &facts.surfaces,
-            triangulations: &facts.triangulations,
-            tshapes: &facts.tshapes,
-            roots: &facts.roots,
-        }
-    }
-}
-
-impl<'a> TextFactsOut<'a> {
-    fn new(facts: &'a ShapeSet, version: TextTopologyVersion) -> Self {
-        Self {
-            topology_version: version.number(),
-            section_counts: facts.section_counts(),
-            shape_types: facts.shape_type_counts(),
-            locations: &facts.locations,
-            curve2ds: &facts.curve2ds,
-            curves: &facts.curves,
-            surfaces: &facts.surfaces,
-            polygons3d: &facts.polygons3d,
-            polygons_on_triangulations: &facts.polygons_on_triangulations,
-            triangulations: &facts.triangulations,
-            tshapes: &facts.tshapes,
-            roots: &facts.roots,
-        }
-    }
-}
-
-impl TryFrom<BinaryFactsWire> for ShapeSet {
-    type Error = String;
-
-    fn try_from(value: BinaryFactsWire) -> Result<Self, Self::Error> {
-        let facts = Self {
-            locations: value.locations,
-            curve2ds: value.curve2ds,
-            curves: value.curves,
-            polygons3d: value.polygons3d,
-            polygons_on_triangulations: value.polygons_on_triangulations,
-            surfaces: value.surfaces,
-            triangulations: value.triangulations,
-            tshapes: value.tshapes,
-            roots: value.roots,
-        };
-        facts.validate()?;
-        Ok(facts)
-    }
-}
-
-impl Serialize for ShapePayloadRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (text, binary) = match &self.payload {
-            ShapePayload::Empty => (None, None),
-            ShapePayload::Text { facts, version } => {
-                (Some(TextFactsOut::new(facts, *version)), None)
-            }
-            ShapePayload::Binary { facts, version } => {
-                (None, Some(BinaryFactsOut::new(facts, *version)))
-            }
-        };
-        ShapePayloadRecordOut {
-            id: &self.id,
-            property: &self.property,
-            entry: &self.entry,
-            form: self.payload.form(),
-            text,
-            binary,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl TryFrom<ShapePayloadRecordWire> for ShapePayloadRecord {
-    type Error = String;
-
-    fn try_from(wire: ShapePayloadRecordWire) -> Result<Self, Self::Error> {
-        let payload = match (wire.form, wire.text, wire.binary) {
-            (ShapePayloadForm::Empty, None, None) => ShapePayload::Empty,
-            (ShapePayloadForm::Text, Some(text), None) => {
-                let version = TextTopologyVersion::try_from(text.topology_version)?;
-                let facts = ShapeSet {
-                    locations: text.locations,
-                    curve2ds: text.curve2ds,
-                    curves: text.curves,
-                    polygons3d: text.polygons3d,
-                    polygons_on_triangulations: text.polygons_on_triangulations,
-                    surfaces: text.surfaces,
-                    triangulations: text.triangulations,
-                    tshapes: text.tshapes,
-                    roots: text.roots,
-                };
-                facts.validate()?;
-                if text.section_counts != facts.section_counts() {
-                    return Err(
-                        "text shape-set section_counts disagrees with table lengths".to_owned()
-                    );
-                }
-                if text.shape_types != facts.shape_type_counts() {
-                    return Err("text shape-set shape_types disagrees with TShape kinds".to_owned());
-                }
-                ShapePayload::Text { version, facts }
-            }
-            (ShapePayloadForm::Binary, None, Some(binary)) => {
-                let version = BinaryTopologyVersion::try_from(binary.topology_version)?;
-                ShapePayload::Binary {
-                    version,
-                    facts: binary.try_into()?,
-                }
-            }
-            _ => return Err("shape payload form disagrees with text and binary facts".to_owned()),
-        };
-        Ok(Self {
-            id: wire.id,
-            property: wire.property,
-            entry: wire.entry,
-            payload,
-        })
-    }
 }
 
 /// Topological shape family.
@@ -2345,11 +2113,24 @@ pub(crate) fn parse_payloads(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
+    Ok(parse_payloads_where(ctx, properties, entries, |_| true)?.0)
+}
+
+/// [`parse_payloads`] for the exact-shape properties `parse` selects. Returns
+/// the payloads, and the properties with a side entry that `parse` passes
+/// over.
+pub(crate) fn parse_payloads_where<'p>(
+    ctx: &DecodeContext<'_>,
+    properties: &'p [PropertyRecord],
+    entries: &[EntryRecord],
+    parse: impl Fn(&PropertyRecord) -> bool,
+) -> Result<(Vec<ShapePayloadRecord>, Vec<&'p PropertyRecord>), CodecError> {
     let mut entries_by_name = BTreeMap::new();
     for entry in entries {
         entries_by_name.insert(entry.name(), entry);
     }
     let mut payloads = Vec::new();
+    let mut passed = Vec::new();
     for property in properties
         .iter()
         .filter(|property| property.type_name == "Part::PropertyPartShape")
@@ -2362,6 +2143,10 @@ pub(crate) fn parse_payloads(
                 "missing exact-shape entry {name}"
             )));
         };
+        if !parse(property) {
+            passed.push(property);
+            continue;
+        }
         let payload = if entry.data().is_empty() {
             ShapePayload::Empty
         } else if name
@@ -2381,7 +2166,7 @@ pub(crate) fn parse_payloads(
             payload,
         });
     }
-    Ok(payloads)
+    Ok((payloads, passed))
 }
 
 pub(crate) fn direct_shape_entry(
@@ -2711,11 +2496,14 @@ fn text_brep_section(
         .get(index + 1)
         .and_then(|value| value.parse::<usize>().ok())
         .ok_or_else(|| CodecError::malformed(format_args!("invalid {section} count")))?;
-    if count > 1_000_000 {
-        return Err(CodecError::malformed(format_args!(
-            "{section} count limit exceeded"
-        )));
-    }
+    // Each record of a section consumes at least one token after the count.
+    let following = index
+        .checked_add(2)
+        .and_then(|records| tokens.len().checked_sub(records))
+        .ok_or_else(|| CodecError::malformed(format_args!("invalid {section} count")))?;
+    bounded_len(cadmpeg_core::decode::u64_from_index(count), 1, following).ok_or_else(|| {
+        CodecError::malformed(format_args!("{section} count exceeds remaining input"))
+    })?;
     if previous_section.is_some_and(|previous| index <= previous) {
         return Err(CodecError::malformed(format_args!(
             "text B-rep {section} table is out of order"
@@ -2764,11 +2552,6 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
                 let mut factors = Vec::new();
                 let mut transform = Transform::identity();
                 loop {
-                    if factors.len() >= 1_000_000 {
-                        return Err(CodecError::Malformed(
-                            "binary location factor-count limit exceeded".into(),
-                        ));
-                    }
                     let referenced = cursor.i32("binary location factor")?;
                     if referenced == 0 {
                         break;
@@ -2819,7 +2602,7 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
     // Each 3D polygon consumes at least a 4-byte node count, a 1-byte flag, and an 8-byte deflection.
     let mut polygons3d = Vec::new();
     for _ in 0..polygon_count {
-        let node_count = cursor.count("binary 3D polygon node count")?;
+        let node_count = cursor.count("binary 3D polygon node count", 24)?;
         let has_parameters = cursor.bool("binary 3D polygon parameter flag")?;
         let deflection = cursor.finite_f64("binary 3D polygon deflection")?;
         let nodes = cursor.read_counted(node_count, |cursor| {
@@ -2842,7 +2625,7 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
     // Each indexed polygon consumes at least a 4-byte node count, an 8-byte deflection, and a 1-byte flag.
     let mut polygons_on_triangulations = Vec::new();
     for _ in 0..indexed_polygon_count {
-        let node_count = cursor.count("binary indexed polygon node count")?;
+        let node_count = cursor.count("binary indexed polygon node count", 4)?;
         let nodes = cursor.read_counted(node_count, |cursor| {
             let node = cursor.i32("binary indexed polygon node")?;
             u32::try_from(node).map_err(|_| {
@@ -2879,8 +2662,8 @@ fn parse_binary_prefix(bytes: &[u8]) -> Result<(ShapeSet, BinaryTopologyVersion)
     // Each triangulation consumes at least two 4-byte counts, a 1-byte flag, and an 8-byte deflection.
     let mut triangulations = Vec::new();
     for _ in 0..triangulation_count {
-        let node_count = cursor.count("binary triangulation node count")?;
-        let triangle_count = cursor.count("binary triangulation triangle count")?;
+        let node_count = cursor.count("binary triangulation node count", 24)?;
+        let triangle_count = cursor.count("binary triangulation triangle count", 12)?;
         let has_uv = cursor.bool("binary triangulation UV flag")?;
         let has_normals = version >= 4 && cursor.bool("binary triangulation normal flag")?;
         let deflection = cursor.finite_f64("binary triangulation deflection")?;
@@ -3031,11 +2814,6 @@ fn parse_binary_tshape(
                 if representation_kind == 0 {
                     break;
                 }
-                if representations.len() >= 1_000_000 {
-                    return Err(CodecError::Malformed(
-                        "binary vertex representation-count limit exceeded".into(),
-                    ));
-                }
                 let parameter = cursor.finite_f64("binary vertex parameter")?;
                 let representation = match representation_kind {
                     1 => TextPointRepresentation::Curve3d {
@@ -3115,11 +2893,6 @@ fn parse_binary_tshape(
                 let representation_kind = cursor.u8("binary edge representation kind")?;
                 if representation_kind == 0 {
                     break;
-                }
-                if representations.len() >= 1_000_000 {
-                    return Err(CodecError::Malformed(
-                        "binary edge representation-count limit exceeded".into(),
-                    ));
                 }
                 representations.push(parse_binary_edge_representation(
                     cursor,
@@ -3593,10 +3366,11 @@ fn parse_binary_surface(
             let v_periodic = cursor.bool("binary B-spline v-periodic flag")?;
             let u_degree = u32::from(cursor.u16("binary B-spline u degree")?);
             let v_degree = u32::from(cursor.u16("binary B-spline v degree")?);
-            let u_count = cursor.count("binary B-spline u pole count")?;
-            let v_count = cursor.count("binary B-spline v pole count")?;
-            let u_knot_count = cursor.count("binary B-spline u knot count")?;
-            let v_knot_count = cursor.count("binary B-spline v knot count")?;
+            let u_count = cursor.count("binary B-spline u pole count", 1)?;
+            let v_count = cursor.count("binary B-spline v pole count", 1)?;
+            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
+            let u_knot_count = cursor.count("binary B-spline u knot count", 12)?;
+            let v_knot_count = cursor.count("binary B-spline v knot count", 12)?;
             let pole_count = checked_grid_count(u_count, v_count, "binary B-spline")?;
             let rational = u_rational || v_rational;
             // Each pole consumes at least a 24-byte point3.
@@ -3612,8 +3386,16 @@ fn parse_binary_surface(
             TextSurface::Nurbs(normalize_periodic_surface(
                 [u_degree, v_degree],
                 [
-                    cursor.expanded_knots(u_knot_count, "binary B-spline u knots")?,
-                    cursor.expanded_knots(v_knot_count, "binary B-spline v knots")?,
+                    cursor.expanded_knots(
+                        u_knot_count,
+                        knot_vector_length(u_count, u_degree)?,
+                        "binary B-spline u knots",
+                    )?,
+                    cursor.expanded_knots(
+                        v_knot_count,
+                        knot_vector_length(v_count, v_degree)?,
+                        "binary B-spline v knots",
+                    )?,
                 ],
                 [u_count, v_count],
                 control_points,
@@ -3649,10 +3431,14 @@ fn parse_binary_surface(
 }
 
 fn checked_grid_count(u_count: usize, v_count: usize, label: &str) -> Result<usize, CodecError> {
+    if u_count == 0 || v_count == 0 {
+        return Err(CodecError::malformed(format_args!(
+            "{label} pole grid is empty"
+        )));
+    }
     u_count
         .checked_mul(v_count)
-        .filter(|count| *count <= 1_000_000)
-        .ok_or_else(|| CodecError::malformed(format_args!("{label} pole-count limit exceeded")))
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} pole count overflows")))
 }
 
 fn parse_binary_curve(
@@ -3752,10 +3538,10 @@ fn parse_binary_curve(
             let rational = cursor.bool("binary B-spline rational flag")?;
             let periodic = cursor.bool("binary B-spline periodic flag")?;
             let degree = u32::from(cursor.u16("binary B-spline degree")?);
-            let pole_count = cursor.count("binary B-spline pole count")?;
-            let knot_count = cursor.count("binary B-spline knot count")?;
             // Each pole consumes at least a 24-byte point3.
-            cursor.bounded(pole_count, 24, "binary B-spline pole")?;
+            let pole_count = cursor.count("binary B-spline pole count", 24)?;
+            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
+            let knot_count = cursor.count("binary B-spline knot count", 12)?;
             let mut control_points = Vec::new();
             let mut weights = (rational).then(Vec::new);
             for _ in 0..pole_count {
@@ -3764,7 +3550,11 @@ fn parse_binary_curve(
                     weights.push(cursor.finite_f64("binary B-spline weight")?);
                 }
             }
-            let knots = cursor.expanded_knots(knot_count, "binary B-spline")?;
+            let knots = cursor.expanded_knots(
+                knot_count,
+                knot_vector_length(pole_count, degree)?,
+                "binary B-spline",
+            )?;
             let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
             append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
             TextCurve::Nurbs(
@@ -3864,10 +3654,10 @@ fn parse_binary_curve2d(
             let rational = cursor.bool("binary B-spline rational flag")?;
             let periodic = cursor.bool("binary B-spline periodic flag")?;
             let degree = u32::from(cursor.u16("binary B-spline degree")?);
-            let pole_count = cursor.count("binary B-spline pole count")?;
-            let knot_count = cursor.count("binary B-spline knot count")?;
             // Each pole consumes at least a 16-byte point2.
-            cursor.bounded(pole_count, 16, "binary B-spline parameter pole")?;
+            let pole_count = cursor.count("binary B-spline pole count", 16)?;
+            // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
+            let knot_count = cursor.count("binary B-spline knot count", 12)?;
             let mut control_points = Vec::new();
             let mut weights = (rational).then(Vec::new);
             for _ in 0..pole_count {
@@ -3876,7 +3666,11 @@ fn parse_binary_curve2d(
                     weights.push(cursor.finite_f64("binary B-spline weight")?);
                 }
             }
-            let knots = cursor.expanded_knots(knot_count, "binary B-spline")?;
+            let knots = cursor.expanded_knots(
+                knot_count,
+                parameter_curve_knot_bound(pole_count, degree, 1_000_000)?,
+                "binary B-spline",
+            )?;
             let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
             append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
             TextCurve2d::Nurbs(NurbsCurve2d {
@@ -3980,11 +3774,12 @@ impl<'a> BinaryCursor<'a> {
                 "binary B-rep expected {name} section, found {line:?}"
             )));
         }
-        tokens
+        let count = tokens
             .next()
             .and_then(|value| value.parse::<usize>().ok())
-            .filter(|count| *count <= 1_000_000)
-            .ok_or_else(|| CodecError::malformed(format_args!("invalid binary {name} count")))
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid binary {name} count")))?;
+        // Each record of a section consumes at least one byte.
+        self.bounded(count, 1, &format!("binary {name}"))
     }
 
     fn u8(&mut self, label: &str) -> Result<u8, CodecError> {
@@ -4009,12 +3804,20 @@ impl<'a> BinaryCursor<'a> {
         self.view.i32_le().ok_or_else(|| Self::truncated(label))
     }
 
-    fn count(&mut self, label: &str) -> Result<usize, CodecError> {
+    fn non_negative(&mut self, label: &str) -> Result<usize, CodecError> {
         let value = self.i32(label)?;
-        usize::try_from(value)
-            .ok()
-            .filter(|count| *count <= 1_000_000)
-            .ok_or_else(|| CodecError::malformed(format_args!("invalid {label}")))
+        usize::try_from(value).map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
+    }
+
+    /// A declared count of elements of at least `element_size` bytes each.
+    fn count(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
+        let count = self.non_negative(label)?;
+        bounded_len(
+            cadmpeg_core::decode::u64_from_index(count),
+            element_size,
+            self.remaining(),
+        )
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
     }
 
     fn finite_f64(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
@@ -4060,19 +3863,24 @@ impl<'a> BinaryCursor<'a> {
         ))
     }
 
-    fn expanded_knots(&mut self, count: usize, label: &str) -> Result<Vec<FiniteReal>, CodecError> {
+    /// The knot vector of `count` distinct knots with their multiplicities,
+    /// which number at most `maximum` together.
+    fn expanded_knots(
+        &mut self,
+        count: usize,
+        maximum: usize,
+        label: &str,
+    ) -> Result<Vec<FiniteReal>, CodecError> {
         let mut knots = Vec::new();
         for _ in 0..count {
             let knot = self.finite_f64(label)?;
-            let multiplicity = self.count(label)?;
+            let multiplicity = self.non_negative(label)?;
             if knots
                 .len()
                 .checked_add(multiplicity)
-                .is_none_or(|len| len > 1_000_000)
+                .is_none_or(|len| len > maximum)
             {
-                return Err(CodecError::malformed(format_args!(
-                    "{label} expanded knot-count limit exceeded"
-                )));
+                return Err(surplus_knots(label, maximum));
             }
             knots.extend(std::iter::repeat_with(|| knot).take(multiplicity));
         }
@@ -4130,11 +3938,6 @@ fn parse_locations(
                             "location {} references unavailable location {referenced}",
                             index + 1
                         )));
-                    }
-                    if factors.len() >= 1_000_000 {
-                        return Err(CodecError::Malformed(
-                            "location factor-count limit exceeded".into(),
-                        ));
                     }
                     let power = cursor.integer("location factor power")?;
                     let powered = transform_power(locations[referenced - 1].transform, power)?;
@@ -4297,10 +4100,10 @@ fn parse_nurbs_curve2d(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve2d, Cod
     let rational = cursor.boolean("2D B-spline rational flag")?;
     let periodic = cursor.boolean("2D B-spline periodic flag")?;
     let degree = cursor.count("2D B-spline degree", 64)?;
-    let pole_count = cursor.count("2D B-spline pole count", 1_000_000)?;
-    let knot_count = cursor.count("2D B-spline knot count", 1_000_000)?;
-    // Each pole consumes at least its two point2 tokens.
-    cursor.bounded(pole_count, 2, "2D B-spline pole")?;
+    // Each pole consumes at least its two point2 tokens, and each knot its
+    // value and multiplicity tokens.
+    let pole_count = cursor.declared("2D B-spline pole count", 2)?;
+    let knot_count = cursor.declared("2D B-spline knot count", 2)?;
     let mut control_points = Vec::new();
     let mut weights = (rational).then(Vec::new);
     for _ in 0..pole_count {
@@ -4309,17 +4112,19 @@ fn parse_nurbs_curve2d(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve2d, Cod
             weights.push(cursor.finite_real("2D B-spline weight")?);
         }
     }
-    let knots = parse_knots(cursor, knot_count, degree, "2D B-spline")?;
-    let (knots, padding) = normalize_periodic_knots(
-        knots,
-        u32::try_from(degree)
-            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
-        periodic,
+    let knots = parse_knots(
+        cursor,
+        knot_count,
+        degree,
+        parameter_curve_knot_bound(pole_count, degree, 2_000_000)?,
+        "2D B-spline",
     )?;
+    let degree = u32::try_from(degree)
+        .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?;
+    let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
     append_periodic_curve_poles(&mut control_points, weights.as_mut(), padding)?;
     Ok(NurbsCurve2d {
-        degree: u32::try_from(degree)
-            .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
+        degree,
         knots,
         control_points,
         weights,
@@ -4367,7 +4172,7 @@ fn parse_polygons3d(
     // Each polygon consumes at least a node-count, flag, and deflection token.
     let mut polygons = Vec::new();
     for _ in 0..count {
-        let node_count = cursor.count("3D polygon node count", 1_000_000)?;
+        let node_count = cursor.declared("3D polygon node count", 3)?;
         let has_parameters = cursor.boolean("3D polygon parameter flag")?;
         let deflection = cursor.finite_real("3D polygon deflection")?;
         // Each node consumes its three point tokens.
@@ -4407,7 +4212,7 @@ fn parse_polygons_on_triangulations(
     // Each polygon consumes at least a node-count, marker, deflection, and flag token.
     let mut polygons = Vec::new();
     for _ in 0..count {
-        let node_count = cursor.count("polygon-on-triangulation node count", 1_000_000)?;
+        let node_count = cursor.declared("polygon-on-triangulation node count", 1)?;
         // Each node index consumes its one token.
         let mut nodes = Vec::new();
         for _ in 0..node_count {
@@ -4464,8 +4269,8 @@ fn parse_triangulations(
     // Each triangulation consumes at least two counts, a flag, and a deflection token.
     let mut triangulations = Vec::new();
     for _ in 0..count {
-        let node_count = cursor.count("triangulation node count", 1_000_000)?;
-        let triangle_count = cursor.count("triangulation triangle count", 1_000_000)?;
+        let node_count = cursor.declared("triangulation node count", 3)?;
+        let triangle_count = cursor.declared("triangulation triangle count", 3)?;
         let has_uv = cursor.boolean("triangulation UV flag")?;
         let has_normals = topology_version >= 3 && cursor.boolean("triangulation normal flag")?;
         let deflection = cursor.finite_real("triangulation deflection")?;
@@ -4652,11 +4457,6 @@ fn parse_vertex_geometry(
         if kind == 0 {
             break;
         }
-        if representations.len() >= 1_000_000 {
-            return Err(CodecError::Malformed(
-                "vertex representation-count limit exceeded".into(),
-            ));
-        }
         let location_of = |cursor: &mut TokenCursor<'_>| {
             parse_reference(cursor, "vertex location", counts["Locations"], true)
         };
@@ -4712,11 +4512,6 @@ fn parse_edge_geometry(
         let kind = cursor.integer("edge representation kind")?;
         if kind == 0 {
             break;
-        }
-        if representations.len() >= 1_000_000 {
-            return Err(CodecError::Malformed(
-                "edge representation-count limit exceeded".into(),
-            ));
         }
         representations.push(parse_edge_representation(
             kind,
@@ -5169,14 +4964,11 @@ fn parse_nurbs_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, Cod
     let v_periodic = cursor.boolean("B-spline v periodic flag")?;
     let u_degree = cursor.count("B-spline u degree", 64)?;
     let v_degree = cursor.count("B-spline v degree", 64)?;
-    let u_count = cursor.count("B-spline u pole count", 1_000_000)?;
-    let v_count = cursor.count("B-spline v pole count", 1_000_000)?;
-    let u_knot_count = cursor.count("B-spline u knot count", 1_000_000)?;
-    let v_knot_count = cursor.count("B-spline v knot count", 1_000_000)?;
-    let pole_count = u_count
-        .checked_mul(v_count)
-        .filter(|count| *count <= 1_000_000)
-        .ok_or_else(|| CodecError::Malformed("B-spline surface pole limit exceeded".into()))?;
+    let u_count = cursor.declared("B-spline u pole count", 1)?;
+    let v_count = cursor.declared("B-spline v pole count", 1)?;
+    let u_knot_count = cursor.declared("B-spline u knot count", 2)?;
+    let v_knot_count = cursor.declared("B-spline v knot count", 2)?;
+    let pole_count = checked_grid_count(u_count, v_count, "B-spline surface")?;
     // Each pole consumes its three point tokens.
     cursor.bounded(pole_count, 3, "B-spline surface pole")?;
     let mut control_points = Vec::new();
@@ -5187,8 +4979,20 @@ fn parse_nurbs_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, Cod
             weights.push(cursor.finite_real("B-spline surface weight")?);
         }
     }
-    let u_knots = parse_knots(cursor, u_knot_count, u_degree, "B-spline u")?;
-    let v_knots = parse_knots(cursor, v_knot_count, v_degree, "B-spline v")?;
+    let u_knots = parse_knots(
+        cursor,
+        u_knot_count,
+        u_degree,
+        knot_vector_length(u_count, u_degree)?,
+        "B-spline u",
+    )?;
+    let v_knots = parse_knots(
+        cursor,
+        v_knot_count,
+        v_degree,
+        knot_vector_length(v_count, v_degree)?,
+        "B-spline v",
+    )?;
     normalize_periodic_surface(
         [
             u32::try_from(u_degree)
@@ -5247,10 +5051,13 @@ fn parse_bezier_surface(cursor: &mut TokenCursor<'_>) -> Result<NurbsSurface, Co
     .map_err(|error| CodecError::Malformed(error.to_string()))
 }
 
+/// The knot vector of `knot_count` distinct knots with their multiplicities,
+/// each at most the degree plus one and together at most `maximum`.
 fn parse_knots(
     cursor: &mut TokenCursor<'_>,
     knot_count: usize,
     degree: usize,
+    maximum: usize,
     label: &str,
 ) -> Result<Vec<FiniteReal>, CodecError> {
     let mut knots = Vec::new();
@@ -5260,15 +5067,38 @@ fn parse_knots(
         if knots
             .len()
             .checked_add(multiplicity)
-            .is_none_or(|count| count > 2_000_000)
+            .is_none_or(|count| count > maximum)
         {
-            return Err(CodecError::malformed(format_args!(
-                "expanded {label} knot limit exceeded"
-            )));
+            return Err(surplus_knots(label, maximum));
         }
         knots.extend(std::iter::repeat_with(|| knot).take(multiplicity));
     }
     Ok(knots)
+}
+
+/// The knot vector length of a nonperiodic B-spline with `poles` poles of
+/// degree `degree`. A periodic B-spline stores fewer knots, so this bounds
+/// every B-spline's knot multiplicities.
+fn knot_vector_length(poles: usize, degree: impl TryInto<usize>) -> Result<usize, CodecError> {
+    degree
+        .try_into()
+        .ok()
+        .and_then(|degree| poles.checked_add(degree)?.checked_add(1))
+        .ok_or_else(|| CodecError::Malformed("B-spline knot vector length overflows".into()))
+}
+
+/// The most knots a parameter curve keeps: a surplus vector up to this many
+/// is read as stored, and the transfer refuses the pcurve.
+fn parameter_curve_knot_bound(
+    poles: usize,
+    degree: impl TryInto<usize>,
+    kept: usize,
+) -> Result<usize, CodecError> {
+    Ok(knot_vector_length(poles, degree)?.max(kept))
+}
+
+fn surplus_knots(label: &str, maximum: usize) -> CodecError {
+    CodecError::malformed(format_args!("{label} knot multiplicities exceed {maximum}"))
 }
 
 pub(super) fn periodic_knot_padding(
@@ -5385,22 +5215,20 @@ fn normalize_periodic_surface(
             "B-spline pole grid cardinality mismatch".into(),
         ));
     }
-    if old_u == 0 || old_v == 0 {
-        return Err(CodecError::Malformed(
-            "periodic B-spline pole grid is empty".into(),
-        ));
-    }
     let new_u = old_u
         .checked_add(u_padding)
         .ok_or_else(|| CodecError::Malformed("periodic B-spline u pole limit exceeded".into()))?;
     let new_v = old_v
         .checked_add(v_padding)
         .ok_or_else(|| CodecError::Malformed("periodic B-spline v pole limit exceeded".into()))?;
-    new_u
-        .checked_mul(new_v)
-        .filter(|count| *count <= 2_000_000)
-        .ok_or_else(|| CodecError::Malformed("periodic B-spline pole limit exceeded".into()))?;
-    let (control_points, weights) = if u_padding != 0 || v_padding != 0 {
+    let padded = u_padding != 0 || v_padding != 0;
+    if padded {
+        new_u
+            .checked_mul(new_v)
+            .filter(|count| *count <= 2_000_000)
+            .ok_or_else(|| CodecError::Malformed("periodic B-spline pole limit exceeded".into()))?;
+    }
+    let (control_points, weights) = if padded {
         let old_points = &control_points;
         let old_weights = weights.as_deref();
         let mut points = Vec::new();
@@ -5559,10 +5387,10 @@ fn parse_nurbs_curve(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve, CodecEr
     let rational = cursor.boolean("B-spline rational flag")?;
     let periodic = cursor.boolean("B-spline periodic flag")?;
     let degree = cursor.count("B-spline degree", 64)?;
-    let pole_count = cursor.count("B-spline pole count", 1_000_000)?;
-    let knot_count = cursor.count("B-spline knot count", 1_000_000)?;
-    // Each pole consumes its three point tokens.
-    cursor.bounded(pole_count, 3, "B-spline pole")?;
+    // Each pole consumes its three point tokens, and each knot its value and
+    // multiplicity tokens.
+    let pole_count = cursor.declared("B-spline pole count", 3)?;
+    let knot_count = cursor.declared("B-spline knot count", 2)?;
     let mut control_points = Vec::new();
     let mut weights = (rational).then(Vec::new);
     for _ in 0..pole_count {
@@ -5571,7 +5399,13 @@ fn parse_nurbs_curve(cursor: &mut TokenCursor<'_>) -> Result<NurbsCurve, CodecEr
             weights.push(cursor.finite_real("B-spline weight")?);
         }
     }
-    let knots = parse_knots(cursor, knot_count, degree, "B-spline")?;
+    let knots = parse_knots(
+        cursor,
+        knot_count,
+        degree,
+        knot_vector_length(pole_count, degree)?,
+        "B-spline",
+    )?;
     let (knots, padding) = normalize_periodic_knots(
         knots,
         u32::try_from(degree)
@@ -5682,6 +5516,17 @@ impl<'a> TokenCursor<'a> {
         self.next(label)?.parse().map_err(|_| {
             CodecError::malformed(format_args!("invalid {label} in text B-rep Curves table"))
         })
+    }
+
+    /// A declared count of elements of at least `element_size` tokens each.
+    fn declared(&mut self, label: &str, element_size: usize) -> Result<usize, CodecError> {
+        let count = self.count(label, usize::MAX)?;
+        bounded_len(
+            cadmpeg_core::decode::u64_from_index(count),
+            element_size,
+            self.remaining(),
+        )
+        .ok_or_else(|| CodecError::malformed(format_args!("{label} exceeds remaining input")))
     }
 
     fn count(&mut self, label: &str, maximum: usize) -> Result<usize, CodecError> {

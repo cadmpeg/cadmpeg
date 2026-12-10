@@ -6,8 +6,6 @@
 //! natural boundary of the support must be written as a bound or the face
 //! changes its domain.
 
-use std::collections::HashMap;
-
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
@@ -20,7 +18,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, LoopBoundaryRole, Sense};
 
-use super::Builder;
+use super::{Builder, FastMap};
 use crate::geometry;
 use crate::writer::{refs, Ref};
 
@@ -65,8 +63,8 @@ impl<'a> Builder<'a> {
     /// The outer bound of every face whose outer boundary is implicit.
     pub(super) fn implicit_outer_bounds(
         &self,
-    ) -> Result<HashMap<&'a str, OuterBound>, ResourceLimit> {
-        let mut bounds = HashMap::new();
+    ) -> Result<FastMap<&'a str, OuterBound>, ResourceLimit> {
+        let mut bounds = FastMap::default();
         for (id, face) in &self.faces {
             if let Some(bound) = self.whole_closed_bound(face)? {
                 bounds.insert(*id, OuterBound::Closed(Box::new(bound)));

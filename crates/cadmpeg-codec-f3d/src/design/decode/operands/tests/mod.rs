@@ -17,11 +17,14 @@ mod registered_split_face_bounds;
 mod selection;
 mod split_groups;
 mod typed_profile;
+mod work_plane_references;
+mod work_plane_selections;
 mod work_point;
 
 mod body_recipes;
 mod body_target_groups;
 mod loft_point_groups;
+mod slotted_face_targets;
 
 mod construction_paths;
 

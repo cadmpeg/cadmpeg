@@ -544,7 +544,7 @@ different, independently constrained orientation route.
 
 **Question.** Which detection and variant productions admit `.CATProduct`, `.CATShape`, and `.cgr` documents, and which production transfers their assembly or tessellated structure?
 
-**Known.** `container.rs:1090` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:112` scores that admission `High`. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:370` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
+**Known.** `container.rs:1408` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:110` scores that admission `High`. `catia.md` §3.1 and `container.rs:1320` (`classify_v5_with_outer`) classify outer container declarations and directory signatures into `CATPart`, `CATProduct`, `CGR`, `CATShape`, `CATDrawing`, or `unknown`. `ContainerSummary` reports the classified kind, `identify_variant` still runs for every `V5_CFV2` container so nested freeform surfaces are not withheld, and `source.non-part-document-kind` is charged alongside the summary and decode route. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:316` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
 
 **Need.** A CATProduct, CATShape, or CGR specimen and an explicit admission decision must establish whether those kinds decode, which variant each selects, and whether occurrences, placements, or tessellation transfer. A shared container magic leaves product structure undecoded.
 
@@ -599,9 +599,14 @@ the lower transverse trim's V coordinate?
 an empty scalar lane. Control `12` stores two U endpoints with V equal to
 zero. A cylinder support separately stores ordered V limits. These support
 limits do not establish the endpoint parameters of an operand-only side.
+Scalar controls `0d` and `0e` store only the constant coordinate. On a bounded
+plane or cylinder, the decoder uses the carrier limits as the varying
+interval and reports `topology.trim-interval-from-carrier-bounds` with the
+record position and substituted limits. The loop joints restrict the
+resulting trim interval; the carrier limits remain an inferred search domain.
 
-**Need.** Save a trimmed cylinder with a nonzero lower V limit and axial
-sides. Change the lower trim, save again, and compare the side operands,
+**Need.** Save a bounded plane and a trimmed cylinder with a nonzero lower
+V limit and axial sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
 
@@ -636,3 +641,41 @@ stored endpoint relation.
 **Known.** `catia.md` §7.4 defines the per-entity property framing and `VPGlobal` inline visibility bits (`0x01` present, `0x08` `NoShow`). Other packets are skipped structurally while matching catalog keys.
 
 **Need.** Toggle color, transparency, line type, thickness, and rendering attributes on individual bodies and compare the resulting `7C0B` property key selectors and value packets.
+
+### EX-01. Sheet offset-extrusion parameter correspondence
+
+**Question.** Which relation maps the result U coordinate of a sheet-owned
+class-`2c` extrusion onto its class-`14` source directrix, and which bounds
+control continuation beyond the declared base surface chart?
+
+**Known.** The class-`14` record stores a source interval, signed offset,
+unit normal, and result interval. Its source reference can select a
+class-`23` identity map between two class-`20` pcurves. A containing
+class-`30` kind-`21` record stores the extrusion result bounds. Source and
+result intervals can have different endpoints. The source pcurve retains
+its knot domain separately from the result and face-ring bounds. The retained
+extrusion chart uses the per-axis union of its stated bounds and the face-ring
+rectangle. This union can extend the extrusion axis even when the source and
+result directrix intervals agree. This ring contribution charges
+`geometry.parameter-map-accuracy-inferred`.
+
+**Need.** Save an extrusion of a curved offset directrix with shifted and
+rescaled parameter intervals, then change its trim bounds. Compare the
+class-`14` intervals, source pcurve, base surface limits, ring curves and
+model-space vertices to identify the map and permitted continuation.
+
+### RU-01. Ruled offset result-window continuation
+
+**Question.** Which native incidence permits a ruled offset face trim to extend beyond the result V window confirmed by its outer class-`30` reference?
+
+**Known.** A class-`31` offset cache can name an A-family class-`39` guide. The outer class-`30` reference confirms the cached result U and V intervals. Ruled V measures distance along the unit ruling. Shared shell edges can supply a face boundary beyond that stored V window. The decoder samples each trim at 65 stations and admits a widened V window only when both the V overrun and the measured model-space displacement from its stored-window boundary are at most 0.005 mm at every admitted station. An emitted face reports `geometry.ruled-sheet-extended` with its source offset, stored and recovered V windows, and largest extension. The stored interval remains native data.
+
+**Need.** Save a ruled offset face with a trim at each V limit, move one trim beyond its limit, and compare the class-`30` intervals, class-`31` cache and trim incidences to establish the continuation relation.
+
+### AR-01. Governing sheet geometry-reference addressing
+
+**Question.** Which serialized field selects slot-start or allocation-end addressing for nested geometry references in a governing forward sheet roster whose member supports precede the group?
+
+**Known.** A forward owned-child or tagged reference supplies a slot offset from the first slot after the referencing frame. Slot-start addressing selects a frame that starts at that slot. Allocation-end addressing selects a frame whose last slot equals it. A multi-slot frame can have a valid start reading and no end reading, or a valid end reading and no start reading. A one-slot frame has the same target under both readings. The decoder prefers allocation ends for governing forward groups whose member supports precede the group, retaining a valid slot-start reading when no end target exists. It reports `source.allocation-reference-reading-inferred` for each distinct record, operand and pair of disagreeing readings, naming the logical source and both targets.
+
+**Need.** Save a governing sheet with a support before the group and a nested multi-slot geometry frame, change the frame allocation width, and compare the roster, nested reference operands and frame ends to identify the addressing selector.

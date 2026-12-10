@@ -297,7 +297,9 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
         }
-        "moTableFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Tables),
+        "moTableFolder_c" | "moConfigTableFolder_c" => {
+            NativeClassKind::TreeNode(TreeNodeRole::Tables)
+        }
         "moAmbientLight_c" => NativeClassKind::TreeNode(TreeNodeRole::AmbientLight),
         "moDirectionLight_c" => NativeClassKind::TreeNode(TreeNodeRole::DirectionalLight),
         "moPointLight_c" => NativeClassKind::TreeNode(TreeNodeRole::PointLight),
@@ -792,6 +794,7 @@ mod tests {
             ("moPointLight_c", TreeNodeRole::PointLight),
             ("moSpotLight_c", TreeNodeRole::SpotLight),
             ("moTableFolder_c", TreeNodeRole::Tables),
+            ("moConfigTableFolder_c", TreeNodeRole::Tables),
         ] {
             let folder = native_object_class(class);
             assert_eq!(folder.role(), FeatureInputClassRole::Auxiliary, "{class}");

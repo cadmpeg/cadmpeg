@@ -163,6 +163,12 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     /// A geometric validation item states no quantity that a declared measure carries.
     ValidationItemUnsupported,
+    /// A material property is not read: its description, definition,
+    /// representation, item or density unit is not of the read form, or
+    /// another property states a different value of the same quantity of the
+    /// same product definition. Also names a property read beside unread ones
+    /// of its quantity.
+    MaterialPropertyUnread,
     /// The IR document has bodies but no exportable solids.
     NoExportableSolids,
     /// A layer item has no writable STEP carrier.
@@ -306,6 +312,13 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMetadataReduced,
     /// Source attribute records were not written.
     SourceAttributeNotWritten,
+    /// A declared measure has no geometric validation property form: the
+    /// target schema, its basis, its target, or a target body's placement,
+    /// ownership or representation.
+    DeclaredMeasureNotWritten,
+    /// A written declared measure's precision has no geometric validation
+    /// property form.
+    DeclaredMeasurePrecisionOmitted,
     /// Procedural definitions were reduced to solved STEP carriers.
     ProceduralReducedToCarrier,
     /// Helix definitions without a solved carrier were written as fitted
@@ -438,6 +451,9 @@ pub(crate) enum StepLossCode {
     /// A shape aspect has no part in the direction that its relationships state,
     /// so it takes those of the other direction.
     PmiAspectDirectionAssumed,
+    /// A datum feature with no item of its own takes the items of the datum
+    /// that it establishes.
+    PmiDatumFeatureItemsAssumed,
     /// A geometric tolerance relationship does not join two segments of one kind.
     PmiToleranceRelationshipUnmapped,
     /// A leader curve's points cannot be stated in the presentation's plane.
@@ -549,6 +565,7 @@ impl StepLossCode {
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
+            Self::MaterialPropertyUnread => "material.property-unread",
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
@@ -625,6 +642,10 @@ impl StepLossCode {
             Self::AppearanceReducedToBaseColor => "appearance.reduced-to-base-color",
             Self::AppearanceBindingMetadataReduced => "appearance.binding-metadata-reduced",
             Self::SourceAttributeNotWritten => "attribute.source-record-not-written",
+            Self::DeclaredMeasureNotWritten => "validation.declared-measure-not-written",
+            Self::DeclaredMeasurePrecisionOmitted => {
+                "validation.declared-measure-precision-omitted"
+            }
             Self::ProceduralReducedToCarrier => "geometry.procedural-reduced-to-carrier",
             Self::HelixFittedToBspline => "geometry.helix-fitted-to-bspline",
             Self::ProceduralSampledToBspline => "geometry.procedural-sampled-to-bspline",
@@ -681,6 +702,7 @@ impl StepLossCode {
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
+            Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
             Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
             Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
             Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
@@ -753,6 +775,8 @@ impl StepLossCode {
             | Self::AppearanceReducedToBaseColor
             | Self::AppearanceBindingMetadataReduced
             | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted
             | Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
@@ -800,7 +824,8 @@ impl StepLossCode {
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
-            | Self::ValidationItemUnsupported => LossTaxonomy::MetadataNotTransferred,
+            | Self::ValidationItemUnsupported
+            | Self::MaterialPropertyUnread => LossTaxonomy::MetadataNotTransferred,
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
@@ -820,7 +845,9 @@ impl StepLossCode {
             | Self::DrawingReduced
             | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
-            | Self::SourceAttributeNotWritten => LossTaxonomy::AttributesNotTransferred,
+            | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
@@ -945,6 +972,7 @@ impl StepLossCode {
             | Self::CalloutTextApart
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
+            | Self::PmiDatumFeatureItemsAssumed
             | Self::PmiToleranceRelationshipUnmapped
             | Self::PmiLeaderPathUnplaced
             | Self::PmiValueFormatDisagreed
@@ -1085,6 +1113,7 @@ mod tests {
                 "tessellation.placement-unresolved",
                 "tessellation.placement-ambiguous",
                 "validation.item-unsupported",
+                "material.property-unread",
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",
@@ -1155,6 +1184,8 @@ mod tests {
                 "appearance.reduced-to-base-color",
                 "appearance.binding-metadata-reduced",
                 "attribute.source-record-not-written",
+                "validation.declared-measure-not-written",
+                "validation.declared-measure-precision-omitted",
                 "geometry.procedural-reduced-to-carrier",
                 "geometry.helix-fitted-to-bspline",
                 "geometry.procedural-sampled-to-bspline",
@@ -1209,6 +1240,7 @@ mod tests {
                 "pmi.callout-text-apart",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
+                "pmi.datum-feature-items-assumed",
                 "pmi.tolerance-relationship-unmapped",
                 "pmi.leader-path-unplaced",
                 "pmi.value-format-disagreed",

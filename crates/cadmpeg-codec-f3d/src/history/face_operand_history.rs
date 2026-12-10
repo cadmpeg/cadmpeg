@@ -28,6 +28,56 @@ use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashMap;
 
+fn is_profile_operand(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+) -> bool {
+    let Some(group_index) = operand.group_record_index() else {
+        return false;
+    };
+    let Some(stream) = crate::ids::native_stream(&operand.id) else {
+        return false;
+    };
+    if crate::ids::native_stream(&scope.id) != Some(stream) {
+        return false;
+    }
+    let mut matching = groups.iter().filter(|group| {
+        crate::ids::native_stream(&group.id) == Some(stream)
+            && group.scope_record_index == scope.record_index
+            && group.record_index == group_index
+    });
+    let Some(group) = matching.next() else {
+        return false;
+    };
+    matching.next().is_none()
+        && operand.scope_record_index == scope.record_index
+        && group.scope_reference_ordinal == operand.scope_reference_ordinal
+        && group.role() == DesignOperandRole::PROFILE
+        && operand
+            .group_member_ordinal()
+            .and_then(|ordinal| usize::try_from(ordinal).ok())
+            .and_then(|ordinal| group.members().get(ordinal))
+            .is_some_and(|member| member.value == operand.record_index())
+}
+
+fn select_recipe_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    face: i64,
+    prior_feature_assumed: bool,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    operand.resolved_face_slots = vec![face];
+    if prior_feature_assumed {
+        withdrawals.losses.push(
+            crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
+                "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
+                operand.id
+            )),
+        );
+    }
+}
+
 pub(super) fn exact_face_selection_group<'a>(
     operand: &crate::records::topology::face::DesignFaceOperand,
     scope: &crate::records::feature::scope::DesignParameterScope,
@@ -242,7 +292,8 @@ pub(crate) fn bind_face_operand_history_candidates(
             let Some(previous) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous) else {
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let Some(topology) = held.topology(history, previous) else {
                 return;
             };
             let states = history_state_index(history);
@@ -261,6 +312,7 @@ pub(crate) fn bind_face_operand_history_candidates(
                     previous,
                     topology,
                     states: &states,
+                    held: &held,
                 };
                 if let Err(error) = bind_historical_face_operand_candidates(
                     operand,
@@ -305,6 +357,8 @@ pub(super) struct FaceOperandTransition<'a> {
     pub(super) previous: &'a AsmDeltaState,
     pub(super) topology: &'a AsmHistoricalTopology,
     pub(super) states: &'a HashMap<i64, Option<&'a AsmDeltaState>>,
+    /// The result topologies the operands of this transition read.
+    pub(super) held: &'a crate::history_records::HeldTopologies<'a>,
 }
 
 /// Indexes over the topologies of one previous state and its results.
@@ -331,6 +385,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         previous,
         topology,
         states,
+        held,
     } = transition;
     let previous_state_id = previous.state_id;
     let FaceOperandCaches {
@@ -387,9 +442,16 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     for reference in &mut operand.recipe_references {
         bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
     }
-    let recipe_face = face_recipes
-        .get(topology, super::face_recipe::FaceRecipeIndex::new)
-        .resolve(operand);
+    let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+    let mut recipe_face = recipe_index.resolve(operand);
+    let mut prior_feature_assumed = false;
+    if recipe_face.is_none()
+        && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
+        && is_profile_operand(operand, scope, operand_groups)
+    {
+        recipe_face = recipe_index.resolve_prior_feature(operand);
+        prior_feature_assumed = recipe_face.is_some();
+    }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         operand.resolved_face_slots = recipe_face.into_iter().collect();
         return Ok(());
@@ -410,6 +472,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     }
     let Some(changed_faces) = face_changes_across_state_chain(state, previous_state_id, states)
     else {
+        if let Some(face) = recipe_face {
+            select_recipe_face(operand, face, prior_feature_assumed, withdrawals);
+        }
         return Ok(());
     };
     let direct_face_candidates =
@@ -624,7 +689,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                         resolve_pattern_face_by_surface_radius(
                             crate::design::face_resolve::face_operand_candidates(operand),
                             topology,
-                            result,
+                            &result,
                             &changed_faces,
                         )
                     } else {
@@ -641,21 +706,32 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     if let Some(candidates) = &thread_face_candidates {
         // Thread's first prefix reference is its exclusive selection lane.
         // An unresolved lane must not fall back to construction context.
+        let mut resized = false;
         operand.resolved_face_slots =
             crate::design::face_resolve::resolve_face_operand_history_candidate_from(
                 operand, candidates,
             )
             .or_else(|| {
-                resolve_thread_face_by_transition(
+                let (face, above_major) = resolve_thread_face_by_transition(
                     scope,
                     candidates,
                     history,
                     topology,
                     &changed_faces,
-                )
+                )?;
+                resized = above_major;
+                Some(face)
             })
             .into_iter()
             .collect();
+        if resized {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::ThreadFaceRadiusAboveMajorAssumed.note(format!(
+                    "Face operand {} selects the only changed cylinder at or above the minor radius of its external thread, whose radius exceeds half the major diameter.",
+                    operand.id
+                )),
+            );
+        }
     }
     if let Some(candidates) = &grouped_reference_face_candidates {
         // A grouped frame's unique changed topology-face reference is its
@@ -679,7 +755,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             .as_ref()
             .is_some_and(|transition| transition.previous_state_id == Some(previous_state_id))
     {
-        if let Some((result, transition)) = history.topology(state).zip(state.transition.as_ref()) {
+        if let Some((result, transition)) =
+            held.topology(history, state).zip(state.transition.as_ref())
+        {
             if let Some(face) = resolve_bounded_face_recipe_target(
                 operand,
                 topology,
@@ -709,7 +787,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         && scope.kind() == crate::records::feature::scope::DesignFeatureKind::Draft
     {
         if let Some(result) = history.topology(state) {
-            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, result)
+            if let Some(face) = resolve_draft_face_by_surface_transition(operand, topology, &result)
             {
                 operand.resolved_face_slots = vec![face];
             }
@@ -746,9 +824,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
     if let Some(face) = recipe_face {
-        // Every recipe node matches one boundary edge of this face and the
-        // face fans around both of its ends.
-        operand.resolved_face_slots = vec![face];
+        select_recipe_face(operand, face, prior_feature_assumed, withdrawals);
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.resolved_face_slots.is_empty()
@@ -772,6 +848,45 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 topology_queries,
             )
     });
+    let alternate_start_face = alternate_start_face.or_else(|| {
+        let mut fallback_slots = operand
+            .preceding_candidate_faces
+            .iter()
+            .filter_map(|face| stable_ref(face.as_str()))
+            .collect::<Vec<_>>();
+        let standing = fallback_slots.clone();
+        fallback_slots.extend(withdrawals.faces.get(&operand.id).into_iter().flatten());
+        if extrude_face_role
+            != Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+            || operand.resolved_active_face.is_some()
+            || !(operand.resolved_face_slots.is_empty() || operand.resolved_face_slots == standing)
+        {
+            return None;
+        }
+        let face = super::edge_bounded_face::unique_edge_bounded_face(
+            operand,
+            &fallback_slots,
+            topology,
+            topology_queries,
+        )?;
+        if !withdrawals.admits(
+            operand,
+            std::slice::from_ref(&face),
+            topology,
+            topology_queries,
+        ) {
+            return None;
+        }
+        if !operand.resolved_face_slots.is_empty() && operand.resolved_face_slots != [face] {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
+                    "Extrude face operand {} drops standing fallback face slots {:?} and selects recipe-edge face slot {face}, assuming the named edges bound the selected face.",
+                    operand.id, operand.resolved_face_slots
+                )),
+            );
+        }
+        Some(face)
+    });
     if let Some(face) = alternate_start_face {
         let selected = vec![historical_face_id(face)?];
         operand.preceding_candidate_faces.clone_from(&selected);
@@ -791,5 +906,35 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         operand.resolved_face_slots = vec![face];
     }
 
+    if extrude_face_role
+        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+    {
+        if let Some(face) = crate::design::face_resolve::extrude_start_prefix_face(operand)
+            .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
+        {
+            operand.resolved_face_slots = vec![face];
+            operand.resolved_active_face = None;
+        }
+    }
+
+    if extrude_face_role
+        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
+        && operand.resolved_face_slots.is_empty()
+        && operand.resolved_active_face.is_none()
+    {
+        if let Some(face) =
+            crate::design::face_resolve::extrude_termination_changed_support(operand)
+                .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
+        {
+            operand.resolved_face_slots = vec![face];
+            withdrawals.losses.push(crate::loss::F3dLossCode::FeatureExtrudeTerminationChangedSupportAssumed.note(
+                format!("Face operand {} assumes that the single-node header counts its two side clauses and that the sole transition-changed predecessor in the first reference's complete support lane is the termination face.", operand.id)
+            ));
+        }
+    }
+
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -522,6 +522,7 @@ fn spun_circle_with_one_stored_bound_revolves_the_whole_profile() {
         unresolved_loop: None,
         unresolved_fins: Vec::new(),
         unlinked_loops: HashSet::new(),
+        unpaired_link_loops: HashSet::new(),
         lost_loops: Vec::new(),
         chain_cut: None,
     };

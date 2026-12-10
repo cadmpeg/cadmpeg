@@ -13,7 +13,7 @@ use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
 };
 
-use super::{Ambiguous, Blob, Read, StateReader, Want, MAX_STATE_WORK};
+use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
 fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
     AsmDeltaState {
@@ -29,7 +29,7 @@ fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
         partner_ref: None,
         owner_ref: 0,
         bulletin_boards: vec![AsmBulletinBoard {
-            id: format!("history:board#{state_id}"),
+            id: format!("history:board#{state_id}").into(),
             parent: "history".into(),
             byte_offset: 0,
             owner_ref: 0,
@@ -37,8 +37,8 @@ fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
             changes: changes
                 .into_iter()
                 .map(|kind| AsmEntityChange {
-                    id: String::new(),
-                    parent: String::new(),
+                    id: String::new().into(),
+                    parent: String::new().into(),
                     byte_offset: 0,
                     kind,
                 })
@@ -102,8 +102,13 @@ fn read_head(
     reader.read(
         ctx,
         &blob(bytes),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
+        &super::HeadBodies {
+            prefix: "",
+            current: &BTreeSet::new(),
+            keys: &BTreeSet::new(),
+            unnamed: false,
+            unconsumed: &BTreeSet::new(),
+        },
         &BTreeSet::new(),
         &mut Collected::default(),
     )
@@ -111,12 +116,12 @@ fn read_head(
 
 /// The wanted states that a read gives, in order.
 #[derive(Default)]
-struct Collected(Vec<(Want, Result<super::StateRecords, String>)>);
+struct Collected(Vec<(Want, Result<StateRecords, String>)>);
 
 impl super::Sink for Collected {
     fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
 
-    fn state(&mut self, want: &Want, records: Result<super::StateRecords, String>) {
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
         self.0.push((want.clone(), records));
     }
 }
@@ -206,8 +211,13 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
             .read(
                 ctx,
                 &blob,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &BTreeSet::new(),
+                    keys: &BTreeSet::new(),
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                },
                 &BTreeSet::from([want.clone()]),
                 &mut states,
             )
@@ -215,6 +225,154 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
             .expect("history read");
         assert_eq!(read.head, head);
         assert!(matches!(states.0.as_slice(), [(found, Ok(_))] if *found == want));
+    });
+}
+
+#[test]
+fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states_keep_them() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let blob = blob(&bytes);
+    let head = *super::state_ids(&blob)
+        .expect("state headers")
+        .keys()
+        .next_back()
+        .expect("head state");
+    let want = Want {
+        state: head,
+        consumed: BTreeSet::new(),
+    };
+    for unnamed in [false, true] {
+        crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut states = Collected::default();
+            let read = reader
+                .read(
+                    ctx,
+                    &blob,
+                    &HeadBodies {
+                        prefix: "",
+                        current: &BTreeSet::new(),
+                        keys: &BTreeSet::new(),
+                        unnamed,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &BTreeSet::from([want.clone()]),
+                    &mut states,
+                )
+                .expect("no ceiling")
+                .expect("history read");
+            assert!(!read.head_unnamed.is_empty());
+            assert_eq!(read.head_unread, None);
+            let [(found, Ok(state))] = states.0.as_slice() else {
+                panic!("one read state");
+            };
+            assert_eq!(*found, want);
+            let held = |body: &cadmpeg_ir::ids::BodyId| {
+                state.records.bodies.iter().any(|kept| kept.id == *body)
+            };
+            if unnamed {
+                assert!(read.head_unnamed.iter().all(held));
+            } else {
+                assert!(!read.head_unnamed.iter().any(held));
+            }
+        });
+    }
+}
+
+/// The wants of the states `states` that keep no consumed body.
+fn plain_wants(states: &[i64]) -> BTreeSet<Want> {
+    states
+        .iter()
+        .map(|state| Want {
+            state: *state,
+            consumed: BTreeSet::new(),
+        })
+        .collect()
+}
+
+/// The read of the wants `wanted` of the history `bytes`, whose states keep
+/// the unnamed bodies of its head, by `reader`, with the wanted states it
+/// gives in order.
+fn read_unnamed(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    wanted: &BTreeSet<Want>,
+    reader: &StateReader,
+) -> Result<(Read, Collected), String> {
+    let mut states = Collected::default();
+    reader
+        .read(
+            ctx,
+            &blob(bytes),
+            &HeadBodies {
+                prefix: "",
+                current: &BTreeSet::new(),
+                keys: &BTreeSet::new(),
+                unnamed: true,
+                unconsumed: &BTreeSet::new(),
+            },
+            wanted,
+            &mut states,
+        )
+        .expect("no ceiling")
+        .map(|read| (read, states))
+}
+
+#[test]
+fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let earlier = retained(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &reader).is_ok());
+    });
+    let both = retained(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &reader).is_ok());
+    });
+    assert!(both > earlier);
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = earlier;
+    crate::test_support::with_decode_policy(&policy, |ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let (read, states) =
+            read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &reader).expect("history read");
+        assert!(!read.head_unnamed.is_empty());
+        let [(head, Err(reason)), (earlier, Ok(_))] = states.0.as_slice() else {
+            panic!("an unread head want and a read earlier want");
+        };
+        assert_eq!([head.state, earlier.state], [2, 1]);
+        assert!(
+            reason.ends_with("does not fit the decode's resource limits left"),
+            "{reason}"
+        );
+        assert_eq!(read.head_unread.as_ref(), Some(reason));
+    });
+}
+
+#[test]
+fn a_plain_head_want_takes_no_work_beyond_that_of_the_head() {
+    let bytes = crate::history::tests::budgets::geometry_history(true);
+    let mut spent = 0;
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &reader).is_ok());
+        spent = MAX_STATE_WORK - reader.work.remaining();
+    });
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), spent);
+        let (_, states) =
+            read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &reader).expect("history read");
+        let [(head, Ok(_)), (earlier, Ok(_))] = states.0.as_slice() else {
+            panic!(
+                "two read wants: {:?}",
+                states
+                    .0
+                    .iter()
+                    .map(|(_, state)| state.as_ref().err())
+                    .collect::<Vec<_>>()
+            );
+        };
+        assert_eq!([head.state, earlier.state], [2, 1]);
     });
 }
 
@@ -263,8 +421,13 @@ fn read_states(
         .read(
             ctx,
             &blob(bytes),
-            current,
-            &BTreeSet::new(),
+            &super::HeadBodies {
+                prefix: "",
+                current,
+                keys: &BTreeSet::new(),
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            },
             wanted,
             &mut states,
         )
@@ -290,6 +453,57 @@ fn each_stored_state_decodes_as_the_model_decode_does() {
     }
 }
 
+/// A sink that uses no state after the first `left` states it takes.
+struct Taking {
+    left: usize,
+    taken: Vec<Want>,
+}
+
+impl super::Sink for Taking {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, _: Result<StateRecords, String>) {
+        self.taken.push(want.clone());
+        self.left = self.left.saturating_sub(1);
+    }
+
+    fn done(&self) -> bool {
+        self.left == 0
+    }
+}
+
+#[test]
+fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let all =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    assert!(all.len() > 1);
+    let mut sink = Taking {
+        left: 1,
+        taken: Vec::new(),
+    };
+    let read = crate::test_support::with_decode_context(|ctx| {
+        StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+            .read(
+                ctx,
+                &blob(&bytes),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                },
+                &wanted,
+                &mut sink,
+            )
+            .expect("no ceiling")
+    });
+    assert!(read.is_ok(), "{:?}", read.err());
+    assert_eq!(sink.taken, [all[0].0.clone()]);
+}
+
 #[test]
 fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
     let bytes = CHANGES.history_smbh();
@@ -309,8 +523,13 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                     namespace: Some("source"),
                     ..blob(&bytes)
                 },
-                &current,
-                &BTreeSet::new(),
+                &super::HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                },
                 &wanted,
                 &mut states,
             )
@@ -360,8 +579,8 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
     let (current, wanted) = head_bodies_and_states(&bytes);
     let states =
         crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
-    // Each state changes the bodies of at most one state's board; the
-    // first state holds only the bodies it changes.
+    // Each state updates edges of earlier bodies or inserts or deletes a
+    // tool body; the face rows of a body whose edges change stay equal.
     let narrowed = states
         .iter()
         .filter_map(|(_, records)| records.as_ref().ok())
@@ -372,5 +591,108 @@ fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
                 .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
         })
         .count();
-    assert_eq!(narrowed + 1, CHANGES.states);
+    assert_eq!(narrowed, CHANGES.states);
+}
+
+/// The wanted states that a read gives, in order, where the sink releases
+/// the records of each state it takes for the state read next.
+#[derive(Default)]
+struct Releasing {
+    states: Vec<(Want, Result<StateRecords, String>)>,
+    last: Option<StateRecords>,
+    /// The number of states built from the records of the state before.
+    built: usize,
+}
+
+impl super::Sink for Releasing {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+        let copy = records
+            .as_ref()
+            .map_err(Clone::clone)
+            .map(|records| StateRecords {
+                records: records.records.clone(),
+                projected_ends: records.projected_ends,
+                unknowns: records.unknowns.clone(),
+                notes: records.notes.clone(),
+                helix_axes_assumed: records.helix_axes_assumed,
+                sequence: records.sequence,
+                dirty: None,
+                prior: None,
+            });
+        if let Ok(mut records) = records {
+            self.built += usize::from(records.prior.take().is_some());
+            self.last = Some(records);
+        }
+        self.states.push((want.clone(), copy));
+    }
+
+    fn release(&mut self, _: &Want) -> Option<StateRecords> {
+        self.last.take()
+    }
+
+    fn restore(&mut self, records: StateRecords) {
+        self.last = Some(records);
+    }
+}
+
+#[test]
+fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    for namespace in [None, Some("source")] {
+        let current = current
+            .iter()
+            .map(|body| match namespace {
+                Some(namespace) => {
+                    crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, namespace, body)
+                }
+                None => Ok(body.clone()),
+            })
+            .collect::<Result<BTreeSet<_>, _>>()
+            .expect("qualified body ids")
+            .into_iter()
+            .map(|body| {
+                cadmpeg_ir::ids::BodyId::mint(super::prefixed("member/", body.as_str()))
+                    .expect("prefixed body id")
+            })
+            .collect::<BTreeSet<_>>();
+        let read = |sink: &mut dyn super::Sink| {
+            crate::test_support::with_decode_context(|ctx| {
+                let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+                reader
+                    .read(
+                        ctx,
+                        &Blob {
+                            namespace,
+                            ..blob(&bytes)
+                        },
+                        &super::HeadBodies {
+                            prefix: "member/",
+                            current: &current,
+                            keys: &BTreeSet::new(),
+                            unnamed: false,
+                            unconsumed: &BTreeSet::new(),
+                        },
+                        &wanted,
+                        sink,
+                    )
+                    .expect("no ceiling")
+                    .map(drop)
+            })
+        };
+        let mut built = Releasing::default();
+        assert_eq!(read(&mut built), Ok(()));
+        let mut decoded = Collected::default();
+        assert_eq!(read(&mut decoded), Ok(()));
+        assert!(built.built > 0);
+        let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
+            states
+                .into_iter()
+                .map(|(want, records)| (want, records.map(StateRecords::stated)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stated(built.states), stated(decoded.0));
+    }
 }

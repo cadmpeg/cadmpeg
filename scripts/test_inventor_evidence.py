@@ -343,6 +343,32 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse(document.carriers[0]["active"])
         self.assertTrue(document.carriers[1]["active"])
 
+    def test_paged_type_index_follows_the_page(self) -> None:
+        for selector, count, index in [
+            (0x105, 300, 5),
+            (0x200, 300, 256),
+            (0x20C, 300, 268),
+            (0x05, 300, None),
+            (0x0001_0105, 300, None),
+            (0x22C, 300, None),
+        ]:
+            self.assertEqual(evidence.paged_type_index(selector, count), index, hex(selector))
+
+    def test_records_report_the_low_byte_and_the_paged_reading(self) -> None:
+        type_ids = [bytes([index % 256, index // 256]) * 8 for index in range(300)]
+        expanded = bytearray()
+        for selector in (0x105, 0x205, 0x05):
+            push32(expanded, selector)
+            expanded.extend(b"ABC")
+            push32(expanded, 3)
+        push32(expanded, 0xFFFF_FFFF)
+        meta = evidence.MetaInfo(None, 8, "", b"", b"", [(True, 3)] * 3, type_ids, 0)
+        records, _ = evidence.frame_records(None, bytes(expanded), meta, 18)
+        self.assertEqual(
+            [(record.type_id, record.paged_type_id) for record in records],
+            [(type_ids[5], type_ids[5]), (type_ids[5], type_ids[261]), (type_ids[5], None)],
+        )
+
     def test_geometry_comparison_ignores_face_color_only(self) -> None:
         geometry = {
             "faces": [{"id": "face", "color": {"r": 1.0}}],
@@ -353,6 +379,22 @@ class EvidenceTest(unittest.TestCase):
 
         self.assertEqual(normalized["faces"], [{"id": "face"}])
         self.assertEqual(normalized["attributes"], geometry["attributes"])
+
+    def test_schema_30_registry_closes_with_class_names(self) -> None:
+        data = bytearray(registry())
+        del data[-(4 + 16 + 4) :]
+        push32(data, 2)
+        counted_utf16(data, "SyntheticClassA")
+        counted_utf16(data, "SyntheticClassB")
+        push32(data, 1)
+        counted_utf16(data, "SyntheticClassC")
+        stream = evidence.Stream("RSeStorage/RSeSegInfo", len(data), bytes(data), [], "regular")
+
+        segments = evidence.parse_registry(stream, 30)
+
+        self.assertEqual(len(segments), 1)
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.parse_registry(stream, 31)
 
     def test_metadata_section7_short_form_is_framed(self) -> None:
         blocks, type_ids = evidence.parse_meta_body(metadata_body(1, short_section7=True))

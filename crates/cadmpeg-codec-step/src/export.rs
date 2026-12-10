@@ -22,6 +22,7 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, EdgeId, LayerId, LoopId, OccurrenceId, ProductDefinitionId,
     ShellId, VertexId,
 };
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::Storage;
@@ -49,6 +50,7 @@ mod non_manifold;
 mod ownership;
 mod pmi;
 mod representations;
+mod validation_properties;
 mod wire;
 
 const EPS_IDENTITY: f64 = 1.0e-12;
@@ -202,13 +204,18 @@ fn write_header(
     opts: &StepWriteOptions,
 ) -> std::io::Result<()> {
     let ts = opts.timestamp.as_deref().unwrap_or("1970-01-01T00:00:00");
+    let descriptions = if opts.file_description.is_empty() {
+        string("CAD model exported by cadmpeg")
+    } else {
+        opts.file_description
+            .iter()
+            .map(|entry| string(entry))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     writeln!(w, "ISO-10303-21;")?;
     writeln!(w, "HEADER;")?;
-    writeln!(
-        w,
-        "FILE_DESCRIPTION(({}),'2;1');",
-        string("CAD model exported by cadmpeg")
-    )?;
+    writeln!(w, "FILE_DESCRIPTION(({descriptions}),'2;1');")?;
     writeln!(
         w,
         "FILE_NAME({},{},({}),({}),{},{},{});",
@@ -285,6 +292,12 @@ struct PcurveUse<'a> {
     face: &'a str,
 }
 
+/// A map keyed by text or ids the export writes, hashed with the
+/// document's deterministic identity hasher.
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+/// A set of text or ids the export writes, hashed like [`FastMap`].
+type FastSet<T> = HashSet<T, FastBuildHasher>;
+
 pub(crate) struct Builder<'a> {
     ir: &'a CadIr,
     schema: StepSchema,
@@ -295,27 +308,27 @@ pub(crate) struct Builder<'a> {
     emitter: Emitter,
     losses: Vec<LossNote>,
 
-    points: HashMap<&'a str, &'a Point>,
-    bodies: HashMap<&'a str, &'a Body>,
-    shells: HashMap<&'a str, &'a Shell>,
+    points: FastMap<&'a str, &'a Point>,
+    bodies: FastMap<&'a str, &'a Body>,
+    shells: FastMap<&'a str, &'a Shell>,
     children: ChildLists<'a>,
-    faces: HashMap<&'a str, &'a Face>,
-    loops: HashMap<&'a str, &'a Loop>,
-    vertices: HashMap<&'a str, &'a Vertex>,
-    edges: HashMap<&'a str, &'a Edge>,
-    coedges: HashMap<&'a str, &'a Coedge>,
-    surfaces: HashMap<&'a str, &'a Surface>,
-    curves: HashMap<&'a str, &'a Curve>,
-    pcurves: HashMap<&'a str, &'a Pcurve>,
-    procedural_surfaces: HashMap<&'a str, &'a ProceduralSurface>,
-    procedural_curves: HashMap<&'a str, &'a ProceduralCurve>,
-    edge_coedges: HashMap<&'a str, Vec<PcurveUse<'a>>>,
-    coedge_faces: HashMap<&'a str, (&'a str, &'a str)>,
+    faces: FastMap<&'a str, &'a Face>,
+    loops: FastMap<&'a str, &'a Loop>,
+    vertices: FastMap<&'a str, &'a Vertex>,
+    edges: FastMap<&'a str, &'a Edge>,
+    coedges: FastMap<&'a str, &'a Coedge>,
+    surfaces: FastMap<&'a str, &'a Surface>,
+    curves: FastMap<&'a str, &'a Curve>,
+    pcurves: FastMap<&'a str, &'a Pcurve>,
+    procedural_surfaces: FastMap<&'a str, &'a ProceduralSurface>,
+    procedural_curves: FastMap<&'a str, &'a ProceduralCurve>,
+    edge_coedges: FastMap<&'a str, Vec<PcurveUse<'a>>>,
+    coedge_faces: FastMap<&'a str, (&'a str, &'a str)>,
 
-    surface_refs: HashMap<String, WrittenSurface>,
-    curve_refs: HashMap<String, Ref>,
-    edge_refs: HashMap<String, Vec<Ref>>,
-    edge_midpoints: HashMap<String, Ref>,
+    surface_refs: FastMap<String, WrittenSurface>,
+    curve_refs: FastMap<String, Ref>,
+    edge_refs: FastMap<String, Vec<Ref>>,
+    edge_midpoints: FastMap<String, Ref>,
     model_index: cadmpeg_ir::index::ModelIndex<'a>,
     /// The encode's evaluation session, under the caller's limits.
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
@@ -323,13 +336,13 @@ pub(crate) struct Builder<'a> {
     /// Written edge occurrence of each coedge whose edge a closed shell uses
     /// more than twice. A STEP closed shell admits two uses per edge, so each
     /// forward and reversed use pair gets its own `EDGE_CURVE`.
-    coedge_edge_occurrences: HashMap<&'a str, usize>,
+    coedge_edge_occurrences: FastMap<&'a str, usize>,
     /// Pcurve uses of each split edge occurrence.
-    edge_occurrence_pcurves: HashMap<(&'a str, usize), Vec<PcurveUse<'a>>>,
-    edge_occurrence_refs: HashMap<(&'a str, usize), Vec<Ref>>,
+    edge_occurrence_pcurves: FastMap<(&'a str, usize), Vec<PcurveUse<'a>>>,
+    edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     split_edges: BTreeSet<&'a str>,
-    vertex_refs: HashMap<String, Ref>,
-    point_refs: HashMap<String, Ref>,
+    vertex_refs: FastMap<String, Ref>,
+    point_refs: FastMap<String, Ref>,
     pcurve_context: Option<Ref>,
     active_surfaces: BTreeSet<String>,
     pub(crate) active_curves: BTreeSet<String>,
@@ -337,10 +350,10 @@ pub(crate) struct Builder<'a> {
     written_procedural_curves: BTreeSet<String>,
     /// Whole-period parameter-space shift per coedge that joins its pcurve to
     /// the previous pcurve of its loop, computed once over every face.
-    pcurve_period_shifts: HashMap<&'a str, [f64; 2]>,
+    pcurve_period_shifts: FastMap<&'a str, [f64; 2]>,
     /// The outer bound of each face whose outer boundary is implicit,
     /// computed once over every face.
-    implicit_outer_bounds: HashMap<&'a str, implicit_outer::OuterBound>,
+    implicit_outer_bounds: FastMap<&'a str, implicit_outer::OuterBound>,
     /// Helix constructions written as fitted B-splines because they carry no
     /// solved carrier.
     fitted_helix_curves: BTreeSet<String>,
@@ -379,7 +392,7 @@ pub(crate) struct Builder<'a> {
     boundary_points: BTreeSet<String>,
 
     /// Rings that are only a seam and edges collapsed at its poles, by loop.
-    seam_rings: HashMap<&'a str, SeamRing<'a>>,
+    seam_rings: FastMap<&'a str, SeamRing<'a>>,
 
     /// Coedges of edges with no 3D curve whose pcurves lift to the edge's
     /// one vertex: collapsed edges a loop with extent leaves out.
@@ -402,32 +415,39 @@ pub(crate) struct Builder<'a> {
     /// Individual enclosing topology relations that could not be emitted.
     topology_relation_losses: BTreeSet<String>,
 
-    face_step_refs: HashMap<String, Ref>,
+    face_step_refs: FastMap<String, Ref>,
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
-    body_step_refs: HashMap<String, Ref>,
+    body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
-    definition_shapes: HashMap<String, Ref>,
+    definition_shapes: FastMap<String, Ref>,
     /// The representation of each product definition shape.
-    shape_representations: HashMap<Ref, Ref>,
-    body_shape_refs: HashMap<String, Ref>,
+    shape_representations: FastMap<Ref, Ref>,
+    body_shape_refs: FastMap<String, Ref>,
     /// Bodies of definitions that only split instances placed and that no
     /// written definition shows: charged once, and written nowhere.
-    omitted_prototype_bodies: HashSet<cadmpeg_ir::ids::BodyId>,
-    pub(crate) body_item_refs: HashMap<String, Vec<Ref>>,
-    advanced_brep_items: std::collections::HashSet<Ref>,
+    omitted_prototype_bodies: FastSet<cadmpeg_ir::ids::BodyId>,
+    pub(crate) body_item_refs: FastMap<String, Vec<Ref>>,
+    advanced_brep_items: FastSet<Ref>,
     /// Geometric sets of bounded surfaces that stand for sheet bodies.
-    surface_set_items: std::collections::HashSet<Ref>,
-    body_step_item_refs: HashMap<String, Vec<Ref>>,
-    product_step_refs: HashMap<String, Ref>,
-    occurrence_step_refs: HashMap<String, Ref>,
+    surface_set_items: FastSet<Ref>,
+    /// The representation that holds each shape item, and the
+    /// representation of the product definition shape it is written for.
+    item_representations: FastMap<Ref, (Ref, Ref)>,
+    /// Points and wires that stand for topology a region lost.
+    region_recovery_items: FastSet<Ref>,
+    body_step_item_refs: FastMap<String, Vec<Ref>>,
+    product_step_refs: FastMap<String, Ref>,
+    occurrence_step_refs: FastMap<String, Ref>,
     /// The definition of the document that each occurrence places, and the
     /// shape that its usage states for it.
-    occurrence_prototypes: HashMap<String, (String, Ref)>,
-    tessellation_step_refs: HashMap<String, Ref>,
+    occurrence_prototypes: FastMap<String, (String, Ref)>,
+    occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
+    hidden_occurrences: Vec<OccurrenceId>,
+    tessellation_step_refs: FastMap<String, Ref>,
     /// The record of each mesh that the reader identifies it by.
-    mesh_step_refs: HashMap<String, Ref>,
+    mesh_step_refs: FastMap<String, Ref>,
     /// The curve that each carrier in `drawn` is written as.
-    drawn_curve_refs: HashMap<String, Ref>,
+    drawn_curve_refs: FastMap<String, Ref>,
     drawn: pmi::Drawn<'a>,
     /// The shape items [`Self::build`] wrote for bodies and standalone
     /// geometry.
@@ -437,10 +457,10 @@ pub(crate) struct Builder<'a> {
     /// The number of instances written before the first that states a
     /// record of the document other than its geometry and structure.
     scaffolding: usize,
-    pmi_step_refs: HashMap<String, Ref>,
+    pmi_step_refs: FastMap<String, Ref>,
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
     /// The source attributes written as item names.
-    written_attributes: HashSet<String>,
+    written_attributes: FastSet<String>,
     conflicted_appearance_bindings: BTreeSet<AppearanceBindingId>,
     appearance_binding_target_conflicts: BTreeMap<(String, String), BTreeSet<AppearanceBindingId>>,
     hidden_appearance_items: Vec<Ref>,
@@ -511,7 +531,7 @@ impl<'a> Builder<'a> {
                     .map(move |loop_id| (loop_id.as_str(), face))
             })
             .collect::<HashMap<_, _>>();
-        let coedge_faces: HashMap<&str, (&str, &str)> =
+        let coedge_faces: FastMap<&str, (&str, &str)> =
             ir.geometry
                 .loops
                 .iter()
@@ -522,7 +542,7 @@ impl<'a> Builder<'a> {
                     })
                 })
                 .collect();
-        let mut edge_coedges = HashMap::<&str, Vec<PcurveUse<'_>>>::new();
+        let mut edge_coedges = FastMap::<&str, Vec<PcurveUse<'_>>>::default();
         for coedge in &ir.geometry.coedges {
             let Some((surface, face)) = coedge_faces.get(coedge.id.as_str()) else {
                 continue;
@@ -539,6 +559,8 @@ impl<'a> Builder<'a> {
                     });
             }
         }
+        let surface_owners = ir.geometry.procedural_surface_owners();
+        let curve_owners = ir.geometry.procedural_curve_owners();
         let mut builder = Builder {
             approximations: approximation::Approximator::new(ir, context),
             ir,
@@ -620,45 +642,37 @@ impl<'a> Builder<'a> {
                 .procedural_surfaces
                 .iter()
                 .filter_map(|surface| {
-                    Some((
-                        ir.geometry.procedural_surface_owner(&surface.id)?.as_str(),
-                        surface,
-                    ))
+                    Some((surface_owners.get(surface.id.as_str())?.as_str(), surface))
                 })
                 .collect(),
             procedural_curves: ir
                 .geometry
                 .procedural_curves
                 .iter()
-                .filter_map(|curve| {
-                    Some((
-                        ir.geometry.procedural_curve_owner(&curve.id)?.as_str(),
-                        curve,
-                    ))
-                })
+                .filter_map(|curve| Some((curve_owners.get(curve.id.as_str())?.as_str(), curve)))
                 .collect(),
             edge_coedges,
             coedge_faces,
-            surface_refs: HashMap::new(),
-            curve_refs: HashMap::new(),
-            edge_refs: HashMap::new(),
-            edge_midpoints: HashMap::new(),
+            surface_refs: FastMap::default(),
+            curve_refs: FastMap::default(),
+            edge_refs: FastMap::default(),
+            edge_midpoints: FastMap::default(),
             model_index: cadmpeg_ir::index::ModelIndex::new_model_only(ir),
             context,
             edge_split_error: None,
-            coedge_edge_occurrences: HashMap::new(),
-            edge_occurrence_pcurves: HashMap::new(),
-            edge_occurrence_refs: HashMap::new(),
+            coedge_edge_occurrences: FastMap::default(),
+            edge_occurrence_pcurves: FastMap::default(),
+            edge_occurrence_refs: FastMap::default(),
             split_edges: BTreeSet::new(),
-            vertex_refs: HashMap::new(),
-            point_refs: HashMap::new(),
+            vertex_refs: FastMap::default(),
+            point_refs: FastMap::default(),
             pcurve_context: None,
             active_surfaces: BTreeSet::new(),
             active_curves: BTreeSet::new(),
             written_procedural_surfaces: BTreeSet::new(),
             written_procedural_curves: BTreeSet::new(),
-            pcurve_period_shifts: HashMap::new(),
-            implicit_outer_bounds: HashMap::new(),
+            pcurve_period_shifts: FastMap::default(),
+            implicit_outer_bounds: FastMap::default(),
             fitted_helix_curves: BTreeSet::new(),
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
@@ -671,36 +685,40 @@ impl<'a> Builder<'a> {
             point_loop_points: BTreeSet::new(),
             boundary_points: BTreeSet::new(),
             collapsed_curveless_coedges: BTreeSet::new(),
-            seam_rings: HashMap::new(),
+            seam_rings: FastMap::default(),
             unknown_surface_faces: BTreeSet::new(),
             non_finite_carriers: BTreeSet::new(),
             unsplit_open_edges: BTreeSet::new(),
             non_finite_constructions: BTreeSet::new(),
             topology_relation_losses: BTreeSet::new(),
-            face_step_refs: HashMap::new(),
-            body_step_refs: HashMap::new(),
+            face_step_refs: FastMap::default(),
+            body_step_refs: FastMap::default(),
             default_product_definition_shape: None,
-            definition_shapes: HashMap::new(),
-            shape_representations: HashMap::new(),
-            body_shape_refs: HashMap::new(),
-            omitted_prototype_bodies: HashSet::new(),
-            body_item_refs: HashMap::new(),
-            advanced_brep_items: std::collections::HashSet::new(),
-            surface_set_items: std::collections::HashSet::new(),
-            body_step_item_refs: HashMap::new(),
-            product_step_refs: HashMap::new(),
-            occurrence_step_refs: HashMap::new(),
-            occurrence_prototypes: HashMap::new(),
-            tessellation_step_refs: HashMap::new(),
-            mesh_step_refs: HashMap::new(),
-            drawn_curve_refs: HashMap::new(),
+            definition_shapes: FastMap::default(),
+            shape_representations: FastMap::default(),
+            body_shape_refs: FastMap::default(),
+            omitted_prototype_bodies: FastSet::default(),
+            body_item_refs: FastMap::default(),
+            advanced_brep_items: FastSet::default(),
+            surface_set_items: FastSet::default(),
+            item_representations: FastMap::default(),
+            region_recovery_items: FastSet::default(),
+            body_step_item_refs: FastMap::default(),
+            product_step_refs: FastMap::default(),
+            occurrence_step_refs: FastMap::default(),
+            occurrence_prototypes: FastMap::default(),
+            occurrence_cdsr_refs: BTreeMap::new(),
+            hidden_occurrences: Vec::new(),
+            tessellation_step_refs: FastMap::default(),
+            mesh_step_refs: FastMap::default(),
+            drawn_curve_refs: FastMap::default(),
             drawn: pmi::Drawn::default(),
             model_items: Vec::new(),
             states_structure: false,
             scaffolding: 0,
-            pmi_step_refs: HashMap::new(),
+            pmi_step_refs: FastMap::default(),
             written_appearance_bindings: BTreeSet::new(),
-            written_attributes: HashSet::new(),
+            written_attributes: FastSet::default(),
             conflicted_appearance_bindings: BTreeSet::new(),
             appearance_binding_target_conflicts: BTreeMap::new(),
             hidden_appearance_items: Vec::new(),
@@ -740,6 +758,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn build(&mut self) {
+        self.fit_sampled_surfaces_ahead();
         self.losses
             .extend(cadmpeg_ir::codec::write::partial_topology_omitted(
                 "STEP",
@@ -819,7 +838,7 @@ impl<'a> Builder<'a> {
         // the writer's context and default product structure in the file.
         self.scaffolding = self.emitter.instance_count();
 
-        self.emit_visibility();
+        self.emit_visibility(context);
         self.emit_tessellations(context);
         self.emit_presentation(context);
         self.emit_appearance_visibility();
@@ -828,6 +847,7 @@ impl<'a> Builder<'a> {
         self.emit_drawings(drawings, &placements, context);
         self.emit_layers();
         self.emit_layer_visibility();
+        self.emit_validation_properties(context);
     }
 
     /// Charges what the section [`Self::build`] wrote leaves out of the
@@ -883,10 +903,10 @@ impl<'a> Builder<'a> {
             .filter(|binding| binding.visible == Some(false))
             .map(|binding| binding.id.as_str())
             .collect::<BTreeSet<_>>();
-        let mut body_candidates: HashMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            HashMap::new();
-        let mut face_candidates: HashMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            HashMap::new();
+        let mut body_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
+            BTreeMap::new();
+        let mut face_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
+            BTreeMap::new();
         let mut dangling_appearance_bindings = BTreeSet::new();
         let mut colorless_appearance_bindings = BTreeSet::new();
         for binding in &ir.model.appearance_bindings {
@@ -936,8 +956,8 @@ impl<'a> Builder<'a> {
         self.colorless_appearance_bindings
             .extend(colorless_appearance_bindings);
 
-        let mut body_colors: HashMap<&str, ColorSpec<'_>> = HashMap::new();
-        let mut face_colors: HashMap<&str, ColorSpec<'_>> = HashMap::new();
+        let mut body_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
+        let mut face_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
         let mut conflicting_body_targets = BTreeSet::new();
         let mut conflicting_face_targets = BTreeSet::new();
         let mut conflicted_binding_ids = BTreeSet::new();
@@ -1536,6 +1556,11 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_product_graph(&mut self, context: Ref) {
+        enum OccurrencePlacement {
+            Proper { from: Ref, to: Ref },
+            Reflected { operator: Ref },
+        }
+
         let (application, protocol, year) = self.schema.application_protocol();
         let app_context = self
             .emitter
@@ -1571,13 +1596,7 @@ impl<'a> Builder<'a> {
         }
         for occurrence in &graph.occurrences {
             if occurrence.visible == Some(false) {
-                self.loss(
-                    StepLossCode::OccurrenceMetadataOmitted,
-                    format!(
-                        "visibility of occurrence '{}' was not represented in STEP",
-                        occurrence.id
-                    ),
-                );
+                self.hidden_occurrences.push(occurrence.id.clone());
             }
         }
         for occurrence in &graph.occurrences {
@@ -1725,7 +1744,7 @@ impl<'a> Builder<'a> {
             );
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
-        let mut occurrence_placements = HashMap::<OccurrenceId, (Ref, Ref)>::new();
+        let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
         for occurrence in &occurrences {
             let Some(parent_product) = owners
                 .get(&occurrence.id)
@@ -1741,21 +1760,37 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let transform = occurrence.transform.unwrap_or_default();
-            let Some(frame) = transform.proper_rigid_frame() else {
-                continue;
-            };
-            let rows = transform.rows();
-            let to = geometry::placement(
-                &mut self.emitter,
-                cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
-                *frame.axis(),
-                *frame.reference(),
-            );
-            representation_placements
-                .entry(parent_product.clone())
-                .or_default()
-                .push(to);
-            occurrence_placements.insert(occurrence.id.clone(), (from, to));
+            if let Some(frame) = transform.proper_rigid_frame() {
+                let rows = transform.rows();
+                let to = geometry::placement(
+                    &mut self.emitter,
+                    cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
+                    *frame.axis(),
+                    *frame.reference(),
+                );
+                representation_placements
+                    .entry(parent_product.clone())
+                    .or_default()
+                    .push(to);
+                occurrence_placements.insert(
+                    occurrence.id.clone(),
+                    OccurrencePlacement::Proper { from, to },
+                );
+            } else if self.emitter.supports_operator_3d() && geometry::states_similarity(&transform)
+            {
+                if let Some(operator) =
+                    geometry::transformation_operator(&mut self.emitter, transform)
+                {
+                    representation_placements
+                        .entry(parent_product.clone())
+                        .or_default()
+                        .push(operator);
+                    occurrence_placements.insert(
+                        occurrence.id.clone(),
+                        OccurrencePlacement::Reflected { operator },
+                    );
+                }
+            }
         }
         let mut definitions = HashMap::<ProductDefinitionId, Ref>::new();
         let mut representations = HashMap::<ProductDefinitionId, Ref>::new();
@@ -1912,7 +1947,9 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let transform = occurrence.transform.unwrap_or_default();
-            if !transform.is_proper_rigid() {
+            if !(transform.is_proper_rigid()
+                || (self.emitter.supports_operator_3d() && geometry::states_similarity(&transform)))
+            {
                 self.loss(
                     StepLossCode::OccurrencePlacementNotRigid,
                     format!("occurrence '{}' placement is not rigid", occurrence.id),
@@ -1942,22 +1979,29 @@ impl<'a> Builder<'a> {
             let usage_shape = self
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{usage}"));
-            let Some(&(from, to)) = occurrence_placements.get(&occurrence.id) else {
+            let Some(placement) = occurrence_placements.get(&occurrence.id) else {
                 continue;
             };
-            let transform = self
-                .emitter
-                .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}"));
+            let transform_ref = match *placement {
+                OccurrencePlacement::Proper { from, to } => self
+                    .emitter
+                    .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}")),
+                OccurrencePlacement::Reflected { operator } => operator,
+            };
             let relationship = self.emitter.emit_raw(
                 "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
                 &format!(
-                    "( REPRESENTATION_RELATIONSHIP('','',{child_representation},{parent_representation}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({transform}) SHAPE_REPRESENTATION_RELATIONSHIP() )"
+                    "( REPRESENTATION_RELATIONSHIP('','',{child_representation},{parent_representation}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({transform_ref}) SHAPE_REPRESENTATION_RELATIONSHIP() )"
                 ),
             );
-            self.emitter.emit(
+            let cdsr = self.emitter.emit(
                 "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION",
                 &format!("{relationship},{usage_shape}"),
             );
+            if let Some(&child_origin) = product_origins.get(child_product) {
+                self.occurrence_cdsr_refs
+                    .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
+            }
         }
     }
 
@@ -2456,6 +2500,7 @@ impl<'a> Builder<'a> {
         items: &mut Vec<Ref>,
     ) {
         let shape_item = self.place_body_item(&region.body, item, context);
+        self.region_recovery_items.insert(shape_item);
         items.push(shape_item);
         self.body_shape_refs
             .entry(region.body.as_str().to_owned())
@@ -2802,13 +2847,17 @@ impl<'a> Builder<'a> {
         let Some(transform) = transform.filter(|transform| !is_identity(&transform.rows())) else {
             return item;
         };
-        let Some(frame) = transform.proper_rigid_frame() else {
+        let frame = transform.proper_rigid_frame();
+        let similarity = frame.is_none()
+            && self.emitter.supports_operator_3d()
+            && geometry::states_similarity(&transform);
+        if frame.is_none() && !similarity {
             self.loss(
                 StepLossCode::BodyNonRigidTransform,
                 format!("body '{body_id}' carries a non-rigid transform"),
             );
             return item;
-        };
+        }
         let origin = geometry::placement(
             &mut self.emitter,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
@@ -2820,13 +2869,25 @@ impl<'a> Builder<'a> {
         let map = self
             .emitter
             .emit("REPRESENTATION_MAP", &format!("{origin},{representation}"));
-        let rows = transform.rows();
-        let target = geometry::placement(
-            &mut self.emitter,
-            cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
-            *frame.axis(),
-            *frame.reference(),
-        );
+        let target = if let Some(frame) = frame {
+            let rows = transform.rows();
+            geometry::placement(
+                &mut self.emitter,
+                cadmpeg_ir::math::Point3::new(rows[0][3], rows[1][3], rows[2][3]),
+                *frame.axis(),
+                *frame.reference(),
+            )
+        } else if let Some(operator) =
+            geometry::transformation_operator(&mut self.emitter, transform)
+        {
+            operator
+        } else {
+            self.loss(
+                StepLossCode::BodyNonRigidTransform,
+                format!("body '{body_id}' carries a non-rigid transform"),
+            );
+            return item;
+        };
         let mapped = self.emitter.emit(
             "MAPPED_ITEM",
             &format!("'cadmpeg body placement',{map},{target}"),
@@ -2839,7 +2900,7 @@ impl<'a> Builder<'a> {
         mapped
     }
 
-    fn emit_visibility(&mut self) {
+    fn emit_visibility(&mut self, context: Ref) {
         if !self.schema.supports_visibility() {
             let hidden = self
                 .ir
@@ -2855,6 +2916,14 @@ impl<'a> Builder<'a> {
                         "{hidden} hidden body visibility assignment(s) are unsupported by \
                          {}; this write target does not emit INVISIBILITY",
                         self.schema.file_schema()
+                    ),
+                );
+            }
+            for occurrence_id in std::mem::take(&mut self.hidden_occurrences) {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "visibility of occurrence '{occurrence_id}' was not represented in STEP"
                     ),
                 );
             }
@@ -2880,6 +2949,46 @@ impl<'a> Builder<'a> {
         }
         self.hidden_bodies_without_items
             .extend(hidden_without_items);
+        let mut null_style = None;
+        let mut base_styles = BTreeMap::<u64, Ref>::new();
+        let mut occurrence_styled_items = Vec::new();
+        for occurrence_id in std::mem::take(&mut self.hidden_occurrences) {
+            if let Some(&(cdsr, child_origin)) =
+                self.occurrence_cdsr_refs.get(occurrence_id.as_str())
+            {
+                let style_assignment = *null_style.get_or_insert_with(|| {
+                    self.emitter
+                        .emit("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
+                });
+                let base_style = *base_styles.entry(child_origin.0).or_insert_with(|| {
+                    let item = self.emitter.emit(
+                        "STYLED_ITEM",
+                        &format!("'',({style_assignment}),{child_origin}"),
+                    );
+                    occurrence_styled_items.push(item);
+                    item
+                });
+                let overriding = self.emitter.emit(
+                    "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM",
+                    &format!("'',({style_assignment}),{child_origin},{base_style},({cdsr})"),
+                );
+                occurrence_styled_items.push(overriding);
+                hidden.push(overriding);
+            } else {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "visibility of occurrence '{occurrence_id}' was not represented in STEP"
+                    ),
+                );
+            }
+        }
+        if !occurrence_styled_items.is_empty() {
+            self.emitter.emit(
+                "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+                &format!("'',{},{context}", refs(&occurrence_styled_items)),
+            );
+        }
         if !hidden.is_empty() {
             self.emitter.emit("INVISIBILITY", &refs(&hidden));
         }
@@ -3823,8 +3932,8 @@ impl<'a> Builder<'a> {
     /// The rings that are only a seam and edges collapsed at its poles.
     fn seam_rings(
         &self,
-    ) -> Result<HashMap<&'a str, SeamRing<'a>>, cadmpeg_core::decode::ResourceLimit> {
-        let mut rings = HashMap::new();
+    ) -> Result<FastMap<&'a str, SeamRing<'a>>, cadmpeg_core::decode::ResourceLimit> {
+        let mut rings = FastMap::default();
         for (loop_id, lp) in &self.loops {
             if matches!(lp.boundary, cadmpeg_ir::topology::LoopBoundary::Ring(_))
                 && self.point_loop(lp).is_none()
@@ -4475,8 +4584,8 @@ impl<'a> Builder<'a> {
     /// The nonzero pcurve period shifts of every loop on a periodic surface.
     fn loop_pcurve_period_shifts(
         &self,
-    ) -> Result<HashMap<&'a str, [f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
-        let mut shifts = HashMap::new();
+    ) -> Result<FastMap<&'a str, [f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
+        let mut shifts = FastMap::default();
         for face in self.faces.values() {
             let Some(surface) = self
                 .surfaces
@@ -4785,6 +4894,47 @@ impl<'a> Builder<'a> {
         self.surface_refs
             .get(surface_id)
             .is_some_and(|surface| surface.reversed_normal)
+    }
+
+    /// Fits the face carriers that [`Self::emit_surface`] samples ahead, in parallel: the
+    /// procedural surfaces that no STEP construction states and whose solved carrier STEP
+    /// does not hold. A carrier fitted ahead and not asked for costs only time, and one not
+    /// fitted ahead is fitted when it is asked for.
+    fn fit_sampled_surfaces_ahead(&mut self) {
+        let surfaces: Vec<&str> = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| face.surface.as_str())
+            .filter(|surface| {
+                let constructed = self
+                    .procedural_surfaces
+                    .get(surface)
+                    .is_none_or(|procedural| {
+                        matches!(
+                            procedural.definition(),
+                            ProceduralSurfaceDefinition::LinearSweep(_)
+                                | ProceduralSurfaceDefinition::Extrusion(_)
+                                | ProceduralSurfaceDefinition::AxisRevolution(_)
+                                | ProceduralSurfaceDefinition::ParallelOffset(_)
+                                | ProceduralSurfaceDefinition::Offset(_)
+                                | ProceduralSurfaceDefinition::Subset(_)
+                                | ProceduralSurfaceDefinition::Replica { .. }
+                                | ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                                | ProceduralSurfaceDefinition::Helix { .. }
+                        )
+                    });
+                let supported = self.surfaces.get(surface).is_none_or(|carrier| {
+                    carrier
+                        .geometry
+                        .solved()
+                        .is_some_and(geometry::surface_is_supported)
+                });
+                !constructed && !supported
+            })
+            .collect();
+        self.approximations.fit_ahead(&surfaces);
     }
 
     fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
@@ -5363,12 +5513,15 @@ impl<'a> Builder<'a> {
                 WrittenAnalyticSurface::Carrier(SolvedSurfaceGeometry::Torus(torus_surface)) => {
                     let major_radius = torus_surface.major_radius().get();
                     let minor_radius = torus_surface.minor_radius().get();
-                    minor_radius < 0.0 || minor_radius.abs() > major_radius.abs()
+                    minor_radius < 0.0
+                        || minor_radius.abs() > major_radius.abs()
+                        || torus_surface.parameter_frame_reversed()
                 }
                 // `DEGENERATE_TOROIDAL_SURFACE` holds a tube radius larger than
                 // the major radius, so only the tube radius sign is normalized.
                 WrittenAnalyticSurface::DegenerateTorus(torus_surface) => {
                     torus_surface.minor_radius().get() < 0.0
+                        || torus_surface.parameter_frame_reversed()
                 }
                 WrittenAnalyticSurface::Carrier(_) => false,
             })

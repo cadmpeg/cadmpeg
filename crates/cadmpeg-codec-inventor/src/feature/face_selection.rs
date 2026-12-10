@@ -324,7 +324,7 @@ pub(super) fn links(
 /// snapshot.
 fn is_surface(record: &Record, kind: &str) -> bool {
     record.head() == kind
-        || (record.name == "End-of-ASM-History-Section"
+        || (super::edge_selection::history_section(&record.name)
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
 }
 
@@ -398,7 +398,7 @@ fn surface_signature(face: &Record, by_index: &HashMap<i64, Option<&Record>>) ->
 
 fn is_face(record: &Record) -> bool {
     record.head() == "face"
-        || (record.name == "End-of-ASM-History-Section"
+        || (super::edge_selection::history_section(&record.name)
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "face"))
 }
 

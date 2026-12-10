@@ -6,7 +6,7 @@ use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::fmt;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::write::{
@@ -36,7 +36,7 @@ impl EncoderBackend for StepCodec {
     const NAME: &'static str = "STEP";
     /// Writes B-rep, product structure, presentation and PMI; design arenas are
     /// reported as omitted, not read.
-    const REQUEST: DecodeDepth = DecodeDepth::Geometry;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;

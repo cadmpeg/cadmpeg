@@ -30,6 +30,7 @@ use crate::application::artifact_store::FileDestination;
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
 use crate::commands::report_failure;
+use crate::commands::reporting::listing::FullReport;
 use crate::commands::reporting::{command_report_json, print_decode_report, write_json_report};
 use crate::loader;
 
@@ -110,7 +111,7 @@ pub(crate) fn measure(
         }
         let loaded = loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report)?;
+            print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
         }
         let selection = command.selection.resolve(&loaded.ir)?;
         let geometry_transferred = loaded

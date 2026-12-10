@@ -386,6 +386,87 @@ impl AssemblyOccurrenceRecord {
     }
 }
 
+/// One entry of the reference table in a schema-26 `RSeDb` band extension.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DatabaseReferenceRecord {
+    pub(crate) id: String,
+    pub(crate) band: u32,
+    pub(crate) ordinal: u32,
+    /// The one-based index that component reference records select.
+    pub(crate) index: u32,
+    pub(crate) database_id: String,
+    pub(crate) path: String,
+    pub(crate) band_label: String,
+    pub(crate) name: String,
+    pub(crate) values: [u32; 3],
+}
+
+impl DatabaseReferenceRecord {
+    pub(crate) fn from_reference(
+        ctx: &DecodeContext<'_>,
+        band: u32,
+        ordinal: usize,
+        reference: &crate::database::DatabaseReference,
+        database_id: String,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, "admit Inventor native database reference")?;
+        let ordinal = u32::try_from(ordinal).map_err(|_| {
+            CodecError::malformed("Inventor database reference ordinal exceeds u32")
+        })?;
+        Ok(Self {
+            id: format!("inventor:rse:database-reference#v{band}-{ordinal}"),
+            band,
+            ordinal,
+            index: reference.index,
+            database_id,
+            path: reference.path.clone(),
+            band_label: reference.label.clone(),
+            name: reference.name.clone(),
+            values: reference.values,
+        })
+    }
+}
+
+/// One `AmRx` component instance record: an occurrence of a schema-26
+/// assembly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ComponentInstanceRecord {
+    pub(crate) id: String,
+    pub(crate) segment_token: String,
+    pub(crate) record_ordinal: u32,
+    pub(crate) header_id: u16,
+    pub(crate) component_reference: u32,
+    /// The database-reference index of the component reference record that
+    /// `component_reference` selects, when it selects one.
+    pub(crate) reference_index: Option<u32>,
+    pub(crate) occurrence_id: u32,
+    pub(crate) occurrence_key: u32,
+    pub(crate) instance_number: u32,
+}
+
+impl ComponentInstanceRecord {
+    pub(crate) fn from_instance(
+        ctx: &DecodeContext<'_>,
+        instance: &crate::assembly::ComponentInstance,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, "admit Inventor native component instance")?;
+        Ok(Self {
+            id: format!(
+                "inventor:assembly:component-instance#{}-{}",
+                instance.segment_token, instance.record_ordinal
+            ),
+            segment_token: instance.segment_token.clone(),
+            record_ordinal: instance.record_ordinal,
+            header_id: instance.header_id,
+            component_reference: instance.component_reference,
+            reference_index: instance.reference_index,
+            occurrence_id: instance.occurrence_id,
+            occurrence_key: instance.occurrence_key,
+            instance_number: instance.instance_number,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "AssemblyPlacementRecordWire")]
 pub(crate) struct AssemblyPlacementRecord {
@@ -452,6 +533,14 @@ impl AssemblyPlacementRecordWire {
             suffix_len: cadmpeg_core::decode::u64_from_index(placement.suffix.window().len()),
             suffix_sha256: cadmpeg_ir::hash::sha256_hex(placement.suffix.window()),
         }
+    }
+}
+
+impl AssemblyPlacementRecord {
+    pub(crate) fn matches_component_key(&self, key: u32) -> bool {
+        self.suffix_len.get() == 4
+            && self.suffix_sha256
+                == cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes())
     }
 }
 
@@ -545,8 +634,16 @@ impl DesignViewVisibilityOffRecord {
     }
 }
 
+cadmpeg_core::named_optional_field!(deserialize_placement_key, u32, "placement_key");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AssemblyGroundingRecord {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_placement_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) placement_key: Option<u32>,
     pub(crate) id: String,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
@@ -571,6 +668,7 @@ impl AssemblyGroundingRecord {
             ),
             segment_token: grounding.segment_token.clone(),
             record_ordinal: grounding.record_ordinal,
+            placement_key: grounding.placement_key,
             header_value: grounding.header_value,
             header_id: grounding.header_id,
             next_reference: grounding.next_reference,
@@ -1075,14 +1173,24 @@ pub(crate) struct SegmentMetaRecord {
     pub(crate) terminal_id: String,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_untyped_payload, NativeBytes, "untyped_payload");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MetaSectionRecord {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) long_references: Vec<crate::records::long_references::Entry>,
     pub(crate) id: String,
     pub(crate) token: String,
     pub(crate) number: crate::records::MetaSectionNumber,
     pub(crate) discriminator: u32,
     pub(crate) payload_len: u64,
     pub(crate) payload_sha256: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_untyped_payload",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) untyped_payload: Option<NativeBytes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1268,7 +1376,7 @@ pub(crate) struct RseRecordRecord {
     pub(crate) token: String,
     pub(crate) ordinal: u32,
     selector: u32,
-    type_index: u8,
+    type_index: u32,
     pub(crate) type_id: String,
     pub(crate) payload_offset: u64,
     pub(crate) payload_len: u64,
@@ -1288,18 +1396,21 @@ impl RseRecordRecord {
             token: token.to_owned(),
             ordinal: frame.ordinal,
             selector: frame.selector,
-            type_index: frame.type_index()?,
+            type_index: frame.type_index(),
             type_id: { crate::pmdc::type_id_string(frame.type_id) },
             payload_offset: frame.payload_offset,
             payload_len: u64::from(frame.payload_len()?),
-            payload_sha256: cadmpeg_ir::hash::sha256_hex(frame.payload.window()),
+            payload_sha256: cadmpeg_ir::hash::sha256_hex(frame.stored().window()),
             trailing_payload_len: frame.trailing_payload_len()?,
             trailer_len: cadmpeg_core::decode::u64_from_index(frame.trailer.window().len()),
             trailer_sha256: cadmpeg_ir::hash::sha256_hex(frame.trailer.window()),
         })
     }
-    pub(crate) fn type_index(&self) -> u8 {
+    pub(crate) fn type_index(&self) -> u32 {
         self.type_index
+    }
+    pub(crate) fn selector(&self) -> u32 {
+        self.selector
     }
     pub(crate) fn payload_len(&self) -> u64 {
         self.payload_len
@@ -1316,7 +1427,7 @@ struct RseRecordRecordWire {
     token: String,
     ordinal: u32,
     selector: u32,
-    type_index: u8,
+    type_index: u32,
     type_id: String,
     payload_offset: u64,
     payload_len: u64,
@@ -1329,9 +1440,8 @@ struct RseRecordRecordWire {
 impl TryFrom<RseRecordRecordWire> for RseRecordRecord {
     type Error = String;
     fn try_from(wire: RseRecordRecordWire) -> Result<Self, Self::Error> {
-        if wire.type_index
-            != u8::try_from(wire.selector & 0xff)
-                .map_err(|_| "selector low byte exceeds u8".to_string())?
+        if crate::records::paged_index(wire.selector) != Some(wire.type_index)
+            && wire.type_index != wire.selector & 0xff
         {
             return Err("type_index disagrees with selector".into());
         }
@@ -1381,7 +1491,9 @@ pub(crate) enum ActiveCarrierRecord {
         carrier_offset: u64,
         carrier_sha256: String,
         selected_key: u32,
-        enabled: bool,
+        /// The footer's Boolean byte. It is absent exactly when `schema` is
+        /// 29, whose footer stores none.
+        enabled: Option<bool>,
         delta_state: i32,
         history_reference: u32,
     },
@@ -1520,7 +1632,7 @@ impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
                 carrier_offset: Some(*carrier_offset),
                 carrier_sha256: Some(carrier_sha256),
                 selected_key: Some(*selected_key),
-                enabled: Some(*enabled),
+                enabled: *enabled,
                 delta_state: Some(*delta_state),
                 history_reference: Some(*history_reference),
                 detail: None,
@@ -1577,6 +1689,23 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                 };
                 let carrier_len = std::num::NonZeroU64::new(wire.carrier_len.unwrap_or(0))
                     .ok_or_else(|| "selected active carrier_len must be nonzero".to_owned())?;
+                let schema = wire
+                    .schema
+                    .ok_or_else(|| "selected active carrier requires schema".to_owned())?;
+                // The schema-29 footer stores no Boolean byte; every other
+                // carrier footer stores one.
+                let enabled = match (crate::kernel::footer_stores_enabled(schema), wire.enabled) {
+                    (true, Some(enabled)) => Some(enabled),
+                    (false, None) => None,
+                    (true, None) => {
+                        return Err("selected active carrier requires enabled".to_owned());
+                    }
+                    (false, Some(_)) => {
+                        return Err(
+                            "selected active carrier of schema 29 has no enabled byte".to_owned()
+                        );
+                    }
+                };
                 Ok(Self::Selected {
                     id: wire.id,
                     segment_token: wire.segment_token.ok_or_else(|| {
@@ -1598,9 +1727,7 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     header_value: wire.header_value.ok_or_else(|| {
                         "selected active carrier requires header_value".to_owned()
                     })?,
-                    schema: wire
-                        .schema
-                        .ok_or_else(|| "selected active carrier requires schema".to_owned())?,
+                    schema,
                     carrier_len,
                     carrier_offset: wire.carrier_offset.ok_or_else(|| {
                         "selected active carrier requires carrier_offset".to_owned()
@@ -1611,9 +1738,7 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     selected_key: wire.selected_key.ok_or_else(|| {
                         "selected active carrier requires selected_key".to_owned()
                     })?,
-                    enabled: wire
-                        .enabled
-                        .ok_or_else(|| "selected active carrier requires enabled".to_owned())?,
+                    enabled,
                     delta_state: wire
                         .delta_state
                         .ok_or_else(|| "selected active carrier requires delta_state".to_owned())?,
@@ -1704,6 +1829,34 @@ mod tests {
     };
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
+
+    #[test]
+    fn auxiliary_section_retains_exact_payload_bytes() {
+        let record = super::MetaSectionRecord {
+            id: "inventor:rse:meta-section#synthetic-5".into(),
+            token: "synthetic".into(),
+            number: crate::records::MetaSectionNumber::Five,
+            discriminator: u32::MAX,
+            payload_len: 3,
+            payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
+            long_references: Vec::new(),
+            untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
+        };
+        let wire = json::to_value(&record).expect("serialize section");
+        assert_eq!(wire["untyped_payload"], "35a217");
+        assert_eq!(
+            json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
+            record
+        );
+    }
+
+    #[test]
+    fn metadata_sections_without_long_entries_keep_their_wire_bytes() {
+        let wire = r#"{"id":"inventor:rse:meta-section#synthetic-7","token":"synthetic","number":7,"discriminator":0,"payload_len":0,"payload_sha256":"0"}"#;
+        let record: super::MetaSectionRecord = json::from_slice(wire.as_bytes()).expect("section");
+        assert!(record.long_references.is_empty());
+        assert_eq!(json::to_string(&record).expect("wire"), wire);
+    }
 
     #[test]
     fn graphics_style_collection_checks_location_and_reference_indices() {
@@ -1850,6 +2003,27 @@ mod tests {
         let record: super::RseRecordRecord =
             json::from_value(expected.clone()).expect("valid fixture");
         assert_native_limit(&record, expected);
+    }
+
+    #[test]
+    fn rse_record_type_index_follows_the_selector_page() {
+        let record = |selector: u32, type_index: u32| {
+            json::from_value::<super::RseRecordRecord>(cadmpeg_core::json!({
+                "id": "inventor:rse:record#1", "token": "segment", "ordinal": 0,
+                "selector": selector, "type_index": type_index, "type_id": "type",
+                "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
+                "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
+            }))
+        };
+        assert_eq!(record(0x20c, 268).expect("page 2 index").type_index(), 268);
+        assert_eq!(
+            record(0x20c, 12).expect("assumed low byte").type_index(),
+            12
+        );
+        let error = record(0x20c, 5).expect_err("neither reading gives index 5");
+        assert!(error
+            .to_string()
+            .contains("type_index disagrees with selector"));
     }
 
     #[test]
@@ -2142,5 +2316,29 @@ mod tests {
         assert!(json::from_value::<super::AssemblyPlacementRecord>(wire.clone()).is_err());
         wire["transform_encoding"] = cadmpeg_core::json!([0, 0]);
         assert!(json::from_value::<super::AssemblyPlacementRecord>(wire).is_ok());
+    }
+
+    #[test]
+    fn selected_carrier_enabled_is_absent_exactly_in_schema_29() {
+        let selected = |schema: u32, enabled: Option<bool>| {
+            cadmpeg_core::json!({
+                "id": "inventor:kernel:active-carrier#root", "state": "selected",
+                "segment_token": "brep", "record_ordinal": 1,
+                "segment_version_major": 13, "family": "acis",
+                "header_state": 0, "header_kind": 0, "header_value": 0,
+                "schema": schema, "carrier_len": 4, "carrier_offset": 22,
+                "carrier_sha256": "0".repeat(64), "selected_key": 1,
+                "enabled": enabled, "delta_state": 0,
+                "history_reference": 0, "detail": null
+            })
+        };
+        for wire in [selected(31, Some(true)), selected(29, None)] {
+            let record: ActiveCarrierRecord =
+                json::from_value(wire.clone()).expect("valid selected carrier");
+            assert_eq!(json::to_value(&record).expect("wire"), wire);
+        }
+        for wire in [selected(31, None), selected(29, Some(false))] {
+            assert!(json::from_value::<ActiveCarrierRecord>(wire).is_err());
+        }
     }
 }

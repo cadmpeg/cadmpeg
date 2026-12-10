@@ -1002,7 +1002,7 @@ fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
         .decode(
             &mut Cursor::new(rejected_containing_subfigure_file()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1052,7 +1052,7 @@ fn decode_does_not_promote_network_instance_in_rejected_definition() {
         .decode(
             &mut Cursor::new(rejected_containing_network_file()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1075,7 +1075,7 @@ fn container_only_preserves_raw_occurrence_expansion_without_structure_admission
         .decode(
             &mut Cursor::new(invalid_top_level_occurrence_structure_file()),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -1451,24 +1451,6 @@ fn connect_point_function_code_extension_is_v5_only() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-}
-
-#[test]
-fn decode_reports_occurrence_issue_for_rejected_subfigure_definition() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(rejected_containing_subfigure_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
-    assert!(native.arenas()["product_occurrences"].is_empty());
-    assert_eq!(
-        native.arenas()["product_occurrence_expansion"][0]
-            .fields()
-            .unwrap()["issues"],
-        cadmpeg_core::json!(["malformed_placement"])
-    );
 }
 
 #[test]

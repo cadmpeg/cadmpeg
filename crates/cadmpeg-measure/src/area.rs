@@ -41,7 +41,7 @@ fn antiderivative(chart: &Chart, v: f64) -> Measure<f64> {
 
 /// `∮ (G(v) − G(base)) du` over one loop on an analytic chart, or
 /// `∮ F du` with the generic inner integral `F(u, v) = −∫_base^v |N(u, s)| ds`
-/// on a NURBS or extrusion chart. `scale` is the length the quadrature target
+/// on a NURBS or procedural chart. `scale` is the length the quadrature target
 /// is relative to.
 pub(crate) fn loop_integral(
     eval: &Eval<'_, '_>,
@@ -50,7 +50,11 @@ pub(crate) fn loop_integral(
     base: f64,
     scale: f64,
 ) -> Measure<LoopIntegral> {
-    if matches!(chart, Chart::Nurbs(_) | Chart::Extrusion(_)) || chart.elliptic() {
+    if matches!(
+        chart,
+        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
+    ) || chart.elliptic()
+    {
         return generic_loop_integral(eval, chart, resolved, base, scale);
     }
     cut_loop_integral(eval, chart, resolved, base, None, scale)
@@ -238,7 +242,7 @@ fn generic_loop_integral(
             &mut integrand,
             piece.t0,
             piece.t1,
-            &crate::flux::outer_breaks(eval, chart, piece, along_u)?,
+            &crate::flux::outer_breaks(eval, chart, piece)?,
             target,
         )?;
         if !integral.converged {
@@ -319,7 +323,8 @@ pub(crate) fn region_area(
         else {
             continue;
         };
-        let integral = if (matches!(chart, Chart::Extrusion(_)) || chart.elliptic())
+        let integral = if (matches!(chart, Chart::Procedural(_) | Chart::Canal(_))
+            || chart.elliptic())
             && resolved.net_shift[0] != 0
         {
             loop_integral(eval, chart, resolved, region.base, scale)?
@@ -329,7 +334,9 @@ pub(crate) fn region_area(
         let turns = f64::from(resolved.net_shift[0]);
         let rebase = match period {
             Some(period)
-                if turns != 0.0 && !matches!(chart, Chart::Extrusion(_)) && !chart.elliptic() =>
+                if turns != 0.0
+                    && !matches!(chart, Chart::Procedural(_) | Chart::Canal(_))
+                    && !chart.elliptic() =>
             {
                 (antiderivative(chart, integral.base)? - antiderivative(chart, region.base)?)
                     * period

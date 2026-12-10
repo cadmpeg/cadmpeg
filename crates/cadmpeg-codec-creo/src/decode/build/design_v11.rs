@@ -112,6 +112,24 @@ pub(super) fn project(
             ids.join(", ")
         )));
     }
+    let assumed = timeline
+        .iter()
+        .filter(|record| {
+            matches!(
+                &record.operation,
+                Operation::Chamfer(chamfer) if chamfer.distance_from_dimension
+            )
+        })
+        .map(|record| record.id.to_string())
+        .collect::<Vec<_>>();
+    for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
+                "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished: {}",
+                ids.join(", ")
+            )),
+        );
+    }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())
 }

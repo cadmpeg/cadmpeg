@@ -25,6 +25,11 @@ cadmpeg_core::named_optional_field!(
     DesignHoleFaceSelection,
     "face_selection"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_plane_selection,
+    DesignHoleFaceSelection,
+    "plane_selection"
+);
 cadmpeg_core::named_optional_field!(deserialize_secondary_identity, u64, "secondary_identity");
 cadmpeg_core::named_optional_field!(
     deserialize_secondary_identity_offset,
@@ -325,6 +330,10 @@ pub(crate) struct DesignHoleConstruction {
     /// Direct persistent face selection carried by the Hole scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) face_selection: Option<DesignHoleFaceSelection>,
+    /// Direct persistent selection that the one input of a plane-point
+    /// carrier names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plane_selection: Option<DesignHoleFaceSelection>,
     /// Point-data records of the Hole scope, in reference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) locations: Vec<DesignHoleLocation>,
@@ -358,17 +367,31 @@ impl DesignHoleConstruction {
                 }
                 // A point record on a reconstructed plane places the Hole at its
                 // own point; the carrier position is not that point.
-                match self.locations.as_slice() {
-                    [location]
-                        if location.reference_type == POINT_DATA_HOST_POINT
-                            && location.plane.as_ref().is_some_and(|plane| {
-                                plane.places(&location.position, &self.direction)
-                            }) =>
+                if let [location] = self.locations.as_slice() {
+                    if location.reference_type == POINT_DATA_HOST_POINT
+                        && location
+                            .plane
+                            .as_ref()
+                            .is_some_and(|plane| plane.places(&location.position, &self.direction))
                     {
-                        Some(vec![location.position])
+                        return Some(vec![location.position]);
                     }
-                    _ => None,
                 }
+                // Records that name no plane and lie at one point, one of
+                // them a face point, place the Hole at that point.
+                let first = self.locations.first()?;
+                (self
+                    .locations
+                    .iter()
+                    .any(|location| location.reference_type == POINT_DATA_HOST_POINT)
+                    && self.locations.iter().all(|location| {
+                        location.plane.is_none()
+                            && hole_position_matches(
+                                &first.position,
+                                &location.position.map(FiniteReal::get),
+                            )
+                    }))
+                .then(|| vec![first.position])
             }
             HOLE_CARRIER_PLANE_POINT => match self.locations.as_slice() {
                 [location]
@@ -390,6 +413,11 @@ impl DesignHoleConstruction {
 
     pub(crate) fn placed_at_face_point(&self) -> bool {
         self.reference_type == HOLE_CARRIER_FACE_POINT
+    }
+
+    /// Whether the carrier places the Hole at a point on a construction plane.
+    pub(crate) fn placed_on_plane(&self) -> bool {
+        self.reference_type == HOLE_CARRIER_PLANE_POINT
     }
 
     /// Drilling vector in model space under the scope's direction control.
@@ -456,6 +484,14 @@ struct DesignHoleConstructionWire {
         deserialize_with = "deserialize_face_selection"
     )]
     face_selection: Option<DesignHoleFaceSelection>,
+    /// Direct persistent selection that the one input of a plane-point
+    /// carrier names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_plane_selection"
+    )]
+    plane_selection: Option<DesignHoleFaceSelection>,
     /// Point-data records of the Hole scope, in reference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     locations: Vec<DesignHoleLocation>,
@@ -467,6 +503,14 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
         if wire.input_record_indices.len() != wire.input_record_offsets.len() {
             return Err(
                 "input_record_indices and input_record_offsets must have equal lengths".into(),
+            );
+        }
+        if wire.plane_selection.as_ref().is_some_and(|selection| {
+            wire.reference_type != HOLE_CARRIER_PLANE_POINT
+                || wire.input_record_indices != [selection.record_index]
+        }) {
+            return Err(
+                "plane_selection requires a plane-point carrier whose one input names it".into(),
             );
         }
         Ok(Self {
@@ -487,6 +531,7 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
             },
             input_records: wire.input_record_indices.into_iter().zip(wire.input_record_offsets).map(|(value, offset)| Located { value, offset }).collect(),
             face_selection: wire.face_selection,
+            plane_selection: wire.plane_selection,
             locations: wire.locations,
         })
     }
@@ -538,6 +583,8 @@ struct HoleConstructionView<'a> {
     input_record_offsets: InputRecordOffsets<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     face_selection: Option<&'a DesignHoleFaceSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plane_selection: Option<&'a DesignHoleFaceSelection>,
     #[serde(skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
     locations: &'a [DesignHoleLocation],
 }
@@ -562,6 +609,7 @@ impl Serialize for DesignHoleConstruction {
             input_record_indices: InputRecordIndices(&self.input_records),
             input_record_offsets: InputRecordOffsets(&self.input_records),
             face_selection: self.face_selection.as_ref(),
+            plane_selection: self.plane_selection.as_ref(),
             locations: &self.locations,
         }
         .serialize(serializer)
@@ -934,7 +982,6 @@ mod tests {
 
     #[test]
     fn face_point_carrier_off_its_record_needs_the_plane_and_one_record() {
-        assert_eq!(entry_points(&carrier(19, A, &[(17, B)])), None);
         let mut two = json::to_value(plane_located(
             B,
             [0.0, 0.0, 2.0],
@@ -957,6 +1004,37 @@ mod tests {
         other["locations"][0]["reference_type"] = cadmpeg_core::json!(12);
         let other: DesignHoleConstruction = json::from_value(other).unwrap();
         assert_eq!(entry_points(&other), None);
+    }
+
+    #[test]
+    fn face_point_records_at_one_point_without_a_plane_place_the_hole_there() {
+        assert_eq!(entry_points(&carrier(19, A, &[(17, B)])), Some(vec![B]));
+        assert_eq!(
+            entry_points(&carrier(19, ZERO, &[(17, B), (5, B)])),
+            Some(vec![B])
+        );
+        assert_eq!(
+            entry_points(&carrier(19, ZERO, &[(5, B), (17, B)])),
+            Some(vec![B])
+        );
+        // Records at different points, or without a face point, select none.
+        assert_eq!(entry_points(&carrier(19, ZERO, &[(17, A), (5, B)])), None);
+        assert_eq!(entry_points(&carrier(19, A, &[(5, B)])), None);
+        assert_eq!(entry_points(&carrier(19, A, &[(5, B), (6, B)])), None);
+    }
+
+    #[test]
+    fn a_face_point_record_that_names_a_plane_never_falls_back_to_its_own_point() {
+        let mut value = json::to_value(plane_located(
+            B,
+            [0.0, 0.0, 5.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ))
+        .unwrap();
+        value["locations"][0]["position"] = cadmpeg_core::json!(B);
+        let off_plane: DesignHoleConstruction = json::from_value(value).unwrap();
+        assert_eq!(entry_points(&off_plane), None);
     }
 
     #[test]
@@ -1040,6 +1118,37 @@ mod tests {
             &row,
             cadmpeg_core::json!({"id": row.id, "construction": construction}),
         );
+    }
+
+    #[test]
+    fn a_plane_selection_is_admitted_only_as_the_one_input_of_a_plane_point_carrier() {
+        let admit = |reference_type: u32, inputs: &[u32], selection: u32| {
+            json::from_value::<DesignHoleConstruction>(cadmpeg_core::json!({
+                "point_record_index": 1, "point_record_byte_offset": 2,
+                "position": [0.0, 0.0, 0.0], "position_offset": 3,
+                "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+                "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+                "reference_type": reference_type, "reference_type_offset": 7,
+                "input_record_indices": inputs,
+                "input_record_offsets": vec![9; inputs.len()],
+                "plane_selection": {
+                    "record_index": selection, "byte_offset": 2, "class_tag": "451",
+                    "asset_id": "11111111-1111-1111-1111-111111111111",
+                    "asset_id_offset": 3,
+                    "context_id": "22222222-2222-2222-2222-222222222222",
+                    "context_id_offset": 4,
+                    "identity_record_index": 5, "identity_record_offset": 6,
+                    "primary_identity": 7, "primary_identity_offset": 8,
+                    "next_record_index": 9, "next_byte_offset": 10
+                }
+            }))
+            .is_ok()
+        };
+        assert!(admit(14, &[8], 8));
+        assert!(!admit(19, &[8], 8));
+        assert!(!admit(14, &[8], 9));
+        assert!(!admit(14, &[8, 8], 8));
+        assert!(!admit(14, &[], 8));
     }
 
     #[test]

@@ -209,8 +209,21 @@ fn expression_noted() -> bool {
     EXPRESSION_PAST.with(Cell::get)
 }
 
+/// Whole JSON text that a writer states before it writes it, so that
+/// [`Measure`] passes it through without reading it.
+#[derive(Debug, Clone, Copy)]
+enum Balanced {
+    /// One value, a stored native record's text, that nests `depth`
+    /// containers.
+    Value { depth: usize },
+    /// `count` whole records of the arena being written, separated as the
+    /// pretty writer separates them, none of which nests more than `depth`
+    /// containers.
+    Records { depth: usize, count: usize },
+}
+
 thread_local! {
-    static BALANCED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    static BALANCED: Cell<Option<(usize, Balanced)>> = const { Cell::new(None) };
 }
 
 /// States that the next write of `len` bytes is one whole JSON value, a
@@ -218,7 +231,16 @@ thread_local! {
 /// [`Measure`] passes it through without reading it. The writer clears the
 /// statement with [`clear_balanced`] once the value is written.
 pub(crate) fn note_balanced(len: usize, depth: usize) {
-    BALANCED.with(|balanced| balanced.set(Some((len, depth))));
+    BALANCED.with(|balanced| balanced.set(Some((len, Balanced::Value { depth }))));
+}
+
+/// States that the next write of `len` bytes is `count` whole records of
+/// the arena being written, none of which nests more than `depth`
+/// containers. [`Measure`] passes them through without reading them where
+/// it would find nothing in them. The writer clears the statement with
+/// [`clear_balanced`] once the records are written.
+pub(crate) fn note_records(len: usize, depth: usize, count: usize) {
+    BALANCED.with(|balanced| balanced.set(Some((len, Balanced::Records { depth, count }))));
 }
 
 pub(crate) fn clear_balanced() {
@@ -230,12 +252,13 @@ fn balanced_noted() -> bool {
     BALANCED.with(|balanced| balanced.get().is_some())
 }
 
-/// The depth [`note_balanced`] stated for a write of `len` bytes.
-fn take_balanced(len: usize) -> Option<usize> {
+/// What [`note_balanced`] or [`note_records`] stated for a write of `len`
+/// bytes.
+fn take_balanced(len: usize) -> Option<Balanced> {
     BALANCED.with(|balanced| match balanced.get() {
-        Some((noted, depth)) if noted == len => {
+        Some((noted, stated)) if noted == len => {
             balanced.set(None);
-            Some(depth)
+            Some(stated)
         }
         _ => None,
     })
@@ -338,101 +361,17 @@ const FOLLOWED: usize = 4;
 /// and a codec namespace.
 const KEYED: usize = 3;
 
-/// The bytes [`Measure`] holds before it reads them.
-const PENDING_BYTES: usize = 64 * 1024;
-
-/// What keeps the bytes [`Measure`] passes on, in memory.
-pub(crate) trait Sink {
-    fn take(&mut self, bytes: &[u8]);
-}
-
-impl Sink for Vec<u8> {
-    fn take(&mut self, bytes: &[u8]) {
-        self.extend_from_slice(bytes);
-    }
-}
-
-impl Sink for io::Sink {
-    fn take(&mut self, _bytes: &[u8]) {}
-}
-
-impl<S: Sink + ?Sized> Sink for &mut S {
-    fn take(&mut self, bytes: &[u8]) {
-        (**self).take(bytes);
-    }
-}
-
-/// Where [`Measure`] is in the lines of pretty JSON.
-#[derive(Debug, Clone, Copy)]
-enum Line {
-    /// Reading each delimiter of the line.
-    Read,
-    /// Passing over the rest of a line in which nothing the measure finds
-    /// can show.
-    Skip,
-    /// Counting the indentation that starts a line: the spaces so far.
-    Indent(usize),
-}
-
-/// A writer that passes a document's JSON on to a sink and finds the
-/// records past a bound in it.
-///
-/// A pretty JSON writer writes a few bytes at a time, so the measure holds
-/// what it is given and reads and passes it on in batches. A batch is read
-/// before an expression noted past its bound is charged, so each record is
-/// charged as a read of each write would charge it, and a stored native
-/// record's text, which [`note_balanced`] states, passes on unread.
-///
-/// Pretty JSON breaks a line only outside a string, and indents each line two
-/// spaces for each container open at its start, a closing bracket's own
-/// container excluded. The measure therefore reads the depth of each line
-/// from its indentation, and passes over a line that a record past a bound,
-/// the place of a record, or the end of an element or member cannot show in.
-pub(crate) struct Measure<S> {
-    inner: S,
-    /// Bytes written and not yet read and passed on: the first `held`.
-    pending: Box<[u8]>,
-    held: usize,
-    scan: Scan,
-    line: Line,
+/// The followed containers of a document being walked, and what the walk
+/// found past a bound in them. [`Measure`] reads them from pretty JSON text
+/// and [`probe`] from the serializer calls that write it.
+#[derive(Debug, Default)]
+struct Places {
+    /// The containers of the first [`FOLLOWED`] levels open at this point.
     levels: Vec<Level>,
-    /// The string being written is a key of the innermost level.
-    in_key: bool,
     found: Measured,
 }
 
-impl<S: Sink> Measure<S> {
-    /// Measures the JSON written to it and passes it on to `inner`.
-    pub(crate) fn new(inner: S) -> Self {
-        take_expression_past();
-        clear_balanced();
-        Self {
-            inner,
-            pending: std::iter::repeat_n(0, PENDING_BYTES).collect(),
-            held: 0,
-            scan: Scan::default(),
-            line: Line::Read,
-            levels: Vec::with_capacity(FOLLOWED),
-            in_key: false,
-            found: Measured::default(),
-        }
-    }
-
-    /// What the measure found.
-    pub(crate) fn finish(mut self) -> Measured {
-        self.pass_pending();
-        if take_expression_past() {
-            self.found
-                .outside
-                .entry(Outside {
-                    field: String::new(),
-                    entry: None,
-                })
-                .or_insert(Bound::Expression);
-        }
-        self.found
-    }
-
+impl Places {
     /// The level of the arena array whose elements are records, for the
     /// record being written: 3 in a home, 4 in a native namespace.
     fn record_level(&self) -> Option<usize> {
@@ -529,6 +468,120 @@ impl<S: Sink> Measure<S> {
             self.mark(Bound::Expression);
         }
     }
+}
+
+/// The bytes [`Measure`] holds before it reads them.
+const PENDING_BYTES: usize = 64 * 1024;
+
+/// What keeps the bytes [`Measure`] passes on, in memory.
+pub(crate) trait Sink {
+    fn take(&mut self, bytes: &[u8]);
+}
+
+impl Sink for Vec<u8> {
+    fn take(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+impl Sink for io::Sink {
+    fn take(&mut self, _bytes: &[u8]) {}
+}
+
+impl<S: Sink + ?Sized> Sink for &mut S {
+    fn take(&mut self, bytes: &[u8]) {
+        (**self).take(bytes);
+    }
+}
+
+/// Where [`Measure`] is in the lines of pretty JSON.
+#[derive(Debug, Clone, Copy)]
+enum Line {
+    /// Reading each delimiter of the line.
+    Read,
+    /// Passing over the rest of a line in which nothing the measure finds
+    /// can show.
+    Skip,
+    /// Counting the indentation that starts a line: the spaces so far.
+    Indent(usize),
+}
+
+/// A writer that passes a document's JSON on to a sink and finds the
+/// records past a bound in it.
+///
+/// A pretty JSON writer writes a few bytes at a time, so the measure holds
+/// what it is given and reads and passes it on in batches. A batch is read
+/// before an expression noted past its bound is charged, so each record is
+/// charged as a read of each write would charge it, and a stored native
+/// record's text, which [`note_balanced`] states, passes on unread.
+///
+/// Pretty JSON breaks a line only outside a string, and indents each line two
+/// spaces for each container open at its start, a closing bracket's own
+/// container excluded. The measure therefore reads the depth of each line
+/// from its indentation, and passes over a line that a record past a bound,
+/// the place of a record, or the end of an element or member cannot show in.
+pub(crate) struct Measure<S> {
+    inner: S,
+    /// Bytes written and not yet read and passed on: the first `held`.
+    pending: Box<[u8]>,
+    held: usize,
+    scan: Scan,
+    line: Line,
+    places: Places,
+    /// The string being written is a key of the innermost level.
+    in_key: bool,
+}
+
+impl<S: Sink> Measure<S> {
+    /// Measures the JSON written to it and passes it on to `inner`.
+    pub(crate) fn new(inner: S) -> Self {
+        take_expression_past();
+        clear_balanced();
+        Self {
+            inner,
+            pending: std::iter::repeat_n(0, PENDING_BYTES).collect(),
+            held: 0,
+            scan: Scan::default(),
+            line: Line::Read,
+            places: Places {
+                levels: Vec::with_capacity(FOLLOWED),
+                found: Measured::default(),
+            },
+            in_key: false,
+        }
+    }
+
+    /// What the measure found.
+    pub(crate) fn finish(mut self) -> Measured {
+        self.pass_pending();
+        if take_expression_past() {
+            self.places
+                .found
+                .outside
+                .entry(Outside {
+                    field: String::new(),
+                    entry: None,
+                })
+                .or_insert(Bound::Expression);
+        }
+        self.places.found
+    }
+
+    fn record_level(&self) -> Option<usize> {
+        self.places.record_level()
+    }
+
+    fn mark(&mut self, bound: Bound) {
+        self.places.mark(bound);
+    }
+
+    fn member_ends(&mut self, depth: usize) {
+        self.places.member_ends(depth);
+    }
+
+    fn element_ends(&mut self, depth: usize) {
+        self.places.element_ends(depth);
+    }
 
     /// Reads the bytes written and not yet read, and passes them on.
     fn pass_pending(&mut self) {
@@ -584,7 +637,7 @@ impl<S: Sink> Measure<S> {
                 if self.scan.escaped {
                     self.scan.escaped = false;
                     if self.in_key {
-                        if let Some(level) = self.levels.last_mut() {
+                        if let Some(level) = self.places.levels.last_mut() {
                             level.key.push(bytes[0]);
                         }
                     }
@@ -594,7 +647,7 @@ impl<S: Sink> Measure<S> {
                 match memchr::memchr2(b'"', b'\\', bytes) {
                     None => {
                         if self.in_key {
-                            if let Some(level) = self.levels.last_mut() {
+                            if let Some(level) = self.places.levels.last_mut() {
                                 level.key.extend_from_slice(bytes);
                             }
                         }
@@ -602,13 +655,13 @@ impl<S: Sink> Measure<S> {
                     }
                     Some(pos) => {
                         if self.in_key {
-                            if let Some(level) = self.levels.last_mut() {
+                            if let Some(level) = self.places.levels.last_mut() {
                                 level.key.extend_from_slice(&bytes[..pos]);
                             }
                         }
                         if bytes[pos] == b'\\' {
                             if self.in_key {
-                                if let Some(level) = self.levels.last_mut() {
+                                if let Some(level) = self.places.levels.last_mut() {
                                     level.key.push(b'\\');
                                     if pos + 1 < bytes.len() {
                                         level.key.push(bytes[pos + 1]);
@@ -694,11 +747,12 @@ impl<S: Sink> Measure<S> {
 
     fn outside_delim(&mut self, byte: u8) {
         self.scan.byte(byte);
-        let followed = self.levels.len() == self.scan.depth;
+        let followed = self.places.levels.len() == self.scan.depth;
         match byte {
             b'"' => {
-                let keyed = followed && self.levels.len() <= KEYED;
+                let keyed = followed && self.places.levels.len() <= KEYED;
                 if let Some(level) = self
+                    .places
                     .levels
                     .last_mut()
                     .filter(|level| keyed && level.expect_key)
@@ -712,8 +766,10 @@ impl<S: Sink> Measure<S> {
                 if self.scan.depth > MAX_DOCUMENT_DEPTH {
                     self.mark(Bound::Document);
                 }
-                if self.levels.len() + 1 == self.scan.depth && self.levels.len() < FOLLOWED {
-                    self.levels.push(Level {
+                if self.places.levels.len() + 1 == self.scan.depth
+                    && self.places.levels.len() < FOLLOWED
+                {
+                    self.places.levels.push(Level {
                         array: byte == b'[',
                         key: Vec::new(),
                         index: 0,
@@ -723,19 +779,19 @@ impl<S: Sink> Measure<S> {
             }
             b'}' | b']' => {
                 let closed = self.scan.depth + 1;
-                if self.levels.len() == closed {
+                if self.places.levels.len() == closed {
                     if byte == b']' {
                         self.element_ends(closed);
                     } else {
                         self.member_ends(closed);
                     }
-                    self.levels.pop();
+                    self.places.levels.pop();
                 }
             }
             b',' if followed => {
                 self.element_ends(self.scan.depth);
                 self.member_ends(self.scan.depth);
-                if let Some(level) = self.levels.last_mut() {
+                if let Some(level) = self.places.levels.last_mut() {
                     if level.array {
                         level.index += 1;
                     } else {
@@ -749,6 +805,24 @@ impl<S: Sink> Measure<S> {
 }
 
 impl<S: Sink> Measure<S> {
+    /// Whether `count` records that nest at most `depth` containers, written
+    /// next as the elements of the record arena open here, show nothing the
+    /// measure finds. If so, the arena's position moves past all but the
+    /// last of them, as a read of their separators moves it.
+    fn passes_records(&mut self, depth: usize, count: usize) -> bool {
+        let level = self.scan.depth;
+        let at_arena = self.record_level() == Some(level)
+            && self.places.levels.len() == level
+            && self.places.levels.last().is_some_and(|arena| arena.array);
+        if !at_arena || count == 0 || level + depth > MAX_DOCUMENT_DEPTH || expression_noted() {
+            return false;
+        }
+        if let Some(arena) = self.places.levels.last_mut() {
+            arena.index += count - 1;
+        }
+        true
+    }
+
     /// Takes a write that is large, or that a note precedes.
     #[inline(never)]
     fn take(&mut self, buf: &[u8]) {
@@ -760,18 +834,26 @@ impl<S: Sink> Measure<S> {
             self.pass_pending();
             note_expression_past();
         }
-        if let Some(depth) = take_balanced(buf.len()) {
+        if let Some(stated) = take_balanced(buf.len()) {
             self.pass_pending();
             if let Line::Indent(spaces) = self.line {
                 self.line = Line::Read;
                 self.scan.depth = spaces / 2;
             }
-            if matches!(self.line, Line::Read) && !self.scan.string && self.scan.depth >= FOLLOWED {
-                self.inner.take(buf);
-                if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
-                    self.mark(Bound::Document);
+            let read = matches!(self.line, Line::Read) && !self.scan.string;
+            match stated {
+                Balanced::Value { depth } if read && self.scan.depth >= FOLLOWED => {
+                    self.inner.take(buf);
+                    if self.scan.depth + depth > MAX_DOCUMENT_DEPTH {
+                        self.mark(Bound::Document);
+                    }
+                    return;
                 }
-                return;
+                Balanced::Records { depth, count } if read && self.passes_records(depth, count) => {
+                    self.inner.take(buf);
+                    return;
+                }
+                Balanced::Value { .. } | Balanced::Records { .. } => {}
             }
         }
         if buf.len() >= PENDING_BYTES {
@@ -937,6 +1019,8 @@ fn unstate(
     *ir = decoded;
     Ok(())
 }
+
+pub(crate) mod probe;
 
 #[cfg(test)]
 mod tests;

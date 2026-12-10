@@ -3895,7 +3895,7 @@ mod tests {
                 super::NATIVE_CATALOGUE
                     .note_phase(NotePhase::GroupA, &model, &mut annotations)
                     .expect("annotate");
-                assert!(annotations.build().exactness().contains_key(&id));
+                assert!(annotations.build().exactness().contains_key(id.as_str()));
             },
         );
     }

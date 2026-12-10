@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::Read;
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, ContainerScan};
+use crate::loss::SldprtLossCode;
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
     FeatureInputSurfaceSelection,
@@ -19,6 +20,7 @@ use crate::resolved_features::projections::{
     operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
 use crate::resolved_features::terminations::compact_surface_selection_value;
+use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
 use super::super::units::is_configuration;
@@ -40,6 +42,7 @@ impl Hops {
         scan: Option<&ContainerScan<'_>>,
         persistent: Persistent<'_>,
         active: Option<usize>,
+        losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut by_vector = HashMap::new();
         for lane in lanes {
@@ -62,7 +65,12 @@ impl Hops {
                 .faces
                 .iter()
                 .map(|identity| identity.values.as_slice());
-            let mut hops = selection_hops(lane, declared, faces);
+            let (mut hops, contradicted) = selection_hops(lane, declared, faces);
+            if !contradicted.is_empty() {
+                losses.push(SldprtLossCode::DesignHopClassJoinContradicted.note(format!(
+                    "Lane {} uses declaration-order classes for tags {contradicted:?} that contradict the face-list join.", lane.id
+                )));
+            }
             for vector in &lane.edge_selections {
                 if let Some(hops) = hops.remove(&vector.offset) {
                     by_vector.insert(vector.id.clone(), hops);
@@ -192,8 +200,21 @@ impl Read<'_> {
             .map(|path| {
                 let features = self.histories.iter().flat_map(|history| &history.features);
                 let owner = component_path_terminal_feature(path, features);
+                let lane = self.lane(|lane| {
+                    lane.surface_selections
+                        .iter()
+                        .any(|face| face.components == *path)
+                });
+                let hops = lane.map_or(&[][..], |lane| {
+                    matching_path_hops(
+                        path,
+                        lane.surface_selections
+                            .iter()
+                            .map(|face| (face.components.as_slice(), self.hops(&face.id))),
+                    )
+                });
                 Stored {
-                    hops: &[],
+                    hops,
                     path: compact_surface_selection_value(path),
                     owner: owner.and_then(|owner| Some(self.records.get(&owner)?.id.as_str())),
                     producers: &[],
@@ -236,5 +257,68 @@ impl Read<'_> {
             .into_iter()
             .map(|vector| self.stored(vector))
             .collect()
+    }
+}
+
+fn matching_path_hops<'a>(
+    path: &[FeatureInputComponentPathEntry],
+    candidates: impl Iterator<Item = (&'a [FeatureInputComponentPathEntry], &'a [Vec<u32>])>,
+) -> &'a [Vec<u32>] {
+    let mut matches = candidates
+        .filter(|(candidate, hops)| *candidate == path && !hops.is_empty())
+        .map(|(_, hops)| hops);
+    let Some(first) = matches.next() else {
+        return &[];
+    };
+    if matches.all(|hops| hops == first) {
+        first
+    } else {
+        &[]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_hops_require_matching_components_and_consistent_faces() {
+        let path = |local| {
+            vec![FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(local),
+            }]
+        };
+        let neutral = path(3);
+        let drafted = path(8);
+        let bottom = vec![vec![74, 9, 100, 0, 3]];
+        let side = vec![vec![74, 9, 100, 0, 8]];
+        let candidates = [
+            (neutral.as_slice(), bottom.as_slice()),
+            (drafted.as_slice(), side.as_slice()),
+        ];
+        assert_eq!(matching_path_hops(&neutral, candidates.into_iter()), bottom);
+        assert_eq!(matching_path_hops(&drafted, candidates.into_iter()), side);
+        assert!(matching_path_hops(&path(9), candidates.into_iter()).is_empty());
+        let mut other_instance = neutral.clone();
+        other_instance[0].instance = Some(2);
+        assert!(matching_path_hops(&other_instance, candidates.into_iter()).is_empty());
+        let mut other_type = neutral.clone();
+        other_type[0].type_signature = [1; 12].into();
+        assert!(matching_path_hops(&other_type, candidates.into_iter()).is_empty());
+        assert!(matching_path_hops(
+            &neutral,
+            [
+                (neutral.as_slice(), bottom.as_slice()),
+                (neutral.as_slice(), side.as_slice())
+            ]
+            .into_iter()
+        )
+        .is_empty());
+        assert_eq!(
+            matching_path_hops(&neutral, [candidates[0], candidates[0]].into_iter()),
+            bottom
+        );
     }
 }

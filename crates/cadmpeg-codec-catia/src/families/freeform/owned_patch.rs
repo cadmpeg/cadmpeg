@@ -6,7 +6,7 @@ mod extrusion;
 mod roster;
 mod ruled;
 mod sheet_carrier;
-mod sheet_group;
+pub(super) mod sheet_group;
 mod stations;
 pub(in crate::families::freeform) mod surface_fit;
 mod transfer;
@@ -68,11 +68,21 @@ enum SheetSurfaceFit {
     Extrusion,
 }
 
+#[derive(Clone, Copy)]
+struct RuledWindowExtension {
+    original_v: [f64; 2],
+    recovered_v: [f64; 2],
+    max_extension_mm: f64,
+}
+
 #[derive(Clone, Copy, Default)]
 struct SheetBoundaryRecovery {
     untransferred_plane_bounds: Option<[[f64; 2]; 2]>,
     rolling_extension_mm: f64,
+    ruled_extension: Option<RuledWindowExtension>,
     affine_vertex_shift_mm: f64,
+    endpoint_vertex_shift: f64,
+    paired_station_vertex: Option<(usize, Point3)>,
 }
 
 struct Patch {
@@ -145,10 +155,14 @@ fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)
     }
     let radius = tail.f64_le()?;
     let controls = tail.take(2)?;
+    let zero = tail.take(8)?;
+    let terminal = tail.take(2)?;
+    let valid_terminal =
+        terminal == [0x01, 0x05] || sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
     if (!sheet && controls != [0x03, 0x05])
         || (sheet && !matches!(controls, [0x01 | 0x03 | 0x05, 0x03 | 0x05]))
-        || tail.take(8)? != [0; 8]
-        || tail.take(2)? != [0x01, 0x05]
+        || zero != [0; 8]
+        || !valid_terminal
         || tail.remaining() != 0
         || !radius.is_finite()
         || radius <= 0.0
@@ -499,6 +513,8 @@ pub(super) struct Stream<'a> {
 pub(super) struct OwnedPatchOutcome {
     pub(super) loss: Option<LossNote>,
     pub(super) complete_exact: bool,
+    pub(super) selection_resolved: bool,
+    pub(super) referenced_tensors: BTreeSet<usize>,
 }
 
 pub(super) fn has_sheet_group_root(data: &[u8], records: &[ConsolidatedRecord]) -> bool {
@@ -530,6 +546,8 @@ pub(super) fn append(
         return Ok(OwnedPatchOutcome {
             loss: None,
             complete_exact: false,
+            selection_resolved: false,
+            referenced_tensors: BTreeSet::new(),
         });
     }
     let sheets = sheet_group::patches(admission.context(), ir, stream, carriers, refusal)?;
@@ -601,6 +619,8 @@ pub(super) fn append(
             }
         }
     }
+    let selection_resolved = sheets.selection.as_ref().is_some_and(|s| !s.all_hidden);
+    let referenced_tensors = sheets.referenced_tensors;
     let hidden_source = sheets
         .selection
         .as_ref()
@@ -625,6 +645,8 @@ pub(super) fn append(
     Ok(OwnedPatchOutcome {
         loss: outcome.loss,
         complete_exact: outcome.complete_exact,
+        selection_resolved,
+        referenced_tensors,
     })
 }
 

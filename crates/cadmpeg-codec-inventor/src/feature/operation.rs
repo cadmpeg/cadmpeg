@@ -219,6 +219,7 @@ pub(crate) enum Operation {
         origin: FinitePoint3,
         direction: NonzeroVector3,
         angle: PositiveAngle,
+        symmetric: bool,
         op: BodyBoolean,
         unread_control: bool,
     },

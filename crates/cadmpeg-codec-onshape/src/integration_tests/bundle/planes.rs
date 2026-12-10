@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::unknown::part::Cause;
 
 fn sketch_frame(model: &Model) -> Value {
     let id = crate::reader::id("sketch", "Base sketch");
@@ -112,6 +113,30 @@ fn flipped_offset_plane_has_negative_distance() {
         &json!({"origin":{"x":0.0,"y":0.0,"z":-7.0},
         "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
     );
+}
+
+#[test]
+fn display_extent_is_a_datum_setting_and_not_a_loss() {
+    let bytes = changed(&offset_bundle(false, "OFFSET"), |path, value| {
+        if path.ends_with("features.json") {
+            value["features"][0]["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "btType":"BTMParameterQuantity-147", "parameterId":"size",
+                    "expression":"123 mm", "value":0.0, "units":""
+                }));
+        }
+    });
+    let (model, report) = read(&bytes).unwrap();
+    let datum = review::design_operation(&model.ir, "raised-datum");
+    assert!(datum["value"]["source_settings"]
+        .to_string()
+        .contains("123 mm"));
+    assert!(report
+        .losses()
+        .iter()
+        .all(|loss| !loss.detail.contains("parameter size")));
 }
 
 #[test]
@@ -667,7 +692,8 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
                 value["features"][2] = json!({"btType":"BTMFeature-134","featureId":"constructed-plane",
                     "featureType":"cPlane","parameters":[
                     {"parameterId":"cplaneType","value":kind},
-                    {"parameterId":"entities","queries":[{"deterministicIds":ids}]}]});
+                    {"parameterId":"entities","queries":[{"deterministicIds":ids}]},
+                    {"parameterId":"size","expression":"123 mm"}]});
             }
         });
         let (model, report) = read(&bytes).unwrap();
@@ -681,6 +707,13 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
             assert_eq!(input["reference"]["kind"], "picks");
         }
         assert!(plane.get("resolved").is_none());
+        assert!(operation["value"]["source_settings"]
+            .to_string()
+            .contains("123 mm"));
+        assert!(report
+            .losses()
+            .iter()
+            .all(|loss| !loss.detail.contains("parameter size")));
         crate::test_support::review::validate(crate::test_support::review::decode(&bytes));
     }
 }
