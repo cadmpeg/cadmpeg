@@ -907,6 +907,7 @@ fn bind_thread_under_holes(
         )
         .unwrap()
         .expect("threaded reciprocal Hole");
+        assert!(hole.companion_suppressed.is_some(), "reciprocal Hole {record}");
         hole.id = format!("f3d:stream:design-parameter-scope#{at}");
         scopes.push(hole);
         at += frame.len();
@@ -936,7 +937,9 @@ fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
     use crate::layout::thread_hole_companion_tail as companion;
     use crate::loss::F3dLossCode;
     let hole = |record: u32, thread: u32, marker: Option<u8>| {
-        let tail = reciprocal_hole_tail_with_flags(&[record, thread], false, [0, 0]);
+        let mut tail = reciprocal_hole_tail_with_flags(&[record, thread], false, [0, 0]);
+        let closing = tail.len() - 11;
+        tail[closing..closing + 4].copy_from_slice(&record.to_le_bytes());
         let tail = marker.map_or(tail.clone(), |marker| {
             marked_reciprocal_hole_tail(tail, marker)
         });
