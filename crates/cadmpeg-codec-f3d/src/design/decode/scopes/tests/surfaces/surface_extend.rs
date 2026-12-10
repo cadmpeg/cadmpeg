@@ -244,6 +244,16 @@ fn prologue(method_code: u32) -> Vec<u8> {
     bytes
 }
 
+fn short_prologue(method_code: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"390", SCOPE);
+    bytes.extend_from_slice(&[0; 14]);
+    bytes.extend_from_slice(&method_code.to_le_bytes());
+    marked(&mut bytes, OWNER);
+    assert_eq!(bytes.len(), 40);
+    bytes
+}
+
 fn fixture_after(bytes: Vec<u8>) -> Vec<u8> {
     fixture_after_distance(bytes, 2.54)
 }
@@ -294,6 +304,57 @@ fn a_violated_prologue_leaves_the_extension_method_unread() {
         assert_eq!(
             operation.extension(),
             crate::records::feature::surface_ops::SurfaceExtension::Unresolved
+        );
+    }
+}
+
+#[test]
+fn short_prologue_gives_the_extension_method_code() {
+    use crate::records::feature::surface_ops::SurfaceExtension;
+    for (code, extension) in [
+        (0, SurfaceExtension::Perpendicular),
+        (1, SurfaceExtension::Natural),
+        (2, SurfaceExtension::Linear),
+        (3, SurfaceExtension::Unresolved),
+    ] {
+        let operation = decode(&fixture_after(short_prologue(code))).unwrap();
+        assert_eq!(operation.method_code, Some(code));
+        assert_eq!(operation.method_code_offset, Some(25));
+        assert_eq!(operation.extension(), extension);
+    }
+}
+
+#[test]
+fn a_violated_short_prologue_leaves_the_extension_method_unread() {
+    let edits = [
+        (11, 1),
+        (20, 1),
+        (24, 1),
+        (29, 0),
+        (30, u8::try_from(CARRIER).unwrap()),
+        (34, 1),
+        (39, 1),
+    ];
+    for (at, value) in edits {
+        let mut bytes = short_prologue(1);
+        bytes[at] = value;
+        let operation = decode(&fixture_after(bytes)).unwrap();
+        assert_eq!(operation.method_code, None);
+        assert_eq!(operation.method_code_offset, None);
+    }
+}
+
+#[test]
+fn a_short_prologue_with_a_nonpositive_distance_reports_only_the_distance_loss() {
+    for code in 0..=2 {
+        let positive = decode(&fixture_after_distance(short_prologue(code), 2.54)).unwrap();
+        assert!(surface_extend_loss("scope", &positive).is_none());
+        let negative = decode(&fixture_after_distance(short_prologue(code), -0.5)).unwrap();
+        assert_eq!(
+            surface_extend_loss("scope", &negative)
+                .map(|loss| loss.code.local_code().to_owned())
+                .as_deref(),
+            Some("feature.surface-extend-distance-nonpositive")
         );
     }
 }

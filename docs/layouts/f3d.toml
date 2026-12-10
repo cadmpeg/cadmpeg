@@ -27498,6 +27498,43 @@ source = "spec"
 anchor = "the marked reference to the distance owner at offset 33"
 
 [[record]]
+name = "surface_extend_short_prologue"
+kind = "byte"
+section = "3.1"
+anchor = "The short `SurfaceExtend` scope prologue"
+size = 40
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surfaces.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The short `SurfaceExtend` scope prologue"
+
+[[record.field]]
+name = "zero_run_14"
+offset = 11
+type = "bytes[14]"
+source = "spec"
+anchor = "fourteen zero bytes at offsets 11 through 24"
+
+[[record.field]]
+name = "extension_method"
+offset = 25
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "the u32 extension method at offset 25"
+
+[[record.field]]
+name = "distance_reference"
+offset = 29
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked reference to the distance owner at offset 29"
+
+[[record]]
 name = "surface_untrim_prologue"
 kind = "byte"
 section = "3.1"
