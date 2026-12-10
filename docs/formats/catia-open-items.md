@@ -679,3 +679,11 @@ model-space vertices to identify the map and permitted continuation.
 **Known.** A forward owned-child or tagged reference supplies a slot offset from the first slot after the referencing frame. Slot-start addressing selects a frame that starts at that slot. Allocation-end addressing selects a frame whose last slot equals it. A multi-slot frame can have a valid start reading and no end reading, or a valid end reading and no start reading. A one-slot frame has the same target under both readings. The decoder prefers allocation ends for governing forward groups whose member supports precede the group, retaining a valid slot-start reading when no end target exists. It reports `source.allocation-reference-reading-inferred` for each distinct record, operand and pair of disagreeing readings, naming the logical source and both targets.
 
 **Need.** Save a governing sheet with a support before the group and a nested multi-slot geometry frame, change the frame allocation width, and compare the roster, nested reference operands and frame ends to identify the addressing selector.
+
+### RC-01. Reference-closed rolling construction controls
+
+**Question.** What do the two control bytes and the seven non-carrier references of the reference-closed eight-reference rolling construction select?
+
+**Known.** The class-`37` payload is `88 <allocation_ref[8]> <tail:14B>`. The tail is `11 09 <control0:u8> <control1:u8> <zero:bytes[8]> 01 05`. Each control is `03` or `05`, independently. Reference zero names an A-family class-`32` extended rolling carrier with equal explicit and chart V ends. The next seven resolved target types are `B:30|B:37`, `A:34`, `A:20|B:20`, `A:20|B:20`, `A:15`, `B:48`, and `A:48`. Target types establish reference closure. The references and control bytes remain native fields. The selected rolling-chart reading charges `geometry.rolling-construction-reading-inferred`.
+
+**Need.** Save an extended rolling construction, change each construction orientation control separately, and compare the two control bytes, target identities, and resulting chart directions.

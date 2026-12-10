@@ -1209,6 +1209,15 @@ An eight-reference B-family class-`37` construction payload is `88 <allocation_r
 
 Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
 
+A reference-closed eight-reference form uses the same framing and tail offsets.
+Reference zero names an A-family class-`32` extended rolling carrier whose
+explicit V end equals its chart V end. The next seven targets, in order, are
+`B:30|B:37`, `A:34`, `A:20|B:20`, `A:20|B:20`, `A:15`, `B:48`, and `A:48`.
+Each reference resolves in the construction's allocation scope. The controls
+at tail offsets `+2` and `+3` each store `03` or `05`. The carrier reference
+can cross other records. The control meanings and the geometric roles of
+the remaining references stay unassigned; see RC-01.
+
 The eight-reference spherical construction selects a `B:2a` carrier as its
 first reference. Its tail is
 `0d 09 <controls:u8[2]> <zero:bytes[8]> 05 09`. Each control is `03` or `05`.

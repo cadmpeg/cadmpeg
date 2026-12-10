@@ -208,6 +208,14 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_referenced_rolling_construction(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRollingConstructionReadingInferred.note(format!(
+                "At source offset {source_offset}, inferred a rolling chart from the eight resolved construction references; construction controls and reference roles remain unassigned."
+            )),
+        );
+    }
+
     pub(crate) fn push_ruled_sheet_extension(
         &mut self,
         face: usize,

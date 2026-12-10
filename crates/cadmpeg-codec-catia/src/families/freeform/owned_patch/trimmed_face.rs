@@ -396,6 +396,11 @@ where
                 if bytes.first() == Some(&0x88) {
                     return self
                         .mapped_rolling_carrier(support, bytes)
+                        .or_else(|| {
+                            let carrier = self.referenced_rolling_carrier(support, bytes)?;
+                            refusal.push_referenced_rolling_construction(record.byte_offset());
+                            Some(carrier)
+                        })
                         .or_else(|| self.mapped_sphere_carrier(support, bytes));
                 }
                 if let Some((reference, radius)) = bridge_radius(bytes, true) {
@@ -469,6 +474,39 @@ where
         let ([0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5]) =
             bytes.get(at..)?
         else {
+            return None;
+        };
+        if zero != [0; 8] {
+            return None;
+        }
+        let jet = a5_extended_rolling_curve(self.bytes, record)?;
+        (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
+        Carrier::extended_rolling_ball(&jet)
+    }
+
+    fn referenced_rolling_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
+        let mut at = 1;
+        let reference = allocation_reference(bytes, &mut at)?;
+        let record = self.records.get((self.resolve)(support, reference)?)?;
+        if (record.family(), record.class()) != (Family::A, 0x32) {
+            return None;
+        }
+        for (families, classes) in [
+            (&[Family::B][..], &[0x30, 0x37][..]),
+            (&[Family::A], &[0x34]),
+            (&[Family::A, Family::B], &[0x20]),
+            (&[Family::A, Family::B], &[0x20]),
+            (&[Family::A], &[0x15]),
+            (&[Family::B], &[0x48]),
+            (&[Family::A], &[0x48]),
+        ] {
+            let reference = allocation_reference(bytes, &mut at)?;
+            let target = self.records.get((self.resolve)(support, reference)?)?;
+            if !families.contains(&target.family()) || !classes.contains(&target.class()) {
+                return None;
+            }
+        }
+        let [0x11, 0x09, 3 | 5, 3 | 5, zero @ .., 1, 5] = bytes.get(at..)? else {
             return None;
         };
         if zero != [0; 8] {
