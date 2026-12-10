@@ -149,8 +149,19 @@ The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
 when the input rollback response is absent, created-by identities for producer
 resolution, variable values for stored quantities and owner planes for sketch
-placement. An unreadable or unsupported snapshot charges `snapshot.unreadable`
-and selects the legacy responses.
+placement. A snapshot that does not read charges `snapshot.unreadable` and
+the reader uses the legacy responses. Snapshot topology that does not read
+charges `snapshot.unreadable`, and the legacy rollback responses supply the
+topology; variable values and owner planes still come from the snapshot. An
+owner plane that does not state three coordinates for its origin, normal and x
+direction charges `snapshot.unreadable`. The sketch takes its legacy
+attachment plane; without one, the reader reads each omitted coordinate as 0.
+Any other owner plane that does not read charges `snapshot.unreadable`, and the
+sketch takes its legacy attachment plane or, without one, the frame of its
+support face. When the rollback response for a feature's input state is
+absent and a body feature at or after that index exists, the reader reads the
+input state as the final snapshot topology and charges
+`snapshot.input-state-assumed` once for that feature.
 
 ## 3. Features and consistency
 
