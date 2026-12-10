@@ -224,6 +224,14 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_pcurve_terminal_reading(&mut self, source_offset: usize, control: u32) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPcurveTerminalReadingInferred.note(format!(
+                "At source offset {source_offset}, retained the stored padded single-span pcurve with terminal control {control}; the control's geometric role remains unassigned."
+            )),
+        );
+    }
+
     pub(crate) fn push_ruled_sheet_extension(
         &mut self,
         face: usize,
@@ -450,10 +458,16 @@ impl LaneRefusals {
         result: [f64; 2],
         ring_bounds: Option<[[f64; 2]; 2]>,
         extended_base: bool,
+        identity_continuation: bool,
     ) {
+        let reading = if identity_continuation {
+            "identity continuation"
+        } else {
+            "affine source/result correspondence"
+        };
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
-                "Inferred the class-14 offset-extrusion affine source/result correspondence \
+                "Inferred the class-14 offset-extrusion {reading} \
                  {from:?} to {result:?} at offset {source}; included face-ring rectangle \
                  {ring_bounds:?} in the retained chart; evaluated beyond the declared \
                  base chart: {extended_base}"

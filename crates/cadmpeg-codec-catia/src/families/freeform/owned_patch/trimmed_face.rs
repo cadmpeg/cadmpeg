@@ -285,7 +285,7 @@ where
                 }
                 let plane = Carrier::Plane(SpatialPlane::from_record(self.bytes, plane_rec)?);
                 let nurbs = match pcurve_rec.class() {
-                    0x21 => match trim_curves::spline(pcurve_bytes)? {
+                    0x21 => match self.spline_pcurve(pcurve_rec, refusal)? {
                         (PcurveGeometry::Nurbs { nurbs }, _) => nurbs,
                         _ => return None,
                     },
@@ -576,18 +576,30 @@ where
             _ => None,
         };
         let used_extended_base = std::cell::Cell::new(false);
-        let surface = chart.surface(&offset, knot_domain, |t| {
-            let p = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &uv, t)
-                .ok()?
-                .get();
-            let uv = [p.u, p.v];
-            if let Some(point) = clamp_chart(&carrier, uv).and_then(|uv| carrier.evaluate(uv)) {
-                return Some(point);
+        let build = |reading: &extrusion::DirectrixOffset| {
+            chart.surface(reading, knot_domain, |t| {
+                let p = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &uv, t)
+                    .ok()?
+                    .get();
+                let uv = [p.u, p.v];
+                if let Some(point) = clamp_chart(&carrier, uv).and_then(|uv| carrier.evaluate(uv)) {
+                    return Some(point);
+                }
+                let full = extended_base.as_ref()?;
+                let point = full.evaluate(clamp_chart(full, uv)?)?;
+                used_extended_base.set(true);
+                Some(point)
+            })
+        };
+        let mut identity_continuation = false;
+        let surface = build(&offset).or_else(|| {
+            if !offset.maps_result() {
+                return None;
             }
-            let full = extended_base.as_ref()?;
-            let point = full.evaluate(clamp_chart(full, uv)?)?;
-            used_extended_base.set(true);
-            Some(point)
+            used_extended_base.set(false);
+            let surface = build(&offset.identity_continuation())?;
+            identity_continuation = true;
+            Some(surface)
         })?;
         if trim_chart.is_some() || offset.maps_result() || used_extended_base.get() {
             refusal.push_extrusion_parameter_map(
@@ -596,6 +608,7 @@ where
                 offset.result,
                 trim_bounds,
                 used_extended_base.get(),
+                identity_continuation,
             );
         }
         Some(Carrier::Extrusion(Box::new(surface)))
@@ -792,6 +805,19 @@ where
         self.tensors.get(&record.byte_offset())
     }
 
+    fn spline_pcurve(
+        &self,
+        record: &ConsolidatedRecord,
+        refusal: &mut LaneRefusals,
+    ) -> Option<(PcurveGeometry, [f64; 2])> {
+        let bytes = payload(self.bytes, record)?;
+        trim_curves::spline(bytes).or_else(|| {
+            let curve = trim_curves::padded_spline(bytes)?;
+            refusal.push_pcurve_terminal_reading((self.physical)(record.byte_offset())?, 2);
+            Some(curve)
+        })
+    }
+
     fn trim(
         &self,
         owner: usize,
@@ -955,7 +981,7 @@ where
                 (pcurve, range, range)
             }
             0x21 => {
-                let (pcurve, range) = trim_curves::spline(payload(self.bytes, &records[0])?)?;
+                let (pcurve, range) = self.spline_pcurve(&records[0], refusal)?;
                 if let PcurveGeometry::Nurbs { nurbs } = &pcurve {
                     let native_knots = nurbs.knots();
                     let full = [*native_knots.first()?, *native_knots.last()?];
@@ -3309,6 +3335,7 @@ mod tests {
 
     mod carriers;
     mod extrusion_results;
+    mod padded_splines;
     mod recovery;
     mod rolling_results;
     mod rolling_spans;
