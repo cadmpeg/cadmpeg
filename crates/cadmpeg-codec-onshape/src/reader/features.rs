@@ -279,6 +279,22 @@ pub(super) fn sketch_entities_in_order(
     sketches: &[sketch::SolvedSketch],
     entity_type: &str,
 ) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, entity_type, false)
+}
+
+pub(super) fn sketch_path_entities(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, "EDGE", true)
+}
+
+fn sketch_entity_selection(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+    entity_type: &str,
+    multiple_sketches: bool,
+) -> Reading<Entities> {
     let mut selected: Option<Entities> = None;
     for source in queries {
         for query in super::query::resolved_leaves(source)? {
@@ -296,9 +312,10 @@ pub(super) fn sketch_entities_in_order(
                 .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
             let sketch = id("sketch", native);
-            if selected
-                .as_ref()
-                .is_some_and(|selected| selected.sketch.as_str() != sketch)
+            if !multiple_sketches
+                && selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.sketch.as_str() != sketch)
             {
                 return Err("selections from multiple sketches are not supported yet".into());
             }

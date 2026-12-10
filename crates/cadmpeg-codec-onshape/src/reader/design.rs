@@ -657,6 +657,9 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
+                true
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
