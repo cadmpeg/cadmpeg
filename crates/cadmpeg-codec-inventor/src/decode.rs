@@ -1648,6 +1648,9 @@ fn decode_container<'a>(
                 )));
             }
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+            if let UfrxState::Parsed(document) = &container.ufrx {
+                losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
+            }
             // An occurrence given up below has its one loss there.
             let mut kept = assembly_projection
                 .unresolved_placements
@@ -2760,6 +2763,15 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
         ))
     })
+}
+
+/// The loss for an occurrence table whose read ended at a record that does not
+/// match the known layout.
+fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
+    InventorLossCode::AssemblyOccurrenceRecordUnread.note(format!(
+        "Occurrence record {} of {} at offset {} does not match the known layout; the table read ends there and {} occurrence(s) before it are kept: {}",
+        stop.index, stop.count, stop.offset, stop.index, stop.detail
+    ))
 }
 
 fn project_ufrx_state(
