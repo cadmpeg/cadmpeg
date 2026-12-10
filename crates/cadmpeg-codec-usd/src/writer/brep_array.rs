@@ -135,8 +135,9 @@ impl Writer<'_> {
     /// meshed on the way.
     pub(super) fn brep_packed(&mut self, body: &Body) -> (Option<Box<BrepPrim>>, FaceMeshes) {
         self.mesh_ahead(body);
+        let display = self.mesh_options(body);
         self.tessellator
-            .set_options(super::brep::pcurve_options(&self.index, body));
+            .set_options(super::brep::pcurve_options(&self.index, display));
         let Some(mut exported) = records::export(self.ir, &self.index, body, &mut self.tessellator)
         else {
             return (None, FaceMeshes::new());
@@ -195,8 +196,8 @@ impl Writer<'_> {
                     .map(|(face, _)| *face)
                     .collect()
             };
-            let pcurves = super::brep::pcurve_options(&self.index, next);
-            let display = super::brep::mesh_options(&self.index, next);
+            let display = self.mesh_options(next);
+            let pcurves = super::brep::pcurve_options(&self.index, display);
             batches.push((used(records::DerivedUse::Trim), pcurves));
             batches.push((used(records::DerivedUse::Guide), display));
             batches.push((fallback, display));
