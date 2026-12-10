@@ -1650,6 +1650,12 @@ fn decode_container<'a>(
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
+                if document.extended_lod_table_entries != 0 {
+                    losses.push(InventorLossCode::AssemblyLodTableUnattributed.note(format!(
+                        "Read {} extended level-of-detail table entries without neutral state semantics.",
+                        document.extended_lod_table_entries
+                    )));
+                }
                 let name_blocks = document
                     .occurrences
                     .iter()

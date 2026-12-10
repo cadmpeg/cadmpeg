@@ -31,6 +31,7 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) section_versions: Vec<u16>,
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
+    pub(crate) extended_lod_table_entries: usize,
     pub(crate) representation: Option<UfrxRepresentationState>,
     pub(crate) model_states: Vec<UfrxModelState<'a>>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetail>,
@@ -291,11 +292,13 @@ fn parse_stream_grammar<'a>(
     cursor.u32("database revision state")?;
     cursor.take(16, "internal document id")?;
     let original_file_name = cursor.utf16(ctx, "original file name", 65_536)?;
-    cursor.u16("original file-name state")?;
+    let file_name_state = cursor.u16("original file-name state")?;
 
-    // At header section version 17 each table entry carries a model-state id,
-    // and the header pairs and active LOD state are absent.
-    let model_state_toc = section_versions[2] == 17;
+    let extended_lod_table = schema == 15
+        && matches!(document_kind, DocumentKind::Assembly)
+        && section_versions[2] == 16
+        && file_name_state == 0x0100;
+    let model_state_toc = section_versions[2] == 17 || extended_lod_table;
     let lod_toc_count = cursor.count32("LOD table count", 65_536)?;
     for _ in 0..lod_toc_count {
         cursor.u16("LOD entry kind")?;
@@ -387,7 +390,11 @@ fn parse_stream_grammar<'a>(
                 ctx,
                 source,
                 &mut cursor,
-                lod_count,
+                if model_state_toc {
+                    lod_count.min(1)
+                } else {
+                    lod_count
+                },
                 section_versions[2],
                 matches!(document_kind, DocumentKind::Assembly),
             )?,
@@ -477,6 +484,7 @@ fn parse_stream_grammar<'a>(
         section_versions,
         original_file_name,
         caption,
+        extended_lod_table_entries: if extended_lod_table { lod_toc_count } else { 0 },
         representation,
         model_states,
         levels_of_detail,
@@ -993,15 +1001,14 @@ fn parse_model_states<'a>(
             let tag = cursor.u8("model-state parameter tag")?;
             let kind = cursor.u16("model-state parameter kind")?;
             let state = cursor.u16("model-state parameter state")?;
-            // Version 17 tag-1 entries name a member and carry no value.
-            let value = match (version_17, tag) {
-                (false, _) => cursor.utf16(ctx, "model-state parameter value", 65_536)?,
-                (true, 1) => String::new(),
-                (true, tag) => {
+            let value = match (header_section_version, tag) {
+                (16..=18, 1) => String::new(),
+                (17, tag) => {
                     return Err(CodecError::NotImplemented(format!(
                         "UFRxDoc version 17 model-state parameter tag {tag} is not implemented"
                     )));
                 }
+                _ => cursor.utf16(ctx, "model-state parameter value", 65_536)?,
             };
             parameters.push(UfrxModelStateParameter {
                 name,
@@ -1372,6 +1379,89 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn model_state_member_parameters_have_no_value() {
+        for version in [16, 17, 18] {
+            let mut bytes = vec![0];
+            push_utf16(&mut bytes, "Primary");
+            push_u16(&mut bytes, 2);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 1);
+            push_utf16(&mut bytes, "20");
+            bytes.push(1);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            let suffix_len = if version == 16 { 77 } else { 81 };
+            bytes.extend(std::iter::repeat_n(0, suffix_len));
+            push_u32(&mut bytes, 3);
+            let arena = DecodeArena::new();
+            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                .expect("synthetic UFRxDoc fits policy");
+            let mut cursor = Cursor::new(root);
+            let states = super::parse_model_states(&ctx, root, &mut cursor, 1, version, true)
+                .expect("member parameter frames");
+            assert_eq!(states.len(), 1);
+            assert_eq!(states[0].parameters.len(), 1);
+            assert_eq!(states[0].parameters[0].name, "20");
+            assert_eq!(states[0].parameters[0].value, "");
+            assert_eq!(states[0].parameters[0].trailer, 0);
+            assert_eq!(states[0].suffix.window(), vec![0; suffix_len]);
+            assert_eq!(cursor.u32("external-reference count").unwrap(), 3);
+            assert_eq!(cursor.position(), bytes.len());
+        }
+    }
+
+    #[test]
+    fn levels_of_detail_reject_nonzero_record_terminator() {
+        for terminator in [1, 2, 255] {
+            let mut records = Vec::new();
+            push_u32(&mut records, 1);
+            records.push(2);
+            push_utf16(&mut records, "Reduced");
+            push_u16(&mut records, 2);
+            push_u16(&mut records, 1);
+            push_u32(&mut records, 0);
+            records.push(terminator);
+            assert_level_of_detail_malformed(&records, "level-of-detail terminator is nonzero");
+        }
+    }
+
+    #[test]
+    fn levels_of_detail_reject_nonzero_member_trailer() {
+        for kind in [1, 2] {
+            let mut records = Vec::new();
+            push_u32(&mut records, 1);
+            records.push(2);
+            push_utf16(&mut records, "Reduced");
+            push_u16(&mut records, 2);
+            push_u16(&mut records, 1);
+            push_u32(&mut records, 1);
+            push_utf16(&mut records, "20");
+            records.push(kind);
+            if kind == 2 {
+                push_u16(&mut records, 2);
+                push_u16(&mut records, 0);
+                push_utf16(&mut records, "Master");
+            }
+            records.push(1);
+            records.push(0);
+            assert_level_of_detail_malformed(&records, "level-of-detail member trailer is nonzero");
+        }
+    }
+
+    fn assert_level_of_detail_malformed(records: &[u8], expected: &str) {
+        let bytes = with_levels_of_detail(11, records);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        assert!(matches!(
+            parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly),
+            Err(CodecError::Malformed(detail)) if detail.contains(expected)
+        ));
+    }
+
     /// Two level-of-detail records whose first member uses `first_kind`.
     fn level_of_detail_records(first_kind: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -1456,80 +1546,85 @@ mod tests {
 
     #[test]
     fn header_section_version_17_frames_model_state_ids_and_primary_record() {
-        let mut bytes = Vec::new();
-        push_u16(&mut bytes, 15);
-        push_u16(&mut bytes, 27);
-        for value in [
-            31, 19, 17, 18, 1, 2, 4, 2, 1, 3, 1, 2, 6, 2, 2, 5, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0,
-        ] {
-            push_u16(&mut bytes, value);
-        }
-        bytes.extend_from_slice(&[0; 32]);
-        push_utf16(&mut bytes, "comment");
-        bytes.extend_from_slice(&[0; 32]);
-        bytes.extend_from_slice(&[0x10; 16]);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0x20; 16]);
-        push_utf16(&mut bytes, "synthetic.iam");
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 2);
-        for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
-            push_u16(&mut bytes, kind);
+        for (header_version, file_state, suffix_len) in [(16, 0x0100, 77), (17, 0, 81)] {
+            let mut bytes = Vec::new();
+            push_u16(&mut bytes, 15);
+            push_u16(&mut bytes, 27);
+            for value in [
+                31, 19, header_version, 18, 1, 2, 4, 2, 1, 3, 1, 2, 6, 2, 2, 5, 0, 1, 2, 0, 0, 0, 0, 0,
+                0, 0, 0,
+            ] {
+                push_u16(&mut bytes, value);
+            }
+            bytes.extend_from_slice(&[0; 32]);
+            push_utf16(&mut bytes, "comment");
+            bytes.extend_from_slice(&[0; 32]);
+            bytes.extend_from_slice(&[0x10; 16]);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(&[0x20; 16]);
+            push_utf16(&mut bytes, "synthetic.iam");
+            push_u16(&mut bytes, file_state);
+            push_u32(&mut bytes, 2);
+            for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
+                push_u16(&mut bytes, kind);
+                push_u16(&mut bytes, 1);
+                push_utf16(&mut bytes, name);
+                push_u16(&mut bytes, 0x0101);
+                push_u16(&mut bytes, 0);
+                push_utf16(&mut bytes, id);
+            }
             push_u16(&mut bytes, 1);
-            push_utf16(&mut bytes, name);
-            push_u16(&mut bytes, 0x0101);
             push_u16(&mut bytes, 0);
-            push_utf16(&mut bytes, id);
+            push_utf16(&mut bytes, "Default");
+            push_utf16(&mut bytes, "DesignView");
+            bytes.extend_from_slice(&[0; 4]);
+            push_utf16(&mut bytes, "Default");
+            bytes.extend_from_slice(&[0; 4]);
+            push_u32(&mut bytes, 3);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u16(&mut bytes, 1);
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(&[0; 32]);
+            push_u32(&mut bytes, 2);
+            bytes.push(0);
+            push_utf16(&mut bytes, "[Primary]");
+            push_u16(&mut bytes, 2);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 1);
+            push_utf16(&mut bytes, "4");
+            bytes.push(1);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 1);
+            bytes.extend(std::iter::repeat_n(0x5a, suffix_len));
+            push_u32(&mut bytes, 0);
+            push_utf16(&mut bytes, "References");
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(b"tail");
+            let arena = DecodeArena::new();
+            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("header section version 17 UFRxDoc parses");
+            assert_eq!(document.model_states.len(), 1);
+            assert_eq!(document.model_states[0].name, "[Primary]");
+            assert_eq!(document.model_states[0].parameters[0].name, "4");
+            assert_eq!(document.model_states[0].parameters[0].tag, 1);
+            assert_eq!(document.model_states[0].parameters[0].trailer, 1);
+            assert_eq!(document.model_states[0].suffix.window(), vec![0x5a; suffix_len]);
+            assert_eq!(
+                document.extended_lod_table_entries,
+                if header_version == 16 { 2 } else { 0 }
+            );
+            assert_eq!(document.caption, "References");
+            assert_eq!(document.unparsed_tail.window(), b"tail");
         }
-        push_u16(&mut bytes, 1);
-        push_u16(&mut bytes, 0);
-        push_utf16(&mut bytes, "Default");
-        push_utf16(&mut bytes, "DesignView");
-        bytes.extend_from_slice(&[0; 4]);
-        push_utf16(&mut bytes, "Default");
-        bytes.extend_from_slice(&[0; 4]);
-        push_u32(&mut bytes, 3);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 32]);
-        push_u32(&mut bytes, 2);
-        bytes.push(0);
-        push_utf16(&mut bytes, "[Primary]");
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 1);
-        push_utf16(&mut bytes, "4");
-        bytes.push(1);
-        push_u16(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        push_u16(&mut bytes, 1);
-        bytes.extend_from_slice(&[0x5a; 81]);
-        push_u32(&mut bytes, 0);
-        push_utf16(&mut bytes, "References");
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(b"tail");
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic UFRxDoc fits policy");
-
-        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
-            .expect("header section version 17 UFRxDoc parses");
-
-        assert_eq!(document.model_states.len(), 1);
-        assert_eq!(document.model_states[0].name, "[Primary]");
-        assert_eq!(document.model_states[0].parameters[0].name, "4");
-        assert_eq!(document.model_states[0].parameters[0].tag, 1);
-        assert_eq!(document.model_states[0].parameters[0].trailer, 1);
-        assert_eq!(document.model_states[0].suffix.window(), &[0x5a; 81]);
-        assert_eq!(document.caption, "References");
-        assert_eq!(document.unparsed_tail.window(), b"tail");
     }
 
     #[test]

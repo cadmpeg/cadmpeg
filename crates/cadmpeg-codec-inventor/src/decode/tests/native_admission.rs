@@ -914,6 +914,7 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
         section_versions: vec![1],
         original_file_name: "part.ipt".into(),
         caption: "part".into(),
+        extended_lod_table_entries: 0,
         representation: Some(UfrxRepresentationState {
             prefix: 0,
             design_views: Some(Vec::new()),
