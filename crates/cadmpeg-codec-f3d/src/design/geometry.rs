@@ -132,8 +132,20 @@ struct ArrangementReuse {
     built: Option<ArrangementBuild>,
 }
 
-/// The faces of one arrangement build, and the arrangement work it charged.
-type ArrangementBuild = (Option<Rc<Vec<SketchArrangementFace>>>, usize);
+/// One arrangement build that a later call for its key takes in place of
+/// building again.
+#[derive(Clone)]
+enum ArrangementBuild {
+    /// The faces of a build that left the cap unexhausted and set no flag or
+    /// inferred count, and the arrangement work it charged.
+    Charged(Option<Rc<Vec<SketchArrangementFace>>>, usize),
+    /// The faces of a build that began with the cap exhausted and set no
+    /// inferred count, and the flags it set.
+    Exhausted(Option<Rc<Vec<SketchArrangementFace>>>, [bool; SEARCH_FLAGS]),
+}
+
+/// The number of flags a search sets for the open selection.
+const SEARCH_FLAGS: usize = 13;
 
 /// The addresses of a sketch and of its entity slice, the slice length, and
 /// the bits of a tolerance.
@@ -491,7 +503,10 @@ impl ProfileGeometryWork {
     /// faces of an earlier build and charges the arrangement work that build
     /// charged. It does so only when that build left the cap unexhausted and
     /// set no flag or inferred count, and when the cap is unexhausted and
-    /// holds that work. Each build then charges, sets, and returns the same.
+    /// holds that work. A later call also takes the faces of an earlier build
+    /// that began with the cap exhausted and set no inferred count, and sets
+    /// the flags that build set. Each build then charges, sets, and returns
+    /// the same.
     fn arrangement_faces(
         &self,
         key: ArrangementKey,
@@ -506,22 +521,31 @@ impl ProfileGeometryWork {
         let Some(built) = scoped else {
             return Ok(build()?.map(Rc::new));
         };
-        if let Some((faces, charged)) = built {
-            if !self.arrangement.exhausted()
-                && self.arrangement.remaining() >= charged
-                && (charged == 0 || self.arrangement.charge_by(charged))
+        match built {
+            Some(ArrangementBuild::Charged(faces, charged))
+                if !self.arrangement.exhausted()
+                    && self.arrangement.remaining() >= charged
+                    && (charged == 0 || self.arrangement.charge_by(charged)) =>
             {
                 return Ok(faces);
             }
+            Some(ArrangementBuild::Exhausted(faces, set)) if self.arrangement.exhausted() => {
+                for (flag, set) in self.flag_cells().into_iter().zip(set) {
+                    flag.set(flag.get() || set);
+                }
+                return Ok(faces);
+            }
+            Some(_) | None => {}
         }
+        let exhausted = self.arrangement.exhausted();
         let flags = self.flag_cells();
         let outer_flags = flags.map(Cell::take);
         let inferred = self.inferred_counts();
         let consumed = self.arrangement.consumed();
         let faces = build();
-        let reusable = !self.arrangement.exhausted()
-            && self.inferred_counts() == inferred
-            && flags.iter().all(|flag| !flag.get());
+        let set = flags.map(Cell::get);
+        let reusable = self.inferred_counts() == inferred
+            && (exhausted || !(self.arrangement.exhausted() || set.contains(&true)));
         let charged = self.arrangement.consumed() - consumed;
         for (flag, outer) in flags.iter().zip(outer_flags) {
             flag.set(flag.get() || outer);
@@ -529,14 +553,18 @@ impl ProfileGeometryWork {
         let faces = faces?.map(Rc::new);
         if reusable {
             if let Some(reuse) = self.arrangement_reuse.borrow_mut().as_mut() {
-                reuse.built = Some((faces.clone(), charged));
+                reuse.built = Some(if exhausted {
+                    ArrangementBuild::Exhausted(faces.clone(), set)
+                } else {
+                    ArrangementBuild::Charged(faces.clone(), charged)
+                });
             }
         }
         Ok(faces)
     }
 
     /// Every flag a search sets for the open selection.
-    fn flag_cells(&self) -> [&Cell<bool>; 13] {
+    fn flag_cells(&self) -> [&Cell<bool>; SEARCH_FLAGS] {
         [
             &self.arrangement_skipped,
             &self.densification_skipped,
