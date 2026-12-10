@@ -4,16 +4,26 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::pcurve::{
+    Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
+};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, ProceduralCurveId, SurfaceId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+use cadmpeg_ir::ids::{
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId, ShellId,
+    SurfaceId, VertexId,
+};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::{
+    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
+    Point, Sense, Vertex,
+};
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
@@ -26,6 +36,9 @@ const RADIUS: f64 = 10.0;
 const STATED_FIT_TOLERANCE: f64 = 0.2;
 /// The gap a refined edge end may keep from its vertex.
 const REFINED_END_GAP: f64 = 1.0e-4;
+/// The departure a refined polyline pcurve keeps from the circle: the sag of
+/// a chord over a 256th turn, 10 · (1 − cos(π/256)) ≈ 7.5e-4, with margin.
+const REFINED_PCURVE_DEPARTURE: f64 = 1.0e-3;
 
 fn key(name: &str) -> String {
     format!("test:model:entity#synthetic:{name}")
@@ -196,4 +209,106 @@ fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
 
     assert_eq!(brep.edges[0].tolerance, record);
+}
+
+/// The charted quarter circle with a floor face whose loop uses the edge
+/// through the stored chart's polyline in the floor's parameters, stated to
+/// `STATED_FIT_TOLERANCE`.
+fn floor_face_on_quarter_circle() -> ProjectedBrep {
+    let mut brep = charted_quarter_circle();
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let angles: Vec<f64> = (0..=8)
+        .map(|index| quarter * f64::from(index) / 8.0)
+        .collect();
+    let mut knots = vec![0.0];
+    knots.extend(angles.iter().map(|angle| angle * RADIUS));
+    knots.push(quarter * RADIUS);
+    let polyline = PcurveNurbs::new(
+        1,
+        knots,
+        PcurveNurbsPoles::Polynomial {
+            points: angles
+                .iter()
+                .map(|angle| Point2::new(RADIUS * angle.cos(), RADIUS * angle.sin()))
+                .collect(),
+        },
+        false,
+    )
+    .unwrap();
+    let face = FaceId::mint(key("floor-face")).unwrap();
+    let lp = LoopId::mint(key("floor-loop")).unwrap();
+    let coedge = CoedgeId::mint(key("floor-coedge")).unwrap();
+    let pcurve = PcurveId::mint(key("floor-pcurve")).unwrap();
+    brep.faces.push(Face {
+        id: face.clone(),
+        shell: ShellId::mint(key("shell")).unwrap(),
+        surface: brep.surfaces[0].id.clone(),
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(vec![lp.clone()]),
+        name: None,
+        color: None,
+        tolerance: None,
+    });
+    brep.loops.push(Loop {
+        id: lp.clone(),
+        face,
+        boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge.clone()], Vec::new()).unwrap()),
+    });
+    brep.coedges.push(Coedge {
+        id: coedge.clone(),
+        owner_loop: lp,
+        edge: EdgeId::mint(key("edge")).unwrap(),
+        radial_next: coedge,
+        sense: Sense::Forward,
+        pcurves: vec![PcurveUse {
+            pcurve: pcurve.clone(),
+            isoparametric: None,
+            parameter_range: None,
+        }],
+        use_curve: None,
+    });
+    brep.pcurves.push(Pcurve {
+        id: pcurve,
+        geometry: PcurveGeometry::Nurbs { nurbs: polyline },
+        metadata: PcurveMetadata::general(
+            None,
+            None,
+            Some(FitTolerance::try_new(STATED_FIT_TOLERANCE).unwrap()),
+        ),
+    });
+    brep
+}
+
+#[test]
+fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = floor_face_on_quarter_circle();
+    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+    assert_eq!(refined.len(), 1);
+    let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
+        .into_iter()
+        .collect();
+    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+
+    let pcurve = &brep.pcurves[0];
+    let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+        panic!("a B-spline pcurve");
+    };
+    let poles = nurbs.knots().as_slice().len() - 2;
+    assert!(poles > 9, "{poles}");
+    let stated = pcurve.metadata.fit_tolerance().unwrap().get();
+    assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
+    // The refined pcurve passes the circle within its stated tolerance.
+    let [low, high] = [0.0, std::f64::consts::FRAC_PI_2 * RADIUS];
+    for sample in 0..=100 {
+        let t = low + (high - low) * f64::from(sample) / 100.0;
+        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
+            .unwrap()
+            .unwrap()
+            .get();
+        let off = (uv.u.hypot(uv.v) - RADIUS).abs();
+        assert!(off <= stated, "{t}: {off}");
+    }
 }
