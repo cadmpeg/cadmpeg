@@ -27,6 +27,7 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
+use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
 use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use crate::xt::emitted::carrier::{self};
 use crate::xt::emitted::chart_refine::{self, RefinedChart, Support};
@@ -54,6 +55,7 @@ const KEY_WORDS: usize = 32 * 1024;
 #[derive(Default)]
 pub struct ReplaySolves {
     sections: Mutex<Memo<Option<SolvedBlend>>>,
+    rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
     charts: Mutex<Memo<Option<RefinedChart>>>,
     /// The budget of the blend and chart fits. The other solves have their
     /// own budget, so the edges that a state solves before its blend faces
@@ -244,7 +246,7 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let group: [&dyn Generations; 2] = [&self.sections, &self.charts];
+        let group: [&dyn Generations; 3] = [&self.sections, &self.rolling, &self.charts];
         self.fits.solve(ctx, &group, memo, key, run, heap_bytes)
     }
 
@@ -369,6 +371,44 @@ impl ReplaySolves {
             key,
             fit,
             |cache| surface_bytes(cache.as_ref().map(|cache| &cache.surface)),
+        )
+    }
+
+    /// The cache [`blend_fit::fit`] gives for a rolling ball between `sides`,
+    /// reused from an earlier state where `solves` holds it.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an evaluator's resource refusal.
+    pub(crate) fn fit_rolling(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        spine: &CurveGeometry,
+        sides: [Side<'_, '_>; 2],
+        signed_radius: f64,
+        vertices: &[Point3],
+        solved_spines: &SolvedSpines,
+    ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
+        let Some(solves) = solves else {
+            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            let mut aliases = KeyAliases::new();
+            key.curve(spine)?;
+            for side in &sides {
+                side.write_key(&mut key, &mut aliases)?;
+            }
+            key.numbers(&[signed_radius])?;
+            key.points(vertices)?;
+            Some(key)
+        })();
+        solves.fit(
+            ctx,
+            &solves.rolling,
+            key,
+            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
+            |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }
 
