@@ -9,7 +9,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{extent_document, Member2d, ProfileFrame, Slot, Slots};
 use crate::SolidEdgeCodec;
@@ -114,7 +115,25 @@ fn one_sided(extrude: &Extrude) -> &Limit<cadmpeg_ir::scalar::Length> {
 }
 
 fn is_op(extrude: &Extrude, op: BooleanOp) -> bool {
-    extrude.output.boolean == Some(Boolean::Apply { op, targets: None })
+    matches!(
+        &extrude.output.boolean,
+        Some(Boolean::Apply {
+            op: found,
+            targets: Some(Targets::Selected(selection)),
+        }) if *found == op && selection.picks == Picks::Unread
+    )
+}
+
+fn design_errors(result: &DecodeResult) -> Vec<String> {
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| finding.message)
+        .collect()
 }
 
 #[test]
@@ -127,6 +146,16 @@ fn finite_extrusion_runs_along_the_normal() {
     let found = codes(&result);
     assert!(!found.contains(&"feature.operands-pending".to_owned()));
     assert!(!found.contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn decoded_extrusions_and_revolutions_pass_design_validation() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 13.0, 2.0, Slot::Dim(0.01));
+        assert_eq!(design_errors(&result), Vec::<String>::new(), "{function}");
+    }
+    let result = revolution(2.0, Slot::Dim(TAU), [0.0; 3]);
+    assert_eq!(design_errors(&result), Vec::<String>::new());
 }
 
 #[test]
