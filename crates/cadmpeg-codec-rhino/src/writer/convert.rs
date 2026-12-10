@@ -1177,15 +1177,17 @@ fn place_closed_loops(
     (0..2)
         .all(|axis| {
             periods[axis].is_none_or(|period| {
-                bounds[axis][1] - bounds[axis][0] <= period + loop_join_tolerance(Some(period))
+                !exact::exceeds_one_period(bounds[axis][1] - bounds[axis][0], period)
             })
         })
         .then_some(placed)
 }
 
 /// Whether `spline` runs from the coedge's end vertex to its start vertex
-/// through its surface: its ends' images lie nearer those vertices than the
-/// other way round. `None` where an image or a vertex has no point.
+/// through its surface: the sum of its ends' images' distances to those
+/// vertices is less than half the sum the other way round. `None` where
+/// neither sum is less than half the other, or where an image or a vertex has
+/// no point.
 fn runs_against_vertices(
     spline: &Spline,
     sense: Sense,
@@ -1208,14 +1210,27 @@ fn runs_against_vertices(
     };
     let forward = start.distance(*first) + end.distance(*last);
     let backward = end.distance(*first) + start.distance(*last);
-    Ok((forward != backward).then_some(backward < forward))
+    Ok(decidedly_nearer(backward, forward))
+}
+
+/// `Some(true)` where `near` is less than half `far`, `Some(false)` where
+/// `far` is less than half `near`, and `None` where neither is.
+fn decidedly_nearer(near: f64, far: f64) -> Option<bool> {
+    if near < far / 2.0 {
+        Some(true)
+    } else if far < near / 2.0 {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Whether `spline`, on the closed `edge` whose one vertex both ends lie at,
 /// runs against the coedge: the image of its point an eighth of its domain
-/// from its start lies nearer the edge curve an eighth of the edge's range
-/// from the end that the coedge leaves the other way. `None` where a point has
-/// no value.
+/// from its start lies at less than half the distance from the edge curve an
+/// eighth of the edge's range from the end that the coedge leaves the other
+/// way as from the point an eighth from the other end. `None` where neither
+/// distance is less than half the other, or where a point has no value.
 fn runs_against_closed_edge(
     ctx: &DecodeContext<'_>,
     spline: &Spline,
@@ -1259,11 +1274,8 @@ fn runs_against_closed_edge(
     else {
         return Ok(None);
     };
-    if with == against {
-        return Ok(None);
-    }
-    let runs_with_edge = with < against;
-    Ok(Some(runs_with_edge != (sense == Sense::Forward)))
+    Ok(decidedly_nearer(with, against)
+        .map(|runs_with_edge| runs_with_edge != (sense == Sense::Forward)))
 }
 
 /// What one face becomes.

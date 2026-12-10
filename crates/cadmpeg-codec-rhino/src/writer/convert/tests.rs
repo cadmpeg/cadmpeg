@@ -142,3 +142,70 @@ fn closed_loops_move_by_whole_periods_into_the_face() {
         }
     }
 }
+
+/// A closed loop is kept only where its span fits the bound of a written
+/// periodic patch: one period times `1 + 1e-12`.
+#[test]
+fn closed_loops_span_at_most_the_patch_bound() {
+    use std::f64::consts::TAU;
+    for (width, held) in [(TAU, true), (TAU + 1e-9, false)] {
+        let closed = splines(&[
+            ([0.0, 0.0], [0.0, 30.0]),
+            ([0.0, 30.0], [width, 30.0]),
+            ([width, 30.0], [width, 0.0]),
+            ([width, 0.0], [0.0, 0.0]),
+        ]);
+        let pcurves = (0..4)
+            .map(|index| (format!("loop-{index}"), None))
+            .collect::<Vec<_>>();
+        let placed = super::place_closed_loops(&pcurves, vec![(0..4, closed)], [Some(TAU), None]);
+        assert_eq!(placed.is_some(), held, "loop of width {width}");
+    }
+}
+
+/// A trim on an edge between two vertices runs the way whose end images lie
+/// at less than half the summed distance to the coedge's start and end
+/// vertices of the other way, and its direction is not decided where neither
+/// way does.
+#[test]
+fn trim_direction_on_an_open_edge_is_decided_by_a_clear_margin() {
+    use cadmpeg_ir::ids::VertexId;
+    use cadmpeg_ir::topology::{EdgeEnds, Sense};
+    use std::collections::HashMap;
+    let spline = splines(&[([0.0, 0.0], [1.0, 0.0])]).remove(0);
+    let ends = EdgeEnds {
+        start: VertexId::mint("test:model:vertex#start").expect("identity grammar"),
+        end: VertexId::mint("test:model:vertex#end").expect("identity grammar"),
+    };
+    let image = |[u, v]: [f64; 2]| {
+        Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(Point3::new(u, v, 0.0)))
+    };
+    let against = |start: [f64; 3], end: [f64; 3], sense: Sense| {
+        let vertices = HashMap::from([
+            (
+                "test:model:vertex#start",
+                (Point3::new(start[0], start[1], start[2]), None),
+            ),
+            (
+                "test:model:vertex#end",
+                (Point3::new(end[0], end[1], end[2]), None),
+            ),
+        ]);
+        super::runs_against_vertices(&spline, sense, &ends, &vertices, &image)
+            .expect("no resource limit")
+    };
+    let (origin, unit) = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    assert_eq!(against(origin, unit, Sense::Forward), Some(false));
+    assert_eq!(against(origin, unit, Sense::Reversed), Some(true));
+    assert_eq!(against(unit, origin, Sense::Forward), Some(true));
+    let middle = [0.5, 0.0, 0.0];
+    assert_eq!(against(middle, middle, Sense::Forward), None);
+    let (near_start, near_end) = ([0.45, 0.0, 0.0], [0.55, 0.0, 0.0]);
+    assert_eq!(against(near_start, near_end, Sense::Forward), None);
+    let missing = HashMap::new();
+    assert_eq!(
+        super::runs_against_vertices(&spline, Sense::Forward, &ends, &missing, &image)
+            .expect("no resource limit"),
+        None
+    );
+}
