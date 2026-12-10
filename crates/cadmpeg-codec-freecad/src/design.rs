@@ -577,7 +577,7 @@ fn read_operation(
 }
 
 pub(crate) fn body_membership_property<'a>(
-    properties: &'a [&PropertyRecord],
+    properties: &[&'a PropertyRecord],
 ) -> Option<&'a PropertyRecord> {
     match (property(properties, "Group"), property(properties, "Model")) {
         (Some(group), None) | (None, Some(group)) if group.type_name == "App::PropertyLinkList" => {
@@ -4001,7 +4001,7 @@ fn vector_list_property(
     .unwrap_or(Ok(None))
 }
 
-fn property<'a>(properties: &'a [&PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
+fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
     properties
         .iter()
         .copied()
@@ -4768,16 +4768,38 @@ pub(crate) fn intermediate_payloads<'a>(
     properties: &'a [PropertyRecord],
     payloads: &'a [ShapePayloadRecord],
 ) -> Vec<IntermediatePayload<'a>> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
+    let members = intermediate_shape_owners(objects, properties);
     let mut property_by_id = HashMap::<&str, &PropertyRecord>::new();
+    for property in properties {
+        property_by_id
+            .entry(property.id.as_str())
+            .or_insert(property);
+    }
+    payloads
+        .iter()
+        .filter_map(|payload| {
+            let property = property_by_id.get(payload.property.as_str())?;
+            holds_intermediate(property, &members).then_some(IntermediatePayload {
+                payload,
+                owner: property.owner.as_str(),
+                property: property.name.as_str(),
+            })
+        })
+        .collect()
+}
+
+/// The objects whose `Shape` is an intermediate payload: every member of a
+/// `PartDesign::Body`, and every datum.
+pub(crate) fn intermediate_shape_owners<'a>(
+    objects: &'a [ObjectRecord],
+    properties: &'a [PropertyRecord],
+) -> HashSet<&'a str> {
+    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
         properties_by_owner
             .entry(property.owner.as_str())
             .or_default()
             .push(property);
-        property_by_id
-            .entry(property.id.as_str())
-            .or_insert(property);
     }
     let mut members = HashSet::new();
     for object in objects {
@@ -4799,19 +4821,13 @@ pub(crate) fn intermediate_payloads<'a>(
             );
         }
     }
-    payloads
-        .iter()
-        .filter_map(|payload| {
-            let property = property_by_id.get(payload.property.as_str())?;
-            (property.name != "Shape" || members.contains(property.owner.as_str())).then_some(
-                IntermediatePayload {
-                    payload,
-                    owner: property.owner.as_str(),
-                    property: property.name.as_str(),
-                },
-            )
-        })
-        .collect()
+    members
+}
+
+/// Whether shape property `property` holds an intermediate payload, where
+/// `owners` are the [`intermediate_shape_owners`].
+pub(crate) fn holds_intermediate(property: &PropertyRecord, owners: &HashSet<&str>) -> bool {
+    property.name != "Shape" || owners.contains(property.owner.as_str())
 }
 
 /// Mark the bodies of the intermediate payloads as not displayed. This runs

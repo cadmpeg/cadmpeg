@@ -13,6 +13,7 @@ mod brep_counts;
 mod design_v11;
 mod distance_joints;
 mod free_vertex_incidence;
+mod geometry_depth;
 mod geometry_topology;
 mod gui_expand;
 mod measured_geometry;

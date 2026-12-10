@@ -27,6 +27,8 @@ pub(super) struct Key<'a> {
     depth: usize,
     skip_value: bool,
     raw: bool,
+    /// The strings the map held no image for, where the key records them.
+    missed: Option<Vec<String>>,
 }
 
 impl<'a> Key<'a> {
@@ -40,6 +42,16 @@ impl<'a> Key<'a> {
             depth: 0,
             skip_value: false,
             raw: false,
+            missed: None,
+        }
+    }
+
+    /// A key that also records each string the map holds no image for: the
+    /// key stays the same until the map gains an image for one of them.
+    pub(super) fn recording_misses(map: &'a HashMap<String, String>) -> Self {
+        Self {
+            missed: Some(Vec::new()),
+            ..Self::new(map, None)
         }
     }
 
@@ -54,6 +66,9 @@ impl<'a> Key<'a> {
             if let Some(image) = self.map.get(text) {
                 self.literal(image.as_str());
                 return;
+            }
+            if let Some(missed) = &mut self.missed {
+                missed.push(text.to_owned());
             }
         }
         self.literal(text);
@@ -78,6 +93,11 @@ impl<'a> Key<'a> {
 
     pub(super) fn finish(self) -> (Vec<u8>, Vec<usize>) {
         (self.out, self.held)
+    }
+
+    /// The key, and the strings it records as missed.
+    pub(super) fn finish_with_misses(self) -> (Vec<u8>, Vec<String>) {
+        (self.out, self.missed.unwrap_or_default())
     }
 
     fn literal(&mut self, text: &str) {

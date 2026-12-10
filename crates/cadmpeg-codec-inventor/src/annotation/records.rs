@@ -398,6 +398,9 @@ pub(super) struct Value {
     pub(super) hole_fit: String,
     pub(super) shaft_fit: String,
     pub(super) nominal_parameter: u32,
+    /// The hole parameters follow an earlier unaligned run that also reads
+    /// as four parameter references.
+    pub(super) hole_parameters_assumed: bool,
 }
 
 /// The hole tolerance form code that maps to an equal-bilateral value-record
@@ -435,7 +438,7 @@ pub(super) fn value(
     let nominal_parameter = expect_type(segment, nominal, &[PARAMETER], "nominal parameter")?;
     let reference = cursor.reference("value reference parameter")?;
     expect_type(segment, reference, &[PARAMETER], "reference parameter")?;
-    let (tolerance, upper, lower) = if kind == Measure::HoleNote {
+    let (tolerance, upper, lower, hole_parameters_assumed) = if kind == Measure::HoleNote {
         if tolerance != 0 {
             return Err(CodecError::malformed(
                 "Inventor hole-note value stores a dimension tolerance form",
@@ -443,7 +446,7 @@ pub(super) fn value(
         }
         hole_tolerance(ctx, segment, cursor.view().unread())?
     } else {
-        (tolerance, upper, lower)
+        (tolerance, upper, lower, false)
     };
     Ok(Value {
         measure,
@@ -454,16 +457,18 @@ pub(super) fn value(
         hole_fit,
         shaft_fit,
         nominal_parameter,
+        hole_parameters_assumed,
     })
 }
 
 /// The diameter tolerance of a plain hole note, as a value-record tolerance
-/// code with its deviations.
+/// code with its deviations, and whether its hole parameters follow an
+/// earlier unaligned run that also reads as four parameter references.
 pub(super) fn hole_tolerance(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
     tail: &[u8],
-) -> Result<(u32, f64, f64), CodecError> {
+) -> Result<(u32, f64, f64, bool), CodecError> {
     let parameter_at = |offset: usize| {
         View::u32_le_at(tail, offset)
             .map(PmDcReference::from_packed)
@@ -471,9 +476,32 @@ pub(super) fn hole_tolerance(
                 reference.qualified() && segment.target_type(reference) == Some(PARAMETER)
             })
     };
-    let start = (0..tail.len())
-        .find(|offset| (0..4).all(|index| parameter_at(offset + 4 * index)))
+    let plain = [
+        hole_flags::WORD_A_VALUE,
+        hole_flags::WORD_B_VALUE,
+        hole_flags::WORD_C_VALUE,
+        hole_flags::WORD_D_VALUE,
+    ];
+    let plain_at = |offset: usize| {
+        (0..4).all(|index| View::u32_le_at(tail, offset + 16 + 4 * index) == Some(plain[index]))
+    };
+    let candidate = |offset: &usize| (0..4).all(|index| parameter_at(offset + 4 * index));
+    let first = (0..tail.len())
+        .find(candidate)
         .ok_or_else(|| CodecError::malformed("Inventor hole note has no hole parameters"))?;
+    let start = match (first..tail.len())
+        .filter(candidate)
+        .find(|offset| plain_at(*offset))
+    {
+        Some(start)
+            if (first..start)
+                .filter(candidate)
+                .all(|earlier| (start - earlier) % 4 != 0) =>
+        {
+            start
+        }
+        _ => first,
+    };
     let mut hole = Cursor::new(View::over_retained(tail.get(start..).unwrap_or_default()));
     for _ in 0..4 {
         hole.reference("hole-note parameter")?;
@@ -484,14 +512,7 @@ pub(super) fn hole_tolerance(
         hole.u32("hole-note flag word c")?,
         hole.u32("hole-note flag word d")?,
     ];
-    if flags
-        != [
-            hole_flags::WORD_A_VALUE,
-            hole_flags::WORD_B_VALUE,
-            hole_flags::WORD_C_VALUE,
-            hole_flags::WORD_D_VALUE,
-        ]
-    {
+    if flags != plain {
         return Err(CodecError::malformed(
             "Inventor hole note is outside the plain form",
         ));
@@ -512,7 +533,7 @@ pub(super) fn hole_tolerance(
         HOLE_DEVIATION => TOLERANCE_DEVIATION,
         _ => TOLERANCE_UNKNOWN,
     };
-    Ok((form, upper, lower))
+    Ok((form, upper, lower, start != first))
 }
 
 /// The intent of a frame or datum-identifier owner.

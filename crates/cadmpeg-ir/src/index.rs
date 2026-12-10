@@ -77,6 +77,43 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
 
 type IdentityIndex<'a> = HashMap<&'a str, usize, FastBuildHasher>;
 
+/// The identities of a model's entities and, when indexed, its native records,
+/// split into shards that separate threads build.
+struct IdentityUniverse<'ir> {
+    shards: Vec<BorrowedIdentityIndex<'ir, IdentityOwner>>,
+    /// Whether every model entity and native record has its own identity.
+    distinct: bool,
+}
+
+impl<'ir> IdentityUniverse<'ir> {
+    fn shard(&self, identity: &str) -> &BorrowedIdentityIndex<'ir, IdentityOwner> {
+        &self.shards[shard_of(identity, self.shards.len())]
+    }
+
+    fn owner(&self, identity: &str) -> Option<&IdentityOwner> {
+        self.shard(identity).slots.get(identity)
+    }
+}
+
+/// The identities from which the universe is built on more than one thread.
+const PARALLEL_UNIVERSE: usize = 1 << 16;
+
+/// The shards of a large identity universe, built on up to as many threads.
+const UNIVERSE_SHARDS: usize = 4;
+
+/// The shard of `identity` among `count`: its last eight bytes, mixed by a
+/// multiplication so that the shards hold about as many identities each.
+fn shard_of(identity: &str, count: usize) -> usize {
+    let bytes = identity.as_bytes();
+    let tail = bytes.len().checked_sub(8).map_or(bytes, |at| &bytes[at..]);
+    let mut word = [0_u8; 8];
+    word[8 - tail.len()..].copy_from_slice(tail);
+    // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
+    let mixed = u64::from_ne_bytes(word).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+    let shard = u64::try_from(count).map_or(0, |count| (mixed * count) >> 32);
+    usize::try_from(shard).unwrap_or(0)
+}
+
 #[derive(Clone, Copy, Default)]
 struct IdentityOwner {
     native: bool,
@@ -203,7 +240,7 @@ macro_rules! define_model_index {
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
             procedural: OnceLock<ProceduralLookups<'a>>,
-            identities: OnceLock<(BorrowedIdentityIndex<'a, IdentityOwner>, bool)>,
+            identities: OnceLock<IdentityUniverse<'a>>,
             include_native: bool,
             additional_native_identities: Vec<&'a str>,
             native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
@@ -307,58 +344,99 @@ macro_rules! define_model_index {
                 }).get(identity)
             }
 
-            fn identity_universe(&self) -> &(BorrowedIdentityIndex<'a, IdentityOwner>, bool) {
-                self.identities.get_or_init(|| self.build_identity_set())
+            fn identity_universe(&self) -> &IdentityUniverse<'a> {
+                self.identities.get_or_init(|| {
+                    // The shard count follows the model alone, so that the
+                    // order of `identities` is the same at every thread count.
+                    let count = if self.identity_slots() < PARALLEL_UNIVERSE {
+                        1
+                    } else {
+                        UNIVERSE_SHARDS
+                    };
+                    self.build_identity_universe(count)
+                })
             }
 
-            fn identity_set(&self) -> &BorrowedIdentityIndex<'a, IdentityOwner> {
-                &self.identity_universe().0
-            }
-
-            fn build_identity_set(&self) -> (BorrowedIdentityIndex<'a, IdentityOwner>, bool) {
-                let mut entities = 0_usize;
-                $(entities += self.ir.$home.$field.len();)*
-                let mut slots = entities;
+            /// The model entities and, when indexed, the native records and
+            /// staged identities of the universe.
+            fn identity_slots(&self) -> usize {
+                let mut slots = 0_usize;
+                $(slots += self.ir.$home.$field.len();)*
                 if self.include_native {
                     self.native_view().for_each(|_, _, records| slots += records.len());
                     slots += self.additional_native_identities.len();
                 }
-                let mut identities = BorrowedIdentityIndex { slots: HashMap::with_capacity_and_hasher(slots, FastBuildHasher::default()) };
-                $(for entity in &self.ir.$home.$field {
-                    let declared = IdentityOwner::neutral(entity);
-                    let owner = identities.entry(entity.identity(), || declared);
-                    if owner.kind != declared.kind { owner.kind = None; }
-                })*
-                if !self.include_native {
-                    return (identities, false);
-                }
-                self.native_view().for_each(|_, _, records| {
-                    entities += records.len();
-                    for record in records.records() {
-                        identities.entry(record.id(), IdentityOwner::default).native = true;
+                slots
+            }
+
+            /// The identity universe in `count` shards, built on as many threads.
+            fn build_identity_universe(&self, count: usize) -> IdentityUniverse<'a> {
+                let slots = self.identity_slots();
+                // One shard of the universe, and the number of its identities
+                // before the staged ones.
+                let build = |shard: usize| {
+                    let mut identities = BorrowedIdentityIndex {
+                        slots: HashMap::with_capacity_and_hasher(slots.div_ceil(count), FastBuildHasher::default()),
+                    };
+                    $(for entity in &self.ir.$home.$field {
+                        let identity = entity.identity();
+                        if shard_of(identity, count) != shard { continue; }
+                        let declared = IdentityOwner::neutral(entity);
+                        let owner = identities.entry(identity, || declared);
+                        if owner.kind != declared.kind { owner.kind = None; }
+                    })*
+                    if !self.include_native {
+                        return (identities, 0);
                     }
-                });
-                let distinct = entities == identities.slots.len();
-                for identity in &self.additional_native_identities { identities.entry(identity, IdentityOwner::default); }
-                (identities, distinct)
+                    self.native_view().for_each(|_, _, records| {
+                        for record in records.records() {
+                            if shard_of(record.id(), count) == shard {
+                                identities.entry(record.id(), IdentityOwner::default).native = true;
+                            }
+                        }
+                    });
+                    let recorded = identities.slots.len();
+                    for &identity in &self.additional_native_identities {
+                        if shard_of(identity, count) == shard {
+                            identities.entry(identity, IdentityOwner::default);
+                        }
+                    }
+                    (identities, recorded)
+                };
+                let built: Vec<_> = if count == 1 || cadmpeg_core::parallelism::parallelism() == 1 {
+                    (0..count).map(build).collect()
+                } else {
+                    std::thread::scope(|threads| {
+                        let rest: Vec<_> = (1..count).map(|shard| threads.spawn(move || build(shard))).collect();
+                        let first = build(0);
+                        std::iter::once(first)
+                            .chain(rest.into_iter().map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))))
+                            .collect()
+                    })
+                };
+                let recorded: usize = built.iter().map(|(_, recorded)| recorded).sum();
+                // Each model entity and native record holds its own identity
+                // when the shards hold one identity per record.
+                let distinct = self.include_native && recorded == slots - self.additional_native_identities.len();
+                IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }
 
             /// Returns whether a native record owns `identity`. Staged identities are not
             /// native records, and a model-only index holds no native record.
             pub(crate) fn native_record_owns(&self, identity: &str) -> bool {
-                self.identity_set().slots.get(identity).is_some_and(|owner| owner.native)
+                self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
             }
 
             /// The kind of the model record that owns `identity`; `None` where no
             /// record or records of two kinds own it.
             pub fn neutral_kind(&self, identity: &str) -> Option<EntityKind> {
-                self.identity_set().slots.get(identity).and_then(|owner| owner.kind)
+                self.identity_universe().owner(identity).and_then(|owner| owner.kind)
             }
 
             /// Returns whether every model entity and native record has its own identity.
             /// A model-only index does not know and returns false.
             pub(crate) fn entity_identities_distinct(&self) -> bool {
-                self.identity_universe().1
+                self.identity_universe().distinct
             }
 
             /// Returns the indexed document.
@@ -368,14 +446,14 @@ macro_rules! define_model_index {
 
             /// Returns whether any neutral or native entity owns `identity`.
             pub fn contains<P: IndexQuery>(&self, identity: &str, query: P) -> P::Output<bool> {
-                query.finish(self.identity_set().get(identity, &query, "model identity universe query").map(|value| value.is_some()))
+                query.finish(self.identity_universe().shard(identity).get(identity, &query, "model identity universe query").map(|value| value.is_some()))
             }
 
             /// Iterates every neutral and native identity.
             pub fn identities<'index, P: IndexQuery + 'index>(
                 &'index self, query: P,
             ) -> impl Iterator<Item = P::Output<&'a str>> + 'index {
-                let mut identities = self.identity_set().identities();
+                let mut identities = self.identity_universe().shards.iter().flat_map(BorrowedIdentityIndex::identities);
                 let mut finished = false;
                 std::iter::from_fn(move || {
                     if finished { return None; }
@@ -656,6 +734,83 @@ mod tests {
         assert!(!model_only
             .identities(crate::index::StandardIndex)
             .any(|identity| identity == native_id));
+    }
+
+    #[test]
+    fn a_sharded_identity_universe_answers_as_one_shard_does() {
+        let native_record = |id: &str| {
+            NativeRecord::new(
+                crate::ids::Identity::new(id).expect("valid identity"),
+                Map::new(),
+            )
+            .expect("valid native identity")
+        };
+        let points: Vec<String> = (0..200)
+            .map(|at| format!("test:fixture:point#{at}"))
+            .collect();
+        let natives: Vec<String> = (0..50)
+            .map(|at| format!("test:fixture:native#{at}"))
+            .collect();
+        let staged = [
+            "test:fixture:staged#7",
+            "test:fixture:staged",
+            natives[3].as_str(),
+        ];
+        let mut ir = CadIr::empty();
+        for point in &points {
+            ir.geometry.points.push(crate::topology::Point::new(
+                crate::ids::PointId::mint(point.as_str()).unwrap(),
+                crate::units::FinitePoint3::ZERO,
+                None,
+            ));
+        }
+        let mut namespace = NativeNamespace::default();
+        namespace.arenas_mut().insert(
+            cadmpeg_core::nonblank_literal!("records"),
+            natives.iter().map(|id| native_record(id)).collect(),
+        );
+        ir.native.0.insert(crate::codec_id!("test"), namespace);
+        let queried = || {
+            points
+                .iter()
+                .chain(&natives)
+                .map(String::as_str)
+                .chain(staged)
+                .chain(["test:fixture:point#200", ""])
+        };
+        let agree = |ir: &CadIr, distinct: bool| {
+            let index = ModelIndex::with_additional_native_identities(ir, staged);
+            let one = index.build_identity_universe(1);
+            for count in 2..=super::UNIVERSE_SHARDS {
+                let sharded = index.build_identity_universe(count);
+                assert_eq!(sharded.distinct, distinct);
+                assert_eq!(
+                    sharded
+                        .shards
+                        .iter()
+                        .map(|shard| shard.identities().count())
+                        .sum::<usize>(),
+                    one.shards[0].identities().count()
+                );
+                for identity in queried() {
+                    let owner = |universe: &super::IdentityUniverse<'_>| {
+                        universe
+                            .owner(identity)
+                            .map(|owner| (owner.native, owner.kind))
+                    };
+                    assert_eq!(owner(&sharded), owner(&one), "{identity}");
+                }
+            }
+            assert_eq!(one.distinct, distinct);
+        };
+        agree(&ir, true);
+        ir.native
+            .namespace_mut(crate::codec_id!("test"))
+            .arenas_mut()
+            .get_mut("records")
+            .unwrap()
+            .push(native_record(&points[11]));
+        agree(&ir, false);
     }
 
     #[test]

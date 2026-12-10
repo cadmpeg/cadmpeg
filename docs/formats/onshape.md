@@ -149,8 +149,19 @@ The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
 when the input rollback response is absent, created-by identities for producer
 resolution, variable values for stored quantities and owner planes for sketch
-placement. An unreadable or unsupported snapshot charges `snapshot.unreadable`
-and selects the legacy responses.
+placement. A snapshot that does not read charges `snapshot.unreadable` and
+the reader uses the legacy responses. Snapshot topology that does not read
+charges `snapshot.unreadable`, and the legacy rollback responses supply the
+topology; variable values and owner planes still come from the snapshot. An
+owner plane that does not state three coordinates for its origin, normal and x
+direction charges `snapshot.unreadable`. The sketch takes its legacy
+attachment plane; without one, the reader reads each omitted coordinate as 0.
+Any other owner plane that does not read charges `snapshot.unreadable`, and the
+sketch takes its legacy attachment plane or, without one, the frame of its
+support face. When the rollback response for a feature's input state is
+absent and a body feature at or after that index exists, the reader reads the
+input state as the final snapshot topology and charges
+`snapshot.input-state-assumed` once for that feature.
 
 ## 3. Features and consistency
 
@@ -381,7 +392,7 @@ The rotation is right-handed and orthonormal.
 A sketch placed on a planar face stores its attachment frame in the same
 `sketchMatrix` when the feature has no `plane` object. The matrix origin lies
 on the face surface plane and the matrix normal is collinear with the surface
-normal; the matrix stores the sign of the normal. The origin retains
+normal; the matrix stores the sign of the normal. The reader applies the stored sign for each face `orientation` value. The origin retains
 tangential translation, the x axis retains in-plane rotation and the normal
 carries the attachment sense.
 
@@ -460,6 +471,8 @@ the target prevents the target; the position of that intersection inside the
 face boundary does not matter. A plane parallel to the travel direction that
 crosses the profile prevents the target.
 
+A `UP_TO_NEXT` extrude with a nonempty `booleanScope` list has no settled target (ONSHAPE-003).
+
 A present `booleanScope` or `scope` parameter has a `queries` array. A nonempty
 scope list identifies target bodies at the consuming rollback. An empty
 list retains the implicit scope. `endStyle` selects the bore termination.
@@ -478,7 +491,12 @@ charges `record.malformed`; the thread stays without a pitch.
 With `historyType: "CREATION"`, explicit feature and operation provenance
 refers to the creating feature. A later body feature can produce the selected
 geometry revision. The operand depends on both features. Other history
-queries name the selected revision producer. Rollback transitions establish
+queries with an explicit history type name the selected revision producer.
+A query without `historyType` can name an earlier creator. When it names a body
+feature that precedes the rollback producer, the operand depends on both
+features and the reader charges `history.producer-assumed`; a named feature
+that does not precede the producer, or is not a body feature, contradicts the
+stored topology and the operation stays native. Rollback transitions establish
 that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
@@ -848,6 +866,10 @@ angle. `oppositeDirection` reverses the offset distance.
 `FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
+For circular feature patterns, `fullFeaturePattern: true` selects the whole
+feature. `fullFeaturePattern: false` selects only its new geometry; the reader
+decodes whole-feature copies and charges `history.parameter-not-projected` for
+the parameter. Feature seeds select results of preceding timeline features.
 
 A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
 Older stored features use `direction` for the first direction.
@@ -916,22 +938,26 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 default `radius`. With `isVariable` false, `radius` is the constant radius of
 the edge set.
 
-With `isVariable` true, `vertexSettings` is an array whose items each state
-`vertex` (a query that names one edge end vertex), `vertexRadius`,
-`vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
+With `isVariable` true, `vertexSettings` is an array whose items state
+`vertex` (a query that names one edge end vertex) and `vertexRadius`, and can
+state `vertexOtherRadius`, `variableMagnitude`, `variableRho`, and
 `vertexFlipAsymmetric`. The reader decodes the circular variable form: `RADIUS`
 control, `smoothTransition`, `tangentPropagation`, `isAsymmetric`, and
 `vertexFlipAsymmetric` false, empty `pointOnEdgeSettings`, and a literal
 `vertexRadius` in each item. `vertexOtherRadius`, `variableMagnitude`, and
-`variableRho` act only on asymmetric or conic sections and are inactive in this
-form. A stored edge states its start and end vertex ids, in the direction of
-the edge. Each selected edge makes one set. An item gives its `vertexRadius` to
-every end of a selected edge that the item's vertex names. An end that no item
-names takes `radius`. The radius runs linearly between the two ends. An edge
-with no end that an item names keeps the constant `radius`. The reader refuses
-a vertex that is not an end of a selected edge, two items that name one vertex,
-an edge without two distinct end vertex ids, a `vertexRadius` formula, and every
-parameter outside this form. The history replay refuses a variable fillet.
+`variableRho` act only on asymmetric or conic sections; the reader does not read
+them in this form. A stored edge states its start and end vertex ids, in the
+direction of the edge. Each selected edge makes one set. An item gives its
+`vertexRadius` to every end of a selected edge that the item's vertex names.
+A false `smoothTransition` states a linear radius between the two ends. An edge
+with no end that an item names keeps the constant `radius`. An end that no item
+names, on an edge whose other end an item names, takes `radius` and charges
+`history.fillet-end-radius-assumed`. The reader refuses a vertex that is not an
+end of a selected edge, two items that name one vertex, an edge without two
+distinct end vertex ids, a `vertexRadius` formula, and an item parameter outside
+this form. A feature parameter outside this form charges
+`history.parameter-not-projected`. The history replay refuses a variable
+fillet.
 
 `deleteBodies` stores its body query in `entities`. The
 `compositePartOption` value `DELETE` removes the selected bodies;
@@ -965,6 +991,17 @@ sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
 result Boolean. A `true` `keepTools` has no typed thicken disposition and
 charges `thicken.form-unsupported`.
 
+`chamfer` stores `chamferType` as `EQUAL_OFFSETS`, `TWO_OFFSETS`, or
+`OFFSET_ANGLE`, default `EQUAL_OFFSETS`; the edge query in `entities`; and
+`tangentPropagation`, default false. `EQUAL_OFFSETS` stores `width` and
+measures it on both faces of each edge. `TWO_OFFSETS` stores `width1` and
+`width2`, one on each face of the edge. `OFFSET_ANGLE` stores `width` and
+`angle`; `width` is measured on one face and the chamfer leaves that
+offset edge at `angle`. For the two sided types, `oppositeDirection`
+(default false) exchanges the two faces: `width1` and `width` move to
+the other face and `width2` moves to the first face. `oppositeDirection`
+has no effect on `EQUAL_OFFSETS`.
+
 `draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
 `pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
 `rib` stores `profiles`, `parts`, `thickness`,
@@ -980,6 +1017,23 @@ and the pull-side convention are unresolved. A `rib` charges
 `rib.form-unsupported`, because the rib merge scope and the wall-side
 convention are unresolved. An `enclose` charges `enclose.cells-unresolved`,
 because the enclosed cells have no containing-point selections.
+
+A `helix` feature uses `axisType=AXIS` and `startType=START_POINT` to
+select an axis line and a start point. The axis direction sets the advance
+direction. `oppositeDirection` reverses that direction. The start point
+sets the radius and the axial origin. `pathType=TURNS_PITCH` stores
+`revolutions` and `helicalPitch`; their product gives the height.
+`TURNS` with `endType=HEIGHT` stores turns and height; height divided by
+turns gives pitch. `PITCH` with `endType=HEIGHT` stores pitch and height;
+height divided by pitch gives turns. `handedness=CW` turns clockwise when
+viewed from the start along the advance axis; it maps to IR `Hand::Right`.
+`CCW` maps to `Hand::Left`. The right-hand rule fixes the IR turn as the
+helix advances along its placement z axis.
+A following solid sweep can use this helix with its selected profile.
+The design IR stores the two driven quantities in the helical sweep law.
+The standalone feature retains its native parameters because the IR has
+no standalone helix operation. Surface and circle axes, angle starts,
+endpoint limits, radius changes, and round-up flags retain native forms.
 
 ## Sheet-metal controls
 
@@ -1009,3 +1063,38 @@ refuses a hem with no `hemAlignment` or another value as a native form.
 `oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
 negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
 from `oppositeExtrudeDirection`, as for an extrude.
+
+`sheetMetalCornerBreak` selects corners with `entities`. `allowEdgeOverflow`
+must be false; `keepEdges` is then inactive. `blendType = FILLET` with
+`crossSection = CIRCULAR`, `blendControlType = RADIUS`, and `isAsymmetric`
+false breaks each corner with a round of `radius`. `blendType = CHAMFER` with
+`chamferType = EQUAL_OFFSETS` and `chamferMethod = FACE_OFFSET` cuts each
+corner with equal legs of `width`. The parameters of the other blend form are
+inactive. The decoder refuses conic or curvature sections, width control,
+asymmetric rounds, edge overflow, `TWO_OFFSETS`, `OFFSET_ANGLE`, and
+`APEX_RANGE` as native forms.
+
+`sheetMetalUnfold` with `unfoldAll = true` flattens every bend about the face
+that `holdEntity` selects. The IR unfold has no part field, so `partToUnfold`
+stays a native option and is reported as not projected. The decoder refuses
+`unfoldAll = false`, an absent `unfoldAll`, and an empty `holdEntity`, because
+no stored parameter names the bends or the fixed face.
+
+`sheetMetalRefold` folds back the bends that `toRefold` selects. The decoder
+refuses an empty selection.
+
+### Versioned hole rows
+
+A hole uses SIMPLE, C_BORE or C_SINK and a BLIND, THROUGH or THROUGH_ALL
+end. V2 rows use the V2 suffix on style, end style, diameter, counterbore,
+countersink, depth and drill-tip controls. An explicit V2 row takes precedence
+over the corresponding legacy row. Depth-to-tip selects the drill tip as the
+depth reference. The other depth reference is the drill shoulder.
+
+A resolved tapped table stores its standard, size and pitch. The dimension rows
+store tap drill diameter, major diameter and tapped depth. The isTappedThrough
+control selects a full thread in a through hole. The standardTappedOrClearance
+or isoHoleTableEx parameter carries the resolved table entry.
+
+A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row retains the
+operation as unresolved with hole.version-unsupported.
