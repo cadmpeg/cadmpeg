@@ -91,6 +91,32 @@ fn a_folder_without_a_header_string_selects_a_60_byte_tail_before_a_name_object(
     assert_eq!(walk.tops, 2);
 }
 
+/// A `moFavoriteFolder_c` or `moMaterialFolder_c` with no tail: the next
+/// object's pointer follows the folder's name block at once, as in files of
+/// `swVersion` 9000.
+#[test]
+fn a_folder_with_no_tail_walks_on_to_the_next_object() {
+    for folder in ["moFavoriteFolder_c", "moMaterialFolder_c"] {
+        folder_with_no_tail_walks_on(folder);
+    }
+}
+
+fn folder_with_no_tail_walks_on(folder: &str) {
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(folder.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(folder.as_bytes());
+    let mut named = named_feature_object(false, false);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend([0x01, 0x80]);
+    object.extend(name_body());
+    let walk = walk_version(&stream(2, &object), 9000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+    assert_eq!(classes, [folder, NODE_NAME, NODE_NAME]);
+}
+
 #[test]
 fn a_named_object_reaches_the_end_of_the_stream() {
     let mut object = vec![0x01, 0x80];
@@ -1907,6 +1933,8 @@ fn a_context_component_from_11000_refuses_a_word_other_than_four_and_five() {
     let bytes = old_context_component(71);
     assert!(!read_context_component(&bytes, 17_000).0);
 }
+
+mod trailer;
 
 #[test]
 fn pattern_seeds_name_map_indices_through_positions() {

@@ -59,6 +59,10 @@ pub(super) struct Steps {
     /// Its first change steps from the head into the head state with the
     /// unnamed bodies of the head.
     pub(super) unnamed: bool,
+    /// The change at which the evaluations stop, where the walk shows it:
+    /// a step that fails or that the stop check stops at, or the first
+    /// target that is not read.
+    pub(super) stops_at: Option<usize>,
 }
 
 /// The records of a target that a step reads.
@@ -66,6 +70,26 @@ enum Held {
     Empty,
     Head,
     State(Box<StateRecords>),
+    /// The records of a state with this sequence number, which the walk
+    /// took to build the records of the next target from them.
+    Released(u64),
+}
+
+/// Whether the evaluations stop at or before the step that changes by
+/// `change` into a target whose state leaves `source`, from what the
+/// steps before it carry.
+pub(super) trait StepStop {
+    fn stops(&mut self, change: &StateDelta, source: &Source) -> bool;
+}
+
+/// What a stepper knows of where the evaluations stop.
+enum Stopping<'c> {
+    /// It checks no step.
+    Unchecked,
+    /// It checks each step.
+    Checked(Box<dyn StepStop + 'c>),
+    /// The evaluations stop at or before the last step.
+    Stopped,
 }
 
 /// Steps one history along `targets` as the walk hands it the head and
@@ -102,6 +126,10 @@ pub(super) struct Stepper<'c> {
     pending: BTreeMap<Want, Result<StateRecords, String>>,
     first: Target,
     changes: Vec<Change>,
+    stop: Stopping<'c>,
+    /// The records of the released target, for the step over all records.
+    #[cfg(test)]
+    released: Option<Topology>,
 }
 
 impl Sink for Stepper<'_> {
@@ -113,12 +141,19 @@ impl Sink for Stepper<'_> {
 
     fn head(&mut self, records: Topology, sequence: u64) {
         self.head_sequence = sequence;
-        self.differs =
-            super::ids(&records, None) != super::ids(self.current.records, Some(self.space));
+        self.differs = !super::ids(&records)
+            .into_iter()
+            .eq(self.current.ids_in(self.space));
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
         self.head_records = records;
+    }
+
+    /// No later state is used: the evaluations stop at or before the last
+    /// step, or the last step reaches the last target.
+    fn done(&self) -> bool {
+        self.stopped() || self.changes.len() + 1 >= self.targets.len()
     }
 
     /// Takes the state `want`, or why it is not read, and steps into each
@@ -131,6 +166,47 @@ impl Sink for Stepper<'_> {
         if self.uses.contains_key(want) {
             self.pending.insert(want.clone(), records);
             self.advance();
+        }
+    }
+
+    /// Releases the records of the target that the last step reaches,
+    /// where `want` is the next target and no later target is that state.
+    fn release(&mut self, want: &Want) -> Option<StateRecords> {
+        if matches!(self.changes.last(), Some(Change::Failed(_)))
+            || self.targets.first().and_then(Option::as_ref) == Some(want)
+            || self
+                .targets
+                .get(self.changes.len() + 1)
+                .and_then(Option::as_ref)
+                != Some(want)
+        {
+            return None;
+        }
+        let (Some(previous), Held::State(state)) = &self.previous else {
+            return None;
+        };
+        if self.uses.get(previous).is_some_and(|uses| *uses > 0) {
+            return None;
+        }
+        let sequence = state.sequence;
+        let Held::State(state) = std::mem::replace(&mut self.previous.1, Held::Released(sequence))
+        else {
+            return None;
+        };
+        #[cfg(test)]
+        {
+            self.released = Some(state.records.clone());
+        }
+        Some(*state)
+    }
+
+    fn restore(&mut self, records: StateRecords) {
+        if matches!(self.previous.1, Held::Released(sequence) if sequence == records.sequence) {
+            self.previous.1 = Held::State(Box::new(records));
+            #[cfg(test)]
+            {
+                self.released = None;
+            }
         }
     }
 }
@@ -170,7 +246,21 @@ impl<'c> Stepper<'c> {
             pending: BTreeMap::new(),
             first: Target::default(),
             changes: Vec::new(),
+            stop: Stopping::Unchecked,
+            #[cfg(test)]
+            released: None,
         }
+    }
+
+    /// The evaluations stop at or before the last step.
+    fn stopped(&self) -> bool {
+        matches!(self.stop, Stopping::Stopped)
+            || matches!(self.changes.last(), Some(Change::Failed(_)))
+    }
+
+    /// Takes no step after one that `stop` says the evaluations stop at.
+    pub(super) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
+        self.stop = Stopping::Checked(stop);
     }
 
     /// Whether the record ids of the head differ from those of the
@@ -192,7 +282,13 @@ impl<'c> Stepper<'c> {
             self.settled = true;
             self.advance();
         }
+        let stops_at = if self.stopped() {
+            self.changes.len().checked_sub(1)
+        } else {
+            Some(self.changes.len()).filter(|read| read + 1 < self.targets.len())
+        };
         Steps {
+            stops_at,
             unnamed: self
                 .targets
                 .get(1)
@@ -209,11 +305,11 @@ impl<'c> Stepper<'c> {
             .and_then(Option::as_ref)
             .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
-            if matches!(self.changes.last(), Some(Change::Failed(_))) {
+            if self.stopped() {
                 return;
             }
             let target = target.clone();
-            let next = match &target {
+            let mut next = match &target {
                 None => Held::Empty,
                 Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     if self.unnamed {
@@ -236,6 +332,27 @@ impl<'c> Stepper<'c> {
                     Some(Ok(records)) => Held::State(Box::new(records)),
                 },
             };
+            let prior = match (&self.previous.1, &mut next) {
+                (Held::Released(sequence), Held::State(state)) => {
+                    match (state.prior.take(), &mut state.dirty) {
+                        (Some(prior), Some(dirty)) if dirty.prior == *sequence => {
+                            rebase(&mut dirty.arenas, &prior);
+                            Some(prior)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if matches!(self.previous.1, Held::Released(_)) && prior.is_none() {
+                self.changes.push(Change::Failed(
+                    "the records of the state stepped from are not held".to_owned(),
+                ));
+                return;
+            }
+            let before = prior
+                .as_ref()
+                .unwrap_or_else(|| self.records(&self.previous.1));
             let mut delta = StateDelta::default();
             let dirty = self.dirty(&self.previous.1, &next);
             let revisions = RevisionDiff::between(
@@ -254,7 +371,7 @@ impl<'c> Stepper<'c> {
                 .map_err(Clone::clone)
                 .and_then(|revisions| {
                     step_with_revisions(
-                        self.records(&self.previous.1),
+                        before,
                         self.records(&next),
                         Geometry {
                             head: &self.head_records,
@@ -274,7 +391,10 @@ impl<'c> Stepper<'c> {
                     .map_err(Clone::clone)
                     .and_then(|revisions| {
                         step_with_revisions(
-                            self.records(&self.previous.1),
+                            self.released
+                                .as_ref()
+                                .filter(|_| prior.is_some())
+                                .unwrap_or_else(|| self.records(&self.previous.1)),
                             self.records(&next),
                             Geometry {
                                 head: &self.head_records,
@@ -302,6 +422,21 @@ impl<'c> Stepper<'c> {
                 }
                 Err(reason) => Change::Failed(reason),
             };
+            if let (
+                Stopping::Checked(stop),
+                Change::Stepped(
+                    delta,
+                    Target {
+                        source: Some(source),
+                        ..
+                    },
+                ),
+            ) = (&mut self.stop, &change)
+            {
+                if stop.stops(delta, source) {
+                    self.stop = Stopping::Stopped;
+                }
+            }
             self.changes.push(change);
             let (left, records) = std::mem::replace(&mut self.previous, (target, next));
             if let (Some(want), Held::State(records)) = (left, records) {
@@ -342,6 +477,7 @@ impl<'c> Stepper<'c> {
             Held::Empty => None,
             Held::Head => Some(self.head_sequence),
             Held::State(state) => Some(state.sequence),
+            Held::Released(sequence) => Some(*sequence),
         }
     }
 
@@ -374,7 +510,7 @@ impl<'c> Stepper<'c> {
 
     fn records<'h>(&'h self, held: &'h Held) -> &'h Topology {
         match held {
-            Held::Empty => &self.empty,
+            Held::Empty | Held::Released(_) => &self.empty,
             Held::Head => &self.head_records,
             Held::State(state) => &state.records,
         }
@@ -445,7 +581,22 @@ macro_rules! versions {
                         firsts.$field.entry(record.record_identity()).or_insert(at);
                     }
                 )*
-                Self { records, firsts }
+                Self {
+                    records,
+                    firsts,
+                    sorted: std::cell::OnceCell::new(),
+                }
+            }
+
+            /// The ids of its records, sorted, each once.
+            fn sorted(&self) -> &[&'c str] {
+                self.sorted.get_or_init(|| {
+                    let mut ids = Vec::new();
+                    $(ids.extend(self.firsts.$field.keys().copied());)*
+                    ids.sort_unstable();
+                    ids.dedup();
+                    ids
+                })
             }
         }
     };
@@ -457,6 +608,18 @@ topology_arenas!(versions);
 pub(super) struct Current<'c> {
     pub(super) records: &'c Topology,
     firsts: Firsts<'c>,
+    sorted: std::cell::OnceCell<Vec<&'c str>>,
+}
+
+impl<'c> Current<'c> {
+    /// The ids of its records that start with `space`, sorted, each once.
+    fn ids_in<'s>(&'s self, space: &'s str) -> impl Iterator<Item = &'c str> + 's {
+        let sorted = self.sorted();
+        sorted[sorted.partition_point(|id| *id < space)..]
+            .iter()
+            .take_while(move |id| id.starts_with(space))
+            .copied()
+    }
 }
 
 /// The version of `record` that a delta states: the current geometry's
@@ -526,6 +689,18 @@ fn revised<'p, R: ArenaRecord>(
     Cow::Owned(positions)
 }
 
+/// Sets the candidates `there` of `arenas` to each record of `prior`, the
+/// records of the state stepped from that the state stepped into does not
+/// take.
+fn rebase(arenas: &mut DirtyArenas, prior: &Topology) {
+    macro_rules! rebase {
+        ($($field:ident $arm:ident),*) => {$(
+            arenas.$field.there = (0..prior.$field.len()).collect();
+        )*};
+    }
+    topology_arenas!(rebase);
+}
+
 /// The candidate positions of the states stepped from and into.
 fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
     if after_here {
@@ -540,7 +715,9 @@ fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
 /// and the removal of each record of `before` that `after` does not hold. A
 /// record that the blob's head holds as it is takes the current geometry's
 /// version. Where `dirty` names the records that may differ, only those and
-/// the records of the slots whose revision changed are compared. The error names a procedural construction of the change whose
+/// the records of `after` whose slot revision changed are compared: a record
+/// of `before` that is no candidate has an equal record with its id in
+/// `after`. The error names a procedural construction of the change whose
 /// owner `after` does not state.
 pub(super) fn step_with_revisions(
     before: &Topology,
@@ -558,7 +735,7 @@ pub(super) fn step_with_revisions(
                 Some(dirty) => {
                     let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
                     (
-                        Some(revised(&before.$field, from, &revisions.changed)),
+                        Some(Cow::Borrowed(from)),
                         Some(revised(&after.$field, into, &revisions.changed)),
                     )
                 }

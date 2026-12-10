@@ -92,6 +92,10 @@ impl Spline {
         [self.knots[self.degree], self.knots[self.poles.len()]]
     }
 
+    pub(super) fn knots(&self) -> &[f64] {
+        &self.knots
+    }
+
     pub(super) fn points(&self) -> Vec<Point3> {
         self.poles
             .iter()
@@ -274,8 +278,22 @@ impl Spline {
         self
     }
 
+    /// The spline moved by `shift` in its first two coordinates.
+    pub(super) fn shifted(&self, shift: [f64; 2]) -> Self {
+        Self {
+            degree: self.degree,
+            knots: self.knots.clone(),
+            poles: self
+                .poles
+                .iter()
+                .map(|[x, y, z, w]| [x + shift[0] * w, y + shift[1] * w, *z, *w])
+                .collect(),
+            rational: self.rational,
+        }
+    }
+
     /// The spline traversed backward over the same domain.
-    fn reversed(&self) -> Self {
+    pub(super) fn reversed(&self) -> Self {
         let [lo, hi] = self.domain();
         Self {
             degree: self.degree,
@@ -302,7 +320,7 @@ impl Spline {
         }
         let period = end - start;
         if period.partial_cmp(&0.0) != Some(Ordering::Greater)
-            || hi - lo > period * (1.0 + DOMAIN_END_SLACK)
+            || exceeds_one_period(hi - lo, period)
         {
             return Err(format!(
                 "the range [{lo}, {hi}] exceeds one period of the periodic curve"
@@ -339,6 +357,12 @@ pub(super) fn clamped_curve(curve: &NurbsCurve, range: [f64; 2]) -> Result<Nurbs
         .into_curve()
 }
 
+/// Whether a parameter width is more than one `period`, beyond the slack of
+/// a domain end: the bound of every written periodic patch and trim.
+pub(super) fn exceeds_one_period(width: f64, period: f64) -> bool {
+    width > period * (1.0 + DOMAIN_END_SLACK)
+}
+
 /// One trigonometric or hyperbolic axis written as rational quadratic arcs:
 /// the poles of `(cos t, sin t)` (or `(cosh t, sinh t)`) over `[lo, hi]`,
 /// with knots at the parameter values that begin and end each arc.
@@ -367,7 +391,7 @@ impl ArcAxis {
         if !(width > 0.0 && width.is_finite()) {
             return Err(format!("the parameter range [{lo}, {hi}] is empty"));
         }
-        if !hyperbolic && width > std::f64::consts::TAU * (1.0 + DOMAIN_END_SLACK) {
+        if !hyperbolic && exceeds_one_period(width, std::f64::consts::TAU) {
             return Err(format!(
                 "the angular range [{lo}, {hi}] exceeds one revolution"
             ));

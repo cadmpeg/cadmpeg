@@ -52,6 +52,48 @@ mod surface;
 
 use picks::{pick, selection};
 
+/// The side assumption a one-side split makes, or `None` when the split
+/// keeps both sides.
+pub(super) fn split_side_assumed(source: &Source<'_>) -> Option<&'static str> {
+    let one_side = crate::reader::features::parameter(source.record, "keepBothSides").is_ok()
+        && source.peek_flag("keepBothSides").is_ok_and(|both| !both);
+    if !one_side {
+        return None;
+    }
+    Some(
+        if crate::reader::features::parameter(source.record, "keepFront").is_err() {
+            "an absent keepFront is read as false; the front side is read as the side the tool's oriented normal points to"
+        } else {
+            "the front side is read as the side the tool's oriented normal points to"
+        },
+    )
+}
+
+pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_>) -> Vec<String> {
+    if source.peek_tag("splitType") != Some("PART") || source.peek_flag("keepTools").unwrap_or(true)
+    {
+        return Vec::new();
+    }
+    let Ok(parameter) = features::parameter(source.record, "tool") else {
+        return Vec::new();
+    };
+    crate::reader::rows(parameter, "queries")
+        .unwrap_or_default()
+        .iter()
+        .filter(|query| matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE")))
+        .filter(|query| {
+            !matches!(
+                query["entityType"].as_str(),
+                Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+            )
+        })
+        .flat_map(|query| query["deterministicIds"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|id| !context.states_sketch(id))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A full turn within this many radians is a full revolve.
 const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
@@ -77,6 +119,12 @@ pub(super) struct Context<'c, 'a> {
 }
 
 impl Context<'_, '_> {
+    /// Whether a stored deterministic id names a sketch the design states.
+    pub(super) fn states_sketch(&self, native: &str) -> bool {
+        self.sketches
+            .contains(crate::reader::id("sketch", native).as_str())
+    }
+
     fn state(&self, source: &Source<'_>) -> Option<Rc<InputState>> {
         self.topology.input_state(source.ordinal, source.record)
     }
@@ -187,12 +235,15 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
+/// A reading the decoder applies, and the loss code that names it.
+pub(super) type Assumption = (OnshapeLossCode, &'static str);
+
 /// The design operation of `source` and the assumption it states, or the
 /// operation it falls back to.
 pub(super) fn project<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
-) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
     let mut projected = read(source, context);
     if let Read::Frozen(snapshot) = &source.read {
         let operation = match &mut projected {
@@ -229,7 +280,7 @@ fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
 fn read<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
-) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -282,13 +333,33 @@ fn read<'a>(
                 Some(planes::project(source, context))
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
-            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
-            Some("fillet") => Some(dressup::fillet(source, context)),
+            Some("fillet") => {
+                return dressup::fillet(source, context)
+                    .map(|(operation, filled)| {
+                        (
+                            operation,
+                            filled.then_some((
+                                OnshapeLossCode::FilletEndRadiusAssumed,
+                                dressup::FILLET_END,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("chamfer") => {
                 return dressup::chamfer(source, context)
-                    .map(|(operation, sided)| (operation, sided.then_some(dressup::CHAMFER_SIDE)))
+                    .map(|(operation, sided)| {
+                        (
+                            operation,
+                            sided.then_some((
+                                OnshapeLossCode::ChamferSideAssumed,
+                                dressup::CHAMFER_SIDE,
+                            )),
+                        )
+                    })
                     .map_err(|refusal| unresolved(source, refusal));
             }
             Some("hole") => Some(dressup::hole(source, context)),
@@ -395,6 +466,8 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
+    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+        OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {
@@ -1047,7 +1120,7 @@ fn offset_plane(
         }),
         link: None,
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings: planes::display_settings(source),
     })
 }
 

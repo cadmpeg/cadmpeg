@@ -157,6 +157,7 @@ use super::topology::{
     loop_chain, region_chain, ring_coedges, shell_chain, shell_faces, subshell_ancestor_shells,
 };
 use super::{id, inherited_attribute_target, AsmBrep, Carriers, Reachable, WireShellTopology};
+use super::{FastMap, FastSet};
 const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
@@ -5109,7 +5110,7 @@ pub fn emit_containers(
     } = wire;
     let attribute_color = |entity: &Record| attribute_chain_color(entity, by_index);
     let attribute_name = |entity: &Record| retained_attribute_name(ctx, entity, by_index);
-    let mut emitted_shells = HashSet::new();
+    let mut emitted_shells = FastSet::default();
     let subshell_shells = subshell_ancestor_shells(records, by_index)?;
 
     for r in records.iter().filter(|record| record.head() == "shell") {
@@ -5283,7 +5284,7 @@ pub fn emit_attributes(
         ..
     } = reach;
     let mut emitted_attributes = HashSet::new();
-    let mut attribute_targets = HashMap::new();
+    let mut attribute_targets = FastMap::default();
     for record in records {
         out.mark(super::units::Pass::Attributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
@@ -5437,18 +5438,18 @@ pub(super) fn count_other_records(
         ..
     } = reach;
     // Count remaining record kinds we neither emitted nor preserved.
-    let kept_transforms: HashSet<i64> = records
+    let kept_transforms: FastSet<i64> = records
         .iter()
         .filter(|record| record.head() == "body")
         .filter_map(|record| record.ref_at(5))
-        .collect::<std::collections::HashSet<_>>();
-    let pcurve_intcurves: HashSet<i64> = records
+        .collect();
+    let pcurve_intcurves: FastSet<i64> = records
         .iter()
         .filter(|record| {
             i64::try_from(record.index).is_ok_and(|index| kept_pcurves.contains(&index))
         })
         .filter_map(|record| record.ref_at(4))
-        .collect::<std::collections::HashSet<_>>();
+        .collect();
     for r in records {
         let i = i64::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")

@@ -62,6 +62,8 @@ const CYLINDER_FILLET: &[u8] = include_bytes!("../../../corpus/alibre/cylinder_f
 const P04D: &[u8] = include_bytes!("../../../corpus/alibre/P04d.AD_PRT");
 const P04E: &[u8] = include_bytes!("../../../corpus/alibre/P04e.AD_PRT");
 const LOFT: &[u8] = include_bytes!("../../../corpus/alibre/loft.AD_PRT");
+const P10A: &[u8] = include_bytes!("../../../corpus/alibre/P10a.AD_PRT");
+const P10B: &[u8] = include_bytes!("../../../corpus/alibre/P10b.AD_PRT");
 const SMP_BOX: &[u8] = include_bytes!("../../../corpus/alibre/smp_box.AD_SMP");
 const T01A: &[u8] = include_bytes!("../../../corpus/alibre/T01a.AD_PRT");
 const T02A: &[u8] = include_bytes!("../../../corpus/alibre/T02a.AD_PRT");
@@ -84,6 +86,8 @@ pub(crate) fn specimens() -> [(&'static str, &'static [u8]); 18] {
         ("loft", LOFT),
         ("P04d", P04D),
         ("P04e", P04E),
+        ("P10a", P10A),
+        ("P10b", P10B),
         ("smp_box", SMP_BOX),
         ("T01a", T01A),
         ("T02a", T02A),

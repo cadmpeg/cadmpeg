@@ -1,10 +1,10 @@
 use super::{
-    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end, cutlist,
-    declared_class_start, dimtol, display_object_at, displaydim, drafted_block_behind, favhandle,
-    featdimhandle, feature, fromendspec, histitem, is_turn_block, long_head_zeros,
-    named_object_has_id, named_object_start, next_display_object, next_named_object, ppdd,
-    scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder, turn_block_after_zeros,
-    weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end,
+    block_after_zero_word, cutlist, declared_class_start, dimtol, display_object_at, displaydim,
+    drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem, is_turn_block,
+    long_head_zeros, named_object_has_id, named_object_start, next_display_object,
+    next_named_object, nonefolder, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind,
+    solidfolder, turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::Stop;
@@ -1815,4 +1815,97 @@ mod bounding_box_bodies;
 mod header_forms;
 mod profile_instance;
 
+/// A `moDetailFolder_c` with an empty block whose 64-byte tail is followed by `tail`, then a
+/// declared `suObList`.
+fn detail_folder_with_tail(tail: &[u8]) -> Vec<u8> {
+    let mut bytes = solid_body_folder_feature();
+    bytes.truncate(bytes.len() - 8);
+    bytes.extend(tail);
+    bytes.extend(LIST);
+    bytes
+}
+
+fn read_detail_folder(bytes: &[u8]) -> Result<usize, String> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    nonefolder(&mut reader, "moDetailFolder_c")
+        .map(|_| reader.p)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_detail_folder_reads_the_u16_one_before_the_object_it_holds() {
+    let bytes = detail_folder_with_tail(&[1, 0]);
+    assert_eq!(read_detail_folder(&bytes), Ok(bytes.len() - LIST.len()));
+}
+
+#[test]
+fn a_detail_folder_with_the_block_u32_and_folder_u32_keeps_its_form() {
+    let mut tail = 1u32.to_le_bytes().to_vec();
+    tail.extend(0u32.to_le_bytes());
+    let bytes = detail_folder_with_tail(&tail);
+    assert_eq!(read_detail_folder(&bytes), Ok(bytes.len() - LIST.len()));
+}
+
+#[test]
+fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
+    let bytes = detail_folder_with_tail(&[2, 0]);
+    assert!(read_detail_folder(&bytes).is_err());
+}
+
 mod pattern;
+
+#[test]
+fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_an_object() {
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend(0x204_u32.to_le_bytes());
+    let flag_end = bytes.len();
+    bytes.extend([0; 54]);
+    bytes.extend(flange_display());
+    assert_eq!(
+        favourite_handle_end_in(&bytes, 20000, false),
+        Ok(flag_end + 54)
+    );
+    // The same bytes in a file of an earlier version are not the later form.
+    assert_ne!(
+        favourite_handle_end_in(&bytes, 19000, false),
+        Ok(flag_end + 54)
+    );
+    // Four nonzero bytes in their place are not.
+    let mut other = favourite_handle_head(40);
+    other.extend([0xff, 0xfe, 0xff, 0x00]);
+    other.extend(0x204_u32.to_le_bytes());
+    other.extend([0; 50]);
+    other.extend([1, 2, 3, 4]);
+    other.extend(flange_display());
+    assert_ne!(
+        favourite_handle_end_in(&other, 20000, false),
+        Ok(flag_end + 54)
+    );
+}
+
+fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {
+    let mut bytes = lead.to_vec();
+    let mut block = vec![0_u8; 76];
+    block[4..8].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+    bytes.extend(block);
+    bytes.extend(LIST);
+    bytes
+}
+
+#[test]
+fn an_extrusion_block_can_follow_four_zero_bytes() {
+    let zeros = extrusion_block([0; 4]);
+    assert!(with_reader(&zeros, block_after_zero_word));
+    // Polarity control: four nonzero bytes in front of the block are not the later form.
+    let nonzero = extrusion_block([1, 2, 3, 4]);
+    assert!(!with_reader(&nonzero, block_after_zero_word));
+    // The block at the reader itself is the ordinary form.
+    let mut plain = extrusion_block([0; 4]);
+    plain.drain(..4);
+    plain.extend([0; 8]);
+    assert!(!with_reader(&plain, block_after_zero_word));
+}

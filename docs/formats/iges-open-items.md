@@ -105,14 +105,6 @@ from a conformant file.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
-### DIS-01. Unprojected display data
-
-**Question.** Which display data has no neutral projection, and what disposition applies to it?
-
-**Known.** The decoder charges `iges/presentation.display-data-not-projected` for an invalid Type 116 display symbol pointer, for incomplete or non-finite Type 125 flash shape parameters, and for a Type 125 Form 0 record with no defining entity pointer (`geometry.rs:1812,1918,1926`).
-
-**Need.** Producer display data variants must establish the projection for each valid form and the disposition for each defect.
-
 ### BNA-01. Conflicting body names
 
 **Question.** Which name applies when one body owner has conflicting valid Type 406 Form 15 names?
@@ -171,6 +163,14 @@ from a conformant file.
 
 **Need.** Body presentation variants must establish the encoding for each case or the refusal condition.
 
+### NUR-02. Type 128 closure flags that the boundary controls do not decide
+
+**Question.** What closure flag must the writer state for a Type 128 entity whose boundary curves the decoder's control comparison cannot decide?
+
+**Known.** The writer states `PROP1` and `PROP2` with the decoder rule `surface_boundary_is_closed` (`entities/surfaces.rs`). That rule gives no decision where it cannot form exact homogeneous Bezier controls of both boundary curves over the same spans: for example, where a normalized boundary control has no finite nonzero homogeneous form, where the boundary extraction runs out of evaluation work, or where the stated range or resolution is not usable. The writer then evaluates the two boundary curves at both ends and the midpoint of the other range. It states the surface open if the two points of one sample lie farther apart than the Global minimum resolution, and closed if the points of each sample lie within it (`writer.spline-claim-sampled`). Where no sample parts and a sample has no evaluated finite point, the writer states the periodic flag of that direction (`writer.spline-claim-assumed`). Three meeting samples do not prove that the boundaries coincide (`undecided_closure`, `writer.rs`).
+
+**Need.** An exact comparison that admits these controls, or a decision that the flag of such a surface is informational, must replace the sampled rule.
+
 ### ENC-01. Encode golden target coverage
 
 **Question.** What pins writer output for targets other than IGES 5.3?
@@ -178,3 +178,11 @@ from a conformant file.
 **Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:81-90`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
+
+### FLS-01. Flash target plane
+
+**Question.** Which placement of a Type 125 Form 0 target counts as lying in the flash definition plane?
+
+**Known.** IGES 5.3 §4.22 states that the defining entity is a closed area in the definition space of the flash. `iges.md` states the closure test per target type. The decoder does not compare the target's Z values or its Directory transformation with the `ZT=0` plane of the reference point.
+
+**Need.** A statement of the plane test, with the tolerance, must establish whether a closed target outside `ZT=0` charges `iges/presentation.display-data-not-projected`.

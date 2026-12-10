@@ -9,13 +9,15 @@ use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::identity::Located;
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
-    DesignOperandOwner,
+    DesignOperandGroup, DesignOperandOwner,
 };
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 use cadmpeg_core::serde_erase::json;
 
 fn located<T>(value: T) -> Located<T> {
@@ -165,6 +167,122 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(held.targets, Some(Targets::unread(Anchor::Input)));
 }
 
+/// The Design type table of the stream.
+const META: &str = "f3d:Design/MetaStream.dat";
+
+/// A hole at a point on a plane: its carrier input names a selection of the
+/// `identity` with the `secondary` identity, beside the `others` scopes and
+/// the type-table `rows`.
+fn plane_point_document(
+    identity: u64,
+    secondary: Option<u64>,
+    others: impl IntoIterator<Item = DesignParameterScope>,
+    rows: impl IntoIterator<Item = crate::records::entity_header::SegmentType>,
+) -> Document {
+    let mut selection = cadmpeg_core::json!({
+        "record_index": 80, "byte_offset": 0, "class_tag": "333",
+        "asset_id": "53aa8ab4-194a-434b-bd52-8c6d761dc147", "asset_id_offset": 0,
+        "context_id": "8e685642-4d68-4909-96d0-0dd4437491b6", "context_id_offset": 0,
+        "identity_record_index": 83, "identity_record_offset": 0,
+        "primary_identity": identity, "primary_identity_offset": 0,
+        "next_record_index": 84, "next_byte_offset": 0
+    });
+    if let Some(secondary) = secondary {
+        selection["secondary_identity"] = secondary.into();
+        selection["secondary_identity_offset"] = 0.into();
+    }
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [0.0, 0.0, 0.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 14, "reference_type_offset": 7,
+            "input_record_indices": [80], "input_record_offsets": [9],
+            "plane_selection": selection,
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 12
+            }]
+        }))
+        .unwrap(),
+    );
+    let mut document = Document::new(std::iter::once(scope).chain(others).collect::<Vec<_>>());
+    document.records.design_types =
+        crate::test_support::origin_types::origin_design_types(META, 40);
+    document.records.design_types.extend(rows);
+    document
+        .records
+        .design_types
+        .push(crate::test_support::origin_types::component_row(META, [1]));
+    document
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+}
+
+#[test]
+fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names() {
+    use crate::design_v11::body::tests::{datum, picks, work_plane};
+    use crate::test_support::origin_types::{other_type_row, plane_row};
+    let stated = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert_eq!(
+        picks(hole(&stated).start.as_ref().unwrap())[0].target,
+        datum(&work_plane(73))
+    );
+    let origin = plane_point_document(43, None, [work_plane(44)], []).stated();
+    assert!(origin.complete(), "{:?}", origin.losses);
+    assert_eq!(
+        picks(hole(&origin).start.as_ref().unwrap())[0].target,
+        cadmpeg_ir::design::selection::PickTarget::Principal {
+            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
+            container: None,
+        }
+    );
+    let cases: [fn() -> Document; 8] = [
+        || plane_point_document(72, Some(5), [work_plane(73)], [plane_row(META, 72)]),
+        || plane_point_document(43, Some(5), [work_plane(44)], []),
+        || plane_point_document(40, None, [work_plane(41)], []),
+        || {
+            let mut two_components = plane_point_document(43, None, [work_plane(44)], []);
+            two_components
+                .records
+                .design_types
+                .push(crate::test_support::origin_types::component_row(META, [2]));
+            two_components
+        },
+        || {
+            plane_point_document(
+                72,
+                None,
+                [work_plane(73)],
+                [plane_row(META, 72), other_type_row(META, 72)],
+            )
+        },
+        || plane_point_document(72, None, [work_plane(73)], [other_type_row(META, 72)]),
+        || plane_point_document(72, None, [work_plane(74)], [plane_row(META, 72)]),
+        || {
+            plane_point_document(
+                72,
+                None,
+                [scope_at(DesignFeatureKind::Extrude, 73)],
+                [plane_row(META, 72)],
+            )
+        },
+    ];
+    for case in cases {
+        assert!(case().stated().lost("the start face"));
+    }
+    let mut faced = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]);
+    faced.records.design_face_operands.push(face());
+    assert_eq!(names(hole(&faced.stated()).start.as_ref().unwrap()), [70]);
+}
+
 #[test]
 fn a_hole_without_its_direction_control_keeps_the_axis_under_the_mark() {
     let stated = document(DesignHoleExtent {
@@ -245,6 +363,75 @@ fn a_clearance_hole_states_its_standard_and_a_tapped_one_marks_its_thread() {
     .stated();
     assert!(stated.marked && stated.lost("the thread"));
     assert_eq!(hole(&stated).standard, None);
+}
+
+#[test]
+fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
+    let names = [
+        cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
+        cadmpeg_ir::codec_name!("f3d:external"),
+    ];
+    let options = |stated: &Stated| {
+        names
+            .each_ref()
+            .map(|name| hole(stated).native_options.contains_key(name))
+    };
+    let m4 = || hole_thread(0.41095, 0.3645, 0.3332);
+    let internal = tapped(HOLE_TAP_TAPPED, Some(m4()));
+    assert!(hole(&internal).thread.is_some());
+    assert_eq!(options(&internal), [false, false]);
+    assert!(!internal.native("f3d:hole_tap_type") && !internal.native("f3d:external"));
+
+    let mut external = m4();
+    external.extended.as_mut().unwrap().external = true;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPPED, Some(external))),
+        [false, true]
+    );
+
+    let mut unread_side = m4();
+    unread_side.extended = None;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPPED, Some(unread_side))),
+        [false, false]
+    );
+
+    assert_eq!(options(&tapped(HOLE_TAP_TAPPED, None)), [true, false]);
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(m4()))),
+        [true, false]
+    );
+    assert_eq!(options(&tapped(HOLE_TAP_CLEARANCE, None)), [false, false]);
+    for tap in [HOLE_TAP_SIMPLE, HOLE_TAP_CLEARANCE, 4] {
+        assert_eq!(options(&tapped(tap, Some(m4()))), [true, false], "{tap}");
+    }
+
+    let mut external = m4();
+    external.extended.as_mut().unwrap().external = true;
+    assert_eq!(
+        options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(external))),
+        [true, true]
+    );
+
+    let threaded = |word: Option<u32>, records: &[u32]| {
+        let mut document = document(DesignHoleExtent {
+            leading_word: word.map(located),
+            ..extent()
+        });
+        for &record in records {
+            document.records.design_parameter_scopes.push(scope_at(
+                crate::records::feature::scope::DesignScopePayload::Thread(Some(m4())),
+                record,
+            ));
+        }
+        document.stated()
+    };
+    let unworded = threaded(None, &[40]);
+    assert!(hole(&unworded).thread.is_some());
+    assert_eq!(options(&unworded), [false, false]);
+    let two = threaded(Some(HOLE_TAP_TAPPED), &[40, 50]);
+    assert!(hole(&two).thread.is_none());
+    assert_eq!(options(&two), [true, false]);
 }
 
 #[test]
@@ -350,8 +537,17 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
 }
 
 /// A whole-body recipe operand of the hole at `record`, named by the scope
-/// reference at `ordinal`.
-fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
+/// reference at `ordinal`, whose reference has the candidate and preceding
+/// faces `faces`.
+fn body_recipe(record: u32, ordinal: u32, faces: &[u32]) -> DesignBodyRecipeOperand {
+    body_recipe_with(record, ordinal, &[faces])
+}
+
+/// A whole-body recipe operand of the hole at `record`, named by the scope
+/// reference at `ordinal`, with one reference per entry of `references`, each
+/// with those candidate and preceding faces.
+fn body_recipe_with(record: u32, ordinal: u32, references: &[&[u32]]) -> DesignBodyRecipeOperand {
+    let width = 12 * u64::try_from(references.len()).unwrap();
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
         id: format!("{STREAM}:body-recipe#{record}"),
         scope_record_index: SCOPE,
@@ -365,24 +561,28 @@ fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
             .to_owned()
             .try_into()
             .unwrap(),
-        asset_id_offset: 56,
+        asset_id_offset: 44 + width,
         context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
             .to_owned()
             .try_into()
             .unwrap(),
         context_id_offset: 132,
         selector_tail: None,
-        references: vec![DesignBodyRecipeReference {
-            design_reference: 301,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            preceding_body_slots: vec![1],
-        }],
+        references: references
+            .iter()
+            .zip(0u64..)
+            .map(|(faces, index)| DesignBodyRecipeReference {
+                design_reference: 301 + index,
+                design_reference_offset: 25 + 12 * index,
+                form: 33,
+                form_offset: 33 + 12 * index,
+                candidate_faces: face_ids(faces),
+                preceding_candidate_faces: face_ids(faces),
+                preceding_body_slots: vec![1],
+            })
+            .collect(),
         nested_record_index: u64::from(record + 3),
-        nested_record_index_offset: 38,
+        nested_record_index_offset: 26 + width,
         recipe_id: format!("{STREAM}:recipe#{record}"),
         resolved_face_slot: None,
         resolved_body_state_id: None,
@@ -394,17 +594,26 @@ fn body_recipe(record: u32, ordinal: u32) -> DesignBodyRecipeOperand {
     .unwrap()
 }
 
+/// The B-rep faces with the entity numbers `faces`.
+fn face_ids(faces: &[u32]) -> Vec<FaceId> {
+    faces
+        .iter()
+        .map(|face| FaceId::mint(format!("f3d:brep:entity#{face}")).unwrap())
+        .collect()
+}
+
 /// The extent of a saved-depth control-1 hole with the ordered references
 /// `references`, the direct face operands `faces`, the role-0x5 group 28 with
 /// `members` beside the further groups `groups`, and the whole-body recipe
-/// operand `body`.
+/// operands `bodies`, and whether the hole charges the through-all body-face
+/// assumption.
 fn through_all(
     references: &[u32],
     faces: Vec<DesignFaceOperand>,
     members: &[u32],
     groups: Vec<DesignConstructionOperandGroup>,
-    body: Option<DesignBodyRecipeOperand>,
-) -> Option<Limit<Length>> {
+    bodies: Vec<DesignBodyRecipeOperand>,
+) -> (Option<Limit<Length>>, bool) {
     let scope = crate::design_v11::body::tests::referring(
         hole_scope(DesignHoleExtent {
             extent_control: Some(1),
@@ -419,8 +628,12 @@ fn through_all(
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
     document.records.design_face_operands.extend(faces);
-    document.records.design_body_recipe_operands.extend(body);
-    hole(&document.stated()).extent.clone()
+    document.records.design_body_recipe_operands.extend(bodies);
+    let stated = document.stated();
+    (
+        hole(&stated).extent.clone(),
+        stated.noted(F3dLossCode::HoleThroughAllBodyFaceAssumed),
+    )
 }
 
 #[test]
@@ -436,22 +649,33 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         ]
     };
     let with = |extra: Vec<DesignFaceOperand>| start().into_iter().chain(extra).collect::<Vec<_>>();
-    let native = Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-        "f3d:hole_extent"
-    )));
+    let native = (
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        ))),
+        false,
+    );
+    let through = (Some(Limit::ThroughAll), false);
     let follower = || face_at(33, 10, BoundedFace);
+    let body = || vec![body_recipe(29, 9, &[])];
     assert_eq!(
         through_all(
             &references,
             with(vec![follower()]),
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
-        Some(Limit::ThroughAll)
+        through
     );
     assert_eq!(
-        through_all(&references, with(vec![follower()]), &[29], Vec::new(), None),
+        through_all(
+            &references,
+            with(vec![follower()]),
+            &[29],
+            Vec::new(),
+            Vec::new()
+        ),
         native
     );
     assert_eq!(
@@ -460,7 +684,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![follower()]),
             &[29, 30],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -470,7 +694,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![face_at(33, 10, Face)]),
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -490,13 +714,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         operand_offset: None,
     });
     assert_eq!(
-        through_all(
-            &references,
-            with(vec![named]),
-            &[29],
-            Vec::new(),
-            Some(body_recipe(29, 9))
-        ),
+        through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
         native
     );
     assert_eq!(
@@ -505,7 +723,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![face_at(26, 6, BoundedFace), follower()]),
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -515,7 +733,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             with(vec![follower()]),
             &[29],
             vec![group(7, 27, &[26], DesignOperandRole::ROLE_0X5)],
-            Some(body_recipe(29, 9))
+            body()
         ),
         native
     );
@@ -526,9 +744,240 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
             vec![face_at(33, 4, BoundedFace), face_at(34, 5, BoundedFace)],
             &[29],
             Vec::new(),
-            Some(body_recipe(29, 9))
+            body()
         ),
-        Some(Limit::ThroughAll)
+        through
+    );
+}
+
+/// A support context of the active face slot `slot`.
+fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
+    DesignHistoricalFaceSupportContext {
+        active_face_slot: slot,
+        surface_slot: slot + 1,
+        preceding_face_slots: vec![slot],
+        preceding_face_boundaries: Vec::new(),
+        changed_preceding_face_slots: Vec::new(),
+        preceding_surface: None,
+    }
+}
+
+/// The operand after the role-0x5 body can name faces. Where its candidate
+/// lanes are the face set of the role-0x4 body, the hole is Through All with
+/// the assumption charged; any other face it names keeps the native extent.
+#[test]
+fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
+    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
+    let native = (
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        ))),
+        false,
+    );
+    let assumed = (Some(Limit::ThroughAll), true);
+    let body = [8, 13, 19];
+    let extent = |edit: &dyn Fn(&mut DesignFaceOperand),
+                  members: &[u32],
+                  bodies: Vec<DesignBodyRecipeOperand>| {
+        let mut follower = face_at(33, 10, BoundedFace);
+        follower.candidate_faces = face_ids(&body);
+        follower.unreferenced_candidate_faces = face_ids(&body);
+        follower.preceding_candidate_faces = face_ids(&body);
+        follower.changed_candidate_faces = face_ids(&[13, 19]);
+        follower.historical_support_contexts = body
+            .iter()
+            .map(|&face| support_context(face.into()))
+            .collect();
+        edit(&mut follower);
+        through_all(
+            &references,
+            vec![
+                face_at(22, 2, Face),
+                face_at(23, 3, BoundedFace),
+                face_at(24, 4, BoundedFace),
+                face_at(25, 5, BoundedFace),
+                follower,
+            ],
+            &[29],
+            vec![group(0, 20, members, DesignOperandRole::BODIES_A)],
+            bodies,
+        )
+    };
+    let bodies = || vec![body_recipe(21, 1, &body), body_recipe(29, 9, &body)];
+    assert_eq!(extent(&|_| {}, &[21], bodies()), assumed);
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![body_recipe(21, 1, &body), body_recipe(29, 9, &[1, 2, 3])]
+        ),
+        assumed
+    );
+    assert_eq!(
+        extent(&|_| {}, &[21], vec![body_recipe(29, 9, &body)]),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21, 26],
+            vec![
+                body_recipe(21, 1, &body),
+                body_recipe(26, 6, &body),
+                body_recipe(29, 9, &body)
+            ]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &body)]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![
+                body_recipe_with(21, 1, &[&body, &[]]),
+                body_recipe(29, 9, &body)
+            ]
+        ),
+        native
+    );
+    let mut replaced = body_recipe(21, 1, &body);
+    for reference in replaced.reference_bindings_mut() {
+        *reference.candidate_faces = face_ids(&[8, 19, 40]);
+    }
+    assert_eq!(
+        extent(&|_| {}, &[21], vec![replaced, body_recipe(29, 9, &body)]),
+        assumed
+    );
+    let two_faces = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = face_ids(&[8, 13]);
+        follower.unreferenced_candidate_faces = face_ids(&[8, 13]);
+        follower.preceding_candidate_faces = face_ids(&[8, 13]);
+        follower.changed_candidate_faces = face_ids(&[13]);
+        follower.historical_support_contexts = vec![support_context(8), support_context(13)];
+    };
+    assert_eq!(
+        extent(
+            &two_faces,
+            &[21],
+            vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &[8, 13])]
+        ),
+        assumed
+    );
+    let one_face = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = face_ids(&[8]);
+        follower.unreferenced_candidate_faces = face_ids(&[8]);
+        follower.preceding_candidate_faces = face_ids(&[8]);
+        follower.changed_candidate_faces.clear();
+        follower.historical_support_contexts = vec![support_context(8)];
+    };
+    assert_eq!(
+        extent(
+            &one_face,
+            &[21],
+            vec![body_recipe(21, 1, &[8]), body_recipe(29, 9, &[8])]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|follower| follower.candidate_faces = face_ids(&[8, 8, 13, 19]),
+            &[21],
+            bodies()
+        ),
+        assumed
+    );
+    let unslotted = || {
+        let mut faces = face_ids(&body);
+        faces[0] = FaceId::mint("f3d:brep:entity#top").unwrap();
+        faces
+    };
+    let mut unslotted_body = body_recipe(21, 1, &body);
+    for reference in unslotted_body.reference_bindings_mut() {
+        *reference.preceding_candidate_faces = unslotted();
+    }
+    let unslotted_follower = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = unslotted();
+        follower.unreferenced_candidate_faces = unslotted();
+        follower.preceding_candidate_faces = unslotted();
+        follower.historical_support_contexts.remove(0);
+    };
+    assert_eq!(
+        extent(
+            &unslotted_follower,
+            &[21],
+            vec![unslotted_body, body_recipe(29, 9, &body)]
+        ),
+        native
+    );
+    let refused: [&dyn Fn(&mut DesignFaceOperand); 15] = [
+        &|follower| {
+            follower.candidate_faces = face_ids(&[8, 13, 19, 40]);
+            follower.unreferenced_candidate_faces = face_ids(&[8, 13, 19, 40]);
+        },
+        &|follower| {
+            follower
+                .historical_support_contexts
+                .push(support_context(40));
+        },
+        &|follower| follower.historical_support_contexts[0].preceding_face_slots = vec![40],
+        &|follower| {
+            follower.historical_support_contexts[0].changed_preceding_face_slots = vec![40];
+        },
+        &|follower| follower.preceding_candidate_faces.clear(),
+        &|follower| follower.preceding_candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.first_reference_support_contexts = vec![support_context(8)],
+        &|follower| follower.candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.preceding_candidate_faces = face_ids(&[8, 40]),
+        &|follower| follower.changed_candidate_faces = face_ids(&[40]),
+        &|follower| follower.alternate_selector_candidate_faces = face_ids(&[8]),
+        &|follower| follower.resolved_face_slots = vec![8],
+        &|follower| follower.resolved_active_face = face_ids(&[8]).pop(),
+        &|follower| {
+            follower.group = Some(DesignOperandGroup {
+                group_record_index: 27,
+                group_member_ordinal: 0,
+            });
+        },
+    ];
+    for (case, edit) in refused.iter().enumerate() {
+        assert_eq!(extent(*edit, &[21], bodies()), native, "case {case}");
+    }
+    let unnamed = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces.clear();
+        follower.unreferenced_candidate_faces.clear();
+        follower.preceding_candidate_faces.clear();
+        follower.changed_candidate_faces.clear();
+        follower.historical_support_contexts.clear();
+    };
+    for lane in 0..8 {
+        let edit = |follower: &mut DesignFaceOperand| {
+            unnamed(follower);
+            match lane {
+                0 => follower.candidate_faces = face_ids(&[8]),
+                1 => follower.unreferenced_candidate_faces = face_ids(&[8]),
+                2 => follower.preceding_candidate_faces = face_ids(&[8]),
+                3 => follower.changed_candidate_faces = face_ids(&[8]),
+                4 => follower.historical_support_contexts = vec![support_context(8)],
+                5 => follower.first_reference_support_contexts = vec![support_context(8)],
+                6 => follower.alternate_selector_candidate_faces = face_ids(&[8]),
+                _ => follower.resolved_face_slots = vec![8],
+            }
+        };
+        assert_eq!(extent(&edit, &[21], bodies()), native, "lane {lane}");
+    }
+    assert_eq!(
+        extent(&unnamed, &[21], bodies()),
+        (Some(Limit::ThroughAll), false)
     );
 }
 
@@ -560,39 +1009,39 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert_eq!(hole(&unread).extent, Some(Limit::Unread));
 }
 
+fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
+    let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
+        "form": "standard_extended", "designation_offset": 100,
+        "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+        "profile": "ISO Metric profile", "major_diameter": major,
+        "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+        "extended": {"class": "6H", "external": false, "right_handed": true}
+    }))
+    .unwrap();
+    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+        std::num::NonZeroU32::new(SCOPE).unwrap(),
+    ));
+    thread
+}
+
+fn tapped(tap: u32, thread: Option<DesignThreadConstruction>) -> Stated {
+    let mut document = document(DesignHoleExtent {
+        leading_word: Some(located(tap)),
+        ..extent()
+    });
+    if let Some(thread) = thread {
+        document.records.design_parameter_scopes.push(scope_at(
+            crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+            40,
+        ));
+    }
+    document.stated()
+}
+
 #[test]
 fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
-    let thread = |major: f64, pitch_diameter: f64, minor: f64| {
-        let mut thread: crate::records::feature::thread::DesignThreadConstruction =
-            json::from_value(cadmpeg_core::json!({
-                "form": "standard_extended", "designation_offset": 100,
-                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
-                "profile": "ISO Metric profile", "major_diameter": major,
-                "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
-                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-                "extended": {"class": "6H", "external": false, "right_handed": true}
-            }))
-            .unwrap();
-        thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-            std::num::NonZeroU32::new(SCOPE).unwrap(),
-        ));
-        thread
-    };
-    let tapped =
-        |tap, thread: Option<crate::records::feature::thread::DesignThreadConstruction>| {
-            let mut document = document(DesignHoleExtent {
-                leading_word: Some(located(tap)),
-                ..extent()
-            });
-            if let Some(thread) = thread {
-                document.records.design_parameter_scopes.push(scope_at(
-                    crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
-                    40,
-                ));
-            }
-            document.stated()
-        };
-    let m4 = || Some(thread(0.41095, 0.3645, 0.3332));
+    let m4 = || Some(hole_thread(0.41095, 0.3645, 0.3332));
     let drill = Some(Dimension::Parameter(
         ParameterId::mint("f3d:model:parameter#0").unwrap(),
     ));
@@ -616,7 +1065,10 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
 
     // Centimetre values whose millimetre values exceed the f64 range.
-    let unread_minor = tapped(HOLE_TAP_TAPPED, Some(thread(1.7e308, 1.6e308, 1.5e308)));
+    let unread_minor = tapped(
+        HOLE_TAP_TAPPED,
+        Some(hole_thread(1.7e308, 1.6e308, 1.5e308)),
+    );
     assert!(hole(&unread_minor).thread.is_some() && minor(&unread_minor).is_none());
     assert!(unread_minor.noted(F3dLossCode::HoleTappedDiameterStored));
 
@@ -624,6 +1076,105 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert_eq!(bore(&taper).diameter, drill);
     assert!(!taper.noted(F3dLossCode::HoleTappedDiameterStored));
     assert!(taper.noted(F3dLossCode::HoleTaperTappedBoreCylindrical));
+}
+
+#[test]
+fn a_hole_thread_length_is_its_thread_depth_parameter() {
+    use cadmpeg_ir::design::ops::dressup::ThreadLength;
+    let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+        json::from_value(cadmpeg_core::json!({
+            "form": "standard_extended", "designation_offset": 100,
+            "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+            "profile": "ISO Metric profile", "major_diameter": 0.41095,
+            "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
+            "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+            "extended": {"class": "6H", "external": false, "right_handed": true}
+        }))
+        .unwrap();
+    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+        std::num::NonZeroU32::new(SCOPE).unwrap(),
+    ));
+    let listed = |depth: Option<f64>, list: u32, role: &str| {
+        let mut document = document(DesignHoleExtent {
+            leading_word: Some(located(2)),
+            ..extent()
+        });
+        document
+            .records
+            .design_parameter_scopes
+            .push(crate::design_v11::body::tests::referring(
+                scope_at(
+                    crate::records::feature::scope::DesignScopePayload::Thread(Some(
+                        thread.clone(),
+                    )),
+                    40,
+                ),
+                &[41],
+            ));
+        document.records.design_parameter_owners.push(
+            crate::records::parameters::DesignParameterOwner::try_from(
+                crate::records::parameters::DesignParameterOwnerWire {
+                    id: format!("{STREAM}:design-parameter-owner#41"),
+                    byte_offset: 120,
+                    frame_length: 104,
+                    class_tag: "292".to_owned().try_into().unwrap(),
+                    record_index: 41,
+                    scope_record_index: 40,
+                    local_ordinal: 1,
+                    evaluated_value: 0.4,
+                    evaluated_value_offset: 160,
+                    parameter_record_index: 40,
+                    owned_ordinal: 0,
+                    variant: Some(0),
+                    companion_record_index: 42,
+                },
+            )
+            .unwrap(),
+        );
+        if let Some(depth) = depth {
+            document = document.parameter(role, LENGTH, number(depth));
+            let native = format!("{STREAM}:design-parameter#40");
+            document.parameters[3].native_ref =
+                cadmpeg_ir::native::native_record_id(native.clone());
+            document.places.insert(
+                native,
+                crate::design_v11::parameters::OwnerPlace {
+                    list: (STREAM.to_owned(), list),
+                    ordinal: 1,
+                    owner_index: 41,
+                    evaluated: FiniteReal::new(depth / 10.0).unwrap(),
+                },
+            );
+        }
+        let stated = document.stated();
+        let length = hole(&stated)
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.length.clone());
+        (
+            length,
+            stated.noted(F3dLossCode::HoleParametersIndependentAssumed),
+        )
+    };
+    let length = |depth: Option<f64>, list: u32| listed(depth, list, "ThreadDepth");
+    let literal = Some(ThreadLength::Blind(Dimension::Literal(
+        cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
+    )));
+    assert_eq!(
+        length(Some(4.0), 40),
+        (
+            Some(ThreadLength::Blind(Dimension::Parameter(
+                ParameterId::mint("f3d:model:parameter#3").unwrap()
+            ))),
+            false
+        )
+    );
+    assert_eq!(length(None, 40), (literal.clone(), false));
+    assert_eq!(length(Some(6.0), 40).0, literal);
+    assert_eq!(length(Some(-4.0), 40).0, literal);
+    assert_eq!(length(Some(4.0), SCOPE), (literal.clone(), true));
+    assert!(!listed(Some(4.0), 40, "ThreadOffset").1);
+    assert!(listed(Some(4.0), 40, "ThreadPitch").1);
 }
 
 #[test]

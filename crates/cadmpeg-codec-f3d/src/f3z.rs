@@ -293,6 +293,22 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
+    let mut member_scope_histories = std::collections::HashMap::new();
+    for (prefix, (_, member)) in &histories {
+        let Some(key) = prefix.strip_suffix('@') else {
+            continue;
+        };
+        let map = |id: &str| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            members.map(&scoped).unwrap_or(scoped)
+        };
+        member_scope_histories.extend(
+            member
+                .scope_histories
+                .iter()
+                .map(|(id, history)| (map(id), map(history))),
+        );
+    }
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
@@ -312,6 +328,7 @@ fn finalize_result(
                         document: None,
                         walk,
                         retain_member_scopes: true,
+                        member_scope_histories: Some(&member_scope_histories),
                     },
                     losses,
                 )?;
@@ -437,15 +454,19 @@ fn finalize_result(
                         )
                     });
                 match result {
-                    Ok((carried, projected_ends)) => {
-                        projected.carried.extend(carried);
-                        projected.line_endpoints += projected_ends;
+                    Ok(projection) => {
+                        projected.carried.extend(projection.carried);
+                        projected.line_endpoints += projection.projected_ends;
+                        projected.marks.extend(projection.marks);
                         crate::design_v11::state_picks::resolve(
                             &mut ir,
                             &records,
                             &scope.definition,
-                            &scopes,
-                            &projected.bound_move_faces,
+                            &crate::design_v11::state_picks::Inputs {
+                                scope_histories: &scopes,
+                                body_tails: &[],
+                                bound_move_faces: &projected.bound_move_faces,
+                            },
                             &mut projected.marks,
                             &mut body.losses,
                         )?;
