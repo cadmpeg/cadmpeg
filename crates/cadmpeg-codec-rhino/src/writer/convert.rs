@@ -1684,6 +1684,7 @@ pub(super) fn convert_scope(
     ctx: &DecodeContext<'_>,
     compounds: &CompoundIndex<'_>,
     ir: &CadIr,
+    refused: &BTreeMap<String, String>,
 ) -> Result<ConvertedScope, ResourceLimit> {
     let mut unshared = ir.clone();
     let unjoined = unjoin_unpaired_uses(&mut unshared);
@@ -1779,6 +1780,9 @@ pub(super) fn convert_scope(
     let mut plans = BTreeMap::<&str, FacePlan>::new();
     for face in &geometry.faces {
         let plan = (|| -> Result<FacePlan, String> {
+            if let Some(reason) = refused.get(face.id.as_str()) {
+                return Err(reason.clone());
+            }
             let boundary = face
                 .loops
                 .boundary()
