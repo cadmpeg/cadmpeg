@@ -947,7 +947,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         };
         let mut previous: Option<(f64, f64)> = None;
         let step = TRACK_DIFFERENCE_STEP;
-        let mut rounded = None;
+        // The iterate within the rounding bound with the smallest residual,
+        // and the residual of the iterate before the current one.
+        let mut rounded: Option<(f64, (f64, Point3, cadmpeg_ir::math::Vector3))> = None;
+        let mut last_tangential = f64::INFINITY;
         let mut within_curve: Option<(f64, (f64, Point3, cadmpeg_ir::math::Vector3))> = None;
         for _ in 0..MAX_NEAREST_STEPS {
             let at = curve(s)?;
@@ -974,9 +977,6 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 + super::evaluation::rounding_scale(before);
             let uncertainty = rounding * offset.norm() / (width * speed.sqrt());
             let tangential = (projected * speed.sqrt()).abs();
-            if tangential <= uncertainty {
-                rounded = Some((s, at, derivative));
-            }
             if tangential <= SPINE_CACHE_TOLERANCE_MM
                 && within_curve
                     .as_ref()
@@ -988,6 +988,17 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 *self.last_parameter.borrow_mut() = Some(s);
                 return Some((s, at, derivative));
             }
+            if tangential <= uncertainty {
+                if rounded.as_ref().is_none_or(|(best, _)| tangential < *best) {
+                    rounded = Some((tangential, (s, at, derivative)));
+                }
+                // Within the rounding bound, a step that does not halve the
+                // residual moves the point by rounding alone.
+                if tangential > 0.5 * last_tangential {
+                    break;
+                }
+            }
+            last_tangential = tangential;
             // A step without the curvature term never spans more than the
             // distance to `point`; no other step goes farther.
             let reach = offset.norm() / speed.sqrt();
@@ -1042,7 +1053,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         // The curve's own points are held only to the cached spine's
         // departure from solved centres, so a residual within it is as near
         // as the curve can place the point.
-        let found = rounded.or(within_curve.map(|(_, found)| found));
+        let found = rounded.or(within_curve).map(|(_, found)| found);
         if let Some((s, _, _)) = found {
             *self.last_parameter.borrow_mut() = Some(s);
         }
@@ -2070,6 +2081,66 @@ mod tests {
                 .unwrap();
             let expected = Point3::new(50.0 + 20.0 * angle.cos(), 50.0 + 20.0 * angle.sin(), 0.0);
             assert!(foot.distance(expected) < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn nearest_on_stops_once_rounding_holds_the_residual() {
+        // Far from the origin, the finite-difference tangent of the circle
+        // carries more rounding than the step tolerance allows, so the
+        // residual settles within its rounding bound above that tolerance.
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let centre = 1.0e5;
+        let spine = polyline(
+            &[0.0, 2.0],
+            &[
+                Point3::new(centre + 20.0, centre, 0.0),
+                Point3::new(centre - 20.0, centre + 20.0, 0.0),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
+            1.0,
+            &solved_spines,
+        );
+        for angle in [0.123_456_789_f64, 0.734_567_891, 1.345_678_912] {
+            let evaluations = std::cell::Cell::new(0_usize);
+            let point = Point3::new(
+                centre + 23.0 * angle.cos(),
+                centre + 23.0 * angle.sin(),
+                0.0,
+            );
+            let (_, foot, _) = geometry
+                .nearest_on(point, |s| {
+                    evaluations.set(evaluations.get() + 1);
+                    Some(Point3::new(
+                        centre + 20.0 * s.cos(),
+                        centre + 20.0 * s.sin(),
+                        0.0,
+                    ))
+                })
+                .unwrap();
+            let expected = Point3::new(
+                centre + 20.0 * angle.cos(),
+                centre + 20.0 * angle.sin(),
+                0.0,
+            );
+            assert!(foot.distance(expected) < 1.0e-5, "{foot:?}");
+            assert!(
+                evaluations.get() < 3 * super::MAX_NEAREST_STEPS,
+                "{}",
+                evaluations.get()
+            );
         }
     }
 
