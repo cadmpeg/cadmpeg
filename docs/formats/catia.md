@@ -1294,8 +1294,8 @@ Increasing allocation references are followed by `00`, exactly
 bit `4+i` is the member orientation, with one denoting forward in the native
 rolling-ball chart. In this group, owned-child and tagged references count
 forward from the end of their frame's allocation. Width-coded and compact
-backward references count backward from its start. A reference must select
-an allocation start.
+backward references count backward from its start. In the forward-only
+partition form, each roster member reference selects an allocation start.
 
 A governing sheet root belongs to its complete logical record source. Its
 allocation header and payload can span physical extents. Allocation counts
@@ -1321,6 +1321,9 @@ An adjacent class-`61` sheet roster can mix these forward references with
 backward references. Its count has the same compact and A-family forms.
 Its packed control is `3`, and its references select distinct class-`5f`
 frames in occurrence order through the allocation-end address rules above.
+A governing sheet group with a forward roster owns the listed class-`5f`
+frames. Member supports can occur before and within the group in the
+complete logical run.
 The contiguous allocation run admits `a8` A-family and `b5` B-family frames
 with a four-byte header token `0c <width:u24le>` and positive increment (`width > 0`).
 In an object-stream `a8` or `b5` frame, the four header-token bytes store
