@@ -523,6 +523,7 @@ pub(super) fn cap_profile_selection(
     let Some((topology, state)) = unique_state(histories, state_id) else {
         return Ok(None);
     };
+    let topology = &*topology;
     let Some(transition) = state.transition.as_ref() else {
         return Ok(None);
     };
@@ -572,6 +573,7 @@ pub(super) fn cap_profile_selection(
     let Some((before, _)) = unique_state(histories, previous_state_id) else {
         return Ok(None);
     };
+    let before = &*before;
     let Some(planes) = changed_planes(
         sketch,
         (before, topology),
@@ -795,6 +797,7 @@ fn removed_regions(
     let Some((after, state)) = unique_state(resolution.histories, state_id) else {
         return Ok(None);
     };
+    let after = &*after;
     let Some(transition) = state.transition.as_ref() else {
         return Ok(None);
     };
@@ -804,6 +807,7 @@ fn removed_regions(
     let Some((before, _)) = unique_state(resolution.histories, previous_state_id) else {
         return Ok(None);
     };
+    let before = &*before;
     let Some(planes) = changed_planes(
         sketch,
         (before, after),
@@ -1128,7 +1132,7 @@ fn intervals_cover(mut intervals: Vec<(f64, f64)>, from: f64, to: f64, slack: f6
 fn unique_state(
     histories: &[AsmHistory],
     state_id: i64,
-) -> Option<(&AsmHistoricalTopology, &AsmDeltaState)> {
+) -> Option<(std::sync::Arc<AsmHistoricalTopology>, &AsmDeltaState)> {
     let mut states = histories
         .iter()
         .flat_map(|history| history.states().iter().map(move |state| (history, state)))

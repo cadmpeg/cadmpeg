@@ -205,7 +205,11 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         ],
     );
 
-    let result_topology = history.topology(&history.states()[1]).unwrap().clone();
+    let result_topology = history
+        .topology(&history.states()[1])
+        .unwrap()
+        .as_ref()
+        .clone();
     crate::test_support::history::edit(&mut history, 1, |_, versions| {
         *versions = [7, 8, 9, 10]
             .into_iter()
@@ -302,6 +306,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     let cylinders = cylinder_history
         .topology(&cylinder_history.states()[1])
         .unwrap()
+        .as_ref()
         .clone();
     crate::test_support::history::edit(&mut cylinder_history, 0, |topology, _| {
         *topology = cylinders;
