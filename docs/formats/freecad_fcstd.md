@@ -1115,11 +1115,16 @@ object outside the Body, leaves rollback unspecified and states the current stat
 container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Body membership gives each feature its product component.
 A Body listing in `Group` or `Model` takes precedence over operation use.
-For an unlisted sketch, the member operation operand properties `Profile`, `Sketch`,
-`Base`, and `Source` select candidate Bodies. Exactly one candidate gives the sketch
+For an unlisted sketch, local links from Body members select candidate Bodies.
+Operand carriers include `Profile`, `Sketch`, `Base`, `Source`, `Sections`, `Spine`,
+`Path`, and `AuxiliarySpine`. Other property links, including `ExternalGeometry`
+and `Support`, and object dependencies select candidates as a fallback, including
+when an operand payload is unreadable. Exactly one candidate gives the sketch
 that component. Zero or several candidates leave the component unset.
-`design.component-unstated` names the sketch and candidate Bodies for each component
-inferred from one candidate or withheld between several candidates. Geometry references do not select candidate Bodies. Suppressed, active,
+`design.component-unstated` names the sketch, candidate Bodies, and operand or
+fallback links for each inferred component or component withheld between several
+candidates. Listed sketches keep their membership component without this loss.
+Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.

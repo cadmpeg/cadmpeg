@@ -57,21 +57,52 @@ pub(super) fn assign(
         }
     }
     let mut candidates = HashMap::<&str, BTreeSet<&str>>::new();
+    let mut sources = HashMap::<&str, BTreeSet<String>>::new();
     for object in objects {
         let Some(&body) = members.get(object.id().as_str()) else {
             continue;
         };
-        let linked = properties_by_owner
+        for property in properties_by_owner
             .get(object.id().as_str())
             .into_iter()
             .flatten()
-            .filter(|property| is_operand(&property.name))
-            .flat_map(|property| property.links())
-            .flatten()
-            .filter(|link| link.document().is_none() && link.document_attribute().is_none())
-            .filter_map(crate::native::LinkTarget::object);
-        for sketch in linked.filter(|target| sketches.contains(target)) {
+        {
+            for sketch in property
+                .links()
+                .iter()
+                .flatten()
+                .filter(|link| link.document().is_none() && link.document_attribute().is_none())
+                .filter_map(crate::native::LinkTarget::object)
+                .filter(|target| sketches.contains(target))
+            {
+                candidates.entry(sketch).or_default().insert(body);
+                if !owners.contains_key(sketch) {
+                    let kind = if super::super::operand::is_sketch_carrier(&property.name) {
+                        "operand"
+                    } else {
+                        "fallback"
+                    };
+                    sources.entry(sketch).or_default().insert(format!(
+                        "{kind} {}.{}",
+                        object.id().as_str(),
+                        property.name
+                    ));
+                }
+            }
+        }
+        for sketch in object
+            .dependencies
+            .iter()
+            .map(String::as_str)
+            .filter(|target| sketches.contains(target))
+        {
             candidates.entry(sketch).or_default().insert(body);
+            if !owners.contains_key(sketch) {
+                sources
+                    .entry(sketch)
+                    .or_default()
+                    .insert(format!("fallback {}.ObjectDeps", object.id().as_str()));
+            }
         }
     }
     for sketch in sketches {
@@ -87,7 +118,8 @@ pub(super) fn assign(
             "withheld"
         };
         losses.push(FreecadLossCode::DesignComponentUnstated.note(format!(
-            "sketch {sketch:?}: component {action}; candidate Bodies {bodies:?}"
+            "sketch {sketch:?}: component {action}; candidate Bodies {bodies:?}; links {:?}",
+            sources.get(sketch)
         )));
         owners.insert(sketch, bodies);
     }
@@ -104,24 +136,5 @@ pub(super) fn assign(
             .and_then(BTreeSet::first)
             .and_then(|owner| definitions.get(owner).copied())
             .cloned();
-    }
-}
-
-fn is_operand(name: &str) -> bool {
-    matches!(name, "Profile" | "Sketch" | "Base" | "Source")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_operand;
-
-    #[test]
-    fn operand_properties_exclude_geometry_references() {
-        for name in ["Profile", "Sketch", "Base", "Source"] {
-            assert!(is_operand(name));
-        }
-        for name in ["ExternalGeometry", "Support", "Tip"] {
-            assert!(!is_operand(name));
-        }
     }
 }
