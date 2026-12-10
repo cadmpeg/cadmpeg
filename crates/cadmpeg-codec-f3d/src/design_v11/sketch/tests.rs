@@ -915,6 +915,10 @@ fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center(
             .entities
             .push(drawn(key, SketchGeometry::line(corner(start), corner(end))));
     }
+    model.entities.push(drawn(
+        "spoke",
+        SketchGeometry::line(corner("q0"), Point2::new(5.0, 55.0)),
+    ));
     let polygon = |members: &[&str]| SketchConstraintDefinition::Polygon {
         entities: members.iter().map(|key| eid(key)).collect(),
     };
