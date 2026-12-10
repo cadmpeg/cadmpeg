@@ -890,7 +890,22 @@ Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 
 For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
 by `targets` with the `tool` query. `keepTools` retains the tool, and
-`extendToCompletion` extends the tool through the targets.
+`extendToCompletion` extends the tool through the targets. An absent
+`keepTools` means false. With false retention, sheet and wire body tools are
+consumed. Plane and sketch tools remain because they are construction entities.
+Face and edge tools select subentities; their owning bodies remain. A solid or
+unclassified tool requires `keepTools` true. An absent `keepBothSides` keeps
+both sides. `keepBothSides` false keeps the front side when `keepFront` is true
+and the opposite side when it is false; an absent `keepFront` is then read as
+false. The decoder reads the front side as the side the tool's oriented
+normal points to and charges `history.split-side-assumed` for each one-side
+split (ONSHAPE-042).
+`FACE` cuts `faceTargets` with
+`faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
+`DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
+otherwise `directionQuery` supplies the direction. Active `useTrimmed` and
+`keepToolSurfaces` controls require an unresolved operation. Unread parameters
+receive `history.parameter-not-projected` losses.
 
 For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
 closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
