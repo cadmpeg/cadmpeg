@@ -642,6 +642,52 @@ fn sphere_patch_gets_degenerate_meridian_seam() {
 }
 
 #[test]
+fn a_vertexless_b_curve_ring_edge_spans_its_knot_domain() {
+    let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
+    nodes
+        .body(900, 3, 901, 902)
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10)
+        .face(10, 901, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, 30, 30, 1, 31, 40, true)
+        .fin(31, 1, 1, 1, 1, 30, 40, false)
+        .edge(40, 30, 200)
+        .plane(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .nurbs_curve(
+            200,
+            201,
+            1,
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ],
+            &[0.0, 1.0, 2.0, 3.0, 4.0],
+            &[2, 1, 1, 1, 2],
+        );
+
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    let edge = &decoded.ir().geometry.edges[0];
+    assert_eq!(
+        edge.ends.as_ref().unwrap().start,
+        edge.ends.as_ref().unwrap().end
+    );
+    assert_eq!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, 4.0])
+    );
+}
+
+#[test]
 fn closed_circle_edge_gets_a_derived_seam_vertex() {
     let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
     nodes

@@ -1359,6 +1359,18 @@ pub(crate) fn emit_topology(
             dropped_edge_intervals += 1;
         }
 
+        // A vertexless ring EDGE traverses the closed domain of its B-curve
+        // once (`parasolid.md` §5.3).
+        if param_range.is_none() && synthesized_start {
+            let domain = curve
+                .as_ref()
+                .and_then(|carrier| curve_indices.get(carrier))
+                .and_then(|&index| ring_bcurve_domain(&ir.geometry.curves[index].geometry));
+            if let Some(domain) = domain {
+                param_range = Some(domain);
+                annotations.derived(&id, "carrier.param_range")?;
+            }
+        }
         if param_range.is_none() {
             let derived = vertex_range(
                 ctx,
@@ -2893,6 +2905,26 @@ fn ring_edge_refusal(
         _ => [low, high] == domain,
     };
     (!once).then_some("has a range that does not traverse its closed curve once")
+}
+
+/// The range over which a vertexless ring EDGE traverses its B-curve once,
+/// from the first knot, where [`closed_edge_curve_point`] places its vertex.
+/// A periodic B-curve traverses one period from there; another B-curve
+/// traverses its knot domain when the domain starts at that knot. Circle and
+/// ellipse rings take their phased full turn from
+/// [`crate::xt::emitted::project::phase_full_turn_edge_ranges`].
+fn ring_bcurve_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
+    let solved = geometry.solved()?;
+    let SolvedCurveGeometry::Nurbs(nurbs) = solved else {
+        return None;
+    };
+    let [low, high] = solved.closed_traversal_range()?.endpoints();
+    let start = *nurbs.knots().first()?;
+    if nurbs.periodic() {
+        Some([start, start + (high - low)])
+    } else {
+        (start == low).then_some([low, high])
+    }
 }
 
 /// Why the partner FIN of a ring edge's FIN does not close the ring.
