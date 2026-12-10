@@ -1,5 +1,6 @@
 //! Helix polyline fitting and the linear solvers it uses.
 
+use crate::parasolid::control_vertices::ConstructionCurve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point3, Vector3};
@@ -100,12 +101,12 @@ pub(crate) fn fitted(
                 continue;
             };
             for stream in crate::parasolid::extract_streams_with_offsets(object, ctx)?.streams {
-                if let Some(points) = crate::parasolid::control_vertices::control_vertices(
+                if let Some(curve) = crate::parasolid::control_vertices::construction_curve(
                     ctx,
                     &stream.payload,
                     &stream.header,
                 )? {
-                    meshes.push(points);
+                    meshes.push(fit_points(ctx, curve)?);
                 }
             }
         }
@@ -149,6 +150,22 @@ pub(crate) fn fitted(
         );
     }
     Ok(fitted)
+}
+
+/// Points taken on the stated curve in each knot span before the circular fit.
+const SAMPLES_PER_SPAN: u32 = 8;
+
+/// The points the circular fit reads: points on the stated curve, since its
+/// control vertices need not lie on it, or the control vertices where the
+/// stream states no valid knot vector.
+fn fit_points(
+    ctx: &DecodeContext<'_>,
+    curve: ConstructionCurve,
+) -> Result<Vec<Point3>, CodecError> {
+    Ok(match curve.sample(ctx, SAMPLES_PER_SPAN)? {
+        Some(points) => points,
+        None => curve.vertices,
+    })
 }
 
 // Mesh coordinates are an approximation of the analytic helix. This fixed
@@ -529,5 +546,160 @@ mod tests {
         assert!(axis.y < -0.999_999_99, "{axis:?}");
         assert!(axis.z.abs() < EPS_COORD_E6, "{axis:?}");
         assert!((radius - 3.5).abs() < 1.0e-5);
+    }
+
+    // The cubic B-spline through points of a helix at uniform parameters, with
+    // averaged interior knots: the curve follows the helix and its control
+    // vertices do not.
+    fn interpolating_helix_stream(points: usize) -> Vec<u8> {
+        use std::f64::consts::TAU;
+        let last = f64::from(u32::try_from(points - 1).unwrap());
+        let parameters = (0..points)
+            .map(|index| f64::from(u32::try_from(index).unwrap()) / last)
+            .collect::<Vec<_>>();
+        let helix = |t: f64| {
+            [
+                10.0 * (2.0 * TAU * t).cos(),
+                10.0 * (2.0 * TAU * t).sin(),
+                10.0 * t,
+            ]
+        };
+        let mut knots = vec![0.0; 4];
+        for index in 1..points - 3 {
+            knots.push((parameters[index] + parameters[index + 1] + parameters[index + 2]) / 3.0);
+        }
+        knots.extend([1.0; 4]);
+        let basis = |index: usize, t: f64| {
+            let mut values = (0..4)
+                .map(|offset| {
+                    let k = index + offset;
+                    let in_span = knots[k] <= t && t < knots[k + 1];
+                    let closing = t == 1.0 && knots[k] < 1.0 && knots[k + 1] == 1.0;
+                    f64::from(u8::from(in_span || closing))
+                })
+                .collect::<Vec<_>>();
+            for degree in 1..4 {
+                for offset in 0..4 - degree {
+                    let k = index + offset;
+                    let left = knots[k + degree] - knots[k];
+                    let right = knots[k + degree + 1] - knots[k + 1];
+                    let a = if left > 0.0 {
+                        (t - knots[k]) / left * values[offset]
+                    } else {
+                        0.0
+                    };
+                    let b = if right > 0.0 {
+                        (knots[k + degree + 1] - t) / right * values[offset + 1]
+                    } else {
+                        0.0
+                    };
+                    values[offset] = a + b;
+                }
+            }
+            values[0]
+        };
+        let mut matrix = parameters
+            .iter()
+            .map(|&t| {
+                let mut row = (0..points).map(|index| basis(index, t)).collect::<Vec<_>>();
+                row.extend(helix(t));
+                row
+            })
+            .collect::<Vec<_>>();
+        for column in 0..points {
+            let pivot = (column..points)
+                .max_by(|&a, &b| matrix[a][column].abs().total_cmp(&matrix[b][column].abs()))
+                .unwrap();
+            matrix.swap(column, pivot);
+            for row in 0..points {
+                if row != column {
+                    let factor = matrix[row][column] / matrix[column][column];
+                    let source = matrix[column].clone();
+                    for (target, value) in matrix[row].iter_mut().zip(source).skip(column) {
+                        *target -= factor * value;
+                    }
+                }
+            }
+        }
+        let vertices = (0..points)
+            .map(|row| {
+                let pivot = matrix[row][row];
+                [
+                    matrix[row][points] / pivot,
+                    matrix[row][points + 1] / pivot,
+                    matrix[row][points + 2] / pivot,
+                ]
+            })
+            .collect::<Vec<_>>();
+        let mut distinct = vec![0.0];
+        distinct.extend(knots[4..knots.len() - 4].iter().copied());
+        distinct.push(1.0);
+        let mut multiplicities = vec![4];
+        multiplicities.extend(vec![1; distinct.len() - 2]);
+        multiplicities.push(4);
+        crate::test_support::parasolid::construction_curve::stream_spline(
+            &vertices,
+            3,
+            &multiplicities,
+            &distinct,
+        )
+    }
+
+    #[test]
+    fn a_fit_of_points_on_the_curve_succeeds_where_one_of_its_control_vertices_fails() {
+        let bytes = interpolating_helix_stream(65);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let header = crate::parasolid::stream_header(&bytes).unwrap().unwrap();
+        let curve = crate::parasolid::control_vertices::construction_curve(&ctx, &bytes, &header)
+            .unwrap()
+            .expect("construction curve");
+        let controls = curve.vertices.clone();
+        let sampled = super::fit_points(&ctx, curve).unwrap();
+        assert!(
+            super::fit_helix_polyline(&ctx, &controls, revolutions(2.0), false)
+                .unwrap()
+                .is_none()
+        );
+        let (_, axis, radius, rise) =
+            super::fit_helix_polyline(&ctx, &sampled, revolutions(2.0), false)
+                .unwrap()
+                .expect("points on the curve fit");
+        assert!(
+            axis.x.abs() < EPS_COORD_E6 && axis.y.abs() < EPS_COORD_E6,
+            "{axis:?}"
+        );
+        assert!((axis.z - 1.0).abs() < EPS_COORD_E6, "{axis:?}");
+        assert!((radius - 10.0).abs() < 1.0e-2, "{radius}");
+        assert!((rise - 10.0).abs() < 1.0e-6, "{rise}");
+    }
+
+    #[test]
+    fn control_vertices_stand_in_where_the_stream_states_no_valid_knots() {
+        let mut bytes = interpolating_helix_stream(65);
+        let header = crate::parasolid::stream_header(&bytes).unwrap().unwrap();
+        let marker = bytes
+            .windows(3)
+            .position(|window| window == [0, 127, 255])
+            .unwrap();
+        let multiplicity = marker + 3 + 6;
+        bytes[multiplicity..multiplicity + 2].copy_from_slice(&9_u16.to_be_bytes());
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let curve = crate::parasolid::control_vertices::construction_curve(&ctx, &bytes, &header)
+            .unwrap()
+            .expect("construction curve");
+        let controls = curve.vertices.clone();
+        assert_eq!(super::fit_points(&ctx, curve).unwrap(), controls);
     }
 }

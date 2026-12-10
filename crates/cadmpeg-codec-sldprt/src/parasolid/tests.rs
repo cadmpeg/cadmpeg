@@ -515,7 +515,7 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     )
     .unwrap();
     assert!(
-        crate::parasolid::control_vertices::control_vertices(&ctx, &stream, &header)
+        crate::parasolid::control_vertices::construction_curve(&ctx, &stream, &header)
             .unwrap()
             .is_none()
     );
