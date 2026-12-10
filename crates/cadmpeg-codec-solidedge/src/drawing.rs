@@ -293,12 +293,213 @@ use crate::layout::{
     drawing_dimension_header as dh, drawing_dimension_reference as dr,
     drawing_dimension_value as dv,
 };
-use cadmpeg_ir::design::{dimension::Dimension, names::CodecName, options::NativeOption};
+use crate::layout::{
+    drawing_edge_broker as broker, drawing_member_association as association,
+    drawing_member_entry as member_entry, drawing_view_members as view_members,
+};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::{dimension::Dimension, options::NativeOption};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
-    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue,
-    Presentation,
+    MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+    PmiQuantity, PmiTarget, PmiValue, Presentation, ViewElementRef,
 };
+use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::scalar::FiniteReal;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The `(member, target)` pairs of a member list whose form byte is at
+/// `form_at`.
+fn member_entries(
+    bytes: &[u8],
+    form_at: usize,
+    form: u8,
+    count_at: usize,
+    start: usize,
+) -> Option<Vec<(u32, u32)>> {
+    if *bytes.get(form_at)? != form {
+        return None;
+    }
+    let count = View::u32_le_at(bytes, count_at)?;
+    let count = bounded_len(
+        u64::from(count),
+        member_entry::LEN,
+        bytes.get(start..)?.len(),
+    )?;
+    (0..count)
+        .map(|index| {
+            let entry = start.checked_add(index.checked_mul(member_entry::LEN)?)?;
+            if *bytes.get(entry.checked_add(member_entry::TAG)?)? != member_entry::TAG_VALUE {
+                return None;
+            }
+            Some((
+                View::u32_le_at(bytes, entry.checked_add(member_entry::MEMBER)?)?,
+                View::u32_le_at(bytes, entry.checked_add(member_entry::TARGET)?)?,
+            ))
+        })
+        .collect()
+}
+
+fn association_entries(body: &[u8]) -> Option<Vec<(u32, u32)>> {
+    member_entries(
+        body,
+        association::FORM,
+        association::FORM_VALUE,
+        association::COUNT,
+        association::LEN,
+    )
+}
+
+fn view_member_entries(body: &[u8]) -> Option<Vec<(u32, u32)>> {
+    let base = view_prefix(body)?[0].checked_sub(numeric::DIAGONAL_X)?;
+    member_entries(
+        body,
+        base.checked_add(view_members::FORM)?,
+        view_members::FORM_VALUE,
+        base.checked_add(view_members::COUNT)?,
+        base.checked_add(view_members::LEN)?,
+    )
+}
+
+fn broker_identifiers(body: &[u8]) -> Option<Vec<u32>> {
+    let count = View::u32_le_at(body, broker::COUNT)?;
+    let count = bounded_len(u64::from(count), 4, body.get(broker::LEN..)?.len())?;
+    (0..count)
+        .map(|index| View::u32_le_at(body, broker::LEN.checked_add(index.checked_mul(4)?)?))
+        .collect()
+}
+
+/// Member association references: the header member, then each nonzero
+/// entry member.
+fn dimension_members(body: &[u8]) -> Option<Vec<u32>> {
+    let shift = if View::u16_le_at(body, dh::KIND)? == 258 {
+        4
+    } else {
+        0
+    };
+    let mut members = vec![View::u32_le_at(body, dh::MEMBER.checked_sub(shift)?)?];
+    let count = View::u32_le_at(body, dh::REFERENCE_COUNT.checked_sub(shift)?)?;
+    let start = dh::LEN.checked_sub(shift)?;
+    let count = bounded_len(u64::from(count), dr::LEN, body.get(start..)?.len())?;
+    for index in 0..count {
+        let entry = start.checked_add(index.checked_mul(dr::LEN)?)?;
+        let member = View::u32_le_at(body, entry.checked_add(dr::MEMBER)?)?;
+        if member != 0 {
+            members.push(member);
+        }
+    }
+    Some(members)
+}
+
+fn text_offset(body: &[u8]) -> Option<[FiniteReal; 2]> {
+    if View::u16_le_at(body, dh::KIND)? == 258 {
+        return None;
+    }
+    Some([
+        FiniteReal::new(f64::from(View::f32_le_at(body, dh::TEXT_OFFSET_X)?))?,
+        FiniteReal::new(f64::from(View::f32_le_at(body, dh::TEXT_OFFSET_Y)?))?,
+    ])
+}
+
+/// Member-association links of one cluster.
+#[derive(Default)]
+struct Attachments {
+    /// For each member, the member associations that list it and their
+    /// targets.
+    associations: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// For each member association, the drawing views that list it.
+    views: BTreeMap<u32, Vec<u32>>,
+    /// Edge broker model identifiers.
+    brokers: BTreeMap<u32, Vec<u32>>,
+}
+
+impl Attachments {
+    fn new(cluster: &Cluster<'_>, types: &TypeTable) -> Self {
+        let class = |object: u32| {
+            cluster
+                .object(object)
+                .and_then(|record| types.class_name(record.form, record.flags))
+        };
+        let mut links = Self::default();
+        for object in cluster.objects() {
+            let Some(body) = object.bytes.get(crate::layout::object_frame::LEN..) else {
+                continue;
+            };
+            match types.class_name(object.form, object.flags) {
+                Some("CLSID_JMembassy") => {
+                    for (member, target) in association_entries(body).unwrap_or_default() {
+                        links
+                            .associations
+                            .entry(member)
+                            .or_default()
+                            .push((object.id, target));
+                    }
+                }
+                Some("CLSID_JDrawingView3d") => {
+                    for (member, table) in view_member_entries(body).unwrap_or_default() {
+                        if class(table) == Some("CLSID_ViewTable") {
+                            links.views.entry(member).or_default().push(object.id);
+                        }
+                    }
+                }
+                Some("CLSID_EdgeBroker") => {
+                    if let Some(identifiers) = broker_identifiers(body) {
+                        links.brokers.insert(object.id, identifiers);
+                    }
+                }
+                _ => {}
+            }
+        }
+        links
+    }
+
+    /// The owning view and the `(view, model identifier)` targets of the
+    /// dimension members, with a reason for each unresolved link.
+    fn resolve(
+        &self,
+        members: &[u32],
+        is_member: &impl Fn(u32) -> bool,
+    ) -> (Option<u32>, Vec<(u32, u32)>, Vec<String>) {
+        let mut views = BTreeSet::new();
+        let mut targets = Vec::new();
+        let mut problems = Vec::new();
+        for &member in members.iter().filter(|&&member| is_member(member)) {
+            let Some(&[(owner, target)]) = self.associations.get(&member).map(Vec::as_slice) else {
+                problems.push(format!(
+                    "member {member}: no unique view member association lists it"
+                ));
+                continue;
+            };
+            let Some(&[view]) = self.views.get(&owner).map(Vec::as_slice) else {
+                problems.push(format!(
+                    "member association {owner}: no unique drawing view lists it"
+                ));
+                continue;
+            };
+            views.insert(view);
+            match self.brokers.get(&target) {
+                Some(identifiers) if !identifiers.is_empty() => {
+                    targets.extend(identifiers.iter().map(|&identifier| (view, identifier)));
+                }
+                _ => problems.push(format!(
+                    "member association {owner}: target {target} is no edge broker with identifiers"
+                )),
+            }
+        }
+        if !members.iter().any(|&member| is_member(member)) {
+            problems.push("dimension names no member association".to_owned());
+        }
+        let view = match views.into_iter().collect::<Vec<_>>().as_slice() {
+            [view] => Some(*view),
+            [] => None,
+            _ => {
+                problems.push("dimension members lie in different views".to_owned());
+                None
+            }
+        };
+        (view, targets, problems)
+    }
+}
 
 fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
     let selector = View::u16_le_at(body, dh::KIND)?;
@@ -317,8 +518,7 @@ fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
     Some((kind, value, at))
 }
 
-fn linear_anchor(body: &[u8], at: usize) -> Option<[cadmpeg_ir::scalar::FiniteReal; 2]> {
-    use cadmpeg_ir::scalar::FiniteReal;
+fn linear_anchor(body: &[u8], at: usize) -> Option<[FiniteReal; 2]> {
     Some([
         FiniteReal::new(View::f64_le_at(body, at.checked_add(dv::LINEAR_ANCHOR_X)?)?)?,
         FiniteReal::new(View::f64_le_at(body, at.checked_add(dv::LINEAR_ANCHOR_Y)?)?)?,
@@ -332,6 +532,13 @@ fn dimensions(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let links = Attachments::new(cluster, types);
+    let is_member = |object: u32| {
+        cluster
+            .object(object)
+            .and_then(|record| types.class_name(record.form, record.flags))
+            == Some("CLSID_JMembassy")
+    };
     for object in cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDim"))
@@ -353,11 +560,57 @@ fn dimensions(
         );
         let mut payload = PmiDimension::new(kind);
         payload.nominal = Some(Dimension::Literal(value));
-        let mut annotation = PmiAnnotation::new(
-            identity.clone(),
-            Vec::new(),
-            PmiDefinition::Dimension(payload),
-        );
+        let (view, targets, problems) =
+            links.resolve(&dimension_members(body).unwrap_or_default(), &is_member);
+        payload.measured = view.map(|view| MeasuredIn::View(id(view)));
+        if view.is_none() {
+            losses.push(Loss::DrawingDimensionViewUnread.note(format!(
+                "dimension {}: owning view is unresolved",
+                object.id
+            )));
+        }
+        for problem in problems {
+            losses.push(
+                Loss::DrawingDimensionTargetUnread
+                    .note(format!("dimension {}: {problem}", object.id)),
+            );
+        }
+        if !targets.is_empty() {
+            losses.push(Loss::DrawingDimensionTargetAssumed.note(
+                "edge broker model identifier names the view element; the view curve index is unattached",
+            ));
+        }
+        let targets = targets
+            .into_iter()
+            .map(|(view, identifier)| {
+                InstanceTarget::new(PmiTarget::ViewElement {
+                    view: id(view),
+                    element: Some(ViewElementRef::Native(NativeName {
+                        codec: cadmpeg_ir::codec_id!("solidedge"),
+                        value: NativeNameValue::Integers(vec![i64::from(identifier)]),
+                    })),
+                })
+            })
+            .collect();
+        let mut annotation =
+            PmiAnnotation::new(identity.clone(), targets, PmiDefinition::Dimension(payload));
+        if let Some(offset) = text_offset(body) {
+            for (name, value) in ["dimension-text-offset-x", "dimension-text-offset-y"]
+                .into_iter()
+                .zip(offset)
+            {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
+                    annotation
+                        .native_options
+                        .insert(key, NativeOption::Real(Dimension::Literal(value)));
+                }
+            }
+            losses.push(Loss::DrawingDimensionTextOffsetAssumed.note(
+                "f32 fields at body offsets 63 and 67 store the sheet text translation; the y field is unconfirmed",
+            ));
+        } else {
+            losses.push(Loss::DrawingDimensionUnread.note("dimension text offset is unread"));
+        }
         if View::u16_le_at(body, dh::KIND) == Some(257) {
             if let Some(anchor) = linear_anchor(body, at) {
                 for (name, value) in ["dimension-anchor-x", "dimension-anchor-y"]
@@ -380,9 +633,7 @@ fn dimensions(
         } else {
             dv::RADIAL_COPY
         };
-        if let Some(raw) =
-            View::f64_le_at(body, at + copy).and_then(cadmpeg_ir::scalar::FiniteReal::new)
-        {
+        if let Some(raw) = View::f64_le_at(body, at + copy).and_then(FiniteReal::new) {
             if let Some(key) =
                 CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "dimension-secondary")
             {
@@ -394,7 +645,7 @@ fn dimensions(
             losses.push(Loss::DrawingDimensionUnread.note("dimension secondary value is unread"));
         }
         ir.model.pmi.push(annotation);
-        losses.push(Loss::DrawingDimensionAssumed.note("measured value supplies nominal; secondary value retains source units; targets and display are unread"));
+        losses.push(Loss::DrawingDimensionAssumed.note("measured value supplies nominal; secondary value retains source units; absolute text position and display fields are unread"));
         if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
             let presentation_id = PmiId::compose(
                 &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "dimension-presentation"),

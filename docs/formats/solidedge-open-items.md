@@ -196,20 +196,10 @@ oblique view with known model axes if all candidate matrices remain identity.
 
 ### DR-1254. Dimension display and attachment
 
-**Question.** Which fields select the angular display sector, aligned direction, display override, owning view, text position and graphic members?
+**Question.** Which fields select the angular display sector, aligned direction, display override, absolute text position and graphic members other than edges?
 
-**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities, secondary source values and the linear first picked endpoint in absolute sheet metres. The endpoint remains fixed during text translation and follows view translation. It does not locate the text.
+**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The owning view, the attached model edges, the text offset and the sheet frame of key points are settled in section 14.5. The text offset is an f32 pair at body offset 63 and 67. A translation along x changes offset 63 and sets bit 3 of body byte 5. No translation along y was compared. The radius prefix is four bytes shorter; the shift position is between offset 31 and offset 132, so the radius text offset position is unresolved. No f32 or f64 in the body equals the text centre or the dimension-line position. Every member association in the compared records targets a `CLSID_EdgeBroker` with one model identifier. A diameter and a radius record on the same circle name the same member association.
 
-**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
+**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. Move only the text along the sheet y axis by a known distance and compare offsets 63 and 67. Repeat the x and y moves on a radius dimension and read each f32 in the prefix. Attach dimensions to a view vertex, a silhouette line and a sketch line drawn on the sheet. Read the member association target class and, for an edge broker, the identifier count and identifiers.
 
-**Note.** The attachment read needs a scoped dimension-reference table with
-source cluster, source object class, selector, numeric base, entry index,
-entry-relative offset, word width, stored identifier, target cluster, target
-class and target object. Include each word of each counted entry and each
-view member table entry. Match related curve identifiers and model edge
-identifiers separately from view indices. A text-coordinate table must include
-both f32 and f64 interpretations of the prefix, the numeric region and the
-record tail, with entry boundaries. Include separate text-axis translations,
-view translation and view scale changes. Report the derived text centre
-separately from the picked endpoint. This distinguishes stored coordinates
-from layout computed from font metrics.
+**Note.** In the compared radius and diameter records on one circle, radius bytes 31 to 131 and diameter bytes 31 to 135 are zero, so every shift position in that range aligns the two prefixes. For the radius shift, give both records nonzero text offsets, compare the 152-byte radius prefix with the 156-byte diameter prefix byte by byte, and report the first offset after which the radius bytes equal the diameter bytes four positions later.

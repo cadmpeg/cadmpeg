@@ -795,8 +795,14 @@ pub(crate) mod drawing_dimension_header {
     pub(crate) const LEN: usize = 156;
     /// Offset of `kind` (`u16`, little-endian). Spec §14.5.
     pub(crate) const KIND: usize = 0;
+    /// Offset of `text_offset_x` (`f32`, little-endian). Spec §14.5.
+    pub(crate) const TEXT_OFFSET_X: usize = 63;
+    /// Offset of `text_offset_y` (`f32`, little-endian). Spec §14.5.
+    pub(crate) const TEXT_OFFSET_Y: usize = 67;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §14.5.
     pub(crate) const REFERENCE_COUNT: usize = 136;
+    /// Offset of `member` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const MEMBER: usize = 140;
 }
 
 /// Byte offsets for the `drawing_dimension_reference` record.
@@ -805,6 +811,8 @@ pub(crate) mod drawing_dimension_header {
 pub(crate) mod drawing_dimension_reference {
     /// Record length in bytes. Spec §14.5.
     pub(crate) const LEN: usize = 38;
+    /// Offset of `member` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const MEMBER: usize = 22;
 }
 
 /// Byte offsets for the `drawing_dimension_value` record.
@@ -824,4 +832,62 @@ pub(crate) mod drawing_dimension_value {
     pub(crate) const RADIAL_COPY: usize = 65;
     /// Offset of `linear_copy` (`f64`, little-endian). Spec §14.5.
     pub(crate) const LINEAR_COPY: usize = 89;
+}
+
+/// Byte offsets for the `drawing_member_association` record.
+///
+/// Spec §14.5. Record length 11 B.
+pub(crate) mod drawing_member_association {
+    /// Record length in bytes. Spec §14.5.
+    pub(crate) const LEN: usize = 11;
+    /// Offset of `form` (`u8`). Spec §14.5.
+    pub(crate) const FORM: usize = 5;
+    /// Stated value of `form` (`u8`). Spec §14.5.
+    pub(crate) const FORM_VALUE: u8 = 1;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const COUNT: usize = 6;
+}
+
+/// Byte offsets for the `drawing_member_entry` record.
+///
+/// Spec §14.5. Record length 9 B.
+pub(crate) mod drawing_member_entry {
+    /// Record length in bytes. Spec §14.5.
+    pub(crate) const LEN: usize = 9;
+    /// Offset of `member` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const MEMBER: usize = 0;
+    /// Offset of `tag` (`u8`). Spec §14.5.
+    pub(crate) const TAG: usize = 4;
+    /// Stated value of `tag` (`u8`). Spec §14.5.
+    pub(crate) const TAG_VALUE: u8 = 16;
+    /// Offset of `target` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const TARGET: usize = 5;
+}
+
+/// Byte offsets for the `drawing_view_members` record.
+///
+/// Spec §14.5. Record length 250 B.
+///
+/// ```text
+/// Offsets are relative to the drawing view numeric base.
+/// ```
+pub(crate) mod drawing_view_members {
+    /// Record length in bytes. Spec §14.5.
+    pub(crate) const LEN: usize = 250;
+    /// Offset of `form` (`u8`). Spec §14.5.
+    pub(crate) const FORM: usize = 244;
+    /// Stated value of `form` (`u8`). Spec §14.5.
+    pub(crate) const FORM_VALUE: u8 = 3;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const COUNT: usize = 245;
+}
+
+/// Byte offsets for the `drawing_edge_broker` record.
+///
+/// Spec §14.5. Record length 82 B.
+pub(crate) mod drawing_edge_broker {
+    /// Record length in bytes. Spec §14.5.
+    pub(crate) const LEN: usize = 82;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.5.
+    pub(crate) const COUNT: usize = 78;
 }

@@ -1050,12 +1050,16 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `kind` | `u16` | little | spec | The dimension numeric base |
+| 63 | 4 | `text_offset_x` | `f32` | little | spec | The text offset is two f32 fields |
+| 67 | 4 | `text_offset_y` | `f32` | little | spec | The text offset is two f32 fields |
 | 136 | 4 | `reference_count` | `u32` | little | spec | The dimension numeric base |
+| 140 | 4 | `member` | `u32` | little | spec | The dimension member reference |
 
 Unstated regions:
 
-- `2..136` (134 B): Unresolved dimension fields.
-- `140..156` (16 B): Unresolved dimension fields.
+- `2..63` (61 B): Unresolved dimension fields.
+- `71..136` (65 B): Unresolved dimension fields.
+- `144..156` (12 B): Unresolved dimension fields.
 
 ## `drawing_dimension_reference`
 
@@ -1066,7 +1070,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 38 | `entry` | `bytes[38]` | little | spec | The dimension numeric base |
+| 22 | 4 | `member` | `u32` | little | spec | entry can name a second member association |
+
+Unstated regions:
+
+- `0..22` (22 B): Unresolved reference fields.
+- `26..38` (12 B): Unresolved reference fields.
 
 ## `drawing_dimension_value`
 
@@ -1088,3 +1097,69 @@ Unstated regions:
 - `8..16` (8 B): Unresolved dimension fields.
 - `32..65` (33 B): Unresolved dimension fields.
 - `73..89` (16 B): Unresolved dimension fields.
+
+## `drawing_member_association`
+
+Spec §14.5 · layout: byte offsets · size: 11 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 5 | 1 | `form` | `u8` | little | spec | The member association list · value `1` |
+| 6 | 4 | `count` | `u32` | little | spec | The member association list |
+
+Unstated regions:
+
+- `0..5` (5 B): Unresolved member association fields.
+- `10..11` (1 B): Unresolved member association byte.
+
+## `drawing_member_entry`
+
+Spec §14.5 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `member` | `u32` | little | spec | Each member entry |
+| 4 | 1 | `tag` | `u8` | little | spec | Each member entry · value `16` |
+| 5 | 4 | `target` | `u32` | little | spec | Each member entry |
+
+## `drawing_view_members`
+
+Spec §14.5 · layout: byte offsets · size: 250 B
+
+Offsets are relative to the drawing view numeric base.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 244 | 1 | `form` | `u8` | little | spec | A drawing view stores the same entry grammar · value `3` |
+| 245 | 4 | `count` | `u32` | little | spec | A drawing view stores the same entry grammar |
+
+Unstated regions:
+
+- `0..244` (244 B): Numeric fields in drawing_view_numeric and unresolved view fields.
+- `249..250` (1 B): Unresolved view member byte.
+
+## `drawing_edge_broker`
+
+Spec §14.5 · layout: byte offsets · size: 82 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 73 | 4 | `occurrence` | `u32` | little | spec | The edge broker stores |
+| 78 | 4 | `count` | `u32` | little | spec | The edge broker stores |
+
+Unstated regions:
+
+- `0..73` (73 B): Unresolved edge broker fields.
+- `77..78` (1 B): Unresolved edge broker byte.

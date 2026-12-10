@@ -1218,7 +1218,7 @@ values store the display length; radius secondary values store the radius;
 diameter secondary values store the radius. Angular secondary semantics
 remain unresolved. The decoder retains the secondary value in source units.
 The measured value supplies the PMI nominal with
-`drawing.dimension-assumed`. This assumption also marks unread targets and
+`drawing.dimension-assumed`. This assumption also marks unread
 presentation fields. A unique sheet reference-list owner supplies a drawing
 placement with absent position and rotation. This sheet attachment does not
 select an owning view. Missing or multiple owners
@@ -1230,3 +1230,51 @@ Linear anchor coordinates are two f64 fields at numeric base plus 16 and
 translation changes these coordinates; a text translation leaves them fixed.
 The decoder retains them as `solidedge:dimension-anchor-x` and
 `solidedge:dimension-anchor-y` native real options in source units.
+
+Key points are sheet coordinates. A view translation moves the picked
+endpoint by the view displacement. No f32 or f64 field in the body stores
+the text centre or the dimension-line position. Solid Edge computes them
+from the picked geometry and the text style.
+
+The text offset is two f32 fields at body offset 63 and 67. They store the
+text translation from the computed text position along the sheet x and y
+axes, in metres. A translation along x changes only offset 63 and sets bit
+3 of body byte 5. The y field position follows from the x field and is not
+confirmed by a y translation. The decoder retains the fields as
+`solidedge:dimension-text-offset-x` and `solidedge:dimension-text-offset-y`
+native real options in source units and charges
+`drawing.dimension-text-offset-assumed`. The radius prefix shift position is
+unresolved, so the radius text offset is unread and charges
+`drawing.dimension-unread`. The absolute text position remains unread.
+
+The dimension member reference is a u32 at body offset 140, or 136 for
+radius. It names a `CLSID_JMembassy` object in the same cluster. A reference
+entry can name a second member association at entry offset 22. Angular
+records name the member association of the second line there. The decoder
+reads the header member first, then the entry members in entry order.
+
+The member association list has a form byte 1 at body offset 5, a u32 entry
+count at offset 6, and 9-byte entries from offset 11. Each member entry
+stores a u32 member, the tag byte 0x10, and a u32 target. The view member
+association is the `CLSID_JMembassy` object with an entry whose member is
+the dimension member association. The target of that entry is a
+`CLSID_EdgeBroker`. A drawing view stores the same entry grammar at its
+numeric base plus 244: form byte 3, a u32 count, one unresolved byte, then
+entries from base plus 250. Form 2 stores no list. Each view entry names a
+view member association and a `CLSID_ViewTable`. The drawing view that lists
+the view member association owns the dimension.
+
+The edge broker stores a u32 model occurrence reference at offset 73, a u32
+identifier count at offset 78, and the u32 model identifiers from offset 82.
+The model identifier equals the model identifier of the view-table record
+that draws the attached curve. It names the attached model edge.
+
+The decoder sets the dimension measuring view to the owning view. It adds
+one view-element target per model identifier, in member order. The view
+element names the model identifier as a native integer name and charges
+`drawing.dimension-target-assumed`, because the view curve sequence is not
+attached to the view. A member association that no unique view member
+association names, a target that is not an edge broker, or a broker without
+identifiers charges `drawing.dimension-target-unread`. A view member
+association that no unique drawing view lists, or members in different
+views, charge `drawing.dimension-view-unread`.
