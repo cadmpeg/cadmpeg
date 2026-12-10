@@ -1859,6 +1859,21 @@ impl AsmHistory {
         self.materialized.states = Mutex::default();
     }
 
+    /// Keep only the late-selection rows of each state's transition. The
+    /// caches derived from the rows are dropped; the record archive, which
+    /// the rows do not change, is kept.
+    pub(crate) fn retain_projection_rows(&mut self) {
+        let archive = self.materialized.record_archive.take();
+        for state in self.states_mut() {
+            if let Some(transition) = &mut state.transition {
+                transition.rows.retain_projection_rows();
+            }
+        }
+        if let Some(archive) = archive {
+            drop(self.materialized.record_archive.set(archive));
+        }
+    }
+
     /// Drop all derived caches (used when `states` itself is mutated).
     pub(crate) fn invalidate_all_caches(&mut self) {
         self.materialized = MaterializedTopologies::default();

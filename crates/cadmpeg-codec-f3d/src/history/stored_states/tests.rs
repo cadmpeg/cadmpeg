@@ -740,7 +740,7 @@ fn a_history_that_binding_decoded_reads_as_its_stream_does() {
             (ids, read.head, states)
         })
     };
-    let history = crate::test_support::with_decode_context(|ctx| {
+    let mut history = crate::test_support::with_decode_context(|ctx| {
         crate::history::decode(
             ctx,
             &bytes,
@@ -754,6 +754,9 @@ fn a_history_that_binding_decoded_reads_as_its_stream_does() {
         .expect("history decodes")
         .expect("history states")
     });
+    // A geometry-path decode discards the projection caches before the
+    // stored states are read.
+    crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
     assert!(history.cached_record_archive().is_some());
     let unbound = read(None);
     assert!(unbound.2.len() > 1);
