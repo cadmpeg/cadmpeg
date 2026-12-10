@@ -717,3 +717,11 @@ model-space vertices to identify the map and permitted continuation.
 **Known.** Section 6.7 of `catia.md` defines the reflected expression and its intrinsic-to-chart map. A non-primary station can name an interval endpoint even when neighboring native faces establish a split inside the same circle. The decoder can select that split only when its lifted point agrees with an independently established body-local vertex within 0.001 mm. Explicit primary stations remain mandatory. The complete circle expression and station records remain native data. An emitted face reports `geometry.spherical-station-reading-inferred` and the largest displacement from an indirect station.
 
 **Need.** Establish the serialized split-selector relation independently before replacing the geometric witness requirement or extending this reading to other station kinds.
+
+### SJ-01. Primary stations beside mapped spline endpoints
+
+**Question.** Which native relation selects the common vertex when a primary spline station and a neighboring mapped full-domain endpoint have distinct lifts?
+
+**Known.** The decoder retains both lifts. It can form their midpoint only when the neighboring non-primary station equals an endpoint of both its full spline interval and its mapped interval, and each lifted endpoint is within 0.001 mm of the midpoint. Interior stations, contradictory primary stations, and larger gaps remain unresolved. An emitted face reports `geometry.spline-endpoint-reading-inferred`. The native intervals and station records remain unchanged.
+
+**Need.** Establish the incidence semantics independently before admitting other station combinations or choosing one lift as exact.

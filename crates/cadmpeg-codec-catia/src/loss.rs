@@ -86,6 +86,8 @@ pub(crate) enum CatiaLossCode {
     GeometryPcurveTerminalReadingInferred,
     /// A corroborated shared vertex replaces an indirect reflected-circle station.
     GeometrySphericalStationReadingInferred,
+    /// A primary spline station meets an indirectly selected mapped endpoint.
+    GeometrySplineEndpointReadingInferred,
     /// Corroborated affine stations replace disagreeing fitted vertex positions.
     TopologyAffineVertexReconciled,
     /// A planar shared-edge lift uses a native parameter-map fit tolerance.
@@ -301,6 +303,9 @@ impl CatiaLossCode {
             Self::GeometrySphericalStationReadingInferred => {
                 "geometry.spherical-station-reading-inferred"
             }
+            Self::GeometrySplineEndpointReadingInferred => {
+                "geometry.spline-endpoint-reading-inferred"
+            }
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
             Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
@@ -458,6 +463,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingConstructionReadingInferred
             | Self::GeometryRollingOffsetReadingInferred
+            | Self::GeometrySplineEndpointReadingInferred
             | Self::GeometrySphericalStationReadingInferred
             | Self::GeometryPcurveTerminalReadingInferred => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
@@ -605,6 +611,7 @@ mod tests {
                 "geometry.rolling-offset-reading-inferred",
                 "geometry.pcurve-terminal-reading-inferred",
                 "geometry.spherical-station-reading-inferred",
+                "geometry.spline-endpoint-reading-inferred",
                 "topology.affine-vertex-reconciled",
                 "geometry.parameter-map-accuracy-inferred",
                 "geometry.surface-parameters-not-transferred",

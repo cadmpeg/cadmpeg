@@ -2898,6 +2898,7 @@ fn fit_ring(
             )
         })
     };
+    let mut spline_endpoint_shift_mm = 0.0_f64;
     let mut paired_vertices = BTreeSet::new();
     let mut tensor_station_vertices = BTreeSet::new();
     let mut extended_join_used = false;
@@ -2923,7 +2924,21 @@ fn fit_ring(
                             [usize::from(topological[i]), usize::from(!topological[j])],
                             |uv| native_point(chart(uv)?),
                         );
-                        if pair.is_some() {
+                        if let Some(pair) = pair {
+                            if [
+                                (&trims[i], usize::from(topological[i])),
+                                (&trims[j], usize::from(!topological[j])),
+                            ]
+                            .iter()
+                            .any(|(trim, endpoint)| {
+                                trim.primary_stations[*endpoint].is_none()
+                                    && trim.stations[*endpoint].is_some()
+                            }) {
+                                let first = native_point(chart(trims[i].uv(pair[0])?)?)?;
+                                let second = native_point(chart(trims[j].uv(pair[1])?)?)?;
+                                spline_endpoint_shift_mm =
+                                    spline_endpoint_shift_mm.max(first.distance(second));
+                            }
                             paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
                         }
                         pair
@@ -3338,6 +3353,7 @@ fn fit_ring(
             untransferred_plane_bounds,
             rolling_extension_mm,
             spherical_station_shift_mm,
+            spline_endpoint_shift_mm,
             paired_station_vertex,
             ..super::SheetBoundaryRecovery::default()
         },

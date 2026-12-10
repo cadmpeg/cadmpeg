@@ -605,6 +605,7 @@ impl LaneRefusals {
     ) {
         let choice = match code {
             crate::loss::CatiaLossCode::GeometryRollingSheetExtended => "Extended the stored transverse rolling section within 0.01 in parameter space and 0.005 mm in model space",
+            crate::loss::CatiaLossCode::GeometrySplineEndpointReadingInferred => "Paired a primary spline station with its neighboring mapped full-domain endpoint and bounded the common vertex against both lifted ends at the model fit tolerance",
             crate::loss::CatiaLossCode::TopologyAffineVertexReconciled => "Chose corroborated affine stations and reconciled incident fitted vertex positions",
             crate::loss::CatiaLossCode::GeometrySphericalStationReadingInferred => "Chose independently witnessed split vertices over indirect reflected-circle endpoints while retaining explicit primary stations",
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred => "Interpreted the parameter-map fit tolerance as a model-space bound in mm for corroborated planar shared-edge lifts, added the model gap, and retained the inferred bound as edge accuracy",
