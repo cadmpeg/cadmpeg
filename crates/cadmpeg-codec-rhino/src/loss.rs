@@ -239,6 +239,13 @@ pub(crate) enum RhinoLossCode {
     /// An edge whose curve pieces meet farther apart than the edge tolerance
     /// is written as one edge for each run of pieces that meet within it.
     WriterEdgeSplit,
+    /// An open edge that states no parameter range, on a curve that passes a
+    /// vertex of the edge on two arcs, is written over the shortest arc that
+    /// the writer can state, one that passes neither vertex between its ends.
+    WriterEdgeRangeAssumed,
+    /// A vertex is written with its tolerance raised to its distance from
+    /// the end of the range the writer states for an open edge.
+    VertexToleranceWidened,
     /// A subdivision cage is written as a mesh of its control net, without
     /// the subdivision rule.
     WriterSubdControlMesh,
@@ -337,6 +344,8 @@ impl RhinoLossCode {
             Self::WriterCurveSplit => "writer.curve-split",
             Self::WriterEdgeGapJoined => "writer.edge-gap-joined",
             Self::WriterEdgeSplit => "writer.edge-split",
+            Self::WriterEdgeRangeAssumed => "writer.edge-range-assumed",
+            Self::VertexToleranceWidened => "geometry.vertex-tolerance-widened",
             Self::WriterSubdControlMesh => "writer.subd-control-mesh",
             Self::WriterTsplineReduced => "writer.tspline-reduced",
             Self::WriterSubdContentOmitted => "writer.subd-content-omitted",
@@ -355,7 +364,7 @@ impl RhinoLossCode {
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
-            Self::ObjectRecordCensus => Severity::Info,
+            Self::ObjectRecordCensus | Self::VertexToleranceWidened => Severity::Info,
             Self::IntegrityFailure | Self::WriterRecordOmitted => Severity::Error,
             _ => Severity::Warning,
         }
@@ -427,7 +436,10 @@ impl RhinoLossCode {
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::TopologyBodyKindGaugeSubstituted => LossTaxonomy::TopologyGaugeSubstituted,
+            Self::TopologyBodyKindGaugeSubstituted | Self::WriterEdgeRangeAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
+            Self::VertexToleranceWidened => LossTaxonomy::DecodeDiagnostic,
         }
     }
 
@@ -546,6 +558,8 @@ mod tests {
                 "writer.curve-split",
                 "writer.edge-gap-joined",
                 "writer.edge-split",
+                "writer.edge-range-assumed",
+                "geometry.vertex-tolerance-widened",
                 "writer.subd-control-mesh",
                 "writer.tspline-reduced",
                 "writer.subd-content-omitted",
