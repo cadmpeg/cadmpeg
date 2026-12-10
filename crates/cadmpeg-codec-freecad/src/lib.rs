@@ -911,7 +911,7 @@ impl CodecBackend for FcstdCodec {
                 &mut scan.losses,
             )?;
             let mut entry_records = container::entry_records(ctx, &scan, &graph.properties)?;
-            let shape_payloads = brep::parse_payloads(ctx, &graph.properties, &entry_records)?;
+            let mut shape_payloads = brep::parse_payloads(ctx, &graph.properties, &entry_records)?;
             let mut element_maps_given_up = Vec::new();
             let (string_tables, mut element_maps) = element_map::parse(
                 ctx,
@@ -976,6 +976,16 @@ impl CodecBackend for FcstdCodec {
             let attachments =
                 attachment::transfer(&graph.objects, &graph.properties, &mut transfer_losses)?;
             namespace.set_arena(ctx, "attachments", &attachments)?;
+            let discarded_owners = if ctx.depth() < DecodeDepth::Design {
+                discard_unlisted_payloads(
+                    &mut shape_payloads,
+                    &graph,
+                    &product_layer.records,
+                    &joint_records,
+                )?
+            } else {
+                Vec::new()
+            };
             let mut curve_transfer =
                 brep::transfer_text_curves(ctx, &shape_payloads, &graph.properties)?;
             let surface_transfer = brep::transfer_text_surfaces(
@@ -1164,6 +1174,25 @@ impl CodecBackend for FcstdCodec {
                 },
                 &mut transfer_losses,
             )?;
+            let displayed = discarded_owners
+                .iter()
+                .filter(|owner| {
+                    gui_graph.providers.iter().any(|provider| {
+                        provider
+                            .object
+                            .as_ref()
+                            .map(cadmpeg_core::text::NonBlankString::as_str)
+                            == Some(owner.as_str())
+                    })
+                })
+                .count();
+            if displayed > 0 {
+                transfer_losses.push(loss::FreecadLossCode::AppearanceStateNotTransferred.note(
+                    format!(
+                        "{displayed} shape(s) held outside the current geometry are not transferred below the design depth; their appearance state remains in the GUI document and their shapes in the side entries of their shape properties"
+                    ),
+                ));
+            }
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
@@ -1217,6 +1246,13 @@ impl CodecBackend for FcstdCodec {
             } else {
                 std::collections::HashMap::new()
             };
+            // `state` takes a discarded shape's records out of the geometry
+            // and leaves its arenas in identity order, which the root
+            // definition lists its bodies in. A shape discarded before
+            // transfer leaves that order to this sort.
+            if !discarded_owners.is_empty() {
+                ir.geometry.finalize();
+            }
             let mut state_ids = std::collections::HashMap::new();
             design::v11::states::state(
                 ctx,
@@ -1450,5 +1486,28 @@ impl EncoderBackend for FcstdCodec {
 mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
+
+/// Below `Design` the decode keeps the current geometry only, and drops each
+/// intermediate shape (§5.4) no product definition lists. Remove those
+/// payloads before transfer, so that their topology is never built, and
+/// return the owner of each. The payloads stay in the carrier census and in
+/// their side entries.
+fn discard_unlisted_payloads(
+    payloads: &mut Vec<brep::ShapePayloadRecord>,
+    graph: &persistence::Graph,
+    records: &[native::ProductNodeRecord],
+    joints: &[native::joint::JointRecord],
+) -> Result<Vec<String>, CodecError> {
+    let listed =
+        product::definition_shape_owners(records, joints, &graph.objects, &graph.properties)?;
+    let discarded = design::intermediate_payloads(&graph.objects, &graph.properties, payloads)
+        .into_iter()
+        .filter(|payload| payload.property != "Shape" || !listed.contains(payload.owner))
+        .map(|payload| (payload.payload.id.clone(), payload.owner.to_owned()))
+        .collect::<HashMap<_, _>>();
+    payloads.retain(|payload| !discarded.contains_key(&payload.id));
+    Ok(discarded.into_values().collect())
+}
+
 #[cfg(test)]
 mod test_support;
