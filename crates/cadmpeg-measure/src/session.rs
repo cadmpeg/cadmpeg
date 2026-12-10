@@ -42,7 +42,7 @@ use crate::select::Selection;
 use crate::surface::SurfaceInput;
 use crate::value::{Quantity, Scalar, Unavailable, Unit};
 use crate::witness::WitnessInput;
-use cut::{measured_until, BodyReads, Every, FaceCut};
+use cut::{measured_until, BodyReads, Every, FaceCut, First};
 
 /// The document a measurement pass reads.
 #[derive(Clone, Copy)]
@@ -603,16 +603,9 @@ impl<'ir> Measurer<'ir> {
             flux_origins.insert(id, self.flux_origin(id, &edges, &placement_of(Some(id))));
         }
         let fidelity = self.input.fidelity;
-        let measure_face = |ctx: &DecodeContext<'_>,
-                            slice: &ItemBudget<'_>,
-                            &(face_id, face): &(&'ir str, &'ir Face)| {
+        let face_input = |face_id: &str, face: &'ir Face| {
             let body = owners.face_body(face);
-            let eval = Eval {
-                ctx,
-                index,
-                work: slice,
-            };
-            let input = FaceInput {
+            FaceInput {
                 work: if face_rows.contains(face_id) {
                     Work::Row
                 } else {
@@ -624,8 +617,27 @@ impl<'ir> Measurer<'ir> {
                 body,
                 placement: placement_of(body),
                 flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
+            }
+        };
+        let measure_face = |ctx: &DecodeContext<'_>,
+                            slice: &ItemBudget<'_>,
+                            &(face_id, face): &(&'ir str, &'ir Face)| {
+            let eval = Eval {
+                ctx,
+                index,
+                work: slice,
             };
-            input.measure(&eval, face)
+            face_input(face_id, face).measure(&eval, face)
+        };
+        let natural_face = |ctx: &DecodeContext<'_>,
+                            slice: &ItemBudget<'_>,
+                            &(face_id, face): &(&'ir str, &'ir Face)| {
+            let eval = Eval {
+                ctx,
+                index,
+                work: slice,
+            };
+            face_input(face_id, face).natural(&eval, face)
         };
         let workers = cadmpeg_core::parallelism();
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
@@ -654,9 +666,65 @@ impl<'ir> Measurer<'ir> {
                 workers,
                 &body_faces,
                 measure_face,
-                cut,
+                cut.clone().until_area(),
             )?;
+            let cut = cut.read_all(
+                body_faces
+                    .iter()
+                    .zip(measured.iter().map(|(result, _)| result)),
+            );
+            let rest = &body_faces[measured.len()..];
             for (&(face_id, _), (result, _)) in body_faces.iter().zip(measured) {
+                faces.insert(face_id, result);
+            }
+            let Some(shells) = cut.volume_after_area().filter(|_| !rest.is_empty()) else {
+                continue;
+            };
+            // The area is decided and the volume awaits a face of `shells`
+            // whose region reaches a natural domain edge: find the first
+            // without measuring the faces before it.
+            let candidates: Vec<(&'ir str, &'ir Face)> = rest
+                .iter()
+                .filter(|(_, face)| shells.contains(face.shell.as_str()))
+                .copied()
+                .collect();
+            let prechecked = measured_until(
+                ctx,
+                &pass,
+                ItemKind::Face,
+                workers,
+                &candidates,
+                natural_face,
+                First::default(),
+            )?;
+            if let Some(&natural) = prechecked
+                .last()
+                .filter(|(natural, _)| *natural)
+                .and_then(|_| candidates.get(prechecked.len() - 1))
+            {
+                let measured = measured_in_order(
+                    ctx,
+                    &pass,
+                    ItemKind::Face,
+                    workers,
+                    &[natural],
+                    measure_face,
+                )?;
+                if let Some((result, _)) = measured
+                    .into_iter()
+                    .next()
+                    .filter(|(result, _)| result.natural)
+                {
+                    faces.insert(natural.0, result);
+                    continue;
+                }
+            }
+            // No face after the area's decision reaches a natural edge as its
+            // full measure finds it: measure them in order, as the volume
+            // reads every face up to the decision.
+            let measured =
+                measured_until(ctx, &pass, ItemKind::Face, workers, rest, measure_face, cut)?;
+            for (&(face_id, _), (result, _)) in rest.iter().zip(measured) {
                 faces.insert(face_id, result);
             }
         }

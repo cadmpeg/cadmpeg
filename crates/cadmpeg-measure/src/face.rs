@@ -35,8 +35,8 @@ use crate::reason::{CaveatCode, UnavailableReason};
 use crate::region::{classify, loop_shape, winding, FiniteContext, LoopShape, Region, RegionInput};
 use crate::report::{
     CarrierMeasures, CarrierParameters, Caveat, CoedgeMeasures, FaceMeasures, FaceOrientation,
-    FaceQuantities, ListedOrder, LoopMeasures, LoopRole, RegionRule, StatusTally, Witness,
-    WitnessKind,
+    FaceQuantities, ListedOrder, LoopMeasures, LoopRole, NormalReading, RegionRule, StatusTally,
+    Witness, WitnessKind,
 };
 use crate::select::SurfaceKind;
 use crate::tolerance::{allowance, model_tolerance};
@@ -225,6 +225,31 @@ struct Boundary<'ir> {
     shapes: Vec<Option<LoopShape>>,
 }
 
+/// What every measure of a face starts from.
+struct Footing<'ir> {
+    coedges: Vec<&'ir cadmpeg_ir::topology::Coedge>,
+    alpha: f64,
+    tau: f64,
+    carrier: Outcome<Carrier<'ir>>,
+}
+
+/// The chart of a face's carrier, the boundary on it and the region the
+/// boundary bounds.
+struct Shape<'ir> {
+    chart: Outcome<Chart<'ir>>,
+    boundary: Outcome<Boundary<'ir>>,
+    declared: NormalReading,
+    region: Outcome<Region>,
+}
+
+/// Whether `region` reaches the natural domain edges of `chart`: a region
+/// that covers a NURBS surface whose domain closes within `tau` does not.
+fn reaches_natural_edge(chart: &Outcome<Chart<'_>>, region: &Outcome<Region>, tau: f64) -> bool {
+    let closed_domain = matches!((chart, region), (Ok(Chart::Nurbs(nurbs)), Ok(region))
+        if region.rule == RegionRule::WholeSurface && nurbs.closed_domain(tau));
+    region.as_ref().is_ok_and(|region| region.exterior != 0.0) && !closed_domain
+}
+
 fn unavailable<T>(reason: UnavailableReason, entity: &str, message: &str) -> Quantity<T> {
     Quantity::missing(reason, Some(entity), message.to_owned())
 }
@@ -255,22 +280,17 @@ fn unreported_carrier(face: &Face) -> CarrierMeasures {
 }
 
 impl<'ir> FaceInput<'_, 'ir> {
-    /// Measure one face.
-    pub(crate) fn measure(
-        &self,
-        eval: &Eval<'_, '_>,
-        face: &'ir Face,
-    ) -> Result<FaceResult<'ir>, ResourceLimit> {
-        let id = face.id.as_str();
-        let owners = self.owners;
+    /// The face's coedges, allowance, model tolerance and carrier, which
+    /// every measure of the face starts from.
+    fn footing(&self, face: &'ir Face) -> Result<Footing<'ir>, ResourceLimit> {
         let coedges: Vec<_> = face
             .loops
             .stated()
-            .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
+            .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
             .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .filter_map(|coedge| owners.coedge(coedge.as_str()))
+            .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
             .collect();
-        let linear = owners.ir.tolerances.linear.get();
+        let linear = self.owners.ir.tolerances.linear.get();
         let mut local: Vec<f64> = face
             .tolerance
             .map(cadmpeg_ir::scalar::PositiveLength::get)
@@ -284,10 +304,11 @@ impl<'ir> FaceInput<'_, 'ir> {
         let alpha = allowance(linear, local.iter().copied());
         let tau = model_tolerance(linear, local.iter().copied());
 
-        let carrier = match (&self.placement, owners.surface(face.surface.as_str())) {
+        let carrier = match (&self.placement, self.owners.surface(face.surface.as_str())) {
             (Err(missing), _) => Err(missing.clone()),
             (Ok(placement), Some(surface)) => settle(
-                Carrier::resolve_in(owners, surface, *placement).map_err(|failure| failure.at(id)),
+                Carrier::resolve_in(self.owners, surface, *placement)
+                    .map_err(|failure| failure.at(face.id.as_str())),
             )?,
             (Ok(_), None) => Err(Missing {
                 reason: UnavailableReason::CarrierUnresolved,
@@ -295,41 +316,25 @@ impl<'ir> FaceInput<'_, 'ir> {
                 message: "the face's surface does not resolve".to_owned(),
             }),
         };
-        let row_work = self.work == Work::Row;
-        let body_or_row = matches!(self.work, Work::Row | Work::Body);
-        let box_work = self.work == Work::Box;
-        let carrier_row = match &carrier {
-            Ok(carrier) if body_or_row => carrier.measures(Sources {
-                fidelity: self.fidelity,
-                surface: carrier.id(),
-                depth: carrier.depth,
-                body: self.body.filter(|body| {
-                    owners
-                        .body(body)
-                        .is_some_and(|body| body.transform.is_some())
-                }),
-            }),
-            _ => unreported_carrier(face),
-        };
+        Ok(Footing {
+            coedges,
+            alpha,
+            tau,
+            carrier,
+        })
+    }
 
-        if let Ok(carrier) = &carrier {
-            if let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(mesh)) = carrier.leaf
-            {
-                return self.measure_mesh(
-                    eval,
-                    mesh::MeshFace {
-                        face,
-                        carrier,
-                        mesh,
-                        carrier_row,
-                        coedges: &coedges,
-                        alpha,
-                        tau,
-                    },
-                );
-            }
-        }
-        let chart: Outcome<Chart<'ir>> = match &carrier {
+    /// The chart of `carrier`, the face's boundary on it and the region the
+    /// boundary bounds.
+    fn shape(
+        &self,
+        eval: &Eval<'_, '_>,
+        face: &'ir Face,
+        carrier: &Outcome<Carrier<'ir>>,
+        alpha: f64,
+        tau: f64,
+    ) -> Result<Shape<'ir>, ResourceLimit> {
+        let chart: Outcome<Chart<'ir>> = match carrier {
             Ok(carrier) => settle(
                 carrier
                     .chart()
@@ -375,9 +380,9 @@ impl<'ir> FaceInput<'_, 'ir> {
                             .pieces
                             .iter()
                             .map(|piece| {
-                                piece
-                                    .coedge
-                                    .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+                                piece.coedge.is_some_and(|coedge| {
+                                    FaceFrame::is_seam(self.owners, face, coedge)
+                                })
                             })
                             .collect(),
                         Err(_) => Vec::new(),
@@ -402,11 +407,99 @@ impl<'ir> FaceInput<'_, 'ir> {
                         v_tolerance,
                         &input,
                     )
-                    .map_err(|failure| failure.at(id)),
+                    .map_err(|failure| failure.at(face.id.as_str())),
                 )?
             }
             (Err(missing), _) | (_, Err(missing)) => Err(missing.clone()),
         };
+        Ok(Shape {
+            chart,
+            boundary,
+            declared,
+            region,
+        })
+    }
+
+    /// Whether the face's region reaches its carrier's natural domain edges,
+    /// as [`Self::measure`] finds it, without the measures that follow the
+    /// region.
+    pub(crate) fn natural(
+        &self,
+        eval: &Eval<'_, '_>,
+        face: &'ir Face,
+    ) -> Result<bool, ResourceLimit> {
+        let footing = self.footing(face)?;
+        if footing.carrier.as_ref().is_ok_and(|carrier| {
+            matches!(
+                carrier.leaf,
+                Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
+            )
+        }) {
+            return Ok(self.measure(eval, face)?.natural);
+        }
+        let shape = self.shape(eval, face, &footing.carrier, footing.alpha, footing.tau)?;
+        Ok(reaches_natural_edge(
+            &shape.chart,
+            &shape.region,
+            footing.tau,
+        ))
+    }
+
+    /// Measure one face.
+    pub(crate) fn measure(
+        &self,
+        eval: &Eval<'_, '_>,
+        face: &'ir Face,
+    ) -> Result<FaceResult<'ir>, ResourceLimit> {
+        let id = face.id.as_str();
+        let owners = self.owners;
+        let linear = owners.ir.tolerances.linear.get();
+        let Footing {
+            coedges,
+            alpha,
+            tau,
+            carrier,
+        } = self.footing(face)?;
+        let row_work = self.work == Work::Row;
+        let body_or_row = matches!(self.work, Work::Row | Work::Body);
+        let box_work = self.work == Work::Box;
+        let carrier_row = match &carrier {
+            Ok(carrier) if body_or_row => carrier.measures(Sources {
+                fidelity: self.fidelity,
+                surface: carrier.id(),
+                depth: carrier.depth,
+                body: self.body.filter(|body| {
+                    owners
+                        .body(body)
+                        .is_some_and(|body| body.transform.is_some())
+                }),
+            }),
+            _ => unreported_carrier(face),
+        };
+
+        if let Ok(carrier) = &carrier {
+            if let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(mesh)) = carrier.leaf
+            {
+                return self.measure_mesh(
+                    eval,
+                    mesh::MeshFace {
+                        face,
+                        carrier,
+                        mesh,
+                        carrier_row,
+                        coedges: &coedges,
+                        alpha,
+                        tau,
+                    },
+                );
+            }
+        }
+        let Shape {
+            chart,
+            boundary,
+            declared,
+            region,
+        } = self.shape(eval, face, &carrier, alpha, tau)?;
 
         let mut max_gap: f64 = 0.0;
         let mut off_surface: f64 = 0.0;
@@ -747,9 +840,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             | (Some(_), None, _, Err(missing), _)
             | (Some(_), None, _, _, Err(missing)) => Some(Err(missing.clone())),
         };
-        let closed_domain = matches!((&chart, &region), (Ok(Chart::Nurbs(nurbs)), Ok(region))
-            if region.rule == RegionRule::WholeSurface && nurbs.closed_domain(tau));
-        let natural = region.as_ref().is_ok_and(|region| region.exterior != 0.0) && !closed_domain;
+        let natural = reaches_natural_edge(&chart, &region, tau);
         let mut result = FaceResult {
             row,
             aabb: aabbs[0],

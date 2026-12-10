@@ -45,6 +45,28 @@ impl<I, T> Cut<I, T> for Every {
     }
 }
 
+/// The decision that ends at the first item whose result is `true`.
+#[derive(Clone, Copy, Default)]
+pub(super) struct First {
+    found: bool,
+}
+
+impl<I> Cut<I, bool> for First {
+    type Mark = bool;
+
+    fn mark(&self, _: &I, &result: &bool) -> bool {
+        result
+    }
+
+    fn read(&mut self, mark: bool) {
+        self.found |= mark;
+    }
+
+    fn ended(&self) -> bool {
+        self.found
+    }
+}
+
 /// `measure` of the items in order, each under the slice of `kind` it draws
 /// from `pass`, with whether that slice ran out, up to the item after which
 /// `cut` needs no more.
@@ -250,6 +272,56 @@ pub(super) struct FaceMark<'ir> {
     unconfirmed: bool,
     /// The face's shell, where its region reaches a natural domain edge.
     natural_shell: Option<&'ir str>,
+}
+
+impl<'ir> FaceCut<'ir> {
+    /// The cut after reading `faces`, measured in order.
+    pub(super) fn read_all<'a>(
+        mut self,
+        faces: impl IntoIterator<Item = (&'a (&'ir str, &'ir Face), &'a FaceResult<'ir>)>,
+    ) -> Self
+    where
+        'ir: 'a,
+    {
+        for (face, result) in faces {
+            self.read(self.mark(face, result));
+        }
+        self
+    }
+
+    /// The shells whose closure a natural face decides, once the area needs
+    /// no further face while the volume awaits one.
+    pub(super) fn volume_after_area(&self) -> Option<&BTreeSet<&'ir str>> {
+        (self.area == Need::Met)
+            .then_some(self.volume.as_ref())
+            .flatten()
+    }
+
+    /// This cut, ending once the area needs no further face.
+    pub(super) const fn until_area(self) -> AreaCut<'ir> {
+        AreaCut(self)
+    }
+}
+
+/// A face cut that ends once the area needs no further face, whatever the
+/// volume still awaits.
+#[derive(Debug, Clone)]
+pub(super) struct AreaCut<'ir>(FaceCut<'ir>);
+
+impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for AreaCut<'ir> {
+    type Mark = FaceMark<'ir>;
+
+    fn mark(&self, face: &(&'ir str, &'ir Face), result: &FaceResult<'ir>) -> FaceMark<'ir> {
+        self.0.mark(face, result)
+    }
+
+    fn read(&mut self, mark: FaceMark<'ir>) {
+        self.0.read(mark);
+    }
+
+    fn ended(&self) -> bool {
+        self.0.area == Need::Met
+    }
 }
 
 impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {

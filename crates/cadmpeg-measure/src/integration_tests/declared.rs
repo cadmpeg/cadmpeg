@@ -255,7 +255,9 @@ fn a_declared_volume_of_closed_shells_reads_every_face() {
     let ([declared, full], [declared_work, full_work]) = declared_and_full(&cube);
     assert_eq!(declared, full);
     assert_eq!(declared.len(), 2);
-    assert_eq!(declared_work, full_work);
+    // The faces after the area's decision are first searched for one that
+    // opens the shell, then measured.
+    assert!(declared_work > full_work, "{declared_work} > {full_work}");
 }
 
 #[test]
@@ -283,5 +285,55 @@ fn a_declared_volume_stops_at_a_face_that_opens_its_shell() {
     assert_eq!(declared, full);
     assert_eq!(declared.len(), 1);
     assert!(declared[0].message.contains("volume.shell-open"));
+    assert!(declared_work < full_work, "{declared_work} < {full_work}");
+}
+
+#[test]
+fn a_declared_volume_awaited_after_the_area_measures_the_face_that_opens_its_shell() {
+    let mut builder = crate::test_support::builders::Builder::new();
+    for x in [0.0, 2.0, 4.0] {
+        let surface = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &[
+                vec![([x, 0.0, 0.0], 1.0), ([x, 2.0, 0.0], 1.0)],
+                vec![([x + 2.0, 0.0, 0.0], 1.0), ([x + 2.0, 2.0, 0.0], 1.0)],
+            ],
+        );
+        builder.face(&surface, cadmpeg_ir::topology::Sense::Forward, &[], false);
+    }
+    let mut sheet = builder.finish(cadmpeg_ir::topology::BodyKind::Sheet);
+    // The first face in ID order decides the area and does not open the
+    // shell; the second opens it.
+    let first = sheet
+        .geometry
+        .faces
+        .iter_mut()
+        .min_by(|a, b| a.id.as_str().cmp(b.id.as_str()))
+        .expect("face");
+    first.surface =
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
+    sheet.finalize();
+    let body = sheet.geometry.bodies[0].id.clone();
+    sheet.model.declared_measures.push(DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
+        DeclaredTarget::Bodies {
+            bodies: vec![body.clone()],
+        },
+        DeclaredQuantity::SolidArea {
+            value: FiniteReal::new(12.0).expect("finite"),
+        },
+    ));
+    declare(
+        &mut sheet,
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        8.0,
+    );
+    let ([declared, full], [declared_work, full_work]) = declared_and_full(&sheet);
+    assert_eq!(declared, full);
+    assert_eq!(declared.len(), 2);
+    assert!(declared
+        .iter()
+        .any(|finding| finding.message.contains("volume.shell-open")));
     assert!(declared_work < full_work, "{declared_work} < {full_work}");
 }
