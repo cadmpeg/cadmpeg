@@ -76,12 +76,12 @@ pub(crate) struct Operands {
 }
 
 /// The type value of the orientation enumeration at a segment major: type 1
-/// at majors 19 and 23, type 2 at majors 25 and 31. No other major has an
-/// evidenced form.
+/// at majors 19 and 23, type 2 at majors 25 and 29 through 31. No other major
+/// has an evidenced form.
 fn orientation_type(major: u8) -> Option<i16> {
     match major {
         19 | 23 => Some(1),
-        25 | 31 => Some(2),
+        25 | 29..=31 => Some(2),
         _ => None,
     }
 }
@@ -247,6 +247,7 @@ fn prove(
         return projection::evidence::sweep(
             result,
             generator,
+            op != BodyBoolean::NewBody,
             radius,
             name,
             &path
@@ -328,14 +329,12 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A new body whose section is one whole circle keeps its form, whatever
-    // the path.
+    // A section of one whole circle keeps its form, whatever the operation
+    // and the path.
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
-    let circular = circles
-        .next()
-        .filter(|_| circles.next().is_none() && links.op == BodyBoolean::NewBody);
+    let circular = circles.next().filter(|_| circles.next().is_none());
     let circle = circular.as_ref().map(|(_, radius, name)| (*radius, *name));
     let (profile, section) = match circular {
         Some((profile, ..)) => (profile, None),

@@ -122,6 +122,45 @@ fn native_path_keeps_the_complete_operand_at_the_input_state() {
 }
 
 #[test]
+fn wire_path_keeps_its_edges_in_chain_order_with_their_witnesses() {
+    use crate::feature::operation::{PathRead, WireEdge};
+    let edge = |name: i64, from: f64, to: f64| WireEdge {
+        name,
+        geometry: EdgeGeometry {
+            start: point(from),
+            end: point(to),
+            interior: point((from + to) / 2.0),
+            tangent: UnitVector3::X_AXIS,
+        },
+    };
+    let read = PathRead::Wire {
+        native: GROUP.to_owned(),
+        edges: vec![edge(9, 0.0, 4.0), edge(4, 4.0, 10.0)],
+    };
+    let selected = path_read(&read).expect("wire path");
+    assert_eq!(selected.at, Anchor::Input);
+    assert_eq!(selected.native.expect("group")[0], GROUP);
+    let Picks::Named(members) = selected.picks else {
+        panic!("named path members");
+    };
+    let members = members.into_vec();
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| member.native.clone().expect("name").value)
+            .collect::<Vec<_>>(),
+        [
+            NativeNameValue::Integers(vec![9]),
+            NativeNameValue::Integers(vec![4])
+        ]
+    );
+    let witness = members[1].witness.as_ref().expect("witness");
+    assert_eq!(witness.point, Some(point(7.0)));
+    assert_eq!(witness.endpoints, Some([point(4.0), point(10.0)]));
+    assert_eq!(witness.direction, Some(UnitVector3::X_AXIS));
+}
+
+#[test]
 fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
     let value = faces(&FaceRead::Historical {
         faces: vec![InputFace {
