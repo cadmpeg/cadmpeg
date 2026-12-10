@@ -90,9 +90,28 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         assert!(
             resolve("stream", &profile, &sketch, &curves, &entities, resolution, true)?.is_none()
         );
-        let selected =
-            resolve_arc_bridges("stream", &profile, &sketch, &curves, &entities, resolution)?
-                .unwrap();
+        let mut losses = Vec::new();
+        let (selected, bridged) = resolve_assumed_boundary(
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            &mut losses,
+        )?;
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.profile-arc-bridge-assumed"
+        );
+        assert!(bridged);
+        assert!(!work.assumed_flags()[12]);
+        assert!(work
+            .losses()
+            .iter()
+            .all(|loss| loss.code.local_code() != "feature.profile-later-curve-boundary-assumed"));
+        let selected = selected.unwrap();
         let PlanarProfileRef::SketchRegions { regions, .. } = selected else {
             panic!("explicit region")
         };

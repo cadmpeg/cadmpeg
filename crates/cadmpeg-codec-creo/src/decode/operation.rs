@@ -213,6 +213,9 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
+    /// The distance is the feature's only dimension row, not a generated
+    /// surface measurement.
+    pub(super) distance_from_dimension: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

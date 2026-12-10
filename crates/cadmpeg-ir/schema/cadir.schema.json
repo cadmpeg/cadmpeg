@@ -13,6 +13,10 @@
       "description": "The classes the document holds.",
       "$ref": "#/$defs/ContentScope"
     },
+    "omitted": {
+      "description": "The products the decode skipped.",
+      "$ref": "#/$defs/Omissions"
+    },
     "source": {
       "$ref": "#/$defs/SourceMeta"
     },
@@ -34619,6 +34623,20 @@
           ]
         }
       ]
+    },
+    "Omissions": {
+      "description": "The products a document does not hold because its decode skipped them, sorted by name. A document that omits nothing writes no list.",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Omitted"
+      }
+    },
+    "Omitted": {
+      "description": "The name of a product the decode skipped: `stored_states`, or a name a later release adds, which a reader keeps.",
+      "type": "string",
+      "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
     },
     "Operation": {
       "description": "One machining step with one tool, or a modifier of other operations'\ntoolpaths.",

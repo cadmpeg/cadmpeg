@@ -300,8 +300,7 @@ fn pcurve_trace(
     let resolved = frame.resolve(eval, &coedge.pcurves, true)?;
     let scale = start.distance(end).max(ends.alpha);
     let velocity = |span: &Span<'_>, t: f64| -> Measure<(Point3, Vector3)> {
-        let uv = span.uv(eval, t)?;
-        let duv = span.duv(eval, t)?;
+        let (uv, duv) = span.uv_duv(eval, t)?;
         let partials = chart.partials(eval, uv[0], uv[1])?;
         Ok((
             partials.point,

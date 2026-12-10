@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `decoded.report().losses` before consuming geometry. Use `CatiaCodec::inspect` to identify the storage layout and list catalogued logical streams without entity decoding. Set `DecodeOptions::depth` to `DecodeDepth::Container` for container metadata and diagnostics only.
+Inspect `decoded.report().losses` before consuming geometry. Use `CatiaCodec::inspect` to identify the storage layout and list catalogued logical streams without entity decoding. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for container metadata and diagnostics only.
 
 ## Format and transfer
 
@@ -59,6 +59,7 @@ When shared edges, vertices, or procedural sheet surfaces require alignment or s
 
 - `topology.shared-boundary-reconciled`: aligned pcurves, vertex repair, or shared-edge retry across neighboring faces (0.005 mm seed bound, 0.001 mm lift check).
 - `topology.affine-vertex-reconciled`: corroborated affine-mapped edge stations (0.0005 mm station shift, 0.01 mm coincidence bound).
+- `topology.trim-interval-from-carrier-bounds`: inferred a scalar trim's varying interval from its plane or cylinder carrier limits.
 - `topology.endpoint-station-reading-inferred`: disambiguated compact tag placement on three-lane endpoint stations.
 - `geometry.sheet-surface-fitted`: sample-checked B-spline fits for rolling-ball, ruled, offset, and offset-extrusion sheet surfaces.
 - `geometry.rolling-sheet-extended` and `geometry.rolling-ball-rails-adjusted`: bounded rolling-ball section extensions or rail corrections.

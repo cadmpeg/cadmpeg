@@ -4,6 +4,7 @@ use crate::layout::edge_flange_reference_groups_short as short_groups;
 use crate::layout::edge_flange_reference_groups_wide as wide_groups;
 use crate::layout::edge_flange_reference_prologue as prologue;
 use crate::layout::edge_flange_reference_side_short as short_side;
+use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::edge_flange_reference_side_wide as wide_side;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
 use crate::records::feature::scope::{
@@ -103,6 +104,7 @@ fn candidate<'a>(
     types: &Types<'_>,
     wide_radius: bool,
     wide_group: bool,
+    version_seven: bool,
 ) -> Option<Candidate<'a>> {
     let start = view.position();
     let bend_position = word(&mut view)?;
@@ -141,6 +143,9 @@ fn candidate<'a>(
         offset: u64_from_index(view.position()),
         value: PositiveReal::new(view.f64_le()?)?,
     };
+    if version_seven && view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
+        return None;
+    }
     zeros(&mut view, radius_padding)?;
     let result_count = word(&mut view)?;
     let results_count = view.counted(u64::from(result_count.value), 5)?.get();
@@ -281,7 +286,7 @@ pub(super) fn bind(
         let Some((guid, version)) = types.get(&u64::from(scope.record_index)) else {
             continue;
         };
-        if !guid.eq_ignore_ascii_case(OPERATION_GUID) || !matches!(version, 4 | 6) {
+        if !guid.eq_ignore_ascii_case(OPERATION_GUID) || !matches!(version, 4 | 6 | 7) {
             continue;
         }
         let Some((start, end)) = usize::try_from(scope.byte_offset())
@@ -303,7 +308,12 @@ pub(super) fn bind(
             for (wide_radius, wide_group) in
                 [(false, false), (false, true), (true, false), (true, true)]
             {
-                if let Some(candidate) = candidate(view, scope, types, wide_radius, wide_group) {
+                if *version == 7 && !wide_radius {
+                    continue;
+                }
+                if let Some(candidate) =
+                    candidate(view, scope, types, wide_radius, wide_group, *version == 7)
+                {
                     if found.replace(candidate).is_some() {
                         ambiguous = true;
                     }
