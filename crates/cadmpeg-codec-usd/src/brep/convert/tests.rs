@@ -337,7 +337,10 @@ fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     brep.oriented_edges[0].pcurve = None;
     let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("oriented edge 0 of edge 0 has no trim curve, so the degenerate edge 2 has no pole")
+    );
 }
 
 /// A line pcurve between two record-parameter points.

@@ -1798,15 +1798,25 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         || Some(()),
         |(), index| pcurve(index),
     );
-    for mapped in serial.into_iter().chain(parallel) {
+    let mut untrimmed = None;
+    for (oriented, mapped) in serial.into_iter().chain(parallel).enumerate() {
         match mapped {
             Some(curve) => pcurves.push(curve),
-            None => trimmed = false,
+            None => {
+                trimmed = false;
+                untrimmed.get_or_insert(oriented);
+            }
         }
     }
     // A degenerate edge reads back as a pole only with its trim curve.
-    if let (false, Some(index)) = (trimmed, degenerate.first()) {
-        return Err(format!("edge {index} has no curve"));
+    if let (Some(oriented), Some(index)) = (untrimmed, degenerate.first()) {
+        let edge = brep
+            .oriented_edges
+            .get(oriented)
+            .map_or(oriented, |use_| use_.edge);
+        return Err(format!(
+            "oriented edge {oriented} of edge {edge} has no trim curve, so the degenerate edge {index} has no pole"
+        ));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();
