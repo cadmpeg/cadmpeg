@@ -83,13 +83,7 @@ pub(super) fn norm3(v: [f64; 3]) -> f64 {
 }
 
 /// The parameter scale of a `straight` record: how far a unit of edge
-/// parameter runs along the line, in the stored length unit.
-///
-/// The scale is the length of the stored direction vector, times the
-/// explicit parameter scale that follows the direction in the binary form.
-/// A record with a unit direction and no explicit scale has the scale 1. A
-/// present range bound is a `True` token before its value, so a double that
-/// directly follows the direction is always an explicit scale.
+/// parameter runs along the line, in the stored length unit (`asm.md` §6.3).
 pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
     let Some(at) = rec
         .tokens

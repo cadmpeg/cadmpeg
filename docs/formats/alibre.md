@@ -165,7 +165,7 @@ A part with a parameter named `AD_Thickness` is a sheet-metal part, and a part w
 | `THROUGHALLENDCONDITION` | The hole continues through the body. |
 | `SIMPLEHOLE` | 1: list with the diameter `DOUBLEPARAMETER`; 2: end condition. |
 
-An extrusion starts on the sketch plane and ends at the depth along the sketch normal. A revolution turns the sketch about the revolution axis through the angle. A loft joins its sections in list order. A fillet applies the radius to the edges that its targets name. A variable fillet gives the radius at the start of the edge and the radius at the end of the edge, and the radius changes linearly between them. The start of the edge is its end at the sketch plane in the specimens `P04d` (1 mm at the start, 3 mm at the end) and `P04e` (3 mm at the start, 1 mm at the end): the two parts differ only in the exchange of the two radius parameters between attribute 3 and attribute 4.
+An extrusion starts on the sketch plane and ends at the depth along the sketch normal. A revolution turns the sketch about the revolution axis through the angle. A loft joins its sections in list order. A fillet applies the radius to the edges that its targets name. A variable fillet gives the radius at the start of the edge and the radius at the end of the edge, and the radius changes linearly between them. The start of the edge is its end at the sketch plane: exchanging the two radius parameters between attribute 3 and attribute 4 exchanges the radii at the two ends of the edge.
 
 ### 4.6 Decode
 
