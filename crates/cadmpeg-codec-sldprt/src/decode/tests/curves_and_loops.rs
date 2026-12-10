@@ -625,6 +625,27 @@ fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
 }
 
 #[test]
+fn stored_dummy_pointer_outside_a_forward_linked_loop_ignores_the_vertex_fin_ring() {
+    // The loop is not forward linked, so the dummy's stored pointer 51 is
+    // its start, and the fin ring of VERTEX 51 names the FINs that end there.
+    // With the partner's ring order supplying no vertex-use, the ring cannot
+    // corroborate the pointer.
+    let mut body = triangle_body();
+    patch_fin_ref(&mut body, 30, 5, 33);
+    patch_edge_use_canonical(&mut body, 40, 33);
+    body.extend(boundary_dummy_fin(33, 51, 30, 40));
+    patch_fin_ref(&mut body, 31, 4, 1);
+    patch_vertex_ref(&mut body, 51, 1, 33);
+    let result = decode_body(&body);
+
+    let [face] = &result.ir().geometry.faces[..] else {
+        panic!("the face is kept");
+    };
+    assert!(face.loops.is_partial());
+    assert_eq!(uncorroborated(&result), 1);
+}
+
+#[test]
 fn forward_linked_dummy_partner_takes_the_vertex_fin_ring_at_the_partner_start() {
     // The forward-linked ring runs 30, 32, 31. FIN 30 ends at 50 and starts
     // at the end of the previous FIN, 51, so the dummy ends at 51. Naming it

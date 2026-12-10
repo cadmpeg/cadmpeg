@@ -70,8 +70,12 @@ pub(super) fn recover_dummy_partner_edge(
     let corroborated = dummy_vuse > 1
         && partner_vuse > 1
         && if dummy_stored {
+            // The fin ring names the FINs that end at a VERTEX, and a stored
+            // pointer is the dummy's end only in a forward-linked loop.
             dummy_vuse == ring_vuse
-                || (ring_vuse <= 1 && vertex_fin_ring_names(dummy_vuse, canonical, t))
+                || (ring_vuse <= 1
+                    && forward_linked
+                    && vertex_fin_ring_names(dummy_vuse, canonical, t))
         } else {
             // The vertex that names the dummy is the dummy's end, which is
             // the partner's start: the ring order supplies it in a
