@@ -1299,7 +1299,7 @@ fn trims_fit_edges(
                 index if index == last_sample => Some(last),
                 _ => None,
             };
-            if vertex.is_some_and(|vertex| !(vertex.distance(point) <= tolerance)) {
+            if !vertex.is_none_or(|vertex| vertex.distance(point) <= tolerance) {
                 return Ok(false);
             }
             let distances = edge_points
