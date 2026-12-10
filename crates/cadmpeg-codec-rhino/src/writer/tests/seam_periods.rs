@@ -34,7 +34,7 @@ type SideLine = (
 
 /// The shared solid cylinder, its circle edges ranged over one turn, whose
 /// side coedges carry `lines`.
-fn cylinder_with_side_lines(lines: [SideLine; 4]) -> CadIr {
+fn cylinder_with_side_lines(lines: &[SideLine; 4]) -> CadIr {
     let mut ir = solid_cylinder();
     for edge in &mut ir.geometry.edges {
         if edge.param_range().is_none() {
@@ -42,7 +42,7 @@ fn cylinder_with_side_lines(lines: [SideLine; 4]) -> CadIr {
                 EdgeCarrier::new(edge.curve().cloned(), Some([0.0, TAU])).expect("a bounded edge");
         }
     }
-    for (key, origin, direction, use_range, record_range) in lines {
+    for &(key, origin, direction, use_range, record_range) in lines {
         let pcurve = Pcurve {
             id: PcurveId::mint(format!("test:model:pcurve#{key}")).expect("identity grammar"),
             geometry: PcurveGeometry::Line(
@@ -78,7 +78,7 @@ fn cylinder_with_side_lines(lines: [SideLine; 4]) -> CadIr {
 fn cylinder_with_edge_pcurves_ranged(seam_u: f64, record_ranges: bool) -> CadIr {
     let circle = record_ranges.then_some([0.0, TAU]);
     let seam = record_ranges.then_some([0.0, CYLINDER_HEIGHT]);
-    cylinder_with_side_lines([
+    cylinder_with_side_lines(&[
         (
             "side-bottom",
             Point2::new(0.0, 0.0),
@@ -225,7 +225,7 @@ fn record_ranges_do_not_direct_a_use_without_an_interval() {
 #[test]
 fn a_loop_that_meets_as_stated_is_written_as_stated() {
     let h = CYLINDER_HEIGHT;
-    let ir = cylinder_with_side_lines([
+    let ir = cylinder_with_side_lines(&[
         (
             "side-bottom",
             Point2::new(0.0, 0.0),
