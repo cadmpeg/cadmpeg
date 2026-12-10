@@ -1491,6 +1491,31 @@ pub(crate) fn triangle_body() -> Vec<u8> {
     triangle_body_with_resolution(1.0e-8)
 }
 
+/// [`triangle_body`] whose FINs store both links: `refs[2]` is the forward
+/// link and `refs[4]` the coedge's end. The plane faces +z and the bridge is
+/// forward, so the forward ring 30, 31, 32 runs counter-clockwise and each
+/// edge ends at its own vertex-use.
+pub(crate) fn doubly_linked_triangle_body() -> Vec<u8> {
+    let mut body = triangle_body();
+    for (attr, forward, backward, end) in [
+        (30u16, 31u16, 32u16, 51u16),
+        (31, 32, 30, 52),
+        (32, 30, 31, 50),
+    ] {
+        let id = attr.to_be_bytes();
+        let at = body
+            .windows(4)
+            .position(|window| {
+                window[0] == 0x00 && window[1] == 0x11 && window[2] == id[0] && window[3] == id[1]
+            })
+            .expect("synthetic triangle FIN");
+        body[at + 8..at + 10].copy_from_slice(&forward.to_be_bytes());
+        body[at + 10..at + 12].copy_from_slice(&backward.to_be_bytes());
+        body[at + 12..at + 14].copy_from_slice(&end.to_be_bytes());
+    }
+    body
+}
+
 /// [`triangle_body`] whose BODY stores `res_linear` `linear_resolution`.
 pub(crate) fn triangle_body_with_resolution(linear_resolution: f64) -> Vec<u8> {
     let mut b = Vec::new();

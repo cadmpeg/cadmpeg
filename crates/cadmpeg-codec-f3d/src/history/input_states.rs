@@ -98,7 +98,7 @@ pub(crate) fn bind(
             && topology.faces.is_empty()
             && topology.edges.is_empty()
             && topology.vertices.is_empty();
-        let entities = held(topology, &entities);
+        let entities = held(&topology, &entities);
         charged = ctx.charge_entities(
             entities.iter().map(copied).sum(),
             "copy F3D input state entities",
