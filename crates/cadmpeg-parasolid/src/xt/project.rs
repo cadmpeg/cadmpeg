@@ -219,6 +219,9 @@ pub(crate) struct TopologyProjection {
     /// The body of the hierarchy derived where the stored ownership records
     /// do not link the faces to a body.
     pub(crate) derived_body: Option<BodyId>,
+    /// The edges whose tolerance their intersection chart's fit tolerance
+    /// raised, with the tolerance each EDGE record states.
+    pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
 /// Emit the bodies, shells, faces, loops, coedges, edges, and vertices of one
@@ -837,6 +840,7 @@ pub(crate) fn emit_topology(
     let mut vertex_needs: BTreeMap<VertexId, (NodeKind, u32)> = BTreeMap::new();
     let mut reanchored_edge_intervals = 0_usize;
     let mut off_chart_edge_intervals: Option<(usize, f64)> = None;
+    let mut chart_edges = BTreeMap::new();
     let mut dropped_edge_intervals = 0_usize;
     let mut edges: BTreeMap<u32, EdgeId> = BTreeMap::new();
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
@@ -1421,6 +1425,7 @@ pub(crate) fn emit_topology(
             if edge_tolerance.is_none_or(|stated| stated.get() < chart_tolerance) {
                 edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(chart_tolerance);
                 annotations.derived(&id, "tolerance")?;
+                chart_edges.insert(id.clone(), decoded_tolerance(fields.tolerance()));
             }
         }
         ir.geometry.edges.push(Edge {
@@ -2322,6 +2327,7 @@ pub(crate) fn emit_topology(
         off_chart_edge_intervals,
         dropped_edge_intervals,
         derived_body,
+        chart_edges,
     })
 }
 

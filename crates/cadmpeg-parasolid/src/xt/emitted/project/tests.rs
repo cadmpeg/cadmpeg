@@ -9,6 +9,8 @@ mod derived;
 
 mod intersection;
 
+mod refined_chart;
+
 mod curve_orientation;
 mod cylindrical_pcurve;
 

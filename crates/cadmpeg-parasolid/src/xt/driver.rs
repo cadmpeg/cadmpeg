@@ -518,6 +518,9 @@ struct DecodeState {
     completion_streams: Vec<(usize, usize, StreamHandle)>,
     model_endpoint_witnesses: EndpointWitnesses,
     support_uv_lane_geometry_exhausted: bool,
+    /// The edges whose tolerance their intersection chart raised, with the
+    /// tolerance each EDGE record states.
+    chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
 /// The host facts and per-stream values every phase of one stream reads.
@@ -619,6 +622,7 @@ pub fn decode(
         completion_streams: Vec::new(),
         model_endpoint_witnesses: EndpointWitnesses::new(),
         support_uv_lane_geometry_exhausted: false,
+        chart_edges: BTreeMap::new(),
     };
     let part_streams = part_streams(host, streams)?;
     give_up_unread(
@@ -2584,6 +2588,7 @@ fn complete_stream_lanes(
         derived_bodies,
         model_endpoint_witnesses,
         support_uv_lane_geometry_exhausted,
+        chart_edges,
         ..
     } = state;
     let si = pass.si;
@@ -2730,6 +2735,7 @@ fn complete_stream_lanes(
     if let Some(body) = topology_projection.derived_body {
         derived_bodies.push((body, derived_body_kind(graph)));
     }
+    chart_edges.extend(topology_projection.chart_edges);
     let assumed_section_orders: BTreeSet<String> = [
         adaptive_geometry_budget,
         completion_geometry_budget,
@@ -2921,6 +2927,7 @@ fn finish_decode(
         completion_streams,
         model_endpoint_witnesses: _,
         support_uv_lane_geometry_exhausted,
+        chart_edges,
     } = state;
     let DecodeBudgets {
         transfer_limit,
@@ -3071,6 +3078,7 @@ fn finish_decode(
         stats,
         given_up,
         parts: Some(parts),
+        chart_edges,
     }))
 }
 

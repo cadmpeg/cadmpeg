@@ -1085,6 +1085,45 @@ fn terminator_singularity_beyond_the_chart_extends_it_by_the_chord() {
 }
 
 #[test]
+fn a_terminator_within_the_chart_allowance_replaces_its_endpoint() {
+    let mut stream = charted_intersection_curve_topology_partition_stream();
+    let end = stream
+        .windows(8)
+        .position(|window| window == [0, 41, 0, 0, 0, 1, 0, 22])
+        .expect("end LIMIT");
+    let mut terminator = record(41, 58);
+    terminator[2..6].copy_from_slice(&2u32.to_be_bytes());
+    put_ref(&mut terminator, 6, 22);
+    terminator[8..10].copy_from_slice(b"TF");
+    put_vec3(&mut terminator, 10, [0.01, 1.0e-9, 0.0]);
+    put_vec3(&mut terminator, 34, [0.01, 1.0e-9, 0.0]);
+    stream.splice(end..end + 34, terminator);
+    let stored = super::scan(
+        &FixtureLayout,
+        &charted_intersection_curve_topology_partition_stream(),
+        XtKind::Partition,
+        super::ChartPointLayout::Xyz3,
+    )
+    .unwrap();
+    let scan = super::scan(
+        &FixtureLayout,
+        &stream,
+        XtKind::Partition,
+        super::ChartPointLayout::Xyz3,
+    )
+    .unwrap();
+    let ([stored], [curve]) = (stored.curves.as_slice(), scan.curves.as_slice()) else {
+        panic!("one charted intersection")
+    };
+    assert_eq!(curve.terminator_extended, [false, false]);
+    let points = curve.samples.points();
+    assert_eq!(points.len(), stored.samples.points().len());
+    let last = points.last().copied().unwrap();
+    assert!(Point3::distance(last, Point3::new(10.0, 1.0e-6, 0.0)) <= 1e-15);
+    assert_eq!(curve.samples.parameters(), stored.samples.parameters());
+}
+
+#[test]
 fn terminator_branch_point_off_the_chart_rejects_the_endpoint() {
     let mut stream = charted_intersection_curve_topology_partition_stream();
     let end = stream

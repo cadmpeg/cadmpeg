@@ -23,6 +23,8 @@ use cadmpeg_ir::scalar::NonZeroReal;
 
 use crate::xt::emitted::evaluate;
 
+pub(crate) mod ball;
+
 /// Patches a cache may hold along its spine.
 // resource-cap: MAX_PATCHES = 4
 const MAX_PATCHES: usize = 512;
@@ -723,6 +725,32 @@ impl Solver<'_, '_> {
     fn solve_section_from(
         &self,
         parameter: f64,
+        seeds: [Option<Point2>; 2],
+    ) -> Result<Option<Section>, CodecError> {
+        let (Some(section), Some(tangent)) =
+            (self.solve_ball(parameter, seeds)?, self.tangent(parameter)?)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(section)
+            .filter(|section| section.deviation <= self.radius * CONTACT_RELATIVE_TOLERANCE)
+            .map(|mut section| {
+                let first = sub(section.contacts[0], section.center);
+                let second = sub(section.contacts[1], section.center);
+                if dot(cross(first, second), tangent) > 0.0 {
+                    section.contacts.swap(0, 1);
+                }
+                section
+            }))
+    }
+
+    /// The ball at a spine parameter with its contacts in support order,
+    /// its support searches seeded by `seeds`: the centre of least contact
+    /// deviation the Newton steps reach within the radius of the stored
+    /// spine point.
+    fn solve_ball(
+        &self,
+        parameter: f64,
         mut seeds: [Option<Point2>; 2],
     ) -> Result<Option<Section>, CodecError> {
         let (Some(stored), Some(tangent)) = (
@@ -779,19 +807,7 @@ impl Solver<'_, '_> {
             );
             center = add(center, step);
         }
-        Ok(best
-            .filter(|section| {
-                section.deviation <= radius * CONTACT_RELATIVE_TOLERANCE
-                    && norm(sub(section.center, stored)) <= radius
-            })
-            .map(|mut section| {
-                let first = sub(section.contacts[0], section.center);
-                let second = sub(section.contacts[1], section.center);
-                if dot(cross(first, second), tangent) > 0.0 {
-                    section.contacts.swap(0, 1);
-                }
-                section
-            }))
+        Ok(best.filter(|section| norm(sub(section.center, stored)) <= radius))
     }
 
     /// The unit spine tangent by a central difference inside the extent.

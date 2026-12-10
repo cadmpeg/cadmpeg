@@ -158,9 +158,10 @@ const MAX_CHART_WORKERS: usize = 8;
 /// Refine every degree-one surface-intersection chart onto the exact
 /// intersection of its two supports. A refinement replaces the chart when
 /// its ends and chord error lie within the chart's stored fit tolerance; the
-/// chart's parameterization is unchanged. Returns the number of charts
-/// refined. `solves` shares the refinements with the other decodes of the
-/// site.
+/// chart's parameterization is unchanged, and its construction states the
+/// refined chord error, at least the linear resolution, as the cache's fit
+/// tolerance. Returns each refined curve and that tolerance. `solves`
+/// shares the refinements with the other decodes of the site.
 ///
 /// # Errors
 ///
@@ -169,17 +170,77 @@ pub fn refine_intersection_charts(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
     brep: &mut ProjectedBrep,
-) -> Result<usize, CodecError> {
-    use super::super::chart_refine::Support;
+) -> Result<Vec<(cadmpeg_ir::ids::CurveId, f64)>, CodecError> {
+    use super::super::blend_surface::ball::{Ball, BallInputs};
+    use super::super::chart_refine::{Support, REFINED_CHORD_TOLERANCE_MM};
     use cadmpeg_ir::geometry::{
-        procedural_curves::ProceduralCurveDefinition, CurveGeometry, SolvedCurveGeometry,
+        blends::BlendRadiusLaw, procedural_curves::ProceduralCurveDefinition,
+        procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
+        SurfaceGeometry,
     };
     use std::collections::HashMap;
+
+    /// One side of a chart: a surface, or a rolling-ball blend.
+    #[derive(Clone, Copy)]
+    enum Side<'a> {
+        Surface(&'a SurfaceGeometry),
+        Ball(BallInputs<'a>),
+    }
+
+    /// A stored chart, its sides and its stored fit tolerance.
+    type Chart<'s, 'a> = (
+        usize,
+        &'s cadmpeg_ir::geometry::nurbs::NurbsCurve,
+        [Side<'a>; 2],
+        f64,
+    );
+
     let surfaces: HashMap<_, _> = brep
         .surfaces
         .iter()
         .map(|surface| (&surface.id, &surface.geometry))
         .collect();
+    let constructions: HashMap<_, _> = brep
+        .procedural_surfaces
+        .iter()
+        .map(|procedural| (&procedural.id, procedural.definition()))
+        .collect();
+    // A blend's spine is a stored chart of its centre locus; the ball reads
+    // the chart as a solved curve.
+    let spines: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .filter_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(_) => Some((&curve.id, curve.geometry.clone())),
+            CurveGeometry::Procedural {
+                cache: Some(cache), ..
+            } => Some((&curve.id, CurveGeometry::Solved(cache.clone()))),
+            CurveGeometry::Procedural { cache: None, .. } => None,
+        })
+        .collect();
+    let side_of = |surface: &cadmpeg_ir::ids::SurfaceId| -> Option<Side<'_>> {
+        let geometry = *surfaces.get(surface)?;
+        let SurfaceGeometry::Procedural { construction, .. } = geometry else {
+            return Some(Side::Surface(geometry));
+        };
+        let Some(ProceduralSurfaceDefinition::Blend(blend)) = constructions.get(construction)
+        else {
+            return None;
+        };
+        let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
+            return None;
+        };
+        let spine = spines.get(blend.spine().as_ref()?)?;
+        let [Some(first), Some(second)] = blend.supports().each_ref().map(Option::as_ref) else {
+            return None;
+        };
+        let solved = |support: &cadmpeg_ir::ids::SurfaceId| (*surfaces.get(support)?).solved();
+        Some(Side::Ball(BallInputs {
+            spine,
+            supports: [solved(&first.surface)?, solved(&second.surface)?],
+            radius: signed_radius.abs().magnitude().get(),
+        }))
+    };
     let mut targets = HashMap::new();
     for procedural in &brep.procedural_curves {
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -189,14 +250,18 @@ pub fn refine_intersection_charts(
         let Some(tolerance) = procedural.cache_fit_tolerance() else {
             continue;
         };
-        let [Some(first), Some(second)] = context.sides().each_ref().map(|side| {
-            side.surface
-                .as_ref()
-                .and_then(|surface| surfaces.get(surface).copied())
-        }) else {
+        let [Some(first), Some(second)] =
+            context.sides().each_ref().map(|side| side.surface.as_ref())
+        else {
             continue;
         };
-        targets.insert(procedural.id.clone(), ([first, second], tolerance.get()));
+        let (Some(first_side), Some(second_side)) = (side_of(first), side_of(second)) else {
+            continue;
+        };
+        targets.insert(
+            procedural.id.clone(),
+            ([first_side, second_side], tolerance.get()),
+        );
     }
     let ends = |nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {
         let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = nurbs.pole_rows()
@@ -214,30 +279,54 @@ pub fn refine_intersection_charts(
         else {
             continue;
         };
-        let Some(&(supports, tolerance)) = targets.get(construction) else {
+        let Some(&(sides, tolerance)) = targets.get(construction) else {
             continue;
         };
         if stored.degree() != 1 {
             continue;
         }
-        charts.push((index, stored, supports, tolerance));
+        charts.push((index, stored, sides, tolerance));
     }
     let refine =
         |ctx: &DecodeContext<'_>,
-         &(index, stored, [first, second], tolerance): &(
-            usize,
-            &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-            [&cadmpeg_ir::geometry::SurfaceGeometry; 2],
-            f64,
-        )|
-         -> Result<Option<(usize, cadmpeg_ir::geometry::nurbs::NurbsCurve)>, CodecError> {
+         &(index, stored, sides, tolerance): &Chart<'_, '_>|
+         -> Result<Option<(usize, super::super::chart_refine::RefinedChart)>, CodecError> {
+            let mut balls = [None, None];
+            for (slot, side) in sides.iter().enumerate() {
+                if let Side::Ball(inputs) = side {
+                    let Some(ball) = Ball::new(ctx, *inputs)? else {
+                        return Ok(None);
+                    };
+                    balls[slot] = Some(ball);
+                }
+            }
+            // A chart between a blend and a surface that carries one of its
+            // supports is that support's contact track.
+            let support = |slot: usize| -> Option<Support<'_, '_>> {
+                Some(match sides[slot] {
+                    Side::Surface(surface) => Support::Analytic(surface),
+                    Side::Ball(inputs) => {
+                        let ball = balls[slot].as_ref()?;
+                        let other = match sides[1 - slot] {
+                            Side::Surface(surface) => surface.solved(),
+                            Side::Ball(_) => None,
+                        };
+                        match inputs
+                            .supports
+                            .iter()
+                            .position(|support| other == Some(*support))
+                        {
+                            Some(touched) => Support::Track(ball, touched),
+                            None => Support::Pipe(ball),
+                        }
+                    }
+                })
+            };
+            let (Some(first), Some(second)) = (support(0), support(1)) else {
+                return Ok(None);
+            };
             let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stored.clone()));
-            let Some(solved) = ReplaySolves::refine_chart(
-                solves,
-                ctx,
-                &chart,
-                [Support::Analytic(first), Support::Analytic(second)],
-            )?
+            let Some(solved) = ReplaySolves::refine_chart(solves, ctx, &chart, [first, second])?
             else {
                 return Ok(None);
             };
@@ -248,7 +337,7 @@ pub fn refine_intersection_charts(
                 }
                 _ => false,
             };
-            Ok((reaches && solved.chord_error_mm <= tolerance).then_some((index, solved.curve)))
+            Ok((reaches && solved.chord_error_mm <= tolerance).then_some((index, solved)))
         };
     let workers = cadmpeg_core::parallelism().min(MAX_CHART_WORKERS);
     let forked = ctx.fork_prefix(workers, &charts, |ctx, chart| refine(ctx, chart).ok());
@@ -257,13 +346,437 @@ pub fn refine_intersection_charts(
     for chart in charts.iter().skip(committed) {
         refined.extend(refine(ctx, chart)?);
     }
-    let count = refined.len();
-    for (index, curve) in refined {
-        if let CurveGeometry::Procedural { cache, .. } = &mut brep.curves[index].geometry {
-            *cache = Some(SolvedCurveGeometry::Nurbs(curve));
+    let points: HashMap<_, _> = brep
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect();
+    let vertices: HashMap<_, _> = brep
+        .vertices
+        .iter()
+        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .collect();
+    let mut edges: HashMap<_, Vec<_>> = HashMap::new();
+    for edge in &brep.edges {
+        if let Some(curve) = edge.curve() {
+            edges.entry(curve).or_default().push(edge);
         }
     }
-    Ok(count)
+    let mut kept = Vec::with_capacity(refined.len());
+    for (index, solved) in refined {
+        let curve = &brep.curves[index];
+        let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
+        if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)? {
+            kept.push((index, solved));
+        }
+    }
+    let mut tolerances = HashMap::new();
+    let mut out = Vec::with_capacity(kept.len());
+    for (index, solved) in kept {
+        let curve = &mut brep.curves[index];
+        if let CurveGeometry::Procedural {
+            construction,
+            cache,
+        } = &mut curve.geometry
+        {
+            *cache = Some(SolvedCurveGeometry::Nurbs(solved.curve));
+            let tolerance = solved.chord_error_mm.max(REFINED_CHORD_TOLERANCE_MM);
+            tolerances.insert(construction.clone(), tolerance);
+            out.push((curve.id.clone(), tolerance));
+        }
+    }
+    for procedural in &mut brep.procedural_curves {
+        if let Some(&tolerance) = tolerances.get(&procedural.id) {
+            procedural
+                .set_cache_fit_tolerance(Some(tolerance))
+                .map_err(CodecError::malformed)?;
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the refined chart passes each vertex of the `edges` the stored
+/// chart carries within the linear resolution of the distance at which the
+/// stored chart passes that vertex.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn keeps_vertices(
+    ctx: &DecodeContext<'_>,
+    stored: &cadmpeg_ir::geometry::CurveGeometry,
+    refined: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    edges: &[&cadmpeg_ir::topology::Edge],
+    vertices: &HashMap<&cadmpeg_ir::ids::VertexId, cadmpeg_ir::math::Point3>,
+) -> Result<bool, CodecError> {
+    use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    let CurveGeometry::Procedural {
+        cache: Some(cache @ SolvedCurveGeometry::Nurbs(stored_nurbs)),
+        ..
+    } = stored
+    else {
+        return Ok(true);
+    };
+    let (Some(stored_domain), Some(refined_domain)) = (
+        cadmpeg_ir::eval::nurbs_curve_parameter_domain(stored_nurbs),
+        cadmpeg_ir::eval::nurbs_curve_parameter_domain(refined),
+    ) else {
+        return Ok(true);
+    };
+    let stored = CurveGeometry::Solved(cache.clone());
+    let refined_geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.clone()));
+    for edge in edges {
+        let seeds = edge.param_range().map_or(
+            stored_domain.endpoints(),
+            cadmpeg_ir::units::FiniteVector::get,
+        );
+        for (seed, vertex) in seeds.into_iter().zip([edge.start(), edge.end()]) {
+            let Some(&position) = vertex.and_then(|vertex| vertices.get(vertex)) else {
+                continue;
+            };
+            let (Some((_, before)), Some((_, after))) = (
+                nearest_chart_parameter(ctx, &stored, stored_domain.endpoints(), seed, position)?,
+                nearest_chart_parameter(
+                    ctx,
+                    &refined_geometry,
+                    refined_domain.endpoints(),
+                    seed,
+                    position,
+                )?,
+            ) else {
+                continue;
+            };
+            if after > before + REFINED_CHORD_TOLERANCE_MM {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Newton steps that move an edge end to the nearest point of its refined
+/// chart.
+const REFINED_END_STEPS: usize = 16;
+/// Central-difference step of the refined chart's derivatives, as a share of
+/// its parameter domain.
+const REFINED_END_DIFFERENCE: f64 = 1.0e-7;
+
+/// Re-reads each edge on a refined chart against the refined chart: each end
+/// of a bounded edge moves to the chart parameter nearest its vertex, and an
+/// edge whose tolerance the stored chart raised states the refined chart's
+/// fit tolerance, the gap between its vertices and the chart, and the
+/// tolerance the EDGE record states, whichever is largest.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn restate_refined_chart_edges(
+    ctx: &DecodeContext<'_>,
+    brep: &mut ProjectedBrep,
+    refined: &[(cadmpeg_ir::ids::CurveId, f64)],
+    chart_edges: &std::collections::BTreeMap<
+        cadmpeg_ir::ids::EdgeId,
+        Option<cadmpeg_ir::scalar::PositiveLength>,
+    >,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    if refined.is_empty() {
+        return Ok(());
+    }
+    let refined: HashMap<_, _> = refined
+        .iter()
+        .map(|(id, tolerance)| (id, *tolerance))
+        .collect();
+    let refined_ids = refined.clone();
+    let curves: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, &curve.geometry))
+        .collect();
+    let points: HashMap<_, _> = brep
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect();
+    let vertex_points: HashMap<_, _> = brep
+        .vertices
+        .iter()
+        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .collect();
+    let mut restated = Vec::new();
+    for (index, edge) in brep.edges.iter().enumerate() {
+        let Some(curve) = edge.curve() else {
+            continue;
+        };
+        let Some(&chart_tolerance) = refined.get(curve) else {
+            continue;
+        };
+        let Some(&geometry) = curves.get(curve) else {
+            continue;
+        };
+        let CurveGeometry::Procedural {
+            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+            ..
+        } = geometry
+        else {
+            continue;
+        };
+        let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        else {
+            continue;
+        };
+        let stated_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        // An edge without a range is closed: its one vertex is searched for
+        // from both ends of the chart, and the nearer foot counts.
+        let mut ends = stated_range.unwrap_or(domain);
+        let mut gaps = Vec::with_capacity(2);
+        for (end, vertex) in ends.iter_mut().zip([edge.start(), edge.end()]) {
+            let Some(&position) = vertex.and_then(|vertex| vertex_points.get(vertex)) else {
+                continue;
+            };
+            let Some((parameter, distance)) =
+                nearest_chart_parameter(ctx, geometry, domain, *end, position)?
+            else {
+                continue;
+            };
+            *end = parameter;
+            gaps.push(distance);
+        }
+        let gap = if stated_range.is_some() {
+            gaps.iter().copied().fold(0.0, f64::max)
+        } else {
+            gaps.iter().copied().reduce(f64::min).unwrap_or(0.0)
+        };
+        let range = stated_range.map(|stated| if ends[0] < ends[1] { ends } else { stated });
+        let mut gap = gap;
+        if let Some(range) = range.filter(|range| *range != ends) {
+            // A re-read that would reverse the range keeps the stated one,
+            // and the gap is read at its ends.
+            for (parameter, vertex) in range.into_iter().zip([edge.start(), edge.end()]) {
+                let (Some(&position), Some(point)) = (
+                    vertex.and_then(|vertex| vertex_points.get(vertex)),
+                    super::super::evaluate::curve_point(ctx, geometry, parameter)?,
+                ) else {
+                    continue;
+                };
+                gap = gap.max(point.get().distance(position));
+            }
+        }
+        let tolerance = chart_edges.get(&edge.id).map(|stated| {
+            let mut tolerance = chart_tolerance.max(gap);
+            if let Some(stated) = stated {
+                tolerance = tolerance.max(stated.get());
+            }
+            tolerance
+        });
+        restated.push((index, range, tolerance));
+    }
+    for (index, range, tolerance) in restated {
+        let edge = &mut brep.edges[index];
+        if let Some(range) = range {
+            if let Ok(carrier) =
+                cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(range))
+            {
+                edge.carrier = carrier;
+            }
+        }
+        if let Some(tolerance) = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new) {
+            edge.tolerance = Some(tolerance);
+        }
+    }
+    restate_refined_chart_pcurves(ctx, brep, &refined_ids)
+}
+
+/// Samples of a coedge pcurve that its departure from a refined chart is
+/// measured at.
+const REFINED_PCURVE_SAMPLES: usize = 64;
+
+/// Raises the fit tolerance of each pcurve that a coedge on a refined chart
+/// uses to the largest distance of the pcurve's image from the refined
+/// chart, plus the linear resolution, where that distance exceeds it. The
+/// stored tolerance bounds the pcurve's departure from the stored chart,
+/// which the refined chart replaces.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn restate_refined_chart_pcurves(
+    ctx: &DecodeContext<'_>,
+    brep: &mut ProjectedBrep,
+    refined: &HashMap<&cadmpeg_ir::ids::CurveId, f64>,
+) -> Result<(), CodecError> {
+    use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+    use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    let edges: HashMap<_, _> = brep.edges.iter().map(|edge| (&edge.id, edge)).collect();
+    let loop_faces: HashMap<_, _> = brep.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    let face_surfaces: HashMap<_, _> = brep
+        .faces
+        .iter()
+        .map(|face| (&face.id, &face.surface))
+        .collect();
+    let surfaces: HashMap<_, _> = brep
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, &surface.geometry))
+        .collect();
+    let curves: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, &curve.geometry))
+        .collect();
+    let pcurves: HashMap<_, _> = brep
+        .pcurves
+        .iter()
+        .enumerate()
+        .map(|(index, pcurve)| (&pcurve.id, index))
+        .collect();
+    let mut departures: HashMap<usize, f64> = HashMap::new();
+    for coedge in &brep.coedges {
+        let Some(edge) = edges.get(&coedge.edge) else {
+            continue;
+        };
+        let Some(curve) = edge.curve().filter(|curve| refined.contains_key(curve)) else {
+            continue;
+        };
+        let Some(&geometry) = curves.get(curve) else {
+            continue;
+        };
+        let CurveGeometry::Procedural {
+            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+            ..
+        } = geometry
+        else {
+            continue;
+        };
+        let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        else {
+            continue;
+        };
+        let Some(surface) = loop_faces
+            .get(&coedge.owner_loop)
+            .and_then(|face| face_surfaces.get(*face))
+            .and_then(|surface| surfaces.get(*surface))
+        else {
+            continue;
+        };
+        for pcurve_use in &coedge.pcurves {
+            let Some(&index) = pcurves.get(&pcurve_use.pcurve) else {
+                continue;
+            };
+            let pcurve = &brep.pcurves[index].geometry;
+            let Some([low, high]) = crate::xt::carrier::pcurves::pcurve_parameter_range(pcurve)
+            else {
+                continue;
+            };
+            let mut departure: f64 = 0.0;
+            for sample in 0..=REFINED_PCURVE_SAMPLES {
+                let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+                    / cadmpeg_core::convert::f64_from_index(REFINED_PCURVE_SAMPLES).unwrap_or(1.0);
+                let t = low + (high - low) * fraction;
+                let Some(uv) = super::super::evaluate::pcurve_uv(ctx, pcurve, t)? else {
+                    continue;
+                };
+                let uv = uv.get();
+                let Some(point) = super::super::evaluate::surface_point(ctx, surface, uv.u, uv.v)?
+                else {
+                    continue;
+                };
+                if let Some((_, distance)) =
+                    nearest_chart_parameter(ctx, geometry, domain, t, point.get())?
+                {
+                    departure = departure.max(distance);
+                }
+            }
+            let entry = departures.entry(index).or_insert(0.0);
+            *entry = entry.max(departure);
+        }
+    }
+    for (index, departure) in departures {
+        let metadata = &brep.pcurves[index].metadata;
+        let PcurveMetadata::General { .. } = metadata else {
+            continue;
+        };
+        let bound = departure + REFINED_CHORD_TOLERANCE_MM;
+        if metadata
+            .fit_tolerance()
+            .is_some_and(|stated| stated.get() >= departure)
+        {
+            continue;
+        }
+        let Some(fit) = cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(bound).ok()
+        else {
+            continue;
+        };
+        brep.pcurves[index].metadata = PcurveMetadata::general(
+            metadata.wrapper_reversed(),
+            metadata.parameter_range(),
+            Some(fit),
+        );
+    }
+    Ok(())
+}
+
+/// The parameter of `curve` in `domain` nearest `point`, by Newton steps from
+/// `seed`, and the distance from `point` to the curve there.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn nearest_chart_parameter(
+    ctx: &DecodeContext<'_>,
+    curve: &cadmpeg_ir::geometry::CurveGeometry,
+    [lower, upper]: [f64; 2],
+    seed: f64,
+    point: cadmpeg_ir::math::Point3,
+) -> Result<Option<(f64, f64)>, CodecError> {
+    let at = |parameter: f64| -> Result<Option<cadmpeg_ir::math::Point3>, CodecError> {
+        Ok(super::super::evaluate::curve_point(ctx, curve, parameter)?
+            .map(cadmpeg_ir::units::FinitePoint3::get))
+    };
+    let step = (upper - lower) * REFINED_END_DIFFERENCE;
+    if !(step > 0.0 && step.is_finite()) {
+        return Ok(None);
+    }
+    let mut parameter = seed.clamp(lower, upper);
+    let Some(mut best) = at(parameter)?.map(|found| (parameter, found.distance(point))) else {
+        return Ok(None);
+    };
+    for _ in 0..REFINED_END_STEPS {
+        let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
+        let (Some(here), Some(before), Some(after)) = (at(parameter)?, at(behind)?, at(ahead)?)
+        else {
+            break;
+        };
+        let derivative = after.vector_from(before);
+        let width = ahead - behind;
+        let derivative = cadmpeg_ir::math::Vector3::new(
+            derivative.x / width,
+            derivative.y / width,
+            derivative.z / width,
+        );
+        let speed = derivative.dot(derivative);
+        if !(speed > 0.0 && speed.is_finite()) {
+            break;
+        }
+        let delta = derivative.dot(point.vector_from(here)) / speed;
+        let next = (parameter + delta).clamp(lower, upper);
+        let Some(found) = at(next)? else {
+            break;
+        };
+        let distance = found.distance(point);
+        if distance < best.1 {
+            best = (next, distance);
+        }
+        if next == parameter {
+            break;
+        }
+        parameter = next;
+    }
+    Ok(Some(best))
 }
 
 /// Least distance, besides its fit tolerance, a blend cache may pass from its
@@ -1307,7 +1820,10 @@ pub fn complete_boundaries(
         procedural_surfaces: take(&mut model.procedural_surfaces),
         ..ProjectedBrep::default()
     };
-    let refined = refine_intersection_charts(ctx, solves, &mut brep);
+    let refined = refine_intersection_charts(ctx, solves, &mut brep).and_then(|refined| {
+        restate_refined_chart_edges(ctx, &mut brep, &refined, &decode.chart_edges)?;
+        Ok(refined.len())
+    });
     let blends = complete_blend_surface_caches(ctx, solves, &mut brep);
     let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep);
     let mut annotations = AnnotationBuilder::resume(take(&mut decode.annotations));

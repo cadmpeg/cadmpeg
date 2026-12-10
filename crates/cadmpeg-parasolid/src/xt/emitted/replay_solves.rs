@@ -422,7 +422,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         chart: &CurveGeometry,
-        supports: [Support<'_>; 2],
+        supports: [Support<'_, '_>; 2],
     ) -> Result<Option<RefinedChart>, CodecError> {
         let run = || chart_refine::refine(chart, supports);
         let Some(solves) = solves else {
@@ -989,14 +989,36 @@ impl InputKey {
         Some(())
     }
 
-    fn chart_supports(&mut self, supports: [Support<'_>; 2]) -> Option<()> {
+    fn chart_supports(&mut self, supports: [Support<'_, '_>; 2]) -> Option<()> {
         for support in supports {
             match support {
                 Support::Analytic(surface) => {
                     self.add([0].into_iter())?;
                     self.surface_geometry(surface)?;
                 }
+                Support::Pipe(ball) => {
+                    self.add([1].into_iter())?;
+                    self.ball(ball.inputs())?;
+                }
+                Support::Track(ball, side) => {
+                    self.add([2, u64_from_index(side)].into_iter())?;
+                    self.ball(ball.inputs())?;
+                }
             }
+        }
+        Some(())
+    }
+
+    fn ball(
+        &mut self,
+        inputs: crate::xt::emitted::blend_surface::ball::BallInputs<'_>,
+    ) -> Option<()> {
+        self.curve(inputs.spine)?;
+        self.numbers(&[inputs.radius])?;
+        for support in inputs.supports {
+            self.surface_geometry(&cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                support.clone(),
+            ))?;
         }
         Some(())
     }
