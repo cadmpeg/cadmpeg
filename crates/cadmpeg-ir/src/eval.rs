@@ -1369,7 +1369,17 @@ pub fn nurbs_surface_parameter_within_nonnegative_tolerance_with_budget(
 
 /// `base + Σ factorᵢ · directionᵢ` in model space.
 fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
-    let coordinate = |base: f64, component: fn(&Vector3) -> f64| match crate::math::sum::product_sum(
+    let [x, y, z] = plain_offset(base, terms);
+    Point3::new(
+        x.unwrap_or_else(|| summed_offset(base.x, terms, |v| v.x)),
+        y.unwrap_or_else(|| summed_offset(base.y, terms, |v| v.y)),
+        z.unwrap_or_else(|| summed_offset(base.z, terms, |v| v.z)),
+    )
+}
+
+/// One coordinate of [`offset`] through `product_sum`.
+fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) -> f64) -> f64 {
+    match crate::math::sum::product_sum(
         std::iter::once(Some([1.0, base])).chain(
             terms
                 .iter()
@@ -1381,12 +1391,43 @@ fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
         }
         crate::math::sum::ProductSum::Zero => 0.0,
         crate::math::sum::ProductSum::Undefined => f64::NAN,
+    }
+}
+
+/// Each coordinate of [`offset`] where the f64 pass of `product_sum` settles
+/// it, by the same products, partial sums and range tests; none where that
+/// pass replays the coordinate or a factor is not finite. A settled sum is
+/// the value its scaled form states, and an exact zero is positive.
+fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
+    let mut sum = [0.0_f64; 3];
+    let mut largest = [0.0_f64; 3];
+    let mut settled = [true; 3];
+    let mut add = |factor: f64, components: [f64; 3]| {
+        for axis in 0..3 {
+            let component = components[axis];
+            if !factor.is_finite() || !component.is_finite() {
+                settled[axis] = false;
+                continue;
+            }
+            if factor == 0.0 || component == 0.0 {
+                continue;
+            }
+            let product = factor * component;
+            settled[axis] &= factor.is_normal() && product.is_normal();
+            sum[axis] += product;
+            largest[axis] = largest[axis].max(product.abs());
+            settled[axis] &= sum[axis].is_finite();
+        }
     };
-    Point3::new(
-        coordinate(base.x, |v| v.x),
-        coordinate(base.y, |v| v.y),
-        coordinate(base.z, |v| v.z),
-    )
+    add(1.0, [base.x, base.y, base.z]);
+    for (factor, vector) in terms {
+        add(*factor, [vector.x, vector.y, vector.z]);
+    }
+    std::array::from_fn(|axis| {
+        let (sum, largest) = (sum[axis], largest[axis]);
+        let cancelled = largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+        (settled[axis] && !cancelled).then_some(if sum == 0.0 { 0.0 } else { sum })
+    })
 }
 
 /// Evaluate a NURBS curve with a caller-owned basis buffer of `degree + 1`
