@@ -505,6 +505,14 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
                 "input_record_indices and input_record_offsets must have equal lengths".into(),
             );
         }
+        if wire.plane_selection.as_ref().is_some_and(|selection| {
+            wire.reference_type != HOLE_CARRIER_PLANE_POINT
+                || wire.input_record_indices != [selection.record_index]
+        }) {
+            return Err(
+                "plane_selection requires a plane-point carrier whose one input names it".into(),
+            );
+        }
         Ok(Self {
             point_record_index: wire.point_record_index,
             point_record_byte_offset: wire.point_record_byte_offset,
@@ -1110,6 +1118,37 @@ mod tests {
             &row,
             cadmpeg_core::json!({"id": row.id, "construction": construction}),
         );
+    }
+
+    #[test]
+    fn a_plane_selection_is_admitted_only_as_the_one_input_of_a_plane_point_carrier() {
+        let admit = |reference_type: u32, inputs: &[u32], selection: u32| {
+            json::from_value::<DesignHoleConstruction>(cadmpeg_core::json!({
+                "point_record_index": 1, "point_record_byte_offset": 2,
+                "position": [0.0, 0.0, 0.0], "position_offset": 3,
+                "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+                "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+                "reference_type": reference_type, "reference_type_offset": 7,
+                "input_record_indices": inputs,
+                "input_record_offsets": vec![9; inputs.len()],
+                "plane_selection": {
+                    "record_index": selection, "byte_offset": 2, "class_tag": "451",
+                    "asset_id": "11111111-1111-1111-1111-111111111111",
+                    "asset_id_offset": 3,
+                    "context_id": "22222222-2222-2222-2222-222222222222",
+                    "context_id_offset": 4,
+                    "identity_record_index": 5, "identity_record_offset": 6,
+                    "primary_identity": 7, "primary_identity_offset": 8,
+                    "next_record_index": 9, "next_byte_offset": 10
+                }
+            }))
+            .is_ok()
+        };
+        assert!(admit(14, &[8], 8));
+        assert!(!admit(19, &[8], 8));
+        assert!(!admit(14, &[8], 9));
+        assert!(!admit(14, &[8, 8], 8));
+        assert!(!admit(14, &[], 8));
     }
 
     #[test]

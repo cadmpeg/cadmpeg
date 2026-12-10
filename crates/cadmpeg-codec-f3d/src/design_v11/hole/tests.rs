@@ -225,7 +225,7 @@ fn plane_point_document(
 }
 
 #[test]
-fn a_hole_on_a_construction_plane_starts_on_the_work_plane_that_its_selection_names() {
+fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names() {
     use crate::design_v11::body::tests::{datum, picks, work_plane};
     use crate::test_support::origin_types::{other_type_row, plane_row};
     let stated = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]).stated();
@@ -234,8 +234,19 @@ fn a_hole_on_a_construction_plane_starts_on_the_work_plane_that_its_selection_na
         picks(hole(&stated).start.as_ref().unwrap())[0].target,
         datum(&work_plane(73))
     );
-    for document in [
+    let origin = plane_point_document(43, None, [work_plane(44)], []).stated();
+    assert!(origin.complete(), "{:?}", origin.losses);
+    assert_eq!(
+        picks(hole(&origin).start.as_ref().unwrap())[0].target,
+        cadmpeg_ir::design::selection::PickTarget::Principal {
+            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
+            container: None,
+        }
+    );
+    for document in vec![
         plane_point_document(72, Some(5), [work_plane(73)], [plane_row(META, 72)]),
+        plane_point_document(43, Some(5), [work_plane(44)], []),
+        plane_point_document(40, None, [work_plane(41)], []),
         plane_point_document(
             72,
             None,
@@ -250,7 +261,6 @@ fn a_hole_on_a_construction_plane_starts_on_the_work_plane_that_its_selection_na
             [scope_at(DesignFeatureKind::Extrude, 73)],
             [plane_row(META, 72)],
         ),
-        plane_point_document(43, None, [work_plane(44)], []),
     ] {
         assert!(document.stated().lost("the start face"));
     }

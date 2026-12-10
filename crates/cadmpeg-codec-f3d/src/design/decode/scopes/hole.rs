@@ -161,7 +161,9 @@ pub(in crate::design::decode) fn exact_hole_construction(
     Ok(candidate.map(|mut candidate| {
         candidate.construction.face_selection = face_selection;
         candidate.construction.plane_selection = match candidate.construction.input_records[..] {
-            [input] if candidate.construction.placed_on_plane() => {
+            [input]
+                if candidate.construction.placed_on_plane() && candidate.input_loss.is_none() =>
+            {
                 exact_hole_face_selection(bytes, records, scope, stream_types, Some(input.value))
             }
             _ => None,

@@ -737,12 +737,22 @@ fn hole_face_selection_reads_the_direct_persistent_identity_envelope() {
 
 #[test]
 fn a_plane_point_carrier_keeps_the_selection_that_its_one_input_names() {
-    let read = |reference_type: u32, input: u64| {
+    let read = |reference_type: u32, input: u64, qualified: bool| {
         let (mut bytes, mut scope, position_at, input_reference_at) = hole_point_stream();
         let reference_type_at = position_at + 64;
         bytes[reference_type_at..reference_type_at + 4]
             .copy_from_slice(&reference_type.to_le_bytes());
         bytes[input_reference_at + 1..input_reference_at + 9].copy_from_slice(&input.to_le_bytes());
+        if qualified {
+            let mut inputs = vec![1];
+            inputs.extend_from_slice(&501u64.to_le_bytes());
+            inputs.push(1);
+            inputs.extend_from_slice(&8u32.to_le_bytes());
+            lp_utf16(&mut inputs, "00000000-0000-0000-0000-000000000001");
+            inputs.push(1);
+            bytes[input_reference_at - 4..input_reference_at].copy_from_slice(&2u32.to_le_bytes());
+            bytes.splice(input_reference_at..input_reference_at, inputs);
+        }
         push_face_selection(&mut bytes, 100, 246);
         push_face_selection(&mut bytes, 110, 246);
         scope
@@ -775,10 +785,11 @@ fn a_plane_point_carrier_keeps_the_selection_that_its_one_input_names() {
             record(construction.plane_selection),
         )
     };
-    assert_eq!(read(14, 110), (None, Some(110)));
-    assert_eq!(read(14, 100), (None, Some(100)));
-    assert_eq!(read(19, 110), (None, None));
-    assert_eq!(read(14, 120), (None, None));
+    assert_eq!(read(14, 110, false), (None, Some(110)));
+    assert_eq!(read(14, 100, false), (None, Some(100)));
+    assert_eq!(read(19, 110, false), (None, None));
+    assert_eq!(read(14, 120, false), (None, None));
+    assert_eq!(read(14, 110, true), (None, None));
 }
 
 const LEGACY: super::ExtentLayout = super::ExtentLayout {

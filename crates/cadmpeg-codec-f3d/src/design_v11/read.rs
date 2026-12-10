@@ -1450,20 +1450,27 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The pick of the work plane that the direct selection `selection` of
-    /// `scope` names: the scope at the record after its primary identity,
-    /// where the selection stores no secondary identity and the type table
-    /// lists that identity as a construction plane and as no origin entity.
-    pub(super) fn selected_work_plane(
+    /// The pick of the plane that the direct selection `selection` of `scope`
+    /// names, where the selection stores no secondary identity: the origin
+    /// plane of the one origin of the stream whose identity is its primary
+    /// identity, or else the scope at the record after its primary identity,
+    /// where the type table lists that identity as a construction plane and
+    /// as no origin entity.
+    pub(super) fn selected_plane(
         &self,
         scope: &'a DesignParameterScope,
         selection: &DesignHoleFaceSelection,
     ) -> Option<Picked> {
         let stream = native_stream(&scope.id)?;
         let identity = selection.primary_identity;
-        if selection.secondary.is_some()
-            || classify_origin_entity(self.index.design_types, stream, identity)
-                != OriginClassification::NotOrigin
+        if selection.secondary.is_some() {
+            return None;
+        }
+        if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
+            return Some(self.origin_pick(scope, selection.record_index, entity));
+        }
+        if classify_origin_entity(self.index.design_types, stream, identity)
+            != OriginClassification::NotOrigin
             || !is_construction_plane_entity(self.index.design_types, stream, identity)
         {
             return None;
