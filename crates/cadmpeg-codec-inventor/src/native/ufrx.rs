@@ -894,7 +894,7 @@ pub(crate) struct UfrxOccurrenceRecordWire {
     pub(crate) header_value: u32,
     pub(crate) title: Option<String>,
     pub(crate) header_padding_words: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_header_name")]
     pub(crate) header_name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_prototype_document_id")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
@@ -1597,3 +1597,4 @@ cadmpeg_core::named_optional_field!(
     "prototype_document_id"
 );
 cadmpeg_core::named_optional_field!(deserialize_component_name, String, "component_name");
+cadmpeg_core::named_optional_field!(deserialize_header_name, String, "header_name");
