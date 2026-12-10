@@ -1492,3 +1492,82 @@ fn visiting_states_matches_their_materializations() {
         }
     }
 }
+
+fn linear_history(len: usize) -> AsmHistory {
+    let bodies = |index: usize| (1..=i64::try_from(index + 1).unwrap()).collect::<Vec<_>>();
+    let topologies = (0..len)
+        .map(|index| AsmHistoricalTopology {
+            bodies: bodies(index),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let versions = (0..len)
+        .map(|index| {
+            std::iter::once(0)
+                .chain(bodies(index))
+                .map(|key| (key, key))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .collect::<Vec<_>>();
+    let snapshot = |index: usize| AsmStateSnapshot {
+        state_id: i64::try_from(index).unwrap(),
+        topology: &topologies[index],
+        versions: &versions[index],
+    };
+    let states = (0..len)
+        .map(|index| AsmDeltaState {
+            id: format!("state-{index}"),
+            parent: "history".into(),
+            byte_offset: 0,
+            state_id: i64::try_from(index).unwrap(),
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: (index + 1 < len).then(|| i64::try_from(index + 1).unwrap()),
+            next_ref: index
+                .checked_sub(1)
+                .map(|index| i64::try_from(index).unwrap()),
+            node_index: i64::try_from(index).unwrap(),
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: Some(
+                AsmHistoricalTransition::between(
+                    index.checked_sub(1).map(snapshot),
+                    snapshot(index),
+                )
+                .unwrap(),
+            ),
+        })
+        .collect();
+    AsmHistory {
+        id: "history".into(),
+        byte_offset: 0,
+        preamble: None,
+        binding_budget_exceeded: false,
+        states,
+        topology_scope: AsmTopologyScope::Complete,
+        materialized: crate::history_records::MaterializedTopologies::default(),
+    }
+}
+
+#[test]
+fn a_long_history_keeps_held_and_latest_materializations() {
+    let short = linear_history(8);
+    for state in short.states() {
+        assert!(short.topology(state).is_some());
+    }
+    assert_eq!(short.materialized_state_count(), 8);
+
+    let long = linear_history(crate::history::KEEP_MATERIALIZED_MAX_STATES + 8);
+    let first = long.topology(&long.states()[0]).unwrap();
+    for (index, state) in long.states().iter().enumerate() {
+        assert_eq!(long.topology(state).unwrap().bodies.len(), index + 1);
+    }
+    // The held first state and the four latest stay materialized.
+    assert_eq!(long.materialized_state_count(), 5);
+    assert!(Arc::ptr_eq(
+        &first,
+        &long.topology(&long.states()[0]).unwrap()
+    ));
+}
