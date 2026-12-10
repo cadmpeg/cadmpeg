@@ -433,14 +433,14 @@ fn finalize_result(
                             &walk,
                             scope,
                             &tails,
-                            &mut projected.marks,
                             &mut body.losses,
                         )
                     });
                 match result {
-                    Ok((carried, projected_ends)) => {
-                        projected.carried.extend(carried);
-                        projected.line_endpoints += projected_ends;
+                    Ok(projection) => {
+                        projected.carried.extend(projection.carried);
+                        projected.line_endpoints += projection.projected_ends;
+                        projected.marks.extend(projection.marks);
                         crate::design_v11::state_picks::resolve(
                             &mut ir,
                             &records,

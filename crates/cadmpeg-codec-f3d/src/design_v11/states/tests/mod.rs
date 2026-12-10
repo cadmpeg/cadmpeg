@@ -251,7 +251,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         fidelity: &fidelity,
     };
     let mut losses = Vec::new();
-    let (carried, _) = project(
+    let carried = project(
         &ctx,
         &mut design.ir,
         &super::super::records::Records::default(),
@@ -260,7 +260,8 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         tails,
         &mut losses,
     )
-    .expect("the states project");
+    .expect("the states project")
+    .carried;
     assert!(carried.is_empty());
     losses
 }

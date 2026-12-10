@@ -695,8 +695,9 @@ pub(crate) fn project_with_states(
             states_omitted = records.stored_histories;
         }
         (Some(root), Some(walk)) => {
-            (carried, projected_ends) =
-                states::project(ctx, ir, records, walk, &root, &tails, &mut marks, losses)?;
+            let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
+            (carried, projected_ends) = (projection.carried, projection.projected_ends);
+            marks.extend(projection.marks);
             state_picks::resolve(
                 ir,
                 records,
