@@ -4624,8 +4624,8 @@ fn decode_sketch_curve_identities_with_frames(
     let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
-    let mut fixed_tails = 0usize;
     let mut ellipses = 0usize;
+    let mut unread_fixed_tails = 0usize;
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4711,9 +4711,6 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
-        if planar_tail.is_some_and(|tail| tail.fixed) {
-            fixed_tails += 1;
-        }
         let elliptical_construction = geometry
             .as_ref()
             .filter(|geometry| matches!(geometry, SketchCurveGeometry::Ellipse { .. }))
@@ -4753,6 +4750,11 @@ fn decode_sketch_curve_identities_with_frames(
                 .flatten()
                 .and_then(|tail| tail.construction)
         });
+        let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
+        let fixed = planar_tail.and_then(|tail| tail.fixed);
+        if !unit_line && fixed == Some(true) {
+            unread_fixed_tails += 1;
+        }
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4779,6 +4781,7 @@ fn decode_sketch_curve_identities_with_frames(
             planar_z_noise,
             tail_marker,
             construction,
+            fixed: fixed.filter(|_| unit_line),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
@@ -4787,17 +4790,17 @@ fn decode_sketch_curve_identities_with_frames(
             "{ellipses} elliptical sketch curve(s) in {stream} do not store the complete tail form that f3d.md §3.1 gives; each is read as profile geometry."
         )));
     }
+    if unread_fixed_tails != 0 {
+        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
+            "{unread_fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does, but are not lines with a unit direction; the reader emits no Fixed relation for them."
+        )));
+    }
     if short_tails != 0 {
         losses.push(F3dLossCode::SketchCurveTailMarkerAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
-        )));
-    }
-    if fixed_tails != 0 {
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does; the reader emits no Fixed relation for them."
         )));
     }
     if conics != 0 {
@@ -5279,8 +5282,9 @@ pub(crate) struct PlanarCurveTail {
     pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
-    /// The third pad byte after two references is `1`, which a fixed line stores.
-    pub(crate) fixed: bool,
+    /// Whether the third pad byte after two references is `1`, which a fixed
+    /// line stores; `None` for one or three references.
+    pub(crate) fixed: Option<bool>,
 }
 
 /// Read the planar analytic tail that follows the payload at
@@ -5322,7 +5326,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
             marker: *tail.get(fields + 2)?,
             construction: Some(lane == 1),
             short: true,
-            fixed: fixed == 1,
+            fixed: (references == 2).then_some(fixed == 1),
         });
     }
     Some(PlanarCurveTail {
@@ -5335,7 +5339,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
                 _ => None,
             }),
         short: false,
-        fixed: fixed == 1,
+        fixed: (references == 2).then_some(fixed == 1),
     })
 }
 
