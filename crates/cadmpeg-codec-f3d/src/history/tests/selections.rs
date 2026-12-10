@@ -849,8 +849,8 @@ fn snapshot_ordinals_bind_the_sorted_revision_interval() {
         partner_ref: None,
         owner_ref: 0,
         bulletin_boards: vec![AsmBulletinBoard {
-            id: board_id.clone(),
-            parent: state_id.clone(),
+            id: board_id.clone().into(),
+            parent: state_id.clone().into(),
             byte_offset: 0,
             owner_ref: 0,
             number: 2,
@@ -858,8 +858,8 @@ fn snapshot_ordinals_bind_the_sorted_revision_interval() {
                 .into_iter()
                 .enumerate()
                 .map(|(index, old_ref)| AsmEntityChange {
-                    id: format!("change-{index}"),
-                    parent: board_id.clone(),
+                    id: format!("change-{index}").into(),
+                    parent: board_id.clone().into(),
                     byte_offset: u64_from_index(index),
                     kind: AsmEntityChangeKind::Update {
                         old: old_ref,
@@ -870,8 +870,8 @@ fn snapshot_ordinals_bind_the_sorted_revision_interval() {
         }],
         records: (0..3)
             .map(|index| AsmHistoryRecord {
-                id: format!("record-{index}"),
-                parent: state_id.clone(),
+                id: format!("record-{index}").into(),
+                parent: state_id.clone().into(),
                 revision_id: None,
                 byte_offset: index,
                 framing: crate::history_records::AsmHistoryRecordFraming::Framed {
@@ -916,8 +916,8 @@ fn insert_only_history_uses_the_active_record_table_as_revisions() {
                 partner_ref: None,
                 owner_ref: 0,
                 bulletin_boards: vec![AsmBulletinBoard {
-                    id: board_id.clone(),
-                    parent: state_id.clone(),
+                    id: board_id.clone().into(),
+                    parent: state_id.clone().into(),
                     byte_offset: u64::try_from(node_index)
                         .expect("fixture reference is nonnegative"),
                     owner_ref: 0,
@@ -926,16 +926,16 @@ fn insert_only_history_uses_the_active_record_table_as_revisions() {
                         .iter()
                         .enumerate()
                         .map(|(index, new_ref)| AsmEntityChange {
-                            id: format!("change-{node_index}-{index}"),
-                            parent: board_id.clone(),
+                            id: format!("change-{node_index}-{index}").into(),
+                            parent: board_id.clone().into(),
                             byte_offset: u64_from_index(index),
                             kind: AsmEntityChangeKind::Insert { new: *new_ref },
                         })
                         .collect(),
                 }],
                 records: vec![AsmHistoryRecord {
-                    id: format!("record-{node_index}"),
-                    parent: state_id,
+                    id: format!("record-{node_index}").into(),
+                    parent: state_id.into(),
                     revision_id: None,
                     byte_offset: u64::try_from(node_index)
                         .expect("fixture reference is nonnegative"),
@@ -1045,7 +1045,7 @@ fn insert_only_history_rejects_gaps_and_updates() {
     };
     let board = AsmBulletinBoard {
         id: "board".into(),
-        parent: state.id.clone(),
+        parent: state.id.clone().into(),
         byte_offset: 0,
         owner_ref: 0,
         number: 2,
@@ -1095,21 +1095,21 @@ fn materialized_record_table_normalizes_revision_references() {
             partner_ref: None,
             owner_ref: 0,
             bulletin_boards: vec![AsmBulletinBoard {
-                id: board_id.clone(),
-                parent: state_id.clone(),
+                id: board_id.clone().into(),
+                parent: state_id.clone().into(),
                 byte_offset: 0,
                 owner_ref: 0,
                 number: 2,
                 changes: vec![AsmEntityChange {
                     id: "change".into(),
-                    parent: board_id,
+                    parent: board_id.into(),
                     byte_offset: 0,
                     kind: AsmEntityChangeKind::Update { old: 2, new: 1 },
                 }],
             }],
             records: vec![AsmHistoryRecord {
                 id: "record".into(),
-                parent: state_id,
+                parent: state_id.into(),
                 revision_id: Some(2),
                 byte_offset: 0,
                 framing: crate::history_records::AsmHistoryRecordFraming::Framed {
@@ -1206,21 +1206,21 @@ fn qualified_history_marker_remains_an_archived_record() {
             partner_ref: None,
             owner_ref: 0,
             bulletin_boards: vec![AsmBulletinBoard {
-                id: board_id.clone(),
-                parent: state_id.clone(),
+                id: board_id.clone().into(),
+                parent: state_id.clone().into(),
                 byte_offset: 0,
                 owner_ref: 0,
                 number: 2,
                 changes: vec![AsmEntityChange {
                     id: "change".into(),
-                    parent: board_id,
+                    parent: board_id.into(),
                     byte_offset: 0,
                     kind: AsmEntityChangeKind::Update { old: 2, new: 1 },
                 }],
             }],
             records: vec![AsmHistoryRecord {
                 id: "record".into(),
-                parent: state_id,
+                parent: state_id.into(),
                 revision_id: Some(2),
                 byte_offset: 0,
                 framing: crate::history_records::AsmHistoryRecordFraming::Framed {
@@ -1296,15 +1296,15 @@ fn reverse_history_builds_complete_entity_version_maps() {
                 partner_ref: None,
                 owner_ref: 0,
                 bulletin_boards: vec![AsmBulletinBoard {
-                    id: board_id.clone(),
-                    parent: format!("state-{node_index}"),
+                    id: board_id.clone().into(),
+                    parent: format!("state-{node_index}").into(),
                     byte_offset: u64::try_from(node_index)
                         .expect("fixture reference is nonnegative"),
                     owner_ref: 0,
                     number: 2,
                     changes: vec![AsmEntityChange {
-                        id: format!("change-{node_index}"),
-                        parent: board_id,
+                        id: format!("change-{node_index}").into(),
+                        parent: board_id.into(),
                         byte_offset: u64::try_from(node_index)
                             .expect("fixture reference is nonnegative"),
                         kind: match (old_ref, new_ref) {
@@ -1330,8 +1330,8 @@ fn reverse_history_builds_complete_entity_version_maps() {
     ];
     states[0].records = [3, 4]
         .map(|revision_id| AsmHistoryRecord {
-            id: format!("record-{revision_id}"),
-            parent: states[0].id.clone(),
+            id: format!("record-{revision_id}").into(),
+            parent: states[0].id.clone().into(),
             revision_id: Some(revision_id),
             byte_offset: 0,
             framing: crate::history_records::AsmHistoryRecordFraming::Framed {

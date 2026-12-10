@@ -156,6 +156,8 @@ pub(crate) enum CatiaLossCode {
     TopologyOwnedPatchSenseInferred,
     /// An endpoint station admits both first-scalar and final-scalar tag readings.
     TopologyEndpointStationReadingInferred,
+    /// Filled a scalar trim record's varying interval from carrier bounds.
+    TopologyTrimIntervalFromCarrierBounds,
     /// Disagreeing native shared boundaries were reconciled for sheet transfer.
     TopologySharedBoundaryReconciled,
     /// Two-edge pcurve binding and face sense use inferred relations.
@@ -327,6 +329,9 @@ impl CatiaLossCode {
                 "topology.endpoint-station-reading-inferred"
             }
             Self::TopologySharedBoundaryReconciled => "topology.shared-boundary-reconciled",
+            Self::TopologyTrimIntervalFromCarrierBounds => {
+                "topology.trim-interval-from-carrier-bounds"
+            }
             Self::TopologyTwoEdgeBindingInferred => "topology.two-edge-binding-inferred",
             Self::TopologySheetPatchSearchBounded => "topology.sheet-patch-search-bounded",
             Self::TopologyB5FacesWithheld => "topology.b5-faces-withheld",
@@ -472,6 +477,7 @@ impl CatiaLossCode {
             | Self::TopologyAffineVertexReconciled
             | Self::TopologyOwnedPatchSenseInferred
             | Self::TopologyEndpointStationReadingInferred
+            | Self::TopologyTrimIntervalFromCarrierBounds
             | Self::TopologySharedBoundaryReconciled
             | Self::TopologyTwoEdgeBindingInferred
             | Self::TopologyClosedShellSolidInferred
@@ -600,6 +606,7 @@ mod tests {
                 "topology.body-selection-unresolved",
                 "topology.owned-patch-sense-inferred",
                 "topology.endpoint-station-reading-inferred",
+                "topology.trim-interval-from-carrier-bounds",
                 "topology.shared-boundary-reconciled",
                 "topology.two-edge-binding-inferred",
                 "topology.sheet-patch-search-bounded",
