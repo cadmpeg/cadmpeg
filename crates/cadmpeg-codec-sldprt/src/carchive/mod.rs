@@ -1,11 +1,15 @@
-//! An exact reader of the MFC `CArchive` object graph in a configuration's
-//! `Contents/Config-N-ResolvedFeatures` stream (`docs/formats/sldprt.md` § 2.3).
+//! A reader of the MFC `CArchive` object graph in a configuration's
+//! `Contents/Config-N-ResolvedFeatures` stream (`docs/formats/sldprt.md` §2.3).
 //!
 //! The stream continues the class map of `Contents/Config-N`: its leading u32
 //! is the map count at which that stream ended, and its class tags name that
-//! stream's indices ([`crate::archive::class_index_map`]). From there every
-//! object is read by its class's rule, so the map counter stays exact and a
-//! class tag inside the stream names one class.
+//! stream's indices ([`crate::archive::class_index_map`]). Each object is read
+//! by the rule of its class, and each object read adds to the class map, so a
+//! class tag inside the stream names one class. Where a rule's layout has
+//! alternative forms, the rule takes the form that an object start (a class
+//! declaration or the tag of a mapped class) follows; some rules search
+//! forward, within a bound, for the next object start. A rule that fits no
+//! form stops the walk.
 
 mod profile_inputs;
 use profile_inputs::recover_profile_inputs;
@@ -252,6 +256,98 @@ pub(crate) fn walk_configuration(
     Ok(walk)
 }
 
+/// A class map, and whether it reconciles with its stream's map count.
+pub(crate) type ConfirmedMap = (BTreeMap<u32, String>, bool);
+
+/// The class map of `config` that the walk of its `ResolvedFeatures` stream
+/// `resolved` reads with, and whether the map reconciles with the stream's
+/// map count. A map that only matches the count is unconfirmed. `Err` holds
+/// the map counter the class-index scan ended at when no map reconciles or
+/// matches the count.
+pub(crate) fn configuration_map(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    resolved: &[u8],
+    ver: Option<u32>,
+) -> Result<Option<Result<ConfirmedMap, i64>>, cadmpeg_core::CodecError> {
+    let Some(count) = crate::archive::resolved_features_count(resolved) else {
+        return Ok(None);
+    };
+    let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
+    Ok(Some(match exact {
+        ExactMap::Read(map) | ExactMap::Seeded(map) => Ok((map, true)),
+        ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
+            Ok(map) => Ok((map, true)),
+            Err(reached) => {
+                match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
+                    Some(map) => Ok((map, false)),
+                    None => Err(reached),
+                }
+            }
+        },
+    }))
+}
+
+/// The class map the configuration grammar gives.
+enum ExactMap {
+    /// The grammar read the whole stream and ended at the expected count.
+    Read(BTreeMap<u32, String>),
+    /// The class-map walk from the grammar's last exact position reached the
+    /// expected count.
+    Seeded(BTreeMap<u32, String>),
+    /// Neither.
+    None,
+}
+
+/// The class map of `config` read by the configuration grammar
+/// ([`rules::config::part`]). A part read to the stream's end gives its map
+/// when its counter is `count`. A part read in part gives the map the
+/// class-map walk takes from the latest exact position from which that walk
+/// reaches `count`.
+fn exact_class_index_map(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    resolved: &[u8],
+    count: u32,
+    ver: Option<u32>,
+) -> Result<ExactMap, cadmpeg_core::CodecError> {
+    let first = crate::archive::first_map_index(config);
+    let mut r = reader::Reader::new(ctx, config, 0, HashMap::new(), first, ver);
+    let read = r.ptr(Some(&["moPart_c", "moAssembly_c"]));
+    if let Err(reader::Stop::Refused(limit)) = read {
+        return Err(limit.into());
+    }
+    let checkpoints = std::mem::take(&mut r.checkpoints);
+    let Some(last) = checkpoints.last() else {
+        return Ok(ExactMap::None);
+    };
+    if read.is_ok() && last.at == config.len() && last.counter == count {
+        return Ok(ExactMap::Read(known_map(last)));
+    }
+    for checkpoint in checkpoints.iter().rev() {
+        let seed = crate::archive::Seed {
+            at: checkpoint.at,
+            known: known_map(checkpoint),
+            next: checkpoint.counter,
+        };
+        if let Some(map) =
+            crate::archive::seeded_class_index_map(config, count, resolved, ctx, seed)?
+        {
+            return Ok(ExactMap::Seeded(map));
+        }
+    }
+    Ok(ExactMap::None)
+}
+
+/// A checkpoint's class map.
+fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
+    checkpoint
+        .known
+        .iter()
+        .map(|(&index, name)| (index, name.to_string()))
+        .collect()
+}
+
 /// The version the walk reads a configuration with: the declared `swVersion`
 /// when it is a number, else the u32 at offset 22 of the `Config-N` stream
 /// when it lies in 9000..=40000. `None` when the file declares neither: the
@@ -352,9 +448,12 @@ fn read_base_body(
                 _ => None,
             };
             r.p = frame.head;
-            (name, rules::feature::basebody_head_fields(&mut r)?)
+            (
+                name,
+                rules::feature::base_body::basebody_head_fields(&mut r)?,
+            )
         } else {
-            rules::feature::basebody_head(&mut r)?
+            rules::feature::base_body::basebody_head(&mut r)?
         };
         if name.as_deref() != Some(expected_name)
             || [("h", "1"), ("f", "0"), ("t", "0"), ("g", "0"), ("x", "0")]
@@ -373,7 +472,7 @@ fn read_base_body(
             properties.insert("BaseBodyBlockTailData".into(), r.hex_bytes(&bytes)?);
         }
         let tail = expected_field_class(&mut r, "moPMarkRecord_c")
-            .and_then(|()| rules::feature::basebody_tail(&mut r, &mut properties));
+            .and_then(|()| rules::feature::base_body::basebody_tail(&mut r, &mut properties));
         let tail_unread = tail.is_err();
         if let Err(reader::Stop::Refused(limit)) = tail {
             return Err(reader::Stop::Refused(limit));

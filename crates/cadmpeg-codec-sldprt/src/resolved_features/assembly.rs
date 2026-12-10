@@ -254,9 +254,12 @@ fn type_scalars_from_archive(
             ArchiveTails::default(),
         ));
     };
-    let map = match crate::archive::class_index_scan(config, count, resolved, ctx)? {
-        Ok(map) => map,
-        Err(reached) => {
+    let version =
+        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
+    let (map, confirmed) = match crate::carchive::configuration_map(ctx, config, resolved, version)?
+    {
+        Some(Ok(map)) => map,
+        Some(Err(reached)) => {
             losses.push(
                 SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(
                     "the class-index scan of {config_name} ended at map counter {reached} \
@@ -273,11 +276,19 @@ fn type_scalars_from_archive(
                 ArchiveTails::default(),
             ));
         }
+        None => {
+            return Ok((
+                Vec::new(),
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                ArchiveTails::default(),
+            ))
+        }
     };
-    let configuration = Some(ConfigurationMap::reconciled(count, &map));
-    let Some(version) =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
-    else {
+    let configuration = confirmed.then(|| ConfigurationMap::reconciled(count, &map));
+    let Some(version) = version else {
         return Ok((
             Vec::new(),
             configuration,
@@ -289,6 +300,7 @@ fn type_scalars_from_archive(
     };
     let Some(mut walk) =
         crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
+            .filter(|walk| confirmed || walk.status == crate::carchive::Status::End)
     else {
         return Ok((
             Vec::new(),

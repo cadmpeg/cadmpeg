@@ -541,6 +541,7 @@ pub(super) fn compact_surface_selections(
         .rsplit_once('#')
         .map_or(lane.id.as_str(), |(_, key)| key);
     let mut result = Vec::new();
+    let mut ranges = Vec::new();
     let mut generated_identities = None;
     for (index, &(name, feature, _)) in objects.iter().enumerate() {
         let classified = native_object_class(feature.input_class.as_deref().unwrap_or_default());
@@ -794,9 +795,37 @@ pub(super) fn compact_surface_selections(
                 terminal_feature_ref,
                 components,
             });
+            ranges.push(start..end);
         }
     }
-    Ok(result)
+    Ok(owned_by_containing_object(result, &ranges))
+}
+
+/// Keep one selection per record offset: an offset that several objects
+/// claim belongs to the object whose interval contains it. Ordinals follow
+/// the kept selections.
+pub(super) fn owned_by_containing_object(
+    selections: Vec<FeatureInputSurfaceSelection>,
+    ranges: &[std::ops::Range<usize>],
+) -> Vec<FeatureInputSurfaceSelection> {
+    let mut claims = HashMap::<u64, usize>::new();
+    for selection in &selections {
+        *claims.entry(selection.offset).or_default() += 1;
+    }
+    let mut kept = Vec::new();
+    for (selection, range) in selections.into_iter().zip(ranges) {
+        let shared = claims.get(&selection.offset).copied().unwrap_or_default() > 1;
+        let contains =
+            usize::try_from(selection.offset).is_ok_and(|offset| range.contains(&offset));
+        if shared && !contains {
+            continue;
+        }
+        kept.push(selection);
+    }
+    for (ordinal, selection) in kept.iter_mut().enumerate() {
+        selection.ordinal = u32::try_from(ordinal).unwrap_or(selection.ordinal);
+    }
+    kept
 }
 
 /// Return the opaque endpoint selector belonging to one extrusion selection
@@ -1268,30 +1297,33 @@ fn cosmetic_thread_cylinder_references(
     object_end: usize,
     cylinder_reference_tokens: &HashSet<u16>,
 ) -> Result<Vec<(usize, Vec<FeatureInputComponentPathEntry>)>, CodecError> {
-    let diameter_tail = cosmetic_thread_diameter_child_tail(feature, lane);
-    let mut offsets = Vec::new();
-    for offset in std::iter::once(object_start..object_end)
-        .chain(diameter_tail)
-        .flatten()
-    {
-        if View::u16_le_at(&lane.native_payload, offset)
-            .is_some_and(|token| cylinder_reference_tokens.contains(&token))
-        {
-            offsets.push(offset);
+    for range in cosmetic_thread_reference_ranges(feature, lane, object_start, object_end) {
+        for offset in range {
+            if !View::u16_le_at(&lane.native_payload, offset)
+                .is_some_and(|token| cylinder_reference_tokens.contains(&token))
+            {
+                continue;
+            }
+            if let Some(reference) =
+                cosmetic_thread_cylinder_reference_at(ctx, &lane.native_payload, offset)?
+            {
+                return Ok(vec![reference]);
+            }
         }
     }
-    offsets.sort_unstable_by(Ord::cmp);
-    offsets.dedup();
-    let mut references = Vec::new();
-    for offset in offsets {
-        if let Some(reference) =
-            cosmetic_thread_cylinder_reference_at(ctx, &lane.native_payload, offset)?
-        {
-            references.push(reference);
-            break;
-        }
-    }
-    Ok(references)
+    Ok(Vec::new())
+}
+
+/// The byte ranges that can carry a thread's cylinder reference, in
+/// precedence order: the thread object, then its diameter child tail.
+fn cosmetic_thread_reference_ranges(
+    feature: &crate::records::Feature,
+    lane: &FeatureInputLane,
+    object_start: usize,
+    object_end: usize,
+) -> [Range<usize>; 2] {
+    let tail = cosmetic_thread_diameter_child_tail(feature, lane).unwrap_or(0..0);
+    [object_start..object_end, tail]
 }
 
 /// Decode component-edge references owned by a cosmetic-thread object.
@@ -1465,23 +1497,24 @@ pub(super) fn cosmetic_thread_cylinder_marker_reference(
     object_end: usize,
     cylinder_reference_tokens: &HashSet<u16>,
 ) -> Result<Vec<CylinderMarkerReference>, cadmpeg_core::CodecError> {
-    let diameter_tail = cosmetic_thread_diameter_child_tail(feature, lane);
     let mut markers = Vec::new();
-    for body in std::iter::once(object_start..object_end)
-        .chain(diameter_tail)
-        .flatten()
-    {
-        if !View::u16_le_at(&lane.native_payload, body)
-            .is_some_and(|token| cylinder_reference_tokens.contains(&token))
-        {
-            continue;
+    for range in cosmetic_thread_reference_ranges(feature, lane, object_start, object_end) {
+        if !markers.is_empty() {
+            break;
         }
-        let Some(marker) =
-            cosmetic_thread_cylinder_reference_marker_layout_at(&lane.native_payload, body)
-        else {
-            continue;
-        };
-        markers.push(marker);
+        for body in range {
+            if !View::u16_le_at(&lane.native_payload, body)
+                .is_some_and(|token| cylinder_reference_tokens.contains(&token))
+            {
+                continue;
+            }
+            let Some(marker) =
+                cosmetic_thread_cylinder_reference_marker_layout_at(&lane.native_payload, body)
+            else {
+                continue;
+            };
+            markers.push(marker);
+        }
     }
     markers.sort_unstable_by(Ord::cmp);
     markers.dedup();

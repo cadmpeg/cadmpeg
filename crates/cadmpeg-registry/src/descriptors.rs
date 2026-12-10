@@ -457,9 +457,9 @@ writable!(
     SLDPRT,
     SLDPRT_OUTPUT,
     FormatId::new("sldprt"),
-    &["sldprt"],
+    &["sldprt", "sldasm"],
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
-    &["sldprt"],
+    &["sldprt", "sldasm"],
     OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );

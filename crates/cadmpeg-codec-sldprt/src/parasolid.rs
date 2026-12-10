@@ -548,7 +548,7 @@ pub(crate) struct StreamHeader {
     pub(crate) description: String,
     /// `SCH_<modeller>_<schema>_<format>` schema token.
     pub(crate) schema: cadmpeg_parasolid::OwnedSchemaToken,
-    /// Byte offset where the class-definition record body begins.
+    /// Exclusive byte end of the schema token.
     pub(crate) body_offset: usize,
 }
 
@@ -557,39 +557,25 @@ pub(crate) struct StreamHeader {
 /// Returns `None` when the signature, description, or schema token is missing or
 /// truncated.
 pub(crate) fn stream_header(payload: &[u8]) -> Result<Option<StreamHeader>, CodecError> {
-    let Some((description_bytes, token, schema_end)) = (|| {
-        let sig = parasolid_offset(payload)?;
-        let desc_len_at = sig + 4;
-        let mut view = View::over_retained(payload);
-        view.seek(desc_len_at)?;
-        let desc_len = usize::from(view.u16_be()?);
-        let desc_start = desc_len_at + 2;
-        let desc_end = desc_start + desc_len;
-        let description_bytes = payload.get(desc_start..desc_end)?;
-
-        // The padding between description and the length-prefixed schema token is not
-        // fixed, so the `SCH_` marker is located directly; the preceding byte is the
-        // schema length ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/sldprt.md#31-stream-header)).
-        let window_end = (desc_end + 64).min(payload.len());
-        let token = cadmpeg_parasolid::find_u8_length_prefixed_schema_token(
-            payload.get(desc_end..window_end)?,
-        )?;
-        Some((description_bytes, token, desc_end + token.end()))
-    })() else {
+    let Some(header) = cadmpeg_parasolid::xt::stream::read(
+        payload,
+        cadmpeg_parasolid::xt::stream::TransmitForm::Windowed,
+    ) else {
+        return Ok(None);
+    };
+    let Some(token) = header.schema else {
         return Ok(None);
     };
     let mut description = String::new();
-    append_lossy_utf8(&mut description, description_bytes);
+    append_lossy_utf8(&mut description, header.description);
 
-    let schema_text = token.value();
-    let owned_schema = schema_text.to_owned();
-    let schema = cadmpeg_parasolid::OwnedSchemaToken::try_from(owned_schema)
+    let schema = cadmpeg_parasolid::OwnedSchemaToken::try_from(token.value().to_owned())
         .map_err(|_| CodecError::Malformed("Parasolid schema token is invalid".into()))?;
 
     Ok(Some(StreamHeader {
         description,
         schema,
-        body_offset: schema_end,
+        body_offset: header.schema_end,
     }))
 }
 
@@ -618,10 +604,33 @@ fn append_lossy_utf8(output: &mut String, mut bytes: &[u8]) {
     }
 }
 
-fn parasolid_offset(payload: &[u8]) -> Option<usize> {
-    const SIGNATURE: &[u8] = b"PS\0\0";
-    let window = payload.len().min(64);
-    cadmpeg_core::bytes::find(&payload[..window], SIGNATURE)
+/// The body bytes a Parasolid stream header names.
+///
+/// # Errors
+///
+/// Refuses a body offset past the payload, naming the offset and the payload
+/// length: a header that states its body outside its own stream is a framing
+/// error, not an empty body.
+pub(crate) fn header_body<'a>(
+    payload: &'a [u8],
+    header: &StreamHeader,
+) -> Result<&'a [u8], CodecError> {
+    payload.get(header.body_offset..).ok_or_else(|| {
+        CodecError::malformed(format!(
+            "sldprt Parasolid stream header states body offset {} past its {}-byte payload",
+            header.body_offset,
+            payload.len()
+        ))
+    })
+}
+
+/// Whether the transmit description names a deltas stream.
+pub(crate) fn is_deltas_stream(header: &StreamHeader) -> bool {
+    header
+        .description
+        .as_bytes()
+        .windows(b"deltas".len())
+        .any(|window| window.eq_ignore_ascii_case(b"deltas"))
 }
 
 /// Test whether the description identifies a partition or deltas body stream.
