@@ -3912,13 +3912,16 @@ the curve passes a vertex on two arcs, the edge takes the shortest arc that
 the writer can state: one that passes neither vertex between its ends and
 that runs in the curve's direction, unless the curve is an aperiodic NURBS
 curve whose direction no trim or use curve fixes
-(`writer.edge-range-assumed`). A line or conic edge whose vertex lies beyond
-the allowance is ranged between the vertices' feet on the curve and is
-charged `export:record.invalid`. On any other ranged edge, a vertex farther
-from the end of the range than the larger of its own tolerance and the
-edge's tolerance (the document linear tolerance where the edge states none)
-has its tolerance raised to that distance
-(`geometry.vertex-tolerance-widened`). An edge for which no range follows
+(`writer.edge-range-assumed`). A circle or ellipse edge whose end lies at or
+before its start on the curve runs across the seam. A line, circle or ellipse
+edge whose vertex lies beyond the allowance is ranged between the vertices'
+feet on the curve and is charged `export:record.invalid`. On any other
+ranged edge, a vertex farther from the end of the range than the larger of
+its own tolerance and the edge's tolerance (the document linear tolerance
+where the edge states none) has its tolerance raised to that distance
+(`geometry.vertex-tolerance-widened`). A parabola or hyperbola edge takes a
+range only where both vertices invert within the allowance and its end lies
+after its start on the curve. An edge for which no range follows
 from its curve and vertices, and an edge whose trim or use curve fixes a
 direction against its line or aperiodic NURBS curve, leave out the faces
 that use them. A face that uses a ranged edge is written where each trim
