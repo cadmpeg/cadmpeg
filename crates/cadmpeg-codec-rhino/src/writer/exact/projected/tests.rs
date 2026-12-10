@@ -6,7 +6,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::super::{ArcAxis, Spline};
 use super::{
-    product, sign_changes, split, value, Built, Cylinder, Projection, BREAK_PARAMETER_TOLERANCE,
+    product, sign_changes, split, value, Built, Cylinder, Piece, Projection,
+    BREAK_PARAMETER_TOLERANCE, MAX_PROJECTED_PIECES,
 };
 
 const RADIUS: f64 = 10.0;
@@ -130,7 +131,7 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
     );
     assert!((start.v - 8.0).abs() < 1e-12 && (end.v - 8.0).abs() < 1e-12);
     let axis = ArcAxis::new(0.0, TAU, false).expect("an axis");
-    let pcurve = projection.pcurve(&axis, false).expect("a pcurve");
+    let pcurve = projection.pcurve([0.0, TAU], false).expect("a pcurve");
     assert_eq!(pcurve.domain(), [0.0, TAU]);
     assert!(pcurve.poles.iter().all(|pole| pole[3] > 0.0));
     for step in 0..=48 {
@@ -154,9 +155,12 @@ fn a_tilted_cut_maps_onto_the_patch_parameters() {
 fn a_reversed_use_runs_the_pcurve_backward() {
     let edge = tilted_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4]);
     let projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
-    let axis = ArcAxis::new(0.0, 2.0 * FRAC_PI_4, false).expect("an axis");
-    let forward = projection.pcurve(&axis, false).expect("a pcurve");
-    let backward = projection.pcurve(&axis, true).expect("a pcurve");
+    let forward = projection
+        .pcurve([0.0, 2.0 * FRAC_PI_4], false)
+        .expect("a pcurve");
+    let backward = projection
+        .pcurve([0.0, 2.0 * FRAC_PI_4], true)
+        .expect("a pcurve");
     let [lo, hi] = forward.domain();
     for fraction in [0.0, 0.3, 1.0] {
         let ahead = at(&forward, lo + (hi - lo) * fraction);
@@ -191,7 +195,10 @@ fn an_edge_through_the_axis_is_refused() {
         poles: vec![[-RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 0.0, 1.0]],
         rational: false,
     };
-    assert!(Projection::new(&edge, &cylinder(), 1e-9).is_err());
+    assert_eq!(
+        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
+        "the edge has a piece that keeps a control polygon about or through the axis"
+    );
 }
 
 fn built(axis: &ArcAxis) -> Built<'_> {
@@ -241,7 +248,10 @@ fn a_denominator_with_a_root_is_refused() {
     let refusal = built
         .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
         .expect_err("a refusal");
-    assert!(refusal.contains("not positive"), "{refusal}");
+    assert_eq!(
+        refusal,
+        "the denominator of the projected pcurve keeps a weight that is not positive"
+    );
 }
 
 /// An arc whose middle leaves the cylinder by more than the tolerance has
@@ -250,7 +260,149 @@ fn a_denominator_with_a_root_is_refused() {
 fn an_edge_off_the_cylinder_is_refused() {
     let edge = bulged_arc(5.0, 0.3, 1, [0.0, 2.0 * FRAC_PI_4], 1.01);
     let projection = Projection::new(&edge, &cylinder(), 1e-6).expect("a projection");
-    let axis = ArcAxis::new(0.0, 2.0 * FRAC_PI_4, false).expect("an axis");
-    let refusal = projection.pcurve(&axis, false).expect_err("a refusal");
-    assert!(refusal.contains("misses its edge"), "{refusal}");
+    let refusal = projection
+        .pcurve([0.0, 2.0 * FRAC_PI_4], false)
+        .expect_err("a refusal");
+    let (miss, parameter) = refusal
+        .strip_prefix("the projected pcurve misses its edge by ")
+        .and_then(|rest| rest.split_once(" at the edge parameter "))
+        .expect("the reason names the miss and the edge parameter");
+    assert!(miss.parse::<f64>().expect("a distance") > 1e-6, "{refusal}");
+    assert_eq!(parameter, (2.0 * FRAC_PI_4 * 0.25).to_string(), "{refusal}");
+}
+
+#[test]
+fn an_edge_with_a_weight_that_is_not_positive_is_refused() {
+    let edge = Spline {
+        degree: 1,
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        poles: vec![[RADIUS, 0.0, 0.0, 1.0], [0.0, -RADIUS, 0.0, -1.0]],
+        rational: true,
+    };
+    assert_eq!(
+        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
+        "the edge has a weight that is not positive"
+    );
+}
+
+/// A generator line in as many knot spans as the piece limit is refused
+/// before any piece is built.
+#[test]
+fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
+    let spans = MAX_PROJECTED_PIECES;
+    let knots = std::iter::once(0.0)
+        .chain((0..=spans).map(|index| f64::from(u32::try_from(index).expect("a small count"))))
+        .chain(std::iter::once(f64::from(
+            u32::try_from(spans).expect("a small count"),
+        )))
+        .collect::<Vec<_>>();
+    let poles = (0..=spans)
+        .map(|index| {
+            let height = f64::from(u32::try_from(index).expect("a small count"));
+            [RADIUS, 0.0, height, 1.0]
+        })
+        .collect();
+    let edge = Spline {
+        degree: 1,
+        knots,
+        poles,
+        rational: false,
+    };
+    assert_eq!(
+        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
+        format!(
+            "the edge has {MAX_PROJECTED_PIECES} knot spans, and the writer takes fewer than {MAX_PROJECTED_PIECES}"
+        )
+    );
+}
+
+#[test]
+fn an_edge_past_the_piece_limit_is_refused() {
+    let piece = Piece {
+        domain: [0.0, 1.0],
+        poles: vec![[RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 1.0, 1.0]],
+        start: 0.0,
+        sweep: [0.0, 0.0],
+        end: 0.0,
+    };
+    let mut projection = Projection {
+        pieces: vec![piece.clone(); MAX_PROJECTED_PIECES],
+        radius: RADIUS,
+        tolerance: 1e-9,
+    };
+    assert_eq!(
+        projection
+            .fit(piece.poles, piece.domain, 0.0, 0)
+            .expect_err("a refusal"),
+        format!("the edge needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}")
+    );
+}
+
+#[test]
+fn crossings_past_the_piece_limit_are_refused() {
+    let mut roots = vec![0.5; MAX_PROJECTED_PIECES];
+    assert_eq!(
+        sign_changes(&polynomial(&[0.3]), [0.0, 1.0], &mut roots).expect_err("a refusal"),
+        format!(
+            "the edge crosses the arcs of its surface more than the writer's limit of {MAX_PROJECTED_PIECES} times"
+        )
+    );
+}
+
+#[test]
+fn a_pcurve_past_the_piece_limit_is_refused() {
+    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
+    let mut built = built(&axis);
+    built.count = MAX_PROJECTED_PIECES;
+    let poles = [[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
+    assert_eq!(
+        built
+            .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+            .expect_err("a refusal"),
+        format!(
+            "the projected pcurve needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}"
+        )
+    );
+}
+
+/// A piece at the angle 80 degrees, outside the arc from -45 to 45 degrees
+/// that it is built in, maps past the end of that arc.
+#[test]
+fn a_piece_outside_its_arc_is_refused() {
+    let axis = ArcAxis::new(-FRAC_PI_4, FRAC_PI_4, false).expect("an axis");
+    let mut built = built(&axis);
+    let angle = 80.0_f64.to_radians();
+    let poles = [
+        [angle.cos(), angle.sin(), 0.0, 1.0],
+        [angle.cos(), angle.sin(), 1.0, 1.0],
+    ];
+    assert_eq!(
+        built
+            .add(&poles, [0.0, 1.0], -FRAC_PI_4, 0)
+            .expect_err("a refusal"),
+        "the projected pcurve leaves its arc at the edge parameter 0"
+    );
+}
+
+#[test]
+fn a_projection_without_pieces_is_refused() {
+    let projection = Projection {
+        pieces: Vec::new(),
+        radius: RADIUS,
+        tolerance: 1e-9,
+    };
+    assert_eq!(
+        projection.pcurve([0.0, 1.0], false).expect_err("a refusal"),
+        "the edge has no piece"
+    );
+}
+
+#[test]
+fn an_angular_interval_past_one_turn_is_refused() {
+    let edge = tilted_arc(5.0, 0.3, 1, [0.0, 1.0]);
+    let projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
+    assert_eq!(
+        projection.pcurve([0.0, 7.0], false).expect_err("a refusal"),
+        "the angular range [0, 7] exceeds one revolution"
+    );
 }
