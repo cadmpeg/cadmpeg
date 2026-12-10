@@ -1334,6 +1334,14 @@ This codec gives an edgeuse whose pcurve is a placed pcurve its trim curve as fo
 - On a face whose surface is a plane, the trim curve is the edge curve in the frame of the plane.
 - On another face, the codec first writes the body as if the placed pcurve had no trim curve. It reads the placed pcurve as the NURBS form of its basis pcurve, with the affine map of the placement applied to each control point, only when all of these are true: the body then has no B-rep with trim curves; the linear part of the map has a finite nonzero determinant; the codec writes a trim curve for the basis; each mapped control point is finite; and with these trim curves the body has a B-rep with trim curves whose loops join. The trim curves of a loop join when the end of each trim curve lies within `1e-9` times the larger side of the parameter domain of the face surface of the start of the next trim curve, in parameter space.
 
+This codec gives the face surface of a face on a cylinder, cone, or torus the `u` domain of exactly one turn when all of these are true:
+
+- A loop of the face is a seamless full-turn loop: the trim curves of its edgeuses, each joined to the one before it by whole turns, end within `1e-6` of the `v` where they start (relative to the larger of one and that `v`), and within `1e-6` turns of one turn from the `u` where they start.
+- No loop of the face has a pole: it is not a vertex loop, it passes through no pole, and no trim curve starts on the axis.
+- Each loop of the face, moved by whole turns, lies in the domain, within `1e-6` turns.
+
+The domain starts at the smaller `u` end of the first seamless full-turn loop, and the trim curves of each loop are moved by the whole turns that place it in the domain. A face with a seam edge, a face with no full-turn loop, a face with a pole, and a face whose loops start at angles that one turn does not hold keep the `u` range that this codec gives any other face on these surfaces.
+
 ### 17.3 NURBS geometry
 
 A curve of a curve API has `order` (`uint[]`, one for each curve), `vertexCount` (`uint[]`, one for each curve), `controlVertices` (`point3d[]`, or `double2[]` for `BrepCurveUvNurbAPI`), `weights` (`double[]`, one for each control vertex), and `knots` (`double[]`, `vertexCount + order` for each curve). The arrays of each curve follow the arrays of the curves before it. A curve with order `p + 1`, control vertices `P`, weights `w`, and knots `k` is `C(t) = Σ N_{i,p}(t) w_i P_i / Σ N_{i,p}(t) w_i` on `t ∈ [k[p], k[n]]`, where `n` is `vertexCount`. The control vertices are not multiplied by their weights. Each weight is positive. Each order is at least 1 and at most its `vertexCount`. The knot values of each curve do not decrease.
