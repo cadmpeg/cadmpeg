@@ -448,6 +448,25 @@ pub(crate) fn open_shells_by_faces<'ir>(
     Some(shells)
 }
 
+/// The shells of `body` that an edge leaves open, whatever its faces
+/// measure; none where the body's shells are not complete.
+pub(crate) fn shells_open_by_edges<'ir>(
+    owners: &Owners<'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    body: &Body,
+) -> BTreeSet<&'ir str> {
+    let no_faces: FastMap<&'ir str, FaceResult<'_>> = crate::fast_map();
+    owners
+        .complete_body_shells(&body.id)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|shell| owners.shell(shell.as_str()))
+        .filter(|shell| !closure(owners, &no_faces, edges, shell).open.is_empty())
+        .map(|shell| shell.id.as_str())
+        .collect()
+}
+
 /// The closure of a shell: every edge its coedges use, except degenerate
 /// edges, is used by exactly two of them with opposite senses, and no face's
 /// region reaches a natural domain edge.
