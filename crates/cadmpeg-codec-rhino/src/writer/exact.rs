@@ -274,8 +274,22 @@ impl Spline {
         self
     }
 
+    /// The spline moved by `shift` in its first two coordinates.
+    pub(super) fn shifted(&self, shift: [f64; 2]) -> Self {
+        Self {
+            degree: self.degree,
+            knots: self.knots.clone(),
+            poles: self
+                .poles
+                .iter()
+                .map(|[x, y, z, w]| [x + shift[0] * w, y + shift[1] * w, *z, *w])
+                .collect(),
+            rational: self.rational,
+        }
+    }
+
     /// The spline traversed backward over the same domain.
-    fn reversed(&self) -> Self {
+    pub(super) fn reversed(&self) -> Self {
         let [lo, hi] = self.domain();
         Self {
             degree: self.degree,
