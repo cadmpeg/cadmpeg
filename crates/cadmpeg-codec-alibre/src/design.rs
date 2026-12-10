@@ -24,8 +24,8 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Bore, Fillet, FilletSection, FilletSet, FilletSize, Hole, HolePositions,
-    HoleShape,
+    BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
+    FilletSize, Hole, HolePositions, HoleShape,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
@@ -36,7 +36,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -373,7 +373,7 @@ impl Projection<'_> {
     ) -> Result<FeatureOperation, CodecError> {
         let output = || SolidOutput {
             body: None,
-            boolean: None,
+            boolean: initial_solid(&self.history.features[..at]).then_some(Boolean::NewBody),
         };
         Ok(match &feature.operation {
             Operation::Origin(position) => {
@@ -511,6 +511,60 @@ impl Projection<'_> {
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
+            Operation::Chamfer {
+                first,
+                second,
+                angle,
+                edge_signatures,
+                attributes,
+            } => {
+                let native = edge_signatures
+                    .iter()
+                    .map(|text| signature_text(text))
+                    .collect();
+                let edges = match self.edge_picks(edge_signatures) {
+                    Some(picks) => picks_of(picks, native)?,
+                    None => unread(native)?,
+                };
+                let size = match (second, angle) {
+                    (_, Some(angle)) => ChamferSize::DistanceAngle {
+                        distance: Some(self.dimension(*first)),
+                        angle: Some(self.dimension(*angle)),
+                    },
+                    (Some(second), None) => ChamferSize::Distances {
+                        first: Some(self.dimension(*first)),
+                        second: Some(self.dimension(*second)),
+                    },
+                    (None, None) => ChamferSize::Distance(self.dimension(*first)),
+                };
+                FeatureOperation::Chamfer(Box::new(Chamfer {
+                    sets: vec![ChamferSet {
+                        edges,
+                        size: Some(size),
+                        reference: None,
+                        flip: None,
+                        measure: None,
+                    }],
+                    controls: BlendControls {
+                        corner_style: None,
+                        corners: Vec::new(),
+                        limits: Vec::new(),
+                        keep: None,
+                        transitions: Vec::new(),
+                        overflow: None,
+                        keep_features: None,
+                        round_corners: None,
+                    },
+                    native_options: BTreeMap::from([(
+                        cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
+                        NativeOption::Text(Dimension::Literal(
+                            NonBlankString::new(format!("{attributes:?}"))
+                                .ok_or_else(|| invalid("chamfer attributes are empty"))?,
+                        )),
+                    )]),
+                    source_settings: BTreeMap::new(),
+                }))
+            }
             Operation::Hole {
                 sketch,
                 diameter,
@@ -870,6 +924,19 @@ impl Projection<'_> {
     }
 }
 
+fn initial_solid(features: &[HistoryFeature]) -> bool {
+    features.iter().all(|feature| {
+        matches!(
+            feature.operation,
+            Operation::Origin(_)
+                | Operation::Axis { .. }
+                | Operation::Plane { .. }
+                | Operation::OffsetPlane { .. }
+                | Operation::Sketch(_)
+        )
+    })
+}
+
 fn uses(operation: &Operation, parameter: usize) -> bool {
     let end = |end: &End| matches!(end, End::Blind(at) if *at == parameter);
     match operation {
@@ -877,6 +944,12 @@ fn uses(operation: &Operation, parameter: usize) -> bool {
         Operation::Extrude { end: e, .. } => end(e),
         Operation::Revolve { angle, .. } => *angle == parameter,
         Operation::Fillet { radius, .. } => *radius == parameter,
+        Operation::Chamfer {
+            first,
+            second,
+            angle,
+            ..
+        } => *first == parameter || *second == Some(parameter) || *angle == Some(parameter),
         Operation::Hole {
             diameter, end: e, ..
         } => *diameter == parameter || end(e),
@@ -978,6 +1051,9 @@ pub(crate) fn project(
                 }
             }
             Operation::Fillet {
+                edge_signatures, ..
+            }
+            | Operation::Chamfer {
                 edge_signatures, ..
             } if projection.edge_picks(edge_signatures).is_none() => {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
