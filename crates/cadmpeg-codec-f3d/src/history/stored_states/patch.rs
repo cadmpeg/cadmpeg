@@ -1233,6 +1233,29 @@ impl Patch {
                     .map(|use_curve| &use_curve.curve));
             }
         }
+        let curves = candidates(
+            &self.arenas.curves,
+            &matches.curves,
+            &kept.curves,
+            &owners.1,
+        );
+        let vertices = candidates(
+            &self.arenas.vertices,
+            &matches.vertices,
+            &kept.vertices,
+            &[],
+        );
+        let points = candidates(&self.arenas.points, &matches.points, &kept.points, &[]);
+        // An edge projection reads its curve, its vertices and their points.
+        let mut edges = projects(
+            &self.graph,
+            matches,
+            kept,
+            [&curves.here, &vertices.here, &points.here],
+        );
+        for (edge, on_subset) in edges.iter_mut().zip(on_subsets.0) {
+            *edge |= on_subset;
+        }
         DirtyArenas {
             bodies: candidates(&self.arenas.bodies, &matches.bodies, &kept.bodies, &[]),
             regions: candidates(&self.arenas.regions, &matches.regions, &kept.regions, &[]),
@@ -1245,31 +1268,16 @@ impl Patch {
                 &kept.coedges,
                 &on_subsets.1,
             ),
-            edges: candidates(
-                &self.arenas.edges,
-                &matches.edges,
-                &kept.edges,
-                &on_subsets.0,
-            ),
-            vertices: candidates(
-                &self.arenas.vertices,
-                &matches.vertices,
-                &kept.vertices,
-                &[],
-            ),
-            points: candidates(&self.arenas.points, &matches.points, &kept.points, &[]),
+            edges: candidates(&self.arenas.edges, &matches.edges, &kept.edges, &edges),
+            vertices,
+            points,
             surfaces: candidates(
                 &self.arenas.surfaces,
                 &matches.surfaces,
                 &kept.surfaces,
                 &owners.0,
             ),
-            curves: candidates(
-                &self.arenas.curves,
-                &matches.curves,
-                &kept.curves,
-                &owners.1,
-            ),
+            curves,
             subds: Candidates::default(),
             pcurves: candidates(&self.arenas.pcurves, &matches.pcurves, &kept.pcurves, &[]),
             procedural_surfaces: all(kept.procedural_surfaces.rows.len(), self.procedurals.0),
@@ -1297,6 +1305,79 @@ fn changed(arena: &Arena, matches: &Matches, kept: &Kept) -> Vec<(usize, usize, 
         }
     }
     keys
+}
+
+/// Of each kept edge, whether its projection reads one of the kept curves
+/// `curves`, vertices `vertices` or points `points`: the edge refers to it,
+/// or to a vertex that refers to it.
+fn projects(
+    graph: &Graph,
+    matches: &AllMatches,
+    kept: &AllKept,
+    [curves, vertices, points]: [&[usize]; 3],
+) -> Vec<bool> {
+    const DECODED: u8 = 1;
+    const VERTEX: u8 = 2;
+    let mut nodes = vec![0_u8; graph.out.len()];
+    let mut mark =
+        |matches: &Matches, kept: &Kept, positions: &mut dyn Iterator<Item = usize>, flag: u8| {
+            for position in positions {
+                let node = kept
+                    .rows
+                    .get(position)
+                    .and_then(|&row| matches.keys.get(row))
+                    .and_then(|&key| nodes.get_mut(key));
+                if let Some(node) = node {
+                    *node |= flag;
+                }
+            }
+        };
+    mark(
+        &matches.vertices,
+        &kept.vertices,
+        &mut (0..kept.vertices.rows.len()),
+        VERTEX,
+    );
+    mark(
+        &matches.curves,
+        &kept.curves,
+        &mut curves.iter().copied(),
+        DECODED,
+    );
+    mark(
+        &matches.vertices,
+        &kept.vertices,
+        &mut vertices.iter().copied(),
+        DECODED,
+    );
+    mark(
+        &matches.points,
+        &kept.points,
+        &mut points.iter().copied(),
+        DECODED,
+    );
+    let flags = |node: u32| nodes.get(index_from_u32(node)).copied().unwrap_or(0);
+    kept.edges
+        .rows
+        .iter()
+        .map(|&row| {
+            let Some(out) = matches
+                .edges
+                .keys
+                .get(row)
+                .and_then(|&key| graph.out.get(key))
+            else {
+                return false;
+            };
+            out.iter().any(|&node| {
+                flags(node) & DECODED != 0
+                    || flags(node) & VERTEX != 0
+                        && graph.out[index_from_u32(node)]
+                            .iter()
+                            .any(|&point| flags(point) & DECODED != 0)
+            })
+        })
+        .collect()
 }
 
 /// Of each kept row, whether its key is one of `keys`.

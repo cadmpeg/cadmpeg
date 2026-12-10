@@ -310,6 +310,7 @@ struct Outcome {
     malformed: Vec<Malformed>,
     needs_parameter: Vec<NeedsParameter>,
     tolerance_unresolved: usize,
+    hole_parameters_assumed: usize,
 }
 
 impl Outcome {
@@ -643,6 +644,9 @@ fn dimension(
     }
     let targets = targets(scope, &owner.intents, outcome);
     outcome.dimensions += 1;
+    if value.hole_parameters_assumed {
+        outcome.hole_parameters_assumed += 1;
+    }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
         targets.into_iter().map(Into::into).collect(),
@@ -1211,6 +1215,12 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
         losses.push(InventorLossCode::PmiDatumSystemUnresolved.note(format!(
             "{} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system",
             outcome.datum_systems_unresolved
+        )));
+    }
+    if outcome.hole_parameters_assumed > 0 {
+        losses.push(InventorLossCode::PmiHoleParametersAssumed.note(format!(
+            "{} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow",
+            outcome.hole_parameters_assumed
         )));
     }
     let malformed = outcome.malformed.len();

@@ -389,6 +389,10 @@ pub(crate) enum InventorLossCode {
     PmiLeaderNative,
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
+    /// A plain hole note stores an earlier run of bytes, unaligned with its
+    /// hole parameters, that also reads as four parameter references; the
+    /// decoder takes the later run that the plain hole flags follow.
+    PmiHoleParametersAssumed,
     /// A `PmDc` record of a segment major version with class-offset words has
     /// no class-offset layout, or does not parse without its words; its
     /// stored bytes are retained unread.
@@ -611,6 +615,7 @@ impl InventorLossCode {
             Self::PmiFrameNative => "pmi.frame-native",
             Self::PmiLeaderNative => "pmi.leader-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
+            Self::PmiHoleParametersAssumed => "pmi.hole-parameters-assumed",
             Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
             Self::RseRecordSelectorAssumed => "rse.record-selector-assumed",
         }
@@ -634,6 +639,7 @@ impl InventorLossCode {
             | Self::PmiLeaderNative
             | Self::PmiFrameNative
             | Self::PmiDatumSystemUnresolved => LossTaxonomy::PmiOmitted,
+            Self::PmiHoleParametersAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
@@ -1020,6 +1026,7 @@ mod tests {
                 "pmi.frame-native",
                 "pmi.leader-native",
                 "pmi.datum-system-unresolved",
+                "pmi.hole-parameters-assumed",
                 "rse.pmdc-record-unread",
                 "rse.record-selector-assumed",
             ]

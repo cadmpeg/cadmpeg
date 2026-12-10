@@ -132,8 +132,20 @@ struct ArrangementReuse {
     built: Option<ArrangementBuild>,
 }
 
-/// The faces of one arrangement build, and the arrangement work it charged.
-type ArrangementBuild = (Option<Rc<Vec<SketchArrangementFace>>>, usize);
+/// One arrangement build that a later call for its key takes in place of
+/// building again.
+#[derive(Clone)]
+enum ArrangementBuild {
+    /// The faces of a build that left the cap unexhausted and set no flag or
+    /// inferred count, and the arrangement work it charged.
+    Charged(Option<Rc<Vec<SketchArrangementFace>>>, usize),
+    /// The faces of a build that began with the cap exhausted and set no
+    /// inferred count, and the flags it set.
+    Exhausted(Option<Rc<Vec<SketchArrangementFace>>>, [bool; SEARCH_FLAGS]),
+}
+
+/// The number of flags a search sets for the open selection.
+const SEARCH_FLAGS: usize = 13;
 
 /// The addresses of a sketch and of its entity slice, the slice length, and
 /// the bits of a tolerance.
@@ -491,7 +503,10 @@ impl ProfileGeometryWork {
     /// faces of an earlier build and charges the arrangement work that build
     /// charged. It does so only when that build left the cap unexhausted and
     /// set no flag or inferred count, and when the cap is unexhausted and
-    /// holds that work. Each build then charges, sets, and returns the same.
+    /// holds that work. A later call also takes the faces of an earlier build
+    /// that began with the cap exhausted and set no inferred count, and sets
+    /// the flags that build set. Each build then charges, sets, and returns
+    /// the same.
     fn arrangement_faces(
         &self,
         key: ArrangementKey,
@@ -506,22 +521,31 @@ impl ProfileGeometryWork {
         let Some(built) = scoped else {
             return Ok(build()?.map(Rc::new));
         };
-        if let Some((faces, charged)) = built {
-            if !self.arrangement.exhausted()
-                && self.arrangement.remaining() >= charged
-                && (charged == 0 || self.arrangement.charge_by(charged))
+        match built {
+            Some(ArrangementBuild::Charged(faces, charged))
+                if !self.arrangement.exhausted()
+                    && self.arrangement.remaining() >= charged
+                    && (charged == 0 || self.arrangement.charge_by(charged)) =>
             {
                 return Ok(faces);
             }
+            Some(ArrangementBuild::Exhausted(faces, set)) if self.arrangement.exhausted() => {
+                for (flag, set) in self.flag_cells().into_iter().zip(set) {
+                    flag.set(flag.get() || set);
+                }
+                return Ok(faces);
+            }
+            Some(_) | None => {}
         }
+        let exhausted = self.arrangement.exhausted();
         let flags = self.flag_cells();
         let outer_flags = flags.map(Cell::take);
         let inferred = self.inferred_counts();
         let consumed = self.arrangement.consumed();
         let faces = build();
-        let reusable = !self.arrangement.exhausted()
-            && self.inferred_counts() == inferred
-            && flags.iter().all(|flag| !flag.get());
+        let set = flags.map(Cell::get);
+        let reusable = self.inferred_counts() == inferred
+            && (exhausted || !(self.arrangement.exhausted() || set.contains(&true)));
         let charged = self.arrangement.consumed() - consumed;
         for (flag, outer) in flags.iter().zip(outer_flags) {
             flag.set(flag.get() || outer);
@@ -529,14 +553,18 @@ impl ProfileGeometryWork {
         let faces = faces?.map(Rc::new);
         if reusable {
             if let Some(reuse) = self.arrangement_reuse.borrow_mut().as_mut() {
-                reuse.built = Some((faces.clone(), charged));
+                reuse.built = Some(if exhausted {
+                    ArrangementBuild::Exhausted(faces.clone(), set)
+                } else {
+                    ArrangementBuild::Charged(faces.clone(), charged)
+                });
             }
         }
         Ok(faces)
     }
 
     /// Every flag a search sets for the open selection.
-    fn flag_cells(&self) -> [&Cell<bool>; 13] {
+    fn flag_cells(&self) -> [&Cell<bool>; SEARCH_FLAGS] {
         [
             &self.arrangement_skipped,
             &self.densification_skipped,
@@ -625,7 +653,7 @@ impl ProfileGeometryWork {
         self.region_hole_inferred_selections.set(counts.1);
     }
 
-    pub(crate) fn assumed_flags(&self) -> [bool; 12] {
+    pub(crate) fn assumed_flags(&self) -> [bool; 13] {
         [
             self.crossing_loop_assumed.get(),
             self.loop_flags_assumed.get(),
@@ -639,10 +667,11 @@ impl ProfileGeometryWork {
             self.crossing_runs_assumed.get(),
             self.piece_partition_assumed.get(),
             self.coincident_circle_piece_assumed.get(),
+            self.later_curve_boundary_assumed.get(),
         ]
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: [bool; 12]) {
+    pub(crate) fn set_assumed_flags(&self, flags: [bool; 13]) {
         self.crossing_loop_assumed.set(flags[0]);
         self.loop_flags_assumed.set(flags[1]);
         self.coincident_direction_assumed.set(flags[2]);
@@ -655,6 +684,7 @@ impl ProfileGeometryWork {
         self.crossing_runs_assumed.set(flags[9]);
         self.piece_partition_assumed.set(flags[10]);
         self.coincident_circle_piece_assumed.set(flags[11]);
+        self.later_curve_boundary_assumed.set(flags[12]);
     }
 
     /// The number of assumptions that the closed selections made.
@@ -669,6 +699,7 @@ impl ProfileGeometryWork {
             &self.island_absence_assumed_selections,
             &self.piece_partition_assumed_selections,
             &self.coincident_circle_piece_assumed_selections,
+            &self.later_curve_boundary_assumed_selections,
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,

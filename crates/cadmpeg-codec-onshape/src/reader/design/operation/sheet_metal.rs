@@ -6,8 +6,8 @@ use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendPosition, BendSpec, Convert, ConvertFrom, Flange, FlangeHeight, Hem,
-    HemForm, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendPosition, BendSet, BendSpec, Convert, ConvertFrom, CornerBreak, Flange,
+    FlangeHeight, Hem, HemForm, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 
@@ -24,7 +24,7 @@ fn role(key: &str) -> Option<&'static str> {
         "radius" | "bendRadius" | "innerRadius" => "Radius",
         "kFactor" => "KFactor",
         "minimalClearance" => "MinimalClearance",
-        "distance" => "Distance",
+        "distance" | "width" => "Distance",
         "length" => "Length",
         "tipGap" => "Gap",
         "angle" | "bendAngle" => "Angle",
@@ -179,6 +179,11 @@ pub(super) fn project<'a>(
                 rule: rule_id.clone(),
             })
         }
+        Some("sheetMetalCornerBreak") => corner_break(source, &positive)?,
+        Some("sheetMetalUnfold") => unfold(source)?,
+        Some("sheetMetalRefold") => SheetMetalKind::Refold {
+            bends: Some(BendSet::Selected(picks::selected(source, "toRefold")?)),
+        },
         _ => {
             return Err("sheet-metal process or operation has no exact construction mapping".into())
         }
@@ -188,6 +193,89 @@ pub(super) fn project<'a>(
         native_options: source.unread(),
         source_settings: std::collections::BTreeMap::default(),
     })))
+}
+
+/// A corner break of the circular fillet or the equal-offset chamfer form.
+fn corner_break(
+    source: &Source<'_>,
+    positive: &impl Fn(
+        &'static str,
+    ) -> Reading<cadmpeg_ir::design::dimension::Dimension<PositiveLength>>,
+) -> Reading<SheetMetalKind> {
+    if source.peek_flag("allowEdgeOverflow")? {
+        return Err("allowEdgeOverflow has no corner-break form".into());
+    }
+    source.usage.account(&["allowEdgeOverflow", "keepEdges"]);
+    let (shape, size) = match source.tag("blendType") {
+        Some("FILLET") => {
+            if source.tag("crossSection") != Some("CIRCULAR")
+                || source.tag("blendControlType") != Some("RADIUS")
+            {
+                return Err("a filleted corner break requires a circular radius form".into());
+            }
+            if source.flag("isAsymmetric")? {
+                return Err("an asymmetric corner break has no corner-break form".into());
+            }
+            source.usage.account(&[
+                "chamferMethod",
+                "chamferType",
+                "width",
+                "width1",
+                "width2",
+                "angle",
+                "filletWidth",
+                "otherRadius",
+                "flipAsymmetric",
+                "oppositeDirection",
+                "directionOverrides",
+                "rho",
+                "magnitude",
+            ]);
+            (CornerBreak::Round, positive("radius")?)
+        }
+        Some("CHAMFER") => {
+            if source.tag("chamferType") != Some("EQUAL_OFFSETS")
+                || source.tag("chamferMethod") != Some("FACE_OFFSET")
+            {
+                return Err("a chamfered corner break requires equal face offsets".into());
+            }
+            source.usage.account(&[
+                "crossSection",
+                "blendControlType",
+                "radius",
+                "isAsymmetric",
+                "filletWidth",
+                "otherRadius",
+                "flipAsymmetric",
+                "oppositeDirection",
+                "directionOverrides",
+                "width1",
+                "width2",
+                "angle",
+                "rho",
+                "magnitude",
+            ]);
+            (CornerBreak::Chamfer, positive("width")?)
+        }
+        _ => return Err("blendType is neither FILLET nor CHAMFER".into()),
+    };
+    Ok(SheetMetalKind::BreakCorner {
+        corners: picks::selected(source, "entities")?,
+        size: Some(size),
+        shape,
+    })
+}
+
+/// An unfold of every bend of the part about its held face. The part
+/// parameter `partToUnfold` has no IR field and stays a native option.
+fn unfold(source: &Source<'_>) -> Reading<SheetMetalKind> {
+    if !required_flag(source, "unfoldAll")? {
+        return Err("unfoldAll is false; no stored parameter names the bends to unfold".into());
+    }
+    Ok(SheetMetalKind::Unfold {
+        fixed: Some(picks::selected(source, "holdEntity")?),
+        bends: Some(BendSet::All),
+    })
 }
 
 fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
