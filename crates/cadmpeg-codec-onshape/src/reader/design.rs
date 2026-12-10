@@ -129,7 +129,7 @@ impl<'a> Source<'a> {
             dependencies: BTreeMap::new(),
         };
         for &(key, _, dimension) in quantity_roles(record) {
-            let Ok(row) = features::parameter(record, key) else {
+            let Ok(row) = features::parameter(record, source.hole_key(key)) else {
                 continue;
             };
             if !source.quantity_active(key) {
@@ -236,13 +236,44 @@ impl<'a> Source<'a> {
         options::stored(super::rows(self.record, "parameters").unwrap_or_default())
     }
 
-    fn peek_tag(&self, key: &str) -> Option<&str> {
-        features::value(self.record, key)
+    fn hole_key(&self, key: &'static str) -> &'static str {
+        if self.kind() != Some("hole")
+            || !(features::enabled(self.record, "isV2") == Ok(true)
+                || features::value(self.record, "holeVersion") == Some("V3"))
+        {
+            return key;
+        }
+        let versioned = match key {
+            "style" => "styleV2",
+            "endStyle" => "endStyleV2",
+            "holeDiameter" => "holeDiameterV2",
+            "tapDrillDiameter" => "tapDrillDiameterV2",
+            "majorDiameter" => "majorDiameterV2",
+            "cBoreDiameter" => "cBoreDiameterV2",
+            "cBoreDepth" => "cBoreDepthV2",
+            "cSinkDiameter" => "cSinkDiameterV2",
+            "cSinkAngle" => "cSinkAngleV2",
+            "holeDepth" => "holeDepthV2",
+            "tipAngle" => "tipAngleV2",
+            "depthToTip" => "depthToTipV2",
+            "tappedDepth" => "tappedDepthV2",
+            "isTappedThrough" => "isTappedThroughV2",
+            _ => return key,
+        };
+        if features::parameter(self.record, versioned).is_ok() {
+            versioned
+        } else {
+            key
+        }
+    }
+
+    fn peek_tag(&self, key: &'static str) -> Option<&str> {
+        features::value(self.record, self.hole_key(key))
     }
 
     fn tag(&self, key: &'static str) -> Option<&str> {
         let value = self.peek_tag(key)?;
-        self.usage.account(&[key]);
+        self.usage.account(&[self.hole_key(key)]);
         Some(value)
     }
 
@@ -251,19 +282,19 @@ impl<'a> Source<'a> {
             && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
     }
 
-    fn peek_flag(&self, key: &str) -> Reading<bool> {
-        features::enabled(self.record, key)
+    fn peek_flag(&self, key: &'static str) -> Reading<bool> {
+        features::enabled(self.record, self.hole_key(key))
     }
 
     fn flag(&self, key: &'static str) -> Reading<bool> {
         let value = self.peek_flag(key)?;
-        self.usage.account(&[key]);
+        self.usage.account(&[self.hole_key(key)]);
         Ok(value)
     }
 
     fn quantity<Q>(&self, key: &'static str, convert: impl FnOnce(f64) -> Option<Q>) -> Reading<Q> {
         let value = self.quantity_value(key, convert)?;
-        self.usage.account(&[key]);
+        self.usage.account(&[self.hole_key(key)]);
         Ok(value)
     }
 
@@ -272,6 +303,7 @@ impl<'a> Source<'a> {
         key: &'static str,
         convert: impl FnOnce(f64) -> Option<Q>,
     ) -> Reading<Q> {
+        self.usage.account(&[self.hole_key(key)]);
         self.quantities
             .get(key)
             .copied()
@@ -290,6 +322,11 @@ type QuantityRole = (&'static str, &'static str, expression::Dimension);
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
     use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
+        Some("helix") => &[
+            ("revolutions", "Turns", Count),
+            ("helicalPitch", "Pitch", Length),
+            ("height", "Height", Length),
+        ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
             ("thickness", "MidplaneThickness", Length),
@@ -438,14 +475,21 @@ impl Source<'_> {
             }
             (Some("hole"), "majorDiameter" | "tapDrillDiameter") => {
                 features::tapped_standard(self.record)
+                    || features::parameter(self.record, "isoHoleTableEx")
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped")
             }
             (Some("hole"), "holeDiameter") => {
-                !features::tapped_standard(self.record)
-                    || features::parameter(self.record, "tapDrillDiameter").is_err()
+                !(features::tapped_standard(self.record)
+                    || features::parameter(self.record, "isoHoleTableEx")
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                    || features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_err()
             }
             (Some("hole"), "tappedDepth") => {
-                features::tapped_standard(self.record)
-                    && features::tap_through(self.record) != Ok(true)
+                (features::tapped_standard(self.record)
+                    || features::parameter(self.record, "isoHoleTableEx")
+                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                    && !(matches!(tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
+                        && flag("isTappedThrough"))
             }
             (Some("transform"), "dx" | "dy" | "dz") => {
                 tag("transformType") == Some("TRANSLATION_3D")
@@ -616,8 +660,8 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
-                if let Some(assumed) = assumed {
-                    note(notes, OnshapeLossCode::ChamferSideAssumed, name, assumed);
+                if let Some((code, assumed)) = assumed {
+                    note(notes, code, name, assumed);
                 }
                 operation
             }

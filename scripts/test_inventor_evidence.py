@@ -343,16 +343,31 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse(document.carriers[0]["active"])
         self.assertTrue(document.carriers[1]["active"])
 
-    def test_selector_type_index_follows_the_page(self) -> None:
+    def test_paged_type_index_follows_the_page(self) -> None:
         for selector, count, index in [
             (0x105, 300, 5),
             (0x200, 300, 256),
             (0x20C, 300, 268),
-            (0x05, 300, 5),
-            (0x0001_0105, 300, 5),
-            (0x22C, 300, 0x2C),
+            (0x05, 300, None),
+            (0x0001_0105, 300, None),
+            (0x22C, 300, None),
         ]:
-            self.assertEqual(evidence.selector_type_index(selector, count), index, hex(selector))
+            self.assertEqual(evidence.paged_type_index(selector, count), index, hex(selector))
+
+    def test_records_report_the_low_byte_and_the_paged_reading(self) -> None:
+        type_ids = [bytes([index % 256, index // 256]) * 8 for index in range(300)]
+        expanded = bytearray()
+        for selector in (0x105, 0x205, 0x05):
+            push32(expanded, selector)
+            expanded.extend(b"ABC")
+            push32(expanded, 3)
+        push32(expanded, 0xFFFF_FFFF)
+        meta = evidence.MetaInfo(None, 8, "", b"", b"", [(True, 3)] * 3, type_ids, 0)
+        records, _ = evidence.frame_records(None, bytes(expanded), meta, 18)
+        self.assertEqual(
+            [(record.type_id, record.paged_type_id) for record in records],
+            [(type_ids[5], type_ids[5]), (type_ids[5], type_ids[261]), (type_ids[5], None)],
+        )
 
     def test_geometry_comparison_ignores_face_color_only(self) -> None:
         geometry = {

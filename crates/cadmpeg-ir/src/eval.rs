@@ -8684,6 +8684,50 @@ pub fn pcurve_tangent<'ctx, 'arena: 'ctx>(
     scratch.settle(result)
 }
 
+/// A pcurve's point and first derivative at one parameter, each with its own
+/// outcome.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PcurvePointTangent {
+    /// What [`decode::pcurve_uv`] returns.
+    pub point: Result<FinitePoint2, EvaluationFailure<Point2>>,
+    /// What [`pcurve_tangent`] returns.
+    pub tangent: Result<FinitePoint2, EvaluationFailure<Point2>>,
+}
+
+/// Evaluate a directly stored pcurve's point and exact first derivative
+/// together.
+///
+/// Each value, failure and refusal is the one that [`decode::pcurve_uv`] and
+/// [`pcurve_tangent`] return under the same admission. The two come from one
+/// evaluation, which charges a work slice once.
+pub fn pcurve_point_and_tangent<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    geometry: &PcurveGeometry,
+    t: f64,
+) -> PcurvePointTangent {
+    let scratch = decode::Scratch::new(admission);
+    let evaluated = (|| {
+        let t = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
+        let evaluated = pcurve_uv_differential(&scratch, geometry, t, PcurveOrder::Differential)
+            .ok_or(EvaluationFailure::NoValue)?;
+        match evaluated.refusal {
+            Some(refusal) => Err(refusal.into()),
+            None => Ok(evaluated),
+        }
+    })();
+    let (point, tangent) = match evaluated {
+        Ok(evaluated) => (
+            evaluated.point.map_err(EvaluationFailure::NonFinite),
+            evaluated.tangent,
+        ),
+        Err(failure) => (Err(failure), Err(failure)),
+    };
+    PcurvePointTangent {
+        point: scratch.settle(point),
+        tangent: scratch.settle(tangent),
+    }
+}
+
 /// The angle of a polar chart point and its first two derivatives, without
 /// squaring coordinates in the finite f64 range. A chart point at the origin
 /// has no angle.
