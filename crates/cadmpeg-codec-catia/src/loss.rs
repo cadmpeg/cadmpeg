@@ -68,6 +68,8 @@ pub(crate) enum CatiaLossCode {
     SourceCatalogScanBounded,
     /// Consolidated allocation journal stepped backward on signed header tokens.
     SourceAllocationBackwardDeltaInferred,
+    /// Governing sheet geometry uses an inferred allocation-reference reading.
+    SourceAllocationReferenceReadingInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
@@ -272,6 +274,9 @@ impl CatiaLossCode {
             Self::SourceAllocationBackwardDeltaInferred => {
                 "source.allocation-backward-delta-inferred"
             }
+            Self::SourceAllocationReferenceReadingInferred => {
+                "source.allocation-reference-reading-inferred"
+            }
             Self::GeometryCarrierSummary => "geometry.carrier-summary",
             Self::GeometryRuledSheetExtended => "geometry.ruled-sheet-extended",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
@@ -427,6 +432,7 @@ impl CatiaLossCode {
             | Self::SourceCatalogScanBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationBackwardDeltaInferred
+            | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
             | Self::GeometryRollingResultWindowInferred => LossTaxonomy::DecodeDiagnostic,
@@ -566,6 +572,7 @@ mod tests {
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
                 "source.allocation-backward-delta-inferred",
+                "source.allocation-reference-reading-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
                 "geometry.ruled-sheet-extended",

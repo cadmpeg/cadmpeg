@@ -57,6 +57,7 @@ Transferred content by layout:
 
 When shared edges, vertices, or procedural sheet surfaces require alignment or spline approximation to produce valid neutral topology, the decoder applies bounded tolerances and records each decision in `DecodeReport::losses`:
 
+- `source.allocation-reference-reading-inferred`: reports allocation-end preference or slot-start fallback when governing sheet geometry has only one valid allocation reading.
 - `topology.shared-boundary-reconciled`: aligned pcurves, vertex repair, or shared-edge retry across neighboring faces (0.005 mm seed bound, 0.001 mm lift check).
 - `topology.affine-vertex-reconciled`: corroborated affine-mapped edge stations (0.0005 mm station shift, 0.01 mm coincidence bound).
 - `topology.trim-interval-from-carrier-bounds`: inferred a scalar trim's varying interval from its plane or cylinder carrier limits.

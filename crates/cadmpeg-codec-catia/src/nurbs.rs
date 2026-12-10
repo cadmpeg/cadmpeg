@@ -471,6 +471,32 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_allocation_reference_reading(
+        &mut self,
+        source: usize,
+        record: usize,
+        value: u32,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) {
+        let target = |position: Option<usize>| {
+            position.map_or_else(|| "none".to_owned(), |position| position.to_string())
+        };
+        let reading = if end.is_some() {
+            "allocation-end"
+        } else {
+            "slot-start fallback"
+        };
+        let selected = target(end.or(start));
+        let start = target(start);
+        let end = target(end);
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceAllocationReferenceReadingInferred.note(format!(
+                "Logical source {source}, allocation record at byte {record}: selected {reading} target {selected} for reference {value}; slot-start target {start}, allocation-end target {end}."
+            )),
+        );
+    }
+
     pub(crate) fn push_allocation_backward_delta_inferred(&mut self, count: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::SourceAllocationBackwardDeltaInferred.note(format!(

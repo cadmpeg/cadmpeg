@@ -4,6 +4,7 @@
 mod endpoint_sites;
 mod witnesses;
 
+use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -291,6 +292,14 @@ struct Allocations {
     limit: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ReferenceReading {
+    record: usize,
+    value: u32,
+    start: Option<usize>,
+    end: Option<usize>,
+}
+
 struct GroupFaces {
     faces: Vec<(usize, usize, bool)>,
     containers: BTreeMap<usize, (usize, usize)>,
@@ -360,6 +369,73 @@ impl Allocations {
     ) -> Option<usize> {
         self.resolve(index, reference, end_anchored)
             .or_else(|| (!end_anchored).then(|| self.resolve(index, reference, true))?)
+    }
+
+    fn supports_precede_group(
+        &self,
+        bytes: &[u8],
+        group: &ConsolidatedRecord,
+        members: &[(usize, usize, bool)],
+    ) -> bool {
+        !members.is_empty()
+            && members.iter().all(|&(_, face, _)| {
+                let support = (|| {
+                    let bytes = payload(bytes, self.records.get(face)?)?;
+                    let mut at = match bytes.first().copied()? {
+                        0x08 => 2,
+                        0x82..=0xff => 1,
+                        _ => return None,
+                    };
+                    let reference = allocation_reference(bytes, &mut at)?;
+                    let target = self.resolve_or_end(face, reference, false)?;
+                    self.records.get(target)
+                })();
+                support
+                    .is_some_and(|record| record.source_range().start < group.source_range().start)
+            })
+    }
+
+    fn resolve_geometry(
+        &self,
+        index: usize,
+        reference: AllocationReference,
+        end_anchored: bool,
+        prefer_ends: bool,
+        readings: &RefCell<BTreeSet<ReferenceReading>>,
+    ) -> Option<usize> {
+        if !prefer_ends {
+            return self.resolve_or_end(index, reference, end_anchored);
+        }
+        let start = self.resolve(index, reference, false);
+        let end = self.resolve(index, reference, true);
+        let selected = end.or(start)?;
+        if start != end {
+            readings.borrow_mut().insert(ReferenceReading {
+                record: index,
+                value: reference.value,
+                start,
+                end,
+            });
+        }
+        Some(selected)
+    }
+
+    fn report_readings(
+        &self,
+        source: usize,
+        readings: &RefCell<BTreeSet<ReferenceReading>>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) {
+        for reading in readings.borrow().iter() {
+            let offset = |index: usize| self.records[index].byte_offset();
+            refusal.push_allocation_reference_reading(
+                source,
+                offset(reading.record),
+                reading.value,
+                reading.start.map(offset),
+                reading.end.map(offset),
+            );
+        }
     }
 
     fn backward_target(&self, index: usize, distance: usize) -> Option<usize> {
@@ -1009,8 +1085,15 @@ pub(super) fn patches(
             continue;
         };
         selected_face_count += members.len();
+        let prefer_ends = !end_anchored
+            && governing.is_some()
+            && alloc.supports_precede_group(bytes, group, &members);
+        let readings = RefCell::new(BTreeSet::new());
+        let resolve_geometry = |index, reference| {
+            alloc.resolve_geometry(index, reference, end_anchored, prefer_ends, &readings)
+        };
         let resolve = |index, reference, family, class| {
-            let target = alloc.resolve_or_end(index, reference, end_anchored)?;
+            let target = resolve_geometry(index, reference)?;
             let frame = alloc.records.get(target)?;
             (frame.family() == family && frame.class() == class).then_some(target)
         };
@@ -1083,33 +1166,9 @@ pub(super) fn patches(
         let trim_source = Source {
             bytes,
             records: &alloc.records,
-            resolve: |index, reference| alloc.resolve_or_end(index, reference, end_anchored),
+            resolve: resolve_geometry,
             physical,
             tensors: &tensors,
-        };
-        let end_source = Source {
-            bytes,
-            records: &alloc.records,
-            resolve: |index, reference| alloc.resolve(index, reference, true),
-            physical,
-            tensors: &tensors,
-        };
-        let decode_face = |face, member, refusal: &mut crate::nurbs::LaneRefusals| {
-            trim_source
-                .decode(ir, face, member, carriers, refusal)
-                .or_else(|| {
-                    if end_anchored || governing.is_none() {
-                        return None;
-                    }
-                    let mut at = 1;
-                    let reference =
-                        allocation_reference(payload(bytes, alloc.records.get(face)?)?, &mut at)?;
-                    let support = alloc.resolve(face, reference, false)?;
-                    if alloc.resolve(face, reference, true)? != support {
-                        return None;
-                    }
-                    end_source.decode(ir, face, member, carriers, refusal)
-                })
         };
         let start = output.len();
         let mut pending = Vec::new();
@@ -1157,7 +1216,7 @@ pub(super) fn patches(
                 continue;
             }
             trim_source.record_referenced_tensors(face, &mut referenced_tensors);
-            let Some(decoded) = decode_face(face, member, refusal) else {
+            let Some(decoded) = trim_source.decode(ir, face, member, carriers, refusal) else {
                 continue;
             };
             for site @ (vertex, _, point, explicit, _) in decoded.endpoint_sites() {
@@ -1284,7 +1343,8 @@ pub(super) fn patches(
                     continue;
                 }
                 let (face, member) = native_faces[&patch.face];
-                let recovered = decode_face(face, member, refusal)
+                let recovered = trim_source
+                    .decode(ir, face, member, carriers, refusal)
                     .and_then(|face| {
                         face.patch(ir, Some(sites))
                             .filter(|refitted| !witnesses::disagrees(refitted, sites))
@@ -1374,13 +1434,15 @@ pub(super) fn patches(
                     return None;
                 }
                 let (face, member) = *native_faces.get(&patch.face)?;
-                let mut refit =
-                    decode_face(face, member, refusal)?.recover_from_shell_edges(&peers)?;
+                let mut refit = trim_source
+                    .decode(ir, face, member, carriers, refusal)?
+                    .recover_from_shell_edges(&peers)?;
                 refit.priority = ROLLING_BOUNDARY_RETRY_PRIORITY;
                 Some(refit)
             })
             .collect::<Vec<_>>();
         output.extend(refits);
+        alloc.report_readings(source, &readings, refusal);
     }
     let scope_tensor_refusals = selected.as_ref().is_some_and(|s| !s.all_hidden);
     for (pos, notes) in tensor_refusals {
