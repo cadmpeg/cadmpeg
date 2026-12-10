@@ -392,6 +392,20 @@ impl<'ir> CanalChart<'ir> {
             .unwrap_or(1.0)
     }
 
+    /// The resolution of the spine and section parameters an inversion
+    /// returns.
+    fn resolution(spine: &CurveChart<'_>) -> [f64; 2] {
+        [
+            INVERSION_PARAMETER_RESOLUTION * Self::span(spine),
+            INVERSION_PARAMETER_RESOLUTION,
+        ]
+    }
+
+    /// [`Self::resolution`] of this canal's spine.
+    pub(crate) fn parameter_resolution(&self) -> Measure<[f64; 2]> {
+        Ok(Self::resolution(&self.spine()?))
+    }
+
     /// Whether the foot point on support `index` reads its seed.
     fn seeded(&self, index: usize) -> bool {
         match &self.supports[index] {
@@ -922,10 +936,7 @@ impl<'ir> CanalChart<'ir> {
             (None, Some([low, high])) => [t.clamp(low, high), s],
             (None, None) => [t, s],
         };
-        let resolution = [
-            INVERSION_PARAMETER_RESOLUTION * Self::span(&spine),
-            INVERSION_PARAMETER_RESOLUTION,
-        ];
+        let resolution = Self::resolution(&spine);
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
             let found = refine(chart, eval, point, start, normalize, resolution)?;
             Ok(found.and_then(|(uv, partials)| {
