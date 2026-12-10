@@ -36,6 +36,9 @@ fn placement(record_index: u64, extra_offset: Option<u32>) -> DesignPlacementCon
         json::from_value(fixture["native"].clone()).unwrap();
     placement.id = format!("{STREAM}:design-placement-construction#{record_index}");
     placement.record_index = record_index;
+    placement.fields.ref_type.value = 12;
+    placement.fields.values.count.value = 0;
+    placement.fields.values.members.clear();
     placement.fields.extra_offset = Some(match extra_offset {
         Some(target) => {
             let mut encoding = vec![1];
@@ -73,6 +76,20 @@ fn a_scope_without_one_first_placement_has_no_placement_reference() {
         None
     );
     assert_eq!(placement_reference(&scope, &[placement(407, None)]), None);
+    let mut angle = placement(407, Some(429));
+    angle.fields.ref_type.value = 3;
+    assert_eq!(placement_reference(&scope, &[angle]), None);
+    let mut valued = placement(407, Some(429));
+    valued.fields.values.count.value = 1;
+    assert_eq!(placement_reference(&scope, &[valued]), None);
+    let mut planed = placement(407, Some(429));
+    planed.fields.plane_references.count.value = 1;
+    assert_eq!(placement_reference(&scope, &[planed]), None);
+    let mut edged = placement(407, Some(429));
+    if let Some(edges) = edged.fields.edge_references.as_mut() {
+        edges.count.value = 1;
+    }
+    assert_eq!(placement_reference(&scope, &[edged]), None);
     let mut foreign = placement(407, Some(429));
     foreign.id = "f3d:Other/BulkStream.dat:design-placement-construction#407".to_owned();
     assert_eq!(placement_reference(&scope, &[foreign]), None);

@@ -224,7 +224,11 @@ pub(super) fn valid_work_plane_construction(
                 .work_plane_construction
                 .as_ref()
                 .is_none_or(|construction| {
-                    valid_three_point_plane(
+                    construction
+                        .inputs()
+                        .iter()
+                        .all(|input| input.resolution.is_some())
+                        && valid_three_point_plane(
                         ctx,
                         scope,
                         native_stream,

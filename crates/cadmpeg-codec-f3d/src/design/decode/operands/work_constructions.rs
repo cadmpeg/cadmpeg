@@ -8,6 +8,7 @@ use super::recipe_operands::parse_vertex_recipe;
 use crate::container::ContainerScan;
 use crate::design::decode::placement_construction::work_planes::{
     has_operand, solved_frame, unique_placement, ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+    THREE_POINT_REF_TYPE,
 };
 use crate::ids::native_stream;
 use crate::records::decal::DesignRecordHeader;
@@ -599,6 +600,7 @@ pub(super) fn resolve_sketch_point_selection(
 /// The construction reference of a `WorkPlane` whose frame comes from its
 /// placement construction: the local `extraOffset` target of the one placement
 /// construction that the scope names, when that placement is the scope's first
+/// reference, has the three-point `refType`, and names no plane, edge, or value
 /// reference.
 pub(crate) fn placement_reference(
     scope: &DesignParameterScope,
@@ -606,7 +608,16 @@ pub(crate) fn placement_reference(
 ) -> Option<u32> {
     let placement = unique_placement(scope, placements)?;
     let first = scope.reference_members().values().next()?;
-    if placement.record_index != u64::from(*first) {
+    let fields = &placement.fields;
+    if placement.record_index != u64::from(*first)
+        || fields.ref_type.value != THREE_POINT_REF_TYPE
+        || fields.plane_references.count.value != 0
+        || fields
+            .edge_references
+            .as_ref()
+            .is_some_and(|edges| edges.count.value != 0)
+        || fields.values.count.value != 0
+    {
         return None;
     }
     placement

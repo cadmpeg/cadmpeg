@@ -13,6 +13,8 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
 /// Placement `refType` of a plane tangent to a face at a point.
 pub(crate) const TANGENT_REF_TYPE: u32 = 11;
+/// Placement `refType` of a plane through three points.
+pub(crate) const THREE_POINT_REF_TYPE: u32 = 12;
 
 pub(crate) fn has_operand(
     scope: &DesignParameterScope,
