@@ -3520,6 +3520,24 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                     continue;
                 }
             }
+            // A lane completed against a blend admits its spine's tolerance
+            // at the ends; the pcurve states its own departure from the edge
+            // curve, at least the edge tolerance.
+            let fit_tolerance = match candidate.2 {
+                Some(_) => completed_pcurve_departure(
+                    &model_index,
+                    &key.0,
+                    &key.1,
+                    &candidate.0,
+                    candidate.1,
+                    geometry_budget,
+                )?
+                .map(|departure| {
+                    (departure + LINEAR_RESOLUTION_MM).max(edge_tolerance.unwrap_or(0.0))
+                })
+                .or(fit_tolerance),
+                None => fit_tolerance,
+            };
             let parameter_range = (super::pcurves::pcurve_parameter_range(&candidate.0)
                 != Some(candidate.1))
             .then_some(candidate.1);
@@ -3612,6 +3630,106 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }
     }
     Ok(())
+}
+
+/// Samples of a completed pcurve that its departure from its edge curve is
+/// measured at.
+const COMPLETED_PCURVE_SAMPLES: usize = 32;
+/// Newton steps that move a lifted pcurve sample to the nearest point of its
+/// edge curve.
+const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
+/// Central-difference step of the edge curve's derivative, as a share of the
+/// lane's parameter range.
+const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
+
+/// The largest distance from the image of `pcurve` on `surface` to `curve`,
+/// sampled over the pcurve's range; each sample's foot on `curve` is searched
+/// from the same parameter in `range`, the lane's parameter range. `None` when
+/// a sample does not evaluate.
+fn completed_pcurve_departure(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    surface: &SurfaceId,
+    pcurve: &PcurveGeometry,
+    range: [f64; 2],
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let [lower, upper] = range;
+    let Some([low, high]) = super::pcurves::pcurve_parameter_range(pcurve) else {
+        return Ok(None);
+    };
+    let step = (upper - lower) * COMPLETED_PCURVE_DIFFERENCE;
+    if !(step > 0.0 && step.is_finite()) {
+        return Ok(None);
+    }
+    let at = |parameter: f64| {
+        super::blend::model_curve_point_with_index_and_budget(
+            index,
+            curve,
+            parameter,
+            geometry_budget,
+        )
+    };
+    let mut departure: f64 = 0.0;
+    for sample in 0..=COMPLETED_PCURVE_SAMPLES {
+        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+            / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
+        let t = low + (high - low) * fraction;
+        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+            geometry_budget.ctx,
+            pcurve,
+            t,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(point) = super::blend::decoded_surface_point_inner_with_budget(
+            index,
+            surface,
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut parameter = t.clamp(lower, upper);
+        let Some(start) = at(parameter)? else {
+            return Ok(None);
+        };
+        let mut best = start.distance(point);
+        for _ in 0..COMPLETED_PCURVE_FOOT_STEPS {
+            let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
+            let (Some(here), Some(before), Some(after)) = (at(parameter)?, at(behind)?, at(ahead)?)
+            else {
+                break;
+            };
+            let width = ahead - behind;
+            let derivative = after.vector_from(before);
+            let derivative = cadmpeg_ir::math::Vector3::new(
+                derivative.x / width,
+                derivative.y / width,
+                derivative.z / width,
+            );
+            let speed = derivative.dot(derivative);
+            if !(speed > 0.0 && speed.is_finite()) {
+                break;
+            }
+            let next =
+                (parameter + derivative.dot(point.vector_from(here)) / speed).clamp(lower, upper);
+            let Some(found) = at(next)? else {
+                break;
+            };
+            best = best.min(found.distance(point));
+            if next == parameter {
+                break;
+            }
+            parameter = next;
+        }
+        departure = departure.max(best);
+    }
+    Ok(departure.is_finite().then_some(departure))
 }
 
 /// Session-backed test entry point for support-UV completion.

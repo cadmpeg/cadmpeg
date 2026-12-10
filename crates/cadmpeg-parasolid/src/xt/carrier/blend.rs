@@ -4601,7 +4601,7 @@ fn ball_point(frame: BlendSurfaceFrame, direction: Vector3) -> Point3 {
     )
 }
 
-fn model_curve_point_with_index_and_budget(
+pub(super) fn model_curve_point_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
     parameter: f64,
