@@ -209,6 +209,23 @@ impl CanalColumn {
     }
 }
 
+/// A canal at one spine parameter before its rates are read: the column
+/// an item slice kept, or the section with the work its solve charged.
+#[derive(Clone, Copy)]
+enum Section {
+    Column(CanalColumn),
+    Centre { frame: Frame, units: Option<usize> },
+}
+
+impl Section {
+    const fn frame(&self) -> &Frame {
+        match self {
+            Self::Column(column) => &column.centre,
+            Self::Centre { frame, .. } => frame,
+        }
+    }
+}
+
 impl Frame {
     fn direction(&self, s: f64) -> Vector3 {
         let (sine, cosine) = (s * self.beta).sin_cos();
@@ -514,20 +531,78 @@ impl<'ir> CanalChart<'ir> {
         Ok(self.column(eval, t)?.partials(self, s))
     }
 
+    /// The point and first partials at `(t, s)`, unless `rejected` rejects
+    /// the point there; the section's rates are then not computed.
+    pub(crate) fn partials_unless(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        s: f64,
+        rejected: impl FnOnce(Point3) -> bool,
+    ) -> Measure<Option<Partials>> {
+        let section = self.section(eval, t)?;
+        if rejected(self.point(section.frame(), s)) {
+            return Ok(None);
+        }
+        Ok(Some(self.completed(eval, t, section)?.partials(self, s)))
+    }
+
     /// The sections that the partials at spine parameter `t` read: `B_s` is
     /// exact; `B_t` is a second-order difference over sections that do not
-    /// cross a spine knot or a domain end.
+    /// cross a spine knot or a domain end. A column the item slice kept is
+    /// returned again and charges the work it charged.
     pub(crate) fn column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
-        eval.work
-            .canal_column(eval.ctx, (self.blend, self.placement), t, || {
-                self.computed_column(eval, t)
-            })
+        let section = self.section(eval, t)?;
+        self.completed(eval, t, section)
+    }
+
+    /// The column at `t` the item slice kept, else the section at `t`.
+    fn section(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Section> {
+        if let Some(column) =
+            eval.work
+                .known_canal_column(eval.ctx, (self.blend, self.placement), t)
+        {
+            return Ok(Section::Column(column));
+        }
+        let (frame, units) = eval
+            .work
+            .charged(eval.ctx, || self.frame(eval, t, [None, None]));
+        Ok(Section::Centre {
+            frame: frame?,
+            units,
+        })
+    }
+
+    /// The column of `section`, the section at `t`, kept by the item slice
+    /// with the work its section and rates charged.
+    fn completed(&self, eval: &Eval<'_, '_>, t: f64, section: Section) -> Measure<CanalColumn> {
+        let (frame, units) = match section {
+            Section::Column(column) => return Ok(column),
+            Section::Centre { frame, units } => (frame, units),
+        };
+        let (column, rates) = eval
+            .work
+            .charged(eval.ctx, || self.column_of(eval, t, frame));
+        if let (Ok(column), Some(units)) = (
+            &column,
+            units.zip(rates).and_then(|(a, b)| a.checked_add(b)),
+        ) {
+            eval.work
+                .keep_canal_column((self.blend, self.placement), t, *column, units);
+        }
+        column
     }
 
     /// [`Self::column`] computed afresh, never reused.
+    #[cfg(test)]
     pub(crate) fn computed_column(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<CanalColumn> {
-        let spine = self.spine()?;
         let centre = self.frame(eval, t, [None, None])?;
+        self.column_of(eval, t, centre)
+    }
+
+    /// The column at `t` whose section is `centre`.
+    fn column_of(&self, eval: &Eval<'_, '_>, t: f64, centre: Frame) -> Measure<CanalColumn> {
+        let spine = self.spine()?;
         let h = CANAL_DIFFERENCE_RELATIVE_STEP * Self::span(&spine);
         let breaks = spine.breaks();
         let period = spine.period();

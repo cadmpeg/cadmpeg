@@ -43,6 +43,7 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
                 planar_z_noise: None,
                 tail_marker: None,
                 construction: None,
+                fixed: None,
             });
         document.sketches.entities.push(SketchEntity {
             id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),

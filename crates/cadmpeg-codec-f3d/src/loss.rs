@@ -138,6 +138,10 @@ pub(crate) enum F3dLossCode {
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
+    /// Planar sketch lines that store a unit auxiliary normal and `1` in the
+    /// third pad byte after two point references, and that project to a
+    /// planar sketch entity, are read as fixed lines.
+    SketchFixedLineAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -683,8 +687,10 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
-    /// Planar sketch curves store the tail pad byte of a fixed line, and the
-    /// reader emits no Fixed relation for them.
+    /// Sketch curves store the tail pad byte of a fixed line but are circular
+    /// arcs, are lines that store no unit auxiliary normal, or are lines that
+    /// project to no planar sketch entity, so the reader emits no Fixed
+    /// relation for them.
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
@@ -1384,6 +1390,7 @@ impl F3dLossCode {
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
+            Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
             Self::ChamferReferenceFaceAssumed => "feature.chamfer-reference-face-assumed",
@@ -2325,6 +2332,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
+            | Self::SketchFixedLineAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2907,6 +2915,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
+            | Self::SketchFixedLineAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -3608,6 +3617,7 @@ mod tests {
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
+                "sketch.fixed-line-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
                 "feature.chamfer-reference-face-assumed",

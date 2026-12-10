@@ -438,12 +438,14 @@ fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
         };
         for t in spine {
             let expected = canal.computed_column(&at(&fresh_slice), t);
-            let mut ran = false;
-            let got = reused_slice.canal_column(&ctx, (canal.blend, canal.placement), t, || {
-                ran = true;
-                canal.computed_column(&at(&reused_slice), t)
-            });
-            reuses += usize::from(!ran);
+            let got = match reused_slice.known_canal_column(&ctx, (canal.blend, canal.placement), t)
+            {
+                Some(column) => {
+                    reuses += 1;
+                    Ok(column)
+                }
+                None => canal.column(&at(&reused_slice), t),
+            };
             assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
             assert_eq!(
                 (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
@@ -453,6 +455,53 @@ fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
         }
     }
     assert!(reuses > 0);
+    ctx.finish_session().expect("session stays unrefused");
+}
+
+#[test]
+fn a_rejected_canal_point_computes_no_column() {
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+
+    let ir = floor_wall_fillet();
+    let owners = Owners::new(&ir);
+    let face = &ir.geometry.faces[0];
+    let surface = owners.surface(face.surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let chart = carrier.chart().unwrap();
+    let Chart::Canal(canal) = chart else {
+        panic!("a canal chart");
+    };
+    let key = (canal.blend, canal.placement);
+    let ctx = crate::test_support::builders::service_context();
+    for (t, s) in [(0.3, 0.2), (0.9, 0.7)] {
+        let [whole, kept, rejected] = [(); 3].map(|()| PassAllowance::new(1 << 30));
+        let slices = [&whole, &kept, &rejected].map(PassAllowance::face_slice);
+        let at = |index: usize| Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slices[index],
+        };
+        let expected = chart.partials(&at(0), t, s).unwrap();
+        let got = chart.partials_unless(&at(1), t, s, |_| false).unwrap();
+        assert_eq!(format!("{:?}", Some(expected)), format!("{got:?}"));
+        assert_eq!(whole.used(), kept.used());
+        let mut shown = None;
+        let none = chart
+            .partials_unless(&at(2), t, s, |point| {
+                shown = Some(point);
+                true
+            })
+            .unwrap();
+        assert!(none.is_none());
+        assert_eq!(shown, Some(expected.point));
+        assert!(slices[1].known_canal_column(&ctx, key, t).is_some());
+        assert!(slices[2].known_canal_column(&ctx, key, t).is_none());
+    }
     ctx.finish_session().expect("session stays unrefused");
 }
 
