@@ -14,9 +14,6 @@ const SCALE_CLASS: &str = "moScale_c";
 /// `0`, u16 `0`, and the u16 count of scaled bodies.
 const FACTORS_TO_COUNT: usize = 24 + 4 + 2 + 2;
 
-/// The most identifiers that the tail of a scale holds.
-const MAX_IDENTIFIERS: usize = 64;
-
 /// The factors of the `moScale_c` object named `name`, when that object is the
 /// last object of the stream `payload` and scales no body.
 ///
@@ -38,7 +35,7 @@ pub(crate) fn final_factors(
     {
         return None;
     }
-    let mut fits = (0..=MAX_IDENTIFIERS).filter_map(|count| {
+    let mut fits = (0..payload.len() / 4).filter_map(|count| {
         let length = FACTORS_TO_COUNT + 4 + 4 * count;
         let start = payload.len().checked_sub(length)?;
         let count_at = start + FACTORS_TO_COUNT;
