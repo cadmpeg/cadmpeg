@@ -9,9 +9,12 @@ use cadmpeg_ir::topology::Body;
 use super::brep::FaceMeshes;
 use super::text::{push_formatted, push_real, push_tuple, quoted};
 use super::{records, Placement, Writer};
+use crate::brep::convert::{evaluate, nurbs_only, surface_domain};
 use crate::brep::solid::{
     Curves, Packed, EDGE_CURVE_API, SURFACE_API, TRIM_CURVE_API, VERTEX_POINT_API,
 };
+use crate::brep::{Brep, Catalog};
+use cadmpeg_ir::math::portable::Portable;
 
 /// The arrays of a `BrepArray` prim and the IR face of each of its faces.
 pub(super) struct BrepPrim {
@@ -25,6 +28,10 @@ pub(super) const PRIM_NAME: &str = "Brep";
 /// Most faces that [`Writer::mesh_ahead`] meshes at once.
 const AHEAD_FACES: usize = 512;
 
+/// The largest distance between two trim curves of a loop that join, as a
+/// fraction of the larger side of the parameter domain of the face surface.
+const TRIM_JOIN: f64 = 1e-9;
+
 /// The bodies whose B-rep export faces the tessellator meshed ahead.
 #[derive(Default)]
 pub(super) struct Ahead<'ir> {
@@ -32,6 +39,44 @@ pub(super) struct Ahead<'ir> {
     bodies: BTreeMap<&'ir BodyId, usize>,
     /// The faces of the bodies exported since the faces were meshed.
     taken: usize,
+}
+
+/// Whether the trim curves of each loop of `brep`, a NURBS form with a trim
+/// curve for each oriented edge, join end to start within [`TRIM_JOIN`].
+fn loops_join(brep: &Brep) -> bool {
+    let ends = |oriented: usize| {
+        let (Catalog::Nurbs, index) = brep.oriented_edges.get(oriented)?.pcurve? else {
+            return None;
+        };
+        let curve = brep.nurbs_pcurves.get(index)?;
+        let low = *curve.knots.get(curve.order.checked_sub(1)?)?;
+        let high = *curve.knots.get(curve.points.len())?;
+        Some([evaluate(curve, low)?, evaluate(curve, high)?])
+    };
+    brep.faces.iter().all(|face| {
+        let (Catalog::Nurbs, surface) = face.surface else {
+            return false;
+        };
+        let Some(domain) = brep.nurbs_surfaces.get(surface).and_then(surface_domain) else {
+            return false;
+        };
+        let reach = TRIM_JOIN * (domain[0][1] - domain[0][0]).max(domain[1][1] - domain[1][0]);
+        face.loops.iter().all(|loop_| {
+            let Some(loop_) = brep.loops.get(*loop_) else {
+                return false;
+            };
+            let uses = &loop_.oriented_edges;
+            (0..uses.len()).all(|at| {
+                let next = uses[(at + 1) % uses.len()];
+                match (ends(uses[at]), ends(next)) {
+                    (Some([_, end]), Some([start, _])) => {
+                        (end[0] - start[0]).portable_hypot(end[1] - start[1]) <= reach
+                    }
+                    _ => false,
+                }
+            })
+        })
+    })
 }
 
 /// `value` with a negative zero written as zero.
@@ -96,6 +141,13 @@ impl Writer<'_> {
         else {
             return (None, FaceMeshes::new());
         };
+        if exported.placed_skipped && self.joined_trims(&exported).is_none() {
+            let meshes = exported.meshes.clone();
+            let placed = records::export_placed(self.ir, &self.index, body, meshes);
+            if let Some(placed) = placed.filter(|placed| self.joined_trims(placed) == Some(true)) {
+                exported = placed;
+            }
+        }
         let meshes = std::mem::take(&mut exported.meshes);
         (self.packed(body, exported), meshes)
     }
@@ -140,6 +192,17 @@ impl Writer<'_> {
             .map(|(faces, options)| (faces.as_slice(), *options))
             .collect();
         self.tessellator.mesh_ahead(&batches);
+    }
+
+    /// Whether the trim curves of each loop of the NURBS form of `exported`
+    /// join end to start, or `None` when `exported` has no NURBS form with
+    /// trim curves.
+    fn joined_trims(&self, exported: &records::Exported) -> Option<bool> {
+        let records = exported.brep.divided(self.millimetres_per_unit);
+        let converted = nurbs_only(&records)
+            .ok()
+            .filter(|converted| converted.trimmed)?;
+        Some(loops_join(&converted.brep))
     }
 
     /// The `BrepArray` arrays of the exported B-rep of `body`.

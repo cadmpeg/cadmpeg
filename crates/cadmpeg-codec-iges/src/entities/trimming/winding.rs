@@ -157,7 +157,13 @@ fn support_turn(
                     continue;
                 };
                 if super::super::surfaces::surface_boundary_is_closed(
-                    ctx, nurbs, fixed_axis, fixed, varying, resolution,
+                    ctx,
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                    nurbs,
+                    fixed_axis,
+                    fixed,
+                    varying,
+                    resolution,
                 )? == Some(true)
                 {
                     lengths[axis] = Some(fixed[1] - fixed[0]);

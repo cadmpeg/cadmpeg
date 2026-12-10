@@ -616,6 +616,16 @@ not create fabricated parameter identities. A binding whose expression text is e
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
 
+A CAM property bag is an `App::FeaturePython` object whose `Proxy`, an
+`App::PropertyPythonObject`, names class `PropertyBag` of module `Path.Base.PropertyBag`. A
+property bag in a Body membership list has a feature. Each property of that bag that stores a
+`group` attribute (a dynamic property), has type `App::PropertyLength`, `App::PropertyDistance`, or
+`App::PropertyAngle`, and stores a finite value is a parameter of the bag's feature with that value:
+a length in millimetres, or an angle stored in degrees. A property whose name already gives the
+feature a parameter keeps that parameter. An expression path `<<label>>.property` names the object
+whose label is `label` when exactly one object has that label. A path `name.property` names the
+object named `name`, or else the object whose label is `name` when exactly one object has that label.
+
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
 `.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
