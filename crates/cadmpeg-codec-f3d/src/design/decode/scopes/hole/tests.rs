@@ -650,29 +650,38 @@ fn hole_locations_drop_the_run_when_one_point_record_does_not_read() {
     assert!(construction.locations.is_empty());
 }
 
+/// Append the direct persistent selection envelope at `record`, whose
+/// identity record `record + 3` stores `identity`, and the header of
+/// `record + 4`. Returns the offsets of the identity record, of the primary
+/// identity, and of the next header.
+fn push_face_selection(bytes: &mut Vec<u8>, record: u32, identity: u64) -> [usize; 3] {
+    indexed_header(bytes, *b"333", record);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&(record + 3).to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(bytes, "53aa8ab4-194a-434b-bd52-8c6d761dc147");
+    lp_utf16(bytes, "8e685642-4d68-4909-96d0-0dd4437491b6");
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 7]);
+    indexed_header(bytes, *b"265", record);
+    indexed_header(bytes, *b"301", record + 1);
+    indexed_header(bytes, *b"446", record + 2);
+    let identity_at = bytes.len();
+    indexed_header(bytes, *b"429", record + 3);
+    bytes.extend_from_slice(&[0; 10]);
+    let primary_identity_at = bytes.len();
+    bytes.extend_from_slice(&identity.to_le_bytes());
+    let next_at = bytes.len();
+    indexed_header(bytes, *b"311", record + 4);
+    [identity_at, primary_identity_at, next_at]
+}
+
 #[test]
 fn hole_face_selection_reads_the_direct_persistent_identity_envelope() {
     let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"333", 100);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&103u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "53aa8ab4-194a-434b-bd52-8c6d761dc147");
-    lp_utf16(&mut bytes, "8e685642-4d68-4909-96d0-0dd4437491b6");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 7]);
-    indexed_header(&mut bytes, *b"265", 100);
-    indexed_header(&mut bytes, *b"301", 101);
-    indexed_header(&mut bytes, *b"446", 102);
-    let identity_at = bytes.len();
-    indexed_header(&mut bytes, *b"429", 103);
-    bytes.extend_from_slice(&[0; 10]);
-    let primary_identity_at = bytes.len();
-    bytes.extend_from_slice(&246u64.to_le_bytes());
-    let next_at = bytes.len();
-    indexed_header(&mut bytes, *b"311", 104);
+    let [identity_at, primary_identity_at, next_at] = push_face_selection(&mut bytes, 100, 246);
 
     let mut scope = DesignParameterScope::empty(
         "generated:hole#0",
