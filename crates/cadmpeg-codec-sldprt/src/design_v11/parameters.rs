@@ -1546,17 +1546,17 @@ fn read(
                 } else if let Some(kind) = bound {
                     (kind.clone(), None)
                 } else {
-                    // A stored text is the dimension's raw text; where that
-                    // text ended in the dimension's own name, it is not its value.
-                    let named = feature
-                        .parameters
-                        .get(name)
-                        .is_some_and(|raw| raw.trim() != text.trim());
+                    // A feature dimension's bare number is a display in the
+                    // document's unit; untyped, its stored text stays the value.
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-                        decoded
-                            .native_cache(&entry.id, name, bare)
-                            .filter(|value| !(named && matches!(value, ParameterValue::Text(_)))),
+                        decoded.native_cache(&entry.id, name, bare).or_else(|| {
+                            feature
+                                .parameters
+                                .get(name)
+                                .filter(|raw| raw.trim() != text.trim())
+                                .map(|raw| ParameterValue::Text(raw.clone()))
+                        }),
                     )
                 }
             }
