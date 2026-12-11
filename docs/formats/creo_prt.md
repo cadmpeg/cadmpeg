@@ -5216,10 +5216,11 @@ complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
 section-location frame is absent or incomplete. A zero-length local
-z axis does not define a plane. Perpendicular nonzero local-x and local-z axes
-also define the section's in-plane reference equation through the stored
-origin. This complete local frame supplies section orientation when the
-section's referenced plane entities do not reduce to one orientation plane.
+z axis does not define a plane. Three stored right-handed orthonormal axes and
+a finite origin define the complete section-to-model frame. This frame takes
+precedence over plane-reference reconstruction and already includes placement
+flips. A rank-two local system supplies an in-plane reference equation through
+its origin when its local-x and local-z axes are nonzero and perpendicular.
 
 A class-923 feature with exactly one owned plane row defines that datum plane
 when the row's neutral carrier has a resolved model-space origin, normal, and
