@@ -404,15 +404,14 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
     corners
 }
 
-/// The part and its Alibre-exported STEP twin are one solid, so the IR of the
-/// part holds what the IR of the twin holds: the same vertices, the same
-/// faces, and the same planar caps. The measurer states no box and no volume
-/// for a body with B-spline faces, so the twin carries the design box and the
-/// part is compared with the twin through its points and faces.
+/// Each loft pcurve, mapped through the solved cache of its support, lies on
+/// its edge. The cache approximates the `skinsur` construction within the
+/// fit tolerance the part stores for it, so a pcurve image may stand off the
+/// edge by that fit tolerance plus the model tolerance, and by no more.
 #[test]
-fn loft_pcurve_images_follow_their_edges_within_model_tolerance() {
+fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
     use cadmpeg_ir::eval::{
-        model_curve_parameter_near_point_in_index, model_curve_point_by_id,
+        model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
         nurbs_pcurve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_partials,
     };
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -426,7 +425,7 @@ fn loft_pcurve_images_follow_their_edges_within_model_tolerance() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let mut maximum = 0.0_f64;
+    let mut excess = f64::NEG_INFINITY;
     let mut uses = 0;
     for coedge in &geometry.coedges {
         let owner = geometry
@@ -444,6 +443,18 @@ fn loft_pcurve_images_follow_their_edges_within_model_tolerance() {
             .iter()
             .find(|surface| surface.id == face.surface)
             .unwrap();
+        let fit = surface
+            .geometry
+            .procedural_construction()
+            .and_then(|construction| {
+                geometry
+                    .procedural_surfaces
+                    .iter()
+                    .find(|procedural| &procedural.id == construction)
+            })
+            .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance)
+            .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+        let bound = tolerance + fit;
         for use_ in &coedge.pcurves {
             let Some(SolvedSurfaceGeometry::Nurbs(surface)) = surface.geometry.solved() else {
                 panic!("loft pcurve support is a NURBS surface");
@@ -502,40 +513,46 @@ fn loft_pcurve_images_follow_their_edges_within_model_tolerance() {
                     .unwrap()
                     .point
                     .get();
-                let at =
-                    model_curve_parameter_near_point_in_index(&ctx, &index, curve_id, point, seed)
-                        .unwrap()
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "pcurve witness missing: coedge={} curve={} sample={} use=[{},{}] domain=[{},{}] tolerance={} seed={}",
-                                coedge.id,
-                                curve_id,
-                                sample,
-                                start,
-                                end,
-                                domain.lower(),
-                                domain.upper(),
-                                tolerance,
-                                seed
-                            )
-                        });
+                let at = model_curve_parameter_near_point_in_index_with_tolerance(
+                    &ctx, &index, curve_id, point, seed, bound,
+                )
+                .unwrap()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "pcurve witness missing: coedge={} curve={} sample={} use=[{},{}] domain=[{},{}] tolerance={} seed={}",
+                        coedge.id,
+                        curve_id,
+                        sample,
+                        start,
+                        end,
+                        domain.lower(),
+                        domain.upper(),
+                        tolerance,
+                        seed
+                    )
+                });
                 seed = at.get();
                 let edge_point = model_curve_point_by_id((&ctx).into(), &index, curve_id, seed)
                     .unwrap()
                     .get();
-                maximum = maximum.max(point.distance(edge_point));
+                excess = excess.max(point.distance(edge_point) - bound);
             }
             uses += 1;
         }
     }
     assert_eq!(uses, 16);
     assert!(
-        maximum <= tolerance,
-        "pcurve deviation {maximum} exceeds model tolerance {tolerance}"
+        excess <= 0.0,
+        "a pcurve image stands {excess} beyond its cache fit and the model tolerance"
     );
     ctx.finish_session().unwrap();
 }
 
+/// The part and its Alibre-exported STEP twin are one solid, so the IR of the
+/// part holds what the IR of the twin holds: the same vertices, the same
+/// faces, and the same planar caps. The measurer states no box and no volume
+/// for a body with B-spline faces, so the twin carries the design box and the
+/// part is compared with the twin through its points and faces.
 #[test]
 fn the_loft_is_the_solid_its_step_twin_is() {
     let twin = cadmpeg_codec_step::StepCodec::default()
