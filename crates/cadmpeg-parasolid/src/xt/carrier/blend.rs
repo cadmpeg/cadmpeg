@@ -1922,6 +1922,15 @@ fn section_contact_direction_with_index_and_budget(
     if let Some(point) = spine_lane {
         return Ok(unit(point));
     }
+    if let Some(edge) = support_pair_edge_with_index(index, query.support) {
+        return Ok(support_pair_edge_contact_with_index_and_budget(
+            index,
+            query,
+            edge,
+            geometry_budget,
+        )?
+        .and_then(unit));
+    }
     if let Some(direction) = surface_contact_direction_with_index_and_budget(
         index,
         query.support,
@@ -1949,6 +1958,79 @@ fn section_contact_direction_with_index_and_budget(
     Ok(
         exact_ball_contact_with_index_and_budget(index, query, seed, geometry_budget)?
             .and_then(unit),
+    )
+}
+
+/// The common edge of the support pair `surface`: the spine of a circular
+/// `BLEND_SURF` with zero radius (`parasolid.md` §6.5).
+fn support_pair_edge_with_index<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+) -> Option<&'a CurveId> {
+    let procedural =
+        index.procedural_surface_for_surface(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let ProceduralSurfaceDefinition::Blend(payload) = procedural.definition() else {
+        return None;
+    };
+    match (
+        payload.supports(),
+        payload.spine(),
+        payload.radius(),
+        payload.cross_section(),
+    ) {
+        (
+            [Some(_), Some(_)],
+            Some(spine),
+            BlendRadiusLaw::Constant { signed_radius },
+            BlendCrossSection::Circular,
+        ) if signed_radius.get() == 0.0 => Some(spine),
+        _ => None,
+    }
+}
+
+/// The cache fit tolerance of the intersection chart that carries `curve`,
+/// zero for an exact curve.
+fn curve_fit_tolerance_with_index(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+) -> f64 {
+    index
+        .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
+        .and_then(|procedurals| procedurals.first().copied())
+        .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance)
+        .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+}
+
+/// The contact of a rolling ball on the common edge `edge` of a support pair:
+/// the point of the edge nearest the ball centre, where the centre is at the
+/// ball radius from it within the linear tolerance and the fit tolerances of
+/// the edge and the ball's spine.
+fn support_pair_edge_contact_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    query: &BallContactQuery<'_>,
+    edge: &CurveId,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(parameter) = closest_spine_parameter_with_index_and_budget(
+        index,
+        edge,
+        query.center,
+        None,
+        geometry_budget,
+    ) else {
+        return Ok(None);
+    };
+    let Some(point) =
+        model_curve_point_with_index_and_budget(index, edge, parameter, geometry_budget)?
+    else {
+        return Ok(None);
+    };
+    let tolerance = index.ir().tolerances.linear.get()
+        + curve_fit_tolerance_with_index(index, edge)
+        + curve_fit_tolerance_with_index(index, query.spine);
+    Ok(
+        ((Point3::distance(point, query.center) - query.radius).abs() <= tolerance)
+            .then_some(point),
     )
 }
 

@@ -1403,6 +1403,7 @@ convex edge along that curve. A rolling ball on a pair touches that material
 from outside. The ball touches one surface where its contact on that surface
 lies on the material side of the other surface. Elsewhere the ball touches
 the common edge, and its centre is at the ball radius from the edge. The
+contact on the edge is the point of the pair's spine nearest the centre. The
 material side of each surface is the side opposite the spine over the blend
 face. The spine chart of a pair can continue past its blend face and cross a
 surface there. One blend face can touch either surface, and the edge along its

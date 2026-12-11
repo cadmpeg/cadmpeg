@@ -212,3 +212,111 @@ fn every_lane_of_a_blend_takes_its_settled_rail_order() {
         assert!(unevaluated.take_blend_section_orders_assumed().is_empty());
     });
 }
+
+/// A blend of radius 2 on the centre line x = y = 2 along +z between the
+/// plane x = 0 (first support) and the support pair of the planes y = 0 and
+/// x = 2, whose common edge is the line x = 2, y = 0.
+fn blend_on_a_support_pair() -> CadIr {
+    let mut ir = CadIr::empty();
+    let plane = |name: &str, origin: Point3, normal: Vector3| Surface {
+        id: id!(SurfaceId, name),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, normal, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        )),
+        source_object: None,
+    };
+    ir.geometry.surfaces.extend([
+        plane(
+            "first-plane",
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
+        plane(
+            "floor",
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        ),
+        plane(
+            "wall",
+            Point3::new(RADIUS, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
+    ]);
+    let line = |name: &str, origin: Point3| Curve {
+        parameter_range: None,
+        id: id!(CurveId, name),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(origin, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        )),
+        source_object: None,
+    };
+    ir.geometry.curves.extend([
+        line("spine", Point3::new(RADIUS, RADIUS, 0.0)),
+        line("edge", Point3::new(RADIUS, 0.0, 0.0)),
+    ]);
+    let blend = |name: &str, supports: [&str; 2], spine: &str, radius: f64| {
+        let construction = id!(ProceduralSurfaceId, format!("{name}-construction"));
+        (
+            Surface {
+                id: id!(SurfaceId, name),
+                geometry: SurfaceGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+                source_object: None,
+            },
+            ProceduralSurface::new(
+                construction,
+                ProceduralSurfaceDefinition::Blend(
+                    BlendSurfacePayload::try_new(
+                        supports.map(|support| {
+                            Some(BlendSupport {
+                                surface: id!(SurfaceId, support),
+                                reversed: false,
+                            })
+                        }),
+                        Some(id!(CurveId, spine)),
+                        BlendRadiusLaw::constant(radius).unwrap(),
+                        BlendCrossSection::Circular,
+                        CacheContract::from_form(None),
+                    )
+                    .unwrap(),
+                ),
+                None,
+            ),
+        )
+    };
+    for (surface, procedural) in [
+        blend("pair", ["floor", "wall"], "edge", 0.0),
+        blend("blend", ["first-plane", "pair"], "spine", RADIUS),
+    ] {
+        ir.geometry.surfaces.push(surface);
+        ir.geometry.procedural_surfaces.push(procedural);
+    }
+    ir
+}
+
+#[test]
+fn a_ball_on_a_support_pair_touches_its_common_edge() {
+    crate::test_support::with_decode_context(|ctx| {
+        // From the ball centre, the contact on x = 0 lies along -x and the
+        // contact on the edge along -y; (-x) × (-y) = +z, so on a spine along
+        // +z the s = 0 rail is on the pair, and the rail on x = 0 is at s = 1.
+        let ir = blend_on_a_support_pair();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        let boundary = super::super::blend_support_section_boundary_with_index_and_budget(
+            &index,
+            &id!(SurfaceId, "blend"),
+            0,
+            1.0,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(boundary, 1.0);
+        assert!(budget.take_blend_section_orders_assumed().is_empty());
+    });
+}
