@@ -85,13 +85,13 @@ use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
-use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// Distance within which a stored point lies on a plane,
 /// in millimetres per millimetre of the larger coordinate.

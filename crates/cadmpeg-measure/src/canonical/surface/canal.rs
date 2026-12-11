@@ -26,7 +26,7 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};
 use crate::reason::UnavailableReason;
 use crate::tolerance::{
-    CANAL_CENTRE_RELATIVE_RESOLUTION, CANAL_DIFFERENCE_RELATIVE_STEP,
+    CANAL_CENTRE_RELATIVE_RESOLUTION, CANAL_DIFFERENCE_RELATIVE_STEP, CANAL_PLANE_TURN_RELATIVE,
     INVERSION_PARAMETER_RESOLUTION,
 };
 
@@ -345,6 +345,29 @@ fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
     )
 }
 
+/// The rows of a 3×3 matrix.
+type Rows = [Vector3; 3];
+
+/// The gradient in the ball centre `C` of `(C − A)·T`, for the section axis
+/// `T = N·scale` with `N = g0 × g1` and `|T| = 1`, at `offset = C − A`. The
+/// term in `dT/dC` reads the distance Hessians `hessians`; it is of the
+/// order of the offset across `T` over `|N|`, which does not vanish where
+/// the contact directions turn parallel.
+fn plane_row(
+    offset: Vector3,
+    axis: Vector3,
+    scale: f64,
+    [g0, g1]: [Vector3; 2],
+    hessians: &[Rows; 2],
+) -> Vector3 {
+    let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(scale);
+    combine(&[
+        (1.0, axis),
+        (1.0, apply(&hessians[0], g1.cross(lever))),
+        (1.0, apply(&hessians[1], lever.cross(g0))),
+    ])
+}
+
 /// `result` with a failure that only states no value taken as no value.
 fn unless_skipped<T>(result: Measure<Option<T>>) -> Measure<Option<T>> {
     match result {
@@ -494,7 +517,8 @@ impl<'ir> CanalChart<'ir> {
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, partials)) = refine(&chart, eval, x, start, |uv| uv, resolution)?
+                let Some((uv, partials)) =
+                    refine(&chart, eval, x, start, |uv| uv, resolution, None)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -573,6 +597,12 @@ impl<'ir> CanalChart<'ir> {
         })
     }
 
+    /// The distance to which a ball centre near `point` is solved.
+    fn point_resolution(&self, point: Point3) -> f64 {
+        let magnitude = point.x.abs().max(point.y.abs()).max(point.z.abs());
+        CANAL_CENTRE_RELATIVE_RESOLUTION * (self.radius + magnitude)
+    }
+
     /// The section circle at `t`, with the support feet seeded by `seeds`.
     fn frame(&self, eval: &Eval<'_, '_>, t: f64, seeds: [Option<[f64; 2]>; 2]) -> Measure<Frame> {
         let spine = self.spine()?;
@@ -582,8 +612,7 @@ impl<'ir> CanalChart<'ir> {
             .unit()
             .ok_or_else(|| no_value("the blend spine has no tangent"))?;
         let r = self.radius;
-        let magnitude = anchor.x.abs().max(anchor.y.abs()).max(anchor.z.abs());
-        let resolution = CANAL_CENTRE_RELATIVE_RESOLUTION * (r + magnitude);
+        let resolution = self.point_resolution(anchor);
         let mut centre = anchor;
         let mut seeds = seeds;
         let mut converged = None;
@@ -620,9 +649,40 @@ impl<'ir> CanalChart<'ir> {
                 distances[1] - r,
                 centre.vector_from(anchor).dot(tangent),
             ];
-            let solved = residual.iter().all(|value| value.abs() <= resolution);
+            let length = contact_cross.norm();
+            let reach = centre.vector_from(anchor);
+            let across = combine(&[(1.0, reach), (-reach.dot(tangent), tangent)]).norm();
+            let turns = length > 0.0
+                && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
+            let hessians = if turns {
+                self.distance_hessians(eval, centre, feet.map(|foot| foot.seed))?
+            } else {
+                None
+            };
+            let row = match hessians {
+                Some((_, hessians)) => {
+                    let sign = if contact_cross.dot(tangent) < 0.0 {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    plane_row(reach, tangent, sign / length, gradients, &hessians)
+                }
+                None => tangent,
+            };
+            // The moves in the section plane that change one distance by one;
+            // the distances fix the centre along them to `resolution` only.
+            let det = tangent.dot(contact_cross);
+            let duals = [
+                gradients[1].cross(tangent).scale(1.0 / det),
+                tangent.cross(gradients[0]).scale(1.0 / det),
+            ];
+            let band = resolution * (1.0 + row.dot(duals[0]).abs() + row.dot(duals[1]).abs());
+            let solved = residual[0].abs() <= resolution
+                && residual[1].abs() <= resolution
+                && residual[2].abs() <= band;
             converged = solved.then_some((feet, centre));
-            let rows = [gradients[0], gradients[1], tangent];
+            let rows = [gradients[0], gradients[1], row];
             let step = solve3(rows, contact_cross, residual.map(|value| -value))
                 .ok_or_else(|| no_value("the ball centre is not determined"))?;
             let length = step.norm();
@@ -838,36 +898,16 @@ impl<'ir> CanalChart<'ir> {
     /// the support's second partials at the foot. `None` where a support
     /// has no exact second partials there or the equations are singular.
     fn exact_rates(&self, eval: &Eval<'_, '_>, t: f64, frame: &Frame) -> Measure<Option<Rates>> {
-        let zero = Vector3::new(0.0, 0.0, 0.0);
         let spine = self.spine()?;
         let (anchor, anchor_rate) = spine.point_and_tangent(eval, t)?;
-        let centre = frame.centre;
-        let mut normals = [zero; 2];
-        let mut hessians = [[zero; 3]; 2];
-        for index in 0..2 {
-            let Some(seed) = frame.seeds[index] else {
-                return Ok(None);
-            };
-            let Some((foot, follow)) = self.follow(eval, index, centre, seed)? else {
-                return Ok(None);
-            };
-            let away = centre.vector_from(foot);
-            let distance = away.norm();
-            if !distance.is_finite() || distance <= 0.0 {
-                return Ok(None);
-            }
-            let normal = away.scale(1.0 / distance);
-            let along = components(normal);
-            hessians[index] = std::array::from_fn(|row| {
-                combine(&[
-                    (1.0, axis_unit(row)),
-                    (-1.0, follow[row]),
-                    (-along[row], normal),
-                ])
-                .scale(1.0 / distance)
-            });
-            normals[index] = normal;
-        }
+        let [Some(first), Some(second)] = frame.seeds else {
+            return Ok(None);
+        };
+        let Some((normals, hessians)) =
+            self.distance_hessians(eval, frame.centre, [first, second])?
+        else {
+            return Ok(None);
+        };
         let [g0, g1] = normals;
         let cross = g0.cross(g1);
         let length = cross.norm();
@@ -876,19 +916,15 @@ impl<'ir> CanalChart<'ir> {
         }
         let axis = frame.axis;
         let sign = if cross.dot(axis) < 0.0 { -1.0 } else { 1.0 };
-        // `(C − A)·dT/dC·δ = lever·dN·δ` for `N = g0 × g1`, `T = sign·N/|N|`.
-        let offset = centre.vector_from(anchor);
-        let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(sign / length);
-        let plane_row = combine(&[
-            (1.0, axis),
-            (1.0, apply(&hessians[0], g1.cross(lever))),
-            (1.0, apply(&hessians[1], lever.cross(g0))),
-        ]);
-        let Some(centre_rate) = solve3(
-            [g0, g1, plane_row],
-            cross,
-            [0.0, 0.0, anchor_rate.dot(axis)],
-        ) else {
+        let row = plane_row(
+            frame.centre.vector_from(anchor),
+            axis,
+            sign / length,
+            normals,
+            &hessians,
+        );
+        let Some(centre_rate) = solve3([g0, g1, row], cross, [0.0, 0.0, anchor_rate.dot(axis)])
+        else {
             return Ok(None);
         };
         let turns = [
@@ -909,6 +945,44 @@ impl<'ir> CanalChart<'ir> {
             beta: (x * y_rate - y * x_rate) / (x * x + y * y),
         };
         Ok(rates.is_finite().then_some(rates))
+    }
+
+    /// The unit normals `g_i = (C − P_i)/d_i` of the distances to the
+    /// supports at the ball centre `centre`, from the foot points with
+    /// parameters `seeds`, and the Hessians `(I − dP_i/dC − g_i g_iᵀ)/d_i`
+    /// of the distances; `None` where a support has no exact second partials
+    /// there.
+    fn distance_hessians(
+        &self,
+        eval: &Eval<'_, '_>,
+        centre: Point3,
+        seeds: [[f64; 2]; 2],
+    ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
+        let zero = Vector3::new(0.0, 0.0, 0.0);
+        let mut normals = [zero; 2];
+        let mut hessians: [Rows; 2] = [[zero; 3]; 2];
+        for index in 0..2 {
+            let Some((foot, follow)) = self.follow(eval, index, centre, seeds[index])? else {
+                return Ok(None);
+            };
+            let away = centre.vector_from(foot);
+            let distance = away.norm();
+            if !distance.is_finite() || distance <= 0.0 {
+                return Ok(None);
+            }
+            let normal = away.scale(1.0 / distance);
+            let along = components(normal);
+            hessians[index] = std::array::from_fn(|row| {
+                combine(&[
+                    (1.0, axis_unit(row)),
+                    (-1.0, follow[row]),
+                    (-along[row], normal),
+                ])
+                .scale(1.0 / distance)
+            });
+            normals[index] = normal;
+        }
+        Ok(Some((normals, hessians)))
     }
 
     /// The foot point of support `index` with parameters `seed`, and the
@@ -991,8 +1065,9 @@ impl<'ir> CanalChart<'ir> {
             (None, None) => [t, s],
         };
         let resolution = Self::resolution(&spine);
+        let slack = Some(self.point_resolution(point));
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let found = refine(chart, eval, point, start, normalize, resolution)?;
+            let found = refine(chart, eval, point, start, normalize, resolution, slack)?;
             Ok(found.and_then(|(uv, partials)| {
                 (partials.point.distance(point) <= tolerance).then_some(uv)
             }))

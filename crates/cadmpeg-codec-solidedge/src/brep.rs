@@ -149,7 +149,7 @@ fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
                 .and_then(|index| nodes.get(&index));
             matches!((definition, key), (Some(definition), Some(key))
                 if definition.kind() == kind::ATTRIB_DEF
-                    && key.kind() == kind::KEY
+                    && key.kind() == kind::ATT_DEF_ID
                     && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
         })
         .flat_map(|attribute| attribute.pointer_list("fields").unwrap_or_default())

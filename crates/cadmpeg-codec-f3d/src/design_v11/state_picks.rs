@@ -79,7 +79,7 @@ pub(crate) fn resolve(
     let Some(states) = ScopeStates::build(ir, scope_definition) else {
         return Ok(());
     };
-    let slots = OperandSlots::new(records);
+    let slots = OperandSlots::new(records, scope_histories);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
     let scopes_by_id: HashMap<&str, (&str, u32)> = records
@@ -292,7 +292,7 @@ struct OperandSlots<'a> {
 }
 
 impl<'a> OperandSlots<'a> {
-    fn new(records: &'a Records) -> Self {
+    fn new(records: &'a Records, scope_histories: &HashMap<String, String>) -> Self {
         let bodies = unique(
             records
                 .design_body_recipe_operands
@@ -321,6 +321,24 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+
+        for scope in &records.design_parameter_scopes {
+            let (Some(stream), Some(selection)) = (
+                native_stream(&scope.id),
+                scope
+                    .hole_construction()
+                    .and_then(|construction| construction.face_selection.as_ref()),
+            ) else {
+                continue;
+            };
+            if let Some((slot, assumed)) =
+                crate::history::input_states::hole_start_face(scope, scope_histories)
+            {
+                faces
+                    .entry((stream, scope.record_index, selection.record_index))
+                    .or_insert(Some((vec![slot], assumed)));
+            }
+        }
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();

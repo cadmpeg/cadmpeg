@@ -329,22 +329,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "sldprt_spline_curves"
-path = "fuzz_targets/sldprt_spline_curves.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "sldprt_spline_surfaces"
-path = "fuzz_targets/sldprt_spline_surfaces.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "sldprt_topology"
-path = "fuzz_targets/sldprt_topology.rs"
+name = "sldprt_xt_stream"
+path = "fuzz_targets/sldprt_xt_stream.rs"
 test = false
 doc = false
 bench = false
