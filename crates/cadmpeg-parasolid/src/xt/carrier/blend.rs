@@ -1114,6 +1114,15 @@ struct BlendBoundaryPointCacheEntry {
     cost: usize,
 }
 
+/// The settled rail order of one blend.
+#[derive(Clone, Copy)]
+enum SettledRailOrder {
+    /// The serialized ordinal of the `s = 0` support.
+    Read(usize),
+    /// No section at the stations evaluates, or two sections disagree.
+    Unread,
+}
+
 /// Bounded certificates for deterministic blend-geometry evaluations.
 ///
 /// Entries belong to one [`GeometryWorkBudget`] and are valid only while its
@@ -1128,9 +1137,8 @@ pub(super) struct BlendSurfaceFrameCache {
     /// Blends whose rail order was read by assumption. Clearing the
     /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
-    /// The settled rail order of each blend, `None` where it does not
-    /// evaluate.
-    settled_section_starts: BTreeMap<String, Option<usize>>,
+    /// The settled rail order of each blend.
+    settled_section_starts: BTreeMap<String, SettledRailOrder>,
 }
 
 impl Default for BlendSurfaceFrameCache {
@@ -1264,13 +1272,13 @@ impl BlendSurfaceFrameCache {
             .push_back((surface.as_str().to_owned(), start));
     }
 
-    fn settled_section_start(&self, surface: &SurfaceId) -> Option<Option<usize>> {
+    fn settled_section_start(&self, surface: &SurfaceId) -> Option<SettledRailOrder> {
         self.settled_section_starts.get(surface.as_str()).copied()
     }
 
-    fn settle_section_start(&mut self, surface: &SurfaceId, start: Option<usize>) {
+    fn settle_section_start(&mut self, surface: &SurfaceId, settled: SettledRailOrder) {
         self.settled_section_starts
-            .insert(surface.as_str().to_owned(), start);
+            .insert(surface.as_str().to_owned(), settled);
     }
 
     /// Take the blends whose rail order was read by assumption.
@@ -1715,13 +1723,17 @@ fn blend_section_start_with_index_and_budget(
         .borrow()
         .settled_section_start(surface);
     let settled = match settled {
-        Some(settled) => settled,
+        Some(SettledRailOrder::Read(start)) => Some(start),
+        Some(SettledRailOrder::Unread) => None,
         None => {
             let settled = settled_blend_rail_start(index, surface, depth + 1, geometry_budget.ctx)?;
             geometry_budget
                 .blend_frame_cache()
                 .borrow_mut()
-                .settle_section_start(surface, settled);
+                .settle_section_start(
+                    surface,
+                    settled.map_or(SettledRailOrder::Unread, SettledRailOrder::Read),
+                );
             settled
         }
     };
