@@ -29,7 +29,7 @@ impl<'a> PrimaryRecords<'a> {
     /// `record`, read by [`PrimaryRecords::read_at`], as a node of this
     /// sequence.
     #[must_use]
-    pub fn node<'r>(&'r self, record: &'r PrimaryRecord) -> Node<'r> {
+    pub(crate) fn node<'r>(&'r self, record: &'r PrimaryRecord) -> Node<'r> {
         Node {
             source: self.source,
             record,
@@ -67,6 +67,30 @@ impl<'a> PrimaryRecords<'a> {
 }
 
 impl<'r> Node<'r> {
+    #[cfg(any(test, feature = "test-support"))]
+    /// The encoded index of every transmitted pointer element, in field
+    /// order; the null index is `1`.
+    #[must_use]
+    pub(crate) fn pointer_targets(&self) -> Option<Vec<u32>> {
+        let mut out = Vec::new();
+        for (field, range) in self
+            .record
+            .definition
+            .fields
+            .iter()
+            .zip(&self.record.fields)
+        {
+            if field.data_type != DataType::Pointer {
+                continue;
+            }
+            let mut view = View::over_retained(self.source.get(range.clone())?);
+            while view.remaining() > 0 {
+                out.push(crate::pointer::read(&mut view).filter(|value| *value != 0)?);
+            }
+        }
+        Some(out)
+    }
+
     /// The node type.
     #[must_use]
     pub fn kind(&self) -> u16 {
@@ -116,7 +140,7 @@ impl<'r> Node<'r> {
     /// Whether each base field of the node's type has its base name,
     /// encoding, and position at the start of the node's fields.
     #[must_use]
-    pub fn has_base_layout(&self) -> bool {
+    pub(crate) fn has_base_layout(&self) -> bool {
         has_base_layout(self.version, self.record)
     }
 
@@ -158,10 +182,22 @@ impl<'r> Node<'r> {
         Some(View::over_retained(self.source.get(range)?))
     }
 
-    /// The nonzero encoded index a scalar pointer field names.
+    /// One encoded pointer value from `view`.
+    ///
+    /// Base 11000 reads a wire-zero cell as the null index `1`; the older bases
+    /// do not frame a zero cell at all.
+    fn encoded_pointer(&self, view: &mut View<'_>) -> Option<u32> {
+        match (crate::pointer::read(view)?, self.version) {
+            (0, BaseVersion::V11000) => Some(1),
+            (0, _) => None,
+            (value, _) => Some(value),
+        }
+    }
+
+    /// The encoded index a scalar pointer field names; the null index is `1`.
     #[must_use]
     pub fn pointer(&self, name: &str) -> Option<u32> {
-        crate::pointer::read(&mut self.scalar(name, DataType::Pointer)?).filter(|value| *value != 0)
+        self.encoded_pointer(&mut self.scalar(name, DataType::Pointer)?)
     }
 
     /// The encoded indices of the named scalar pointer fields, in order.
@@ -201,7 +237,7 @@ impl<'r> Node<'r> {
     /// The byte range of the named field when it is a transmitted variable
     /// field of `data_type`.
     #[must_use]
-    pub fn variable_range(&self, name: &str, data_type: DataType) -> Option<Range<usize>> {
+    pub(crate) fn variable_range(&self, name: &str, data_type: DataType) -> Option<Range<usize>> {
         let fields = &self.record.definition.fields;
         let index = fields
             .iter()
@@ -231,7 +267,7 @@ impl<'r> Node<'r> {
         let mut view = self.fixed::<N>(name, DataType::Pointer)?;
         let mut out = [0; N];
         for value in &mut out {
-            *value = crate::pointer::read(&mut view).filter(|value| *value != 0)?;
+            *value = self.encoded_pointer(&mut view)?;
         }
         Some(out)
     }
@@ -267,7 +303,7 @@ impl<'r> Node<'r> {
 
     /// The values of a fixed real array of `N` elements.
     #[must_use]
-    pub fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
+    pub(crate) fn real_array<const N: usize>(&self, name: &str) -> Option<[f64; N]> {
         let mut view = self.fixed::<N>(name, DataType::Real)?;
         let mut out = [0.0; N];
         for value in &mut out {
@@ -300,6 +336,21 @@ impl<'r> Node<'r> {
             .collect()
     }
 
+    /// The values of a variable vector field, each three reals.
+    #[must_use]
+    pub(crate) fn vectors(&self, name: &str) -> Option<Vec<[f64; 3]>> {
+        let (mut view, count) = self.variable(name, DataType::Vector)?;
+        (0..count)
+            .map(|_| {
+                let mut vector = [0.0; 3];
+                for value in &mut vector {
+                    *value = f64::from_bits(view.u64_be()?);
+                }
+                Some(vector)
+            })
+            .collect()
+    }
+
     /// The values of a variable character field.
     #[must_use]
     pub fn chars(&self, name: &str) -> Option<Vec<u8>> {
@@ -326,7 +377,7 @@ impl<'r> Node<'r> {
     pub fn pointer_list(&self, name: &str) -> Option<Vec<u32>> {
         let (mut view, count) = self.variable(name, DataType::Pointer)?;
         (0..count)
-            .map(|_| crate::pointer::read(&mut view).filter(|value| *value != 0))
+            .map(|_| self.encoded_pointer(&mut view))
             .collect()
     }
 
@@ -335,29 +386,6 @@ impl<'r> Node<'r> {
     pub fn shorts(&self, name: &str) -> Option<Vec<u16>> {
         let (mut view, count) = self.variable(name, DataType::Short)?;
         (0..count).map(|_| view.u16_be()).collect()
-    }
-
-    /// The encoded index of every transmitted pointer element, in field
-    /// order; the null index is `1`.
-    #[must_use]
-    pub fn pointer_targets(&self) -> Option<Vec<u32>> {
-        let mut out = Vec::new();
-        for (field, range) in self
-            .record
-            .definition
-            .fields
-            .iter()
-            .zip(&self.record.fields)
-        {
-            if field.data_type != DataType::Pointer {
-                continue;
-            }
-            let mut view = View::over_retained(self.source.get(range.clone())?);
-            while view.remaining() > 0 {
-                out.push(crate::pointer::read(&mut view).filter(|value| *value != 0)?);
-            }
-        }
-        Some(out)
     }
 
     /// The value of a scalar integer field.
@@ -389,6 +417,18 @@ impl<'r> Node<'r> {
     pub fn is_null(&self, name: &str) -> Option<bool> {
         let mut view = self.scalar(name, DataType::Real)?;
         Some(view.take(NULL_REAL.len())? == NULL_REAL)
+    }
+
+    /// Whether every component of a scalar vector field holds the null real.
+    #[must_use]
+    pub(crate) fn is_null_vector(&self, name: &str) -> Option<bool> {
+        let mut view = self.scalar(name, DataType::Vector)?;
+        for _ in 0..3 {
+            if view.take(NULL_REAL.len())? != NULL_REAL {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 
     /// The value of a scalar vector field.

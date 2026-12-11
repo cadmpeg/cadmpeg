@@ -2609,6 +2609,11 @@ fn decode_site(
         stream,
         solves,
     )?;
+    decoded.losses.extend(
+        site.assumed_schemas
+            .into_iter()
+            .map(topology::nodes::assumed_schema_loss),
+    );
     if !site.mesh_bodies.is_empty() {
         decoded.losses.push(crate::loss::SldprtLossCode::GeometryMeshBodyNotTransferred.note(
             format!(
@@ -2628,6 +2633,7 @@ struct SiteState {
     tables: topology::Tables,
     facts: entity::Facts,
     typed_facts: typed::Facts,
+    assumed_schemas: Vec<cadmpeg_parasolid::records::AssumedSchema>,
 }
 
 /// Read the streams of one site into one record state. `sequence` is the
@@ -2680,6 +2686,7 @@ fn scan_site(
     let mut deltas_typed = Vec::new();
     let mut deltas_blends = Vec::new();
     let mut mesh_bodies = HashSet::new();
+    let mut assumed_schemas = Vec::new();
     for (((payload, header), stream), deltas) in
         ordered.iter().zip(&entity_streams).zip(&deltas_records)
     {
@@ -2692,6 +2699,7 @@ fn scan_site(
             parsed = topology::nodes::sequence(payload);
             parsed.as_ref()
         };
+        assumed_schemas.extend(primary.and_then(PrimaryRecords::assumed_schema));
         if primary.is_some_and(|records| records.is_terminated() && records.records().is_empty())
             && empty_backward_partition(&entity_streams, &deltas_records)
         {
@@ -2947,6 +2955,7 @@ fn scan_site(
         tables,
         facts,
         typed_facts: evidence.typed,
+        assumed_schemas,
     })
 }
 

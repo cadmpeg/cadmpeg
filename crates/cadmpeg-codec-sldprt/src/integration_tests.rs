@@ -6,6 +6,7 @@ mod construction_order;
 mod scan;
 mod sheet_metal;
 
+mod assumed_schema;
 mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
