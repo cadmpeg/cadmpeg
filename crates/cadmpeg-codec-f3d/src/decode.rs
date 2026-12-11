@@ -26,7 +26,7 @@ use cadmpeg_core::container::ContainerRole;
 use crate::native::F3dNative;
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth, DecodeTrace, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -2996,10 +2996,15 @@ fn decode_scanned_document<'a>(
                 binding.asm_body_key,
             );
         }
-        for &candidate in &model_breps {
+        let mut speculated = speculate_breps(ctx, scan, &model_breps);
+        for (index, &candidate) in model_breps.iter().enumerate() {
             // A stream that fails to frame is reported even when another
             // selected stream decoded with no geometry.
-            let Some(mut part) = try_decode_brep(ctx, scan, candidate)? else {
+            let parts = match speculated.get_mut(index).and_then(Option::take) {
+                Some(Ok(task)) if ctx.accept_trace(&task.trace) => Ok(task.part),
+                _ => try_decode_brep(ctx, scan, candidate),
+            };
+            let Some(mut part) = parts? else {
                 let (cause, reason) = match candidate.kernel {
                     Some(crate::container::KernelFraming::Asm { .. }) => (
                         Cause::Unreadable,
@@ -4705,6 +4710,73 @@ fn source_has_history_records(scan: &ContainerScan<'_>) -> Result<bool, CodecErr
         }
     }
     Ok(false)
+}
+
+/// One B-rep stream decoded away from the session, with the operations the
+/// decode recorded.
+struct BrepTask {
+    /// The decoded stream, or `None` where its header or framing does not read.
+    part: Option<Brep>,
+    /// The operations the decode recorded, for the session to accept in stream
+    /// order.
+    trace: DecodeTrace,
+}
+
+/// Frame and decode the `breps` streams on the worker threads, each from the
+/// session's budget at the first stream, and record what it charges.
+///
+/// Streams are issued longest first, so that the streams that bound the phase
+/// start at once; each result is stored under its stream index.
+fn speculate_breps(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    breps: &[&BrepFacts],
+) -> Vec<Option<Result<BrepTask, CodecError>>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let workers = match breps.len() {
+        0 | 1 => 0,
+        count => cadmpeg_core::parallelism().clamp(1, count),
+    };
+    let slots = (0..breps.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect::<Vec<_>>();
+    if workers < 2 {
+        return slots
+            .into_iter()
+            .map(|slot| slot.into_inner().ok()?)
+            .collect();
+    }
+    let mut order = (0..breps.len()).collect::<Vec<_>>();
+    let sizes = breps
+        .iter()
+        .map(|brep| scan.entry_bytes(&brep.name).map_or(0, <[u8]>::len))
+        .collect::<Vec<_>>();
+    order.sort_by_key(|&index| std::cmp::Reverse(sizes[index]));
+    let checkpoint = ctx.checkpoint();
+    let next = AtomicUsize::new(0);
+    crate::scoped::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let Some(index) = order.get(next.fetch_add(1, Ordering::Relaxed)).copied() else {
+                    return;
+                };
+                let arena = cadmpeg_core::decode::DecodeArena::new();
+                let local = checkpoint.resume(&arena);
+                let result = try_decode_brep(&local, scan, breps[index]).map(|part| BrepTask {
+                    part,
+                    trace: local.take_trace(),
+                });
+                if let Ok(mut slot) = slots[index].lock() {
+                    *slot = Some(result);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.into_inner().unwrap_or(None))
+        .collect()
 }
 
 /// Frame and decode one Design-selected or explicit fallback BREP SAB stream.
