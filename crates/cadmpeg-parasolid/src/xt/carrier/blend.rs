@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// A service-policy decode context for the feature-gated host-facing helpers.
 ///
@@ -1128,6 +1128,9 @@ pub(super) struct BlendSurfaceFrameCache {
     /// Blends whose rail order was read by assumption. Clearing the
     /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
+    /// The settled rail order of each blend, `None` where it does not
+    /// evaluate.
+    settled_section_starts: BTreeMap<String, Option<usize>>,
 }
 
 impl Default for BlendSurfaceFrameCache {
@@ -1137,6 +1140,7 @@ impl Default for BlendSurfaceFrameCache {
             boundary_points: VecDeque::with_capacity(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
             section_starts: VecDeque::with_capacity(MAX_BLEND_SECTION_START_CACHE_ENTRIES),
             section_orders_assumed: BTreeSet::new(),
+            settled_section_starts: BTreeMap::new(),
         }
     }
 }
@@ -1260,6 +1264,15 @@ impl BlendSurfaceFrameCache {
             .push_back((surface.as_str().to_owned(), start));
     }
 
+    fn settled_section_start(&self, surface: &SurfaceId) -> Option<Option<usize>> {
+        self.settled_section_starts.get(surface.as_str()).copied()
+    }
+
+    fn settle_section_start(&mut self, surface: &SurfaceId, start: Option<usize>) {
+        self.settled_section_starts
+            .insert(surface.as_str().to_owned(), start);
+    }
+
     /// Take the blends whose rail order was read by assumption.
     pub(super) fn take_section_orders_assumed(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.section_orders_assumed)
@@ -1274,6 +1287,7 @@ impl BlendSurfaceFrameCache {
         self.entries.clear();
         self.boundary_points.clear();
         self.section_starts.clear();
+        self.settled_section_starts.clear();
     }
 }
 
@@ -1670,9 +1684,11 @@ fn blend_surface_frame_with_index_and_budget_and_options(
 
 /// The serialized ordinal of the support whose contact is the `s = 0` rail
 /// at spine parameter `u`. Where a contact does not evaluate at `u`, the
-/// blend keeps the rail order of its last evaluated section. A blend with no
-/// evaluated section takes the rail on its first serialized support, and the
-/// cache records that assumption.
+/// blend takes its settled rail order ([`settled_blend_rail_start`]), else
+/// the rail order of its last evaluated section, so that every lane of one
+/// blend takes one rail order. A blend with no evaluated section takes the
+/// rail on its first serialized support, and the cache records that
+/// assumption.
 fn blend_section_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1694,13 +1710,30 @@ fn blend_section_start_with_index_and_budget(
             return Ok(start);
         }
     }
+    let settled = geometry_budget
+        .blend_frame_cache()
+        .borrow()
+        .settled_section_start(surface);
+    let settled = match settled {
+        Some(settled) => settled,
+        None => {
+            let settled = settled_blend_rail_start(index, surface, depth + 1, geometry_budget.ctx)?;
+            geometry_budget
+                .blend_frame_cache()
+                .borrow_mut()
+                .settle_section_start(surface, settled);
+            settled
+        }
+    };
     let mut cache = geometry_budget.blend_frame_cache().borrow_mut();
-    Ok(cache.section_start(surface).unwrap_or_else(|| {
-        cache
-            .section_orders_assumed
-            .insert(surface.as_str().to_owned());
-        0
-    }))
+    Ok(settled
+        .or_else(|| cache.section_start(surface))
+        .unwrap_or_else(|| {
+            cache
+                .section_orders_assumed
+                .insert(surface.as_str().to_owned());
+            0
+        }))
 }
 
 /// The section boundary `s` of the rail on the support with serialized
@@ -5016,6 +5049,7 @@ fn blend_rail_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     stations: &[f64],
+    depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
     let mut rail_start = None;
@@ -5027,7 +5061,7 @@ fn blend_rail_start_with_index_and_budget(
                 index,
                 surface,
                 *station,
-                0,
+                depth,
                 allow_offset_contact,
                 &mut contact_seeds,
                 geometry_budget,
@@ -5045,6 +5079,94 @@ fn blend_rail_start_with_index_and_budget(
         rail_start = Some(found);
     }
     Ok(rail_start)
+}
+
+/// The rail order of the blend `surface` on `spine`, read at the spine
+/// parameters nearest at most [`RAIL_ORDER_STATIONS`] of `points` under a
+/// work slice of its own: the serialized ordinal of its `s = 0` support, or
+/// `None` when no section there evaluates or two sections disagree.
+fn blend_rail_start_at_points(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    spine: &CurveId,
+    points: &[Point3],
+    depth: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
+    let geometry_budget =
+        GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+    let stride = points.len().div_ceil(RAIL_ORDER_STATIONS).max(1);
+    let mut stations = Vec::new();
+    for point in points.iter().step_by(stride) {
+        if let Some(station) = closest_spine_parameter_with_index_and_budget(
+            index,
+            spine,
+            *point,
+            None,
+            &geometry_budget,
+        ) {
+            stations.push(station);
+        }
+    }
+    blend_rail_start_with_index_and_budget(index, surface, &stations, depth, &geometry_budget)
+}
+
+/// The rail order that every section of the blend `surface` takes where it
+/// does not evaluate: its rail order at the vertices of its faces
+/// ([`blend_rail_start_at_points`]).
+fn settled_blend_rail_start(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    depth: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(CircularBlendDefinition { spine, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let ir = index.ir();
+    let faces: BTreeSet<&cadmpeg_ir::ids::FaceId> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| face.surface == *surface)
+        .map(|face| &face.id)
+        .collect();
+    if faces.is_empty() {
+        return Ok(None);
+    }
+    let loops: BTreeSet<&cadmpeg_ir::ids::LoopId> = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|loop_| faces.contains(&loop_.face))
+        .map(|loop_| &loop_.id)
+        .collect();
+    let mut points = Vec::new();
+    for coedge in &ir.geometry.coedges {
+        if !loops.contains(&coedge.owner_loop) {
+            continue;
+        }
+        let Some(edge) = index.edges(coedge.edge.as_str(), cadmpeg_ir::index::StandardIndex) else {
+            continue;
+        };
+        for vertex in [edge.start(), edge.end()].into_iter().flatten() {
+            let Some(point) = index
+                .vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)
+                .and_then(|vertex| {
+                    index.points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
+                })
+                .map(|point| point.position().get())
+            else {
+                continue;
+            };
+            if !points.contains(&point) {
+                points.push(point);
+            }
+        }
+    }
+    blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
 }
 
 /// State each constant-radius circular blend that no solved cache carries
@@ -5132,30 +5254,7 @@ pub fn state_blend_supports_in_rail_order(
             let Some(points) = surface_points.get(&surface.id) else {
                 continue;
             };
-            let geometry_budget = GeometryWorkBudget::from_context(
-                ctx,
-                super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
-            );
-            let stride = points.len().div_ceil(RAIL_ORDER_STATIONS).max(1);
-            let mut stations = Vec::new();
-            for point in points.iter().step_by(stride) {
-                if let Some(station) = closest_spine_parameter_with_index_and_budget(
-                    &index,
-                    spine,
-                    *point,
-                    None,
-                    &geometry_budget,
-                ) {
-                    stations.push(station);
-                }
-            }
-            if blend_rail_start_with_index_and_budget(
-                &index,
-                &surface.id,
-                &stations,
-                &geometry_budget,
-            )? == Some(1)
-            {
+            if blend_rail_start_at_points(&index, &surface.id, spine, points, 0, ctx)? == Some(1) {
                 reordered.insert(procedural.id.clone());
             }
         }

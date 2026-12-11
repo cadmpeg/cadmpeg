@@ -187,3 +187,28 @@ fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
         assert_eq!(blend(&ir), &before);
     });
 }
+
+#[test]
+fn every_lane_of_a_blend_takes_its_settled_rail_order() {
+    crate::test_support::with_decode_context(|ctx| {
+        // The s = 0 rail is on the second support, so the first support's
+        // rail is at s = 1.
+        let ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let surface = id!(SurfaceId, "blend");
+        let boundary = |budget: &super::super::GeometryWorkBudget<'_>| {
+            super::super::blend_support_section_boundary_with_index_and_budget(
+                &index, &surface, 0, 1.0, budget,
+            )
+            .unwrap()
+        };
+        let unevaluated = super::super::GeometryWorkBudget::from_context(ctx, 0);
+        let evaluated = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        assert_eq!(boundary(&unevaluated), 1.0);
+        assert_eq!(boundary(&evaluated), 1.0);
+        assert!(unevaluated.take_blend_section_orders_assumed().is_empty());
+    });
+}
