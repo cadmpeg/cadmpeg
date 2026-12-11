@@ -69,13 +69,13 @@ fn a_negative_zero_component_is_a_zero_component() {
 }
 
 #[test]
-fn disagreeing_copies_state_no_axis() {
+fn different_recognised_pairs_assume_the_first_axis() {
     let bytes = stream(0, Z_UP_PAIR, Y_UP_PAIR);
     assert!(matches!(
         read_stream(&bytes),
-        Some(UpAxisRead::Unrecognized {
-            copies_agree: false,
-            ..
+        Some(UpAxisRead::Assumed {
+            axis: UpAxis::Z,
+            copy: 1
         })
     ));
 }
@@ -133,11 +133,11 @@ fn apply_sets_the_axis_or_charges_a_loss() {
     let mut axis = None;
     let bytes = stream(0, Z_UP_PAIR, Y_UP_PAIR);
     apply(read_stream(&bytes).unwrap(), &mut axis, &mut losses);
-    assert_eq!(axis, None);
+    assert_eq!(axis, Some(UpAxis::Z));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
-        crate::loss::F3dLossCode::SettingsUpAxisUnrecognized.kind()
+        crate::loss::F3dLossCode::SettingsUpAxisCopyAssumed.kind()
     );
 }
 
@@ -335,10 +335,9 @@ fn the_long_run_form_has_the_offsets_of_its_layout_record() {
     second[long_form::FRONT_B + 8..long_form::FRONT_B + 16].copy_from_slice(&0.5f64.to_le_bytes());
     assert_eq!(
         read_stream(&second),
-        Some(UpAxisRead::Unrecognized {
-            front: Y_UP_PAIR.0,
-            up: Y_UP_PAIR.1,
-            copies_agree: false,
+        Some(UpAxisRead::Assumed {
+            axis: UpAxis::Y,
+            copy: 1
         })
     );
 }
@@ -387,10 +386,9 @@ fn the_pairs_move_with_the_reference_widths() {
         .copy_from_slice(&0.5f64.to_le_bytes());
     assert_eq!(
         read_stream(&first),
-        Some(UpAxisRead::Unrecognized {
-            front: Y_UP_PAIR.0,
-            up: [0.0, 0.5, 0.0],
-            copies_agree: false,
+        Some(UpAxisRead::Assumed {
+            axis: UpAxis::Y,
+            copy: 2
         })
     );
     let mut second = bytes;
@@ -398,10 +396,9 @@ fn the_pairs_move_with_the_reference_widths() {
         .copy_from_slice(&0.5f64.to_le_bytes());
     assert_eq!(
         read_stream(&second),
-        Some(UpAxisRead::Unrecognized {
-            front: Y_UP_PAIR.0,
-            up: Y_UP_PAIR.1,
-            copies_agree: false,
+        Some(UpAxisRead::Assumed {
+            axis: UpAxis::Y,
+            copy: 1
         })
     );
 }
@@ -428,6 +425,30 @@ fn an_unstored_form_is_unreadable() {
             read_stream(&scale),
             Some(UpAxisRead::RecordUnreadable),
             "scale value {value}"
+        );
+    }
+}
+
+#[test]
+fn one_recognised_pair_supplies_the_axis_and_charges_an_assumption() {
+    let zero = ([0.0; 3], [0.0; 3]);
+    for (first, second, copy) in [(Y_UP_PAIR, zero, 1), (zero, Y_UP_PAIR, 2)] {
+        let read = read_stream(&stream(0, first, second)).unwrap();
+        assert_eq!(
+            read,
+            UpAxisRead::Assumed {
+                axis: UpAxis::Y,
+                copy
+            }
+        );
+        let mut axis = None;
+        let mut losses = Vec::new();
+        apply(read, &mut axis, &mut losses);
+        assert_eq!(axis, Some(UpAxis::Y));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::SettingsUpAxisCopyAssumed.kind()
         );
     }
 }
