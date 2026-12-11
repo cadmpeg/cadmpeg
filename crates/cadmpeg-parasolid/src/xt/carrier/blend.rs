@@ -1,0 +1,5006 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Blend-surface evaluation, spine inversion, and closest-pcurve search.
+
+use super::geometry_work::GeometryWorkBudget;
+#[cfg(any(test, feature = "test-support"))]
+use super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK;
+use super::nurbs_fit::fit_nurbs_surface_parameter;
+use super::offset::offset_surface_parameters_with_tolerance_with_index_and_budget;
+use super::offset::{
+    coarse_model_surface_parameters, parameter_derivative_step,
+    refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
+};
+use super::support_uv::parameterization_equivalent_surfaces_with_index;
+#[cfg(any(test, feature = "test-support"))]
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::model_surface_partials_by_id;
+use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::eval::pcurve_tangent;
+use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::nurbs::bezier::{
+    homogeneous_spans, positive_controls, HomogeneousBezierSpan,
+};
+use cadmpeg_ir::geometry::{
+    blends::BlendCrossSection, blends::BlendRadiusLaw, nurbs::NurbsCurve, pcurve::PcurveGeometry,
+    procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::math::solve::least_squares_step;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::FiniteVector3;
+use std::collections::{BTreeSet, VecDeque};
+
+/// A service-policy decode context for the feature-gated host-facing helpers.
+///
+/// The shared crate has no `cadmpeg-test-support` dependency, so the helpers
+/// that retained host tests call build the same context here.
+#[cfg(any(test, feature = "test-support"))]
+fn service_decode_context() -> cadmpeg_core::decode::DecodeContext<'static> {
+    let arena = Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
+    cadmpeg_core::decode::DecodeContext::new(
+        arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        cadmpeg_core::decode::DecodeDepth::Design,
+    )
+}
+
+const EPS_BLEND_EXACT_GEOMETRY: f64 = 1.0e-12;
+
+const BLEND_SECTION_CANONICAL_DOMAIN: [f64; 2] = [0.0, 1.0];
+// A source intersection chart can continue across either finite blend rail.
+// Admit one additional section on each side, then require point reproduction
+// before transferring the continuation back into the chart.
+const BLEND_SECTION_SOURCE_CONTINUATION_DOMAIN: [f64; 2] = [-1.0, 2.0];
+const BLEND_SECTION_BOUNDARY_EPSILON: f64 = EPS_BLEND_EXACT_GEOMETRY;
+const BLEND_INVERSE_MIN_SWEEP: f64 = EPS_BLEND_EXACT_GEOMETRY;
+
+#[derive(Clone, Copy)]
+enum BlendSectionDomain {
+    Canonical,
+    SourceContinuation,
+}
+
+impl BlendSectionDomain {
+    fn bounds(self) -> [f64; 2] {
+        match self {
+            Self::Canonical => BLEND_SECTION_CANONICAL_DOMAIN,
+            Self::SourceContinuation => BLEND_SECTION_SOURCE_CONTINUATION_DOMAIN,
+        }
+    }
+
+    fn contains(self, parameter: f64) -> bool {
+        let [lower, upper] = self.bounds();
+        (lower..=upper).contains(&parameter)
+    }
+
+    fn clamp_near_boundary(self, parameter: f64) -> Option<f64> {
+        let [lower, upper] = self.bounds();
+        (lower - BLEND_SECTION_BOUNDARY_EPSILON..=upper + BLEND_SECTION_BOUNDARY_EPSILON)
+            .contains(&parameter)
+            .then(|| parameter.clamp(lower, upper))
+    }
+}
+
+pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    // A non-finite point is returned as the evaluation reached it; only an
+    // evaluation with no value falls back to the blend construction.
+    match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+        .within_work_slice(geometry_budget, |admission| {
+            model_surface_point_by_id(admission, index, surface, u, v)
+        }) {
+        Ok(point) => Ok(Some(point.get())),
+        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
+        Err(EvaluationFailure::WorkExhausted) => Ok(None),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
+        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
+            index,
+            surface,
+            u,
+            v,
+            depth + 1,
+            geometry_budget,
+        ),
+    }
+}
+
+/// Evaluate the model-space point of one surface carrier at a parameter pair.
+pub(crate) fn decoded_surface_point_with_geometry_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    geometry: &SurfaceGeometry,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    // A non-finite point is returned as the evaluation reached it; only an
+    // evaluation with no value falls back to the next route.
+    let evaluated =
+        match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
+            }) {
+            Err(EvaluationFailure::NoValue) => {
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                    .within_work_slice(geometry_budget, |admission| {
+                        model_surface_point_by_id(admission, index, surface, u, v)
+                    })
+            }
+            direct => direct,
+        };
+    match evaluated {
+        Ok(point) => Ok(Some(point.get())),
+        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
+        Err(EvaluationFailure::WorkExhausted) => Ok(None),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
+        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
+            index,
+            surface,
+            u,
+            v,
+            depth + 1,
+            geometry_budget,
+        ),
+    }
+}
+
+/// Invert blend-surface parameters with a service decode context.
+#[cfg(test)]
+pub(crate) fn blend_surface_parameters(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    blend_surface_parameters_inner(
+        &index,
+        surface,
+        &BlendSurfaceFit {
+            point,
+            seed,
+            fit_tolerance: None,
+            grid: BlendParameterGrid::Build,
+            section_domain: BlendSectionDomain::Canonical,
+            depth: 0,
+        },
+        &geometry_budget,
+    )
+}
+
+/// Invert one blend-surface parameter with a service decode context.
+#[cfg(test)]
+pub(crate) fn blend_surface_parameters_for_fit(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: f64,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    blend_surface_parameters_for_fit_with_grid(
+        ctx,
+        &index,
+        surface,
+        point,
+        seed,
+        fit_tolerance,
+        BlendParameterGrid::Build,
+    )
+}
+
+/// The blend-section parameter grid a caller supplies to one fit.
+#[derive(Clone, Copy)]
+pub(crate) enum BlendParameterGrid<'a> {
+    /// Build the grid from the surface domain.
+    #[cfg(test)]
+    Build,
+    /// Search without a stored grid.
+    Disabled,
+    /// Use the caller's grid samples.
+    Provided(&'a [(Point2, Point3)]),
+}
+
+#[cfg(test)]
+fn blend_surface_parameters_for_fit_with_grid(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: f64,
+    grid: BlendParameterGrid<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    blend_surface_parameters_for_fit_with_grid_and_budget(
+        index,
+        surface,
+        point,
+        seed,
+        fit_tolerance,
+        grid,
+        &geometry_budget,
+    )
+}
+
+pub(super) fn blend_surface_parameters_for_fit_with_grid_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: f64,
+    grid: BlendParameterGrid<'_>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    blend_surface_parameters_for_fit_with_section_domain_and_budget(
+        index,
+        surface,
+        &BlendSectionFit {
+            point,
+            seed,
+            fit_tolerance,
+            grid,
+            section_domain: BlendSectionDomain::Canonical,
+        },
+        geometry_budget,
+    )
+}
+
+/// Invert one blend-surface parameter, admitting the source continuation domain.
+pub(crate) fn blend_surface_parameters_for_fit_with_source_continuation_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: f64,
+    grid: BlendParameterGrid<'_>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    blend_surface_parameters_for_fit_with_section_domain_and_budget(
+        index,
+        surface,
+        &BlendSectionFit {
+            point,
+            seed,
+            fit_tolerance,
+            grid,
+            section_domain: BlendSectionDomain::SourceContinuation,
+        },
+        geometry_budget,
+    )
+}
+
+// The explicit search inputs keep canonical and source-continuation policies
+// visible at every recursive boundary instead of hiding them in mutable state.
+
+struct BlendSectionFit<'inputs> {
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: f64,
+    grid: BlendParameterGrid<'inputs>,
+    section_domain: BlendSectionDomain,
+}
+
+fn blend_surface_parameters_for_fit_with_section_domain_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    inputs: &BlendSectionFit<'_>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let &BlendSectionFit {
+        point,
+        seed,
+        fit_tolerance,
+        grid,
+        section_domain,
+    } = inputs;
+
+    blend_surface_parameters_inner(
+        index,
+        surface,
+        &BlendSurfaceFit {
+            point,
+            seed,
+            fit_tolerance: Some(fit_tolerance),
+            grid,
+            section_domain,
+            depth: 0,
+        },
+        geometry_budget,
+    )
+}
+
+// The search state is explicit so every recursive evaluation shares the
+// caller's model-wide work slice.
+
+struct BlendSurfaceFit<'inputs> {
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: Option<f64>,
+    grid: BlendParameterGrid<'inputs>,
+    section_domain: BlendSectionDomain,
+    depth: usize,
+}
+
+fn blend_surface_parameters_inner(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    blend_surface_fit: &BlendSurfaceFit<'_>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let &BlendSurfaceFit {
+        point,
+        seed,
+        fit_tolerance,
+        grid,
+        section_domain,
+        depth,
+    } = blend_surface_fit;
+
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition { spine, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    if let (Some(seed), Some(fit_tolerance)) = (seed, fit_tolerance) {
+        let seed_u_is_valid = index
+            .curves(spine.as_str(), cadmpeg_ir::index::StandardIndex)
+            .and_then(|curve| match curve.geometry.solved() {
+                Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                    let degree = usize::try_from(nurbs.degree()).ok()?;
+                    let count = nurbs.pole_rows().count();
+                    let lower = *nurbs.knots().get(degree)?;
+                    let upper = *nurbs.knots().get(count)?;
+                    Some(
+                        lower.is_finite()
+                            && upper.is_finite()
+                            && lower < upper
+                            && seed.u >= lower
+                            && seed.u <= upper,
+                    )
+                }
+                _ => Some(seed.u.is_finite()),
+            })
+            .unwrap_or(false);
+        if seed_u_is_valid
+            && section_domain.contains(seed.v)
+            && blend_surface_point_inner_with_index_and_budget(
+                index,
+                surface,
+                seed.u,
+                seed.v,
+                depth + 1,
+                geometry_budget,
+            )?
+            .is_some_and(|candidate| Point3::distance(candidate, point) <= fit_tolerance)
+        {
+            return Ok(Some(seed));
+        }
+        if let Some(parameters) = refine_blend_surface_parameters_with_section_domain_and_budget(
+            index,
+            surface,
+            point,
+            seed,
+            depth + 1,
+            section_domain,
+            geometry_budget,
+        )? {
+            if section_domain.contains(parameters.v)
+                && blend_surface_point_inner_with_index_and_budget(
+                    index,
+                    surface,
+                    parameters.u,
+                    parameters.v,
+                    depth + 1,
+                    geometry_budget,
+                )?
+                .is_some_and(|candidate| Point3::distance(candidate, point) <= fit_tolerance)
+            {
+                return Ok(Some(parameters));
+            }
+        }
+    }
+    let angular_spine = closest_spine_parameter_with_index_and_budget(
+        index,
+        spine,
+        point,
+        seed.map(|seed| seed.u),
+        geometry_budget,
+    );
+    let angular = if let Some(u) = angular_spine {
+        if let Some((center, tangent, first, second, _)) =
+            blend_surface_frame_with_index_and_budget(
+                index,
+                surface,
+                u,
+                depth + 1,
+                geometry_budget,
+            )?
+        {
+            if let Some(radial) = FiniteVector3::new(Vector3::new(
+                point.x - center.x,
+                point.y - center.y,
+                point.z - center.z,
+            ))
+            .and_then(FiniteVector3::unit_nonzero)
+            {
+                let alpha = signed_angle(first, second, tangent);
+                if alpha.is_finite() && alpha.abs() > EPS_BLEND_EXACT_GEOMETRY {
+                    let theta = signed_angle(first, radial, tangent);
+                    let mut candidates = [None; 5];
+                    for (slot, turn) in (-2..=2).enumerate() {
+                        let raw_v = (theta + f64::from(turn) * std::f64::consts::TAU) / alpha;
+                        let Some(v) = section_domain.clamp_near_boundary(raw_v) else {
+                            continue;
+                        };
+                        let Some(candidate) = blend_surface_point_inner_with_index_and_budget(
+                            index,
+                            surface,
+                            u,
+                            v,
+                            depth + 1,
+                            geometry_budget,
+                        )?
+                        else {
+                            continue;
+                        };
+                        let branch_distance = seed.map_or(v.abs(), |seed| (v - seed.v).abs());
+                        candidates[slot] = Some((
+                            Point2::new(u, v),
+                            Point3::distance(candidate, point),
+                            branch_distance,
+                        ));
+                    }
+                    candidates
+                        .into_iter()
+                        .flatten()
+                        .min_by(|first, second| {
+                            if (first.1 - second.1).abs() <= EPS_BLEND_EXACT_GEOMETRY {
+                                first.2.total_cmp(&second.2)
+                            } else {
+                                first.1.total_cmp(&second.1)
+                            }
+                        })
+                        .map(|(parameters, distance, _)| (parameters, distance))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some((initial, angular_distance)) = angular {
+        // The angular candidate has already been evaluated against the query
+        // point. A fit-qualified candidate is a complete inverse result; do
+        // not spend the recursive Newton solve to rediscover the same proof.
+        if section_domain.contains(initial.v)
+            && fit_tolerance.is_some_and(|tolerance| angular_distance <= tolerance)
+        {
+            return Ok(Some(initial));
+        }
+        let parameters = refine_blend_surface_parameters_with_section_domain_and_budget(
+            index,
+            surface,
+            point,
+            initial,
+            depth + 1,
+            section_domain,
+            geometry_budget,
+        )?
+        .unwrap_or(initial);
+        if section_domain.contains(parameters.v) {
+            if let Some(candidate) = blend_surface_point_inner_with_index_and_budget(
+                index,
+                surface,
+                parameters.u,
+                parameters.v,
+                depth + 1,
+                geometry_budget,
+            )? {
+                let distance = Point3::distance(candidate, point);
+                if fit_tolerance.is_none_or(|tolerance| distance <= tolerance) {
+                    return Ok(Some(parameters));
+                }
+            }
+        }
+    }
+    let initial = match grid {
+        #[cfg(test)]
+        BlendParameterGrid::Build => coarse_blend_surface_parameters_with_index_and_budget(
+            index,
+            surface,
+            point,
+            depth + 1,
+            geometry_budget,
+        )?,
+        BlendParameterGrid::Disabled => None,
+        BlendParameterGrid::Provided(grid) => closest_blend_surface_grid_parameters(grid, point),
+    };
+    if let Some(initial) = initial {
+        let parameters = refine_blend_surface_parameters_with_section_domain_and_budget(
+            index,
+            surface,
+            point,
+            initial,
+            depth + 1,
+            section_domain,
+            geometry_budget,
+        )?
+        .unwrap_or(initial);
+        if section_domain.contains(parameters.v) {
+            let Some(candidate) = blend_surface_point_inner_with_index_and_budget(
+                index,
+                surface,
+                parameters.u,
+                parameters.v,
+                depth + 1,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            let distance = Point3::distance(candidate, point);
+            if fit_tolerance.is_none_or(|tolerance| distance <= tolerance) {
+                return Ok(Some(parameters));
+            }
+        }
+    }
+    if let Some(fit_tolerance) = fit_tolerance {
+        let boundary_parameters = [
+            blend_boundary_parameter_with_index_and_budget(
+                index,
+                &BlendBoundaryFit {
+                    surface,
+                    point,
+                    boundary: 0,
+                    seed: seed.map(|seed| seed.u),
+                    fit_tolerance,
+                    depth: depth + 1,
+                },
+                geometry_budget,
+            )?,
+            blend_boundary_parameter_with_index_and_budget(
+                index,
+                &BlendBoundaryFit {
+                    surface,
+                    point,
+                    boundary: 1,
+                    seed: seed.map(|seed| seed.u),
+                    fit_tolerance,
+                    depth: depth + 1,
+                },
+                geometry_budget,
+            )?,
+        ];
+        if let Some((parameter, boundary)) = match boundary_parameters {
+            [Some(parameter), None] => Some((parameter, 0usize)),
+            [None, Some(parameter)] => Some((parameter, 1usize)),
+            _ => None,
+        } {
+            return Ok(Some(Point2::new(parameter, {
+                let Some(value) = cadmpeg_core::convert::f64_from_index(boundary) else {
+                    return Ok(None);
+                };
+                value
+            })));
+        }
+    }
+    Ok(None)
+}
+
+/// Invert blend-surface parameters from the coarse grid.
+#[cfg(test)]
+pub(crate) fn coarse_blend_surface_parameters(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    point: Point3,
+    depth: usize,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    coarse_blend_surface_parameters_with_index_and_budget(
+        &index,
+        surface,
+        point,
+        depth,
+        &geometry_budget,
+    )
+}
+
+#[cfg(test)]
+fn coarse_blend_surface_parameters_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(grid) =
+        blend_surface_parameter_grid_with_index_and_budget(index, surface, depth, geometry_budget)?
+    else {
+        return Ok(None);
+    };
+    Ok(closest_blend_surface_grid_parameters(&grid, point))
+}
+
+/// Sample the blend-section parameter grid within the geometry budget.
+pub(crate) fn blend_surface_parameter_grid_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vec<(Point2, Point3)>>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition { spine, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let Some(curve) = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() else {
+        return Ok(None);
+    };
+    let Some(degree) = usize::try_from(nurbs.degree()).ok() else {
+        return Ok(None);
+    };
+    let count = nurbs.pole_rows().count();
+    let (Some(lower), Some(upper)) = (nurbs.knots().get(degree), nurbs.knots().get(count)) else {
+        return Ok(None);
+    };
+    let domain = [*lower, *upper];
+    if !domain.into_iter().all(f64::is_finite) || domain[0] >= domain[1] {
+        return Ok(None);
+    }
+    let mut grid = Vec::new();
+    for u_index in 0..=8 {
+        let Some(u) = cadmpeg_ir::math::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
+        else {
+            return Ok(None);
+        };
+        let u = u.get();
+        let frame = blend_surface_frame_with_index_and_budget(
+            index,
+            surface,
+            u,
+            depth + 1,
+            geometry_budget,
+        )?;
+        for v_index in 0..=4 {
+            let parameters = Point2::new(u, f64::from(v_index) / 4.0);
+            let point = match v_index {
+                0 => blend_boundary_point_with_index_and_budget(
+                    index,
+                    surface,
+                    u,
+                    0,
+                    depth + 1,
+                    geometry_budget,
+                )?,
+                4 => blend_boundary_point_with_index_and_budget(
+                    index,
+                    surface,
+                    u,
+                    1,
+                    depth + 1,
+                    geometry_budget,
+                )?,
+                _ => frame.map(|frame| blend_surface_point_from_frame(frame, parameters.v)),
+            };
+            let Some(point) = point else {
+                continue;
+            };
+            grid.push((parameters, point));
+        }
+    }
+    Ok((!grid.is_empty()).then_some(grid))
+}
+
+fn closest_blend_surface_grid_parameters(
+    grid: &[(Point2, Point3)],
+    point: Point3,
+) -> Option<Point2> {
+    grid.iter()
+        .min_by(|(_, first), (_, second)| {
+            Point3::distance(*first, point).total_cmp(&Point3::distance(*second, point))
+        })
+        .map(|(parameters, _)| *parameters)
+}
+
+pub(super) fn blend_surface_parameters_from_grid_for_fit_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    fit_tolerance: f64,
+    grid: &[(Point2, Point3)],
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
+        index,
+        surface,
+        point,
+        fit_tolerance,
+        grid,
+        BlendSectionDomain::Canonical,
+        geometry_budget,
+    )
+}
+
+pub(super) fn blend_surface_parameters_from_grid_for_fit_with_source_continuation_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    fit_tolerance: f64,
+    grid: &[(Point2, Point3)],
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
+        index,
+        surface,
+        point,
+        fit_tolerance,
+        grid,
+        BlendSectionDomain::SourceContinuation,
+        geometry_budget,
+    )
+}
+
+fn blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    fit_tolerance: f64,
+    grid: &[(Point2, Point3)],
+    section_domain: BlendSectionDomain,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(initial) = closest_blend_surface_grid_parameters(grid, point) else {
+        return Ok(None);
+    };
+    let parameters = refine_blend_surface_parameters_with_section_domain_and_budget(
+        index,
+        surface,
+        point,
+        initial,
+        0,
+        section_domain,
+        geometry_budget,
+    )?
+    .unwrap_or(initial);
+    if !section_domain.contains(parameters.v) {
+        return Ok(None);
+    }
+    let Some(candidate) = blend_surface_point_inner_with_index_and_budget(
+        index,
+        surface,
+        parameters.u,
+        parameters.v,
+        0,
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok((Point3::distance(candidate, point) <= fit_tolerance).then_some(parameters))
+}
+
+/// Refine a blend-surface parameter from a coarse seed.
+#[cfg(test)]
+pub(crate) fn refine_blend_surface_parameters(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    point: Point3,
+    parameters: Point2,
+    depth: usize,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    refine_blend_surface_parameters_with_section_domain_and_budget(
+        &index,
+        surface,
+        point,
+        parameters,
+        depth,
+        BlendSectionDomain::Canonical,
+        &geometry_budget,
+    )
+}
+
+fn refine_blend_surface_parameters_with_section_domain_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    mut parameters: Point2,
+    depth: usize,
+    section_domain: BlendSectionDomain,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition { spine, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let u_domain = index
+        .curves(spine.as_str(), cadmpeg_ir::index::StandardIndex)
+        .and_then(|curve| match curve.geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                let degree = usize::try_from(nurbs.degree()).ok()?;
+                let count = nurbs.pole_rows().count();
+                Some([*nurbs.knots().get(degree)?, *nurbs.knots().get(count)?])
+            }
+            _ => None,
+        });
+    if let Some(domain) = u_domain {
+        parameters.u = parameters.u.clamp(domain[0], domain[1]);
+    }
+    let [section_lower, section_upper] = section_domain.bounds();
+    parameters.v = parameters.v.clamp(section_lower, section_upper);
+    let squared_distance = |candidate: Point3| {
+        (candidate.x - point.x).powi(2)
+            + (candidate.y - point.y).powi(2)
+            + (candidate.z - point.z).powi(2)
+    };
+    for _ in 0..16 {
+        let Some(position) = blend_surface_point_inner_with_index_and_budget(
+            index,
+            surface,
+            parameters.u,
+            parameters.v,
+            depth + 1,
+            geometry_budget,
+        )?
+        else {
+            return Ok(None);
+        };
+        let residual = Vector3::new(
+            position.x - point.x,
+            position.y - point.y,
+            position.z - point.z,
+        );
+        let current_distance = squared_distance(position);
+        let u_step = parameter_derivative_step(parameters.u, u_domain);
+        let derivative =
+            |step: f64| -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+                let mut before = parameters;
+                let mut after = parameters;
+                before.u -= step;
+                after.u += step;
+                if let Some(domain) = u_domain {
+                    before.u = before.u.clamp(domain[0], domain[1]);
+                    after.u = after.u.clamp(domain[0], domain[1]);
+                }
+                let width = after.u - before.u;
+                if !width.is_finite() || width == 0.0 {
+                    return Ok(None);
+                }
+                let Some(first) = blend_surface_point_inner_with_index_and_budget(
+                    index,
+                    surface,
+                    before.u,
+                    before.v,
+                    depth + 1,
+                    geometry_budget,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let Some(second) = blend_surface_point_inner_with_index_and_budget(
+                    index,
+                    surface,
+                    after.u,
+                    after.v,
+                    depth + 1,
+                    geometry_budget,
+                )?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(Vector3::new(
+                    (second.x - first.x) / width,
+                    (second.y - first.y) / width,
+                    (second.z - first.z) / width,
+                )))
+            };
+        let du = blend_surface_u_derivative_with_index_and_budget(
+            index,
+            surface,
+            parameters.u,
+            parameters.v,
+            depth + 1,
+            geometry_budget,
+        )?;
+        let du = if du.is_some() {
+            du
+        } else {
+            derivative(u_step)?
+        };
+        let Some(du) = du else {
+            return Ok(None);
+        };
+        let Some((_, tangent, first, second, radius)) = blend_surface_frame_with_index_and_budget(
+            index,
+            surface,
+            parameters.u,
+            depth + 1,
+            geometry_budget,
+        )?
+        else {
+            return Ok(None);
+        };
+        let alpha = signed_angle(first, second, tangent);
+        let radial = rodrigues_rotate(first, tangent, parameters.v * alpha);
+        let section_tangent = tangent.cross(radial);
+        let dv = Vector3::new(
+            radius * alpha * section_tangent.x,
+            radius * alpha * section_tangent.y,
+            radius * alpha * section_tangent.z,
+        );
+        let Some((step_u, step_v)) = FiniteVector3::new(du)
+            .zip(FiniteVector3::new(dv))
+            .and_then(|(du, dv)| least_squares_step(du, dv, residual))
+        else {
+            break;
+        };
+        let (step_u, step_v) = (step_u.get(), step_v.get());
+        let mut scale = 1.0;
+        let mut accepted = None;
+        for _ in 0..8 {
+            let mut candidate =
+                Point2::new(parameters.u - scale * step_u, parameters.v - scale * step_v);
+            if let Some(domain) = u_domain {
+                candidate.u = candidate.u.clamp(domain[0], domain[1]);
+            }
+            candidate.v = candidate.v.clamp(section_lower, section_upper);
+            if let Some(position) = blend_surface_point_inner_with_index_and_budget(
+                index,
+                surface,
+                candidate.u,
+                candidate.v,
+                depth + 1,
+                geometry_budget,
+            )? {
+                if squared_distance(position) < current_distance {
+                    accepted = Some(candidate);
+                    break;
+                }
+            }
+            scale *= 0.5;
+        }
+        let Some(candidate) = accepted else {
+            break;
+        };
+        let converged = (candidate.u - parameters.u).abs()
+            <= EPS_BLEND_EXACT_GEOMETRY * (1.0 + parameters.u.abs())
+            && (candidate.v - parameters.v).abs()
+                <= EPS_BLEND_EXACT_GEOMETRY * (1.0 + parameters.v.abs());
+        parameters = candidate;
+        if converged {
+            break;
+        }
+    }
+    Ok(Some(parameters))
+}
+
+/// Evaluate the model-space point of one blend surface.
+#[cfg(any(test, feature = "test-support"))]
+pub fn blend_surface_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    blend_surface_point_inner(ctx, ir, surface, u, v, 0)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn blend_surface_point_inner(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    blend_surface_point_inner_with_index_and_budget(&index, surface, u, v, depth, &geometry_budget)
+}
+
+pub(super) fn blend_surface_point_inner_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    if v.to_bits() == 0.0f64.to_bits() {
+        if let Some(point) = blend_boundary_point_with_index_and_budget(
+            index,
+            surface,
+            u,
+            0,
+            depth + 1,
+            geometry_budget,
+        )? {
+            return Ok(Some(point));
+        }
+    }
+    if v.to_bits() == 1.0f64.to_bits() {
+        if let Some(point) = blend_boundary_point_with_index_and_budget(
+            index,
+            surface,
+            u,
+            1,
+            depth + 1,
+            geometry_budget,
+        )? {
+            return Ok(Some(point));
+        }
+    }
+    Ok(
+        blend_surface_frame_with_index_and_budget(index, surface, u, depth + 1, geometry_budget)?
+            .map(|frame| blend_surface_point_from_frame(frame, v)),
+    )
+}
+
+/// Ball centre, unit spine tangent, unit contact directions at the `s = 0`
+/// and `s = 1` rails, and radius.
+type BlendSurfaceFrame = (Point3, Vector3, Vector3, Vector3, f64);
+
+/// A section-ordered frame and the serialized ordinal of the support whose
+/// contact is the `s = 0` rail.
+type BlendSectionFrame = (BlendSurfaceFrame, usize);
+
+// resource-cap: MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES = N
+const MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES: usize = 512;
+// resource-cap: MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES = N
+const MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES: usize = 2_048;
+// resource-cap: MAX_BLEND_SECTION_START_CACHE_ENTRIES = N
+const MAX_BLEND_SECTION_START_CACHE_ENTRIES: usize = 512;
+
+struct BlendSurfaceFrameCacheEntry {
+    surface: String,
+    parameter_bits: u64,
+    allow_offset_contact: bool,
+    frame: BlendSectionFrame,
+    /// Work the evaluation charged; a hit charges the same work.
+    cost: usize,
+}
+
+struct BlendBoundaryPointCacheEntry {
+    surface: String,
+    parameter_bits: u64,
+    boundary: usize,
+    point: Point3,
+    /// Work the evaluation charged; a hit charges the same work.
+    cost: usize,
+}
+
+/// Bounded certificates for deterministic blend-geometry evaluations.
+///
+/// Entries belong to one [`GeometryWorkBudget`] and are valid only while its
+/// model index is unchanged. Failed evaluations are not retained because a
+/// later contact seed or route may produce a valid witness.
+pub(super) struct BlendSurfaceFrameCache {
+    entries: VecDeque<BlendSurfaceFrameCacheEntry>,
+    boundary_points: VecDeque<BlendBoundaryPointCacheEntry>,
+    /// The `s = 0` support ordinal of each blend at its last evaluated
+    /// section. A blend keeps one rail order along its spine.
+    section_starts: VecDeque<(String, usize)>,
+    /// Blends whose rail order was read by assumption. Clearing the
+    /// certificates keeps this record.
+    section_orders_assumed: BTreeSet<String>,
+}
+
+impl Default for BlendSurfaceFrameCache {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::with_capacity(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES),
+            boundary_points: VecDeque::with_capacity(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
+            section_starts: VecDeque::with_capacity(MAX_BLEND_SECTION_START_CACHE_ENTRIES),
+            section_orders_assumed: BTreeSet::new(),
+        }
+    }
+}
+
+impl BlendSurfaceFrameCache {
+    fn get(
+        &self,
+        surface: &SurfaceId,
+        parameter: f64,
+        allow_offset_contact: bool,
+    ) -> Option<(BlendSectionFrame, usize)> {
+        self.entries
+            .iter()
+            .find(|entry| {
+                entry.surface == surface.as_str()
+                    && entry.parameter_bits == parameter.to_bits()
+                    && entry.allow_offset_contact == allow_offset_contact
+            })
+            .map(|entry| (entry.frame, entry.cost))
+    }
+
+    fn remember(
+        &mut self,
+        surface: &SurfaceId,
+        parameter: f64,
+        allow_offset_contact: bool,
+        frame: BlendSectionFrame,
+        cost: usize,
+    ) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| {
+            entry.surface == surface.as_str()
+                && entry.parameter_bits == parameter.to_bits()
+                && entry.allow_offset_contact == allow_offset_contact
+        }) {
+            entry.frame = frame;
+            entry.cost = cost;
+            return;
+        }
+        let surface = surface.as_str().to_owned();
+
+        if self.entries.len() == MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(BlendSurfaceFrameCacheEntry {
+            surface,
+            parameter_bits: parameter.to_bits(),
+            allow_offset_contact,
+            frame,
+            cost,
+        });
+    }
+
+    fn get_boundary_point(
+        &self,
+        surface: &SurfaceId,
+        parameter: f64,
+        boundary: usize,
+    ) -> Option<(Point3, usize)> {
+        self.boundary_points
+            .iter()
+            .find(|entry| {
+                entry.surface == surface.as_str()
+                    && entry.parameter_bits == parameter.to_bits()
+                    && entry.boundary == boundary
+            })
+            .map(|entry| (entry.point, entry.cost))
+    }
+
+    fn remember_boundary_point(
+        &mut self,
+        surface: &SurfaceId,
+        parameter: f64,
+        boundary: usize,
+        point: Point3,
+        cost: usize,
+    ) {
+        if let Some(entry) = self.boundary_points.iter_mut().find(|entry| {
+            entry.surface == surface.as_str()
+                && entry.parameter_bits == parameter.to_bits()
+                && entry.boundary == boundary
+        }) {
+            entry.point = point;
+            entry.cost = cost;
+            return;
+        }
+        let surface = surface.as_str().to_owned();
+
+        if self.boundary_points.len() == MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES {
+            self.boundary_points.pop_front();
+        }
+        self.boundary_points
+            .push_back(BlendBoundaryPointCacheEntry {
+                surface,
+                parameter_bits: parameter.to_bits(),
+                boundary,
+                point,
+                cost,
+            });
+    }
+
+    fn section_start(&self, surface: &SurfaceId) -> Option<usize> {
+        self.section_starts
+            .iter()
+            .find(|(candidate, _)| candidate == surface.as_str())
+            .map(|(_, start)| *start)
+    }
+
+    fn remember_section_start(&mut self, surface: &SurfaceId, start: usize) {
+        if let Some(entry) = self
+            .section_starts
+            .iter_mut()
+            .find(|(candidate, _)| candidate == surface.as_str())
+        {
+            entry.1 = start;
+            return;
+        }
+        if self.section_starts.len() == MAX_BLEND_SECTION_START_CACHE_ENTRIES {
+            self.section_starts.pop_front();
+        }
+        self.section_starts
+            .push_back((surface.as_str().to_owned(), start));
+    }
+
+    /// Take the blends whose rail order was read by assumption.
+    pub(super) fn take_section_orders_assumed(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.section_orders_assumed)
+    }
+
+    /// Record the blends whose rail order another cache read by assumption.
+    pub(super) fn extend_section_orders_assumed(&mut self, assumed: BTreeSet<String>) {
+        self.section_orders_assumed.extend(assumed);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.boundary_points.clear();
+        self.section_starts.clear();
+    }
+}
+
+// resource-cap: MAX_BLEND_CONTACT_SEEDS = N
+const MAX_BLEND_CONTACT_SEEDS: usize = 8;
+
+struct BlendContactSeed {
+    support: String,
+    spine: String,
+    parameter: f64,
+    offset_surface: String,
+    parameters: Point2,
+}
+
+/// Bounded chart seeds for one continuous pcurve transfer.
+///
+/// Seeds are scoped by the target support, its spine, and the offset carrier.
+/// Keeping a small nearest-parameter set makes adaptive endpoint and midpoint
+/// sampling local without allowing a model-wide cache to select a branch from
+/// an unrelated intersection.
+#[derive(Default)]
+pub(crate) struct BlendContactSeedCache {
+    entries: Vec<BlendContactSeed>,
+}
+
+impl BlendContactSeedCache {
+    fn seed_for(
+        &self,
+        support: &SurfaceId,
+        spine: &CurveId,
+        parameter: f64,
+        offset_surface: &SurfaceId,
+    ) -> Option<Point2> {
+        self.entries
+            .iter()
+            .filter(|seed| {
+                seed.support == support.as_str()
+                    && seed.spine == spine.as_str()
+                    && seed.offset_surface == offset_surface.as_str()
+                    && seed.parameter.is_finite()
+            })
+            .min_by(|first, second| {
+                (first.parameter - parameter)
+                    .abs()
+                    .total_cmp(&(second.parameter - parameter).abs())
+            })
+            .map(|seed| seed.parameters)
+    }
+
+    fn remember(&mut self, seed: BlendContactSeed) {
+        if let Some(existing) = self.entries.iter_mut().find(|existing| {
+            existing.support == seed.support
+                && existing.spine == seed.spine
+                && existing.offset_surface == seed.offset_surface
+                && existing.parameter.to_bits() == seed.parameter.to_bits()
+        }) {
+            *existing = seed;
+            return;
+        }
+        if self.entries.len() < MAX_BLEND_CONTACT_SEEDS {
+            self.entries.push(seed);
+            return;
+        }
+        let Some(replacement) = self
+            .entries
+            .iter()
+            .enumerate()
+            .max_by(|(_, first), (_, second)| {
+                (first.parameter - seed.parameter)
+                    .abs()
+                    .total_cmp(&(second.parameter - seed.parameter).abs())
+            })
+            .map(|(index, _)| index)
+        else {
+            return;
+        };
+        self.entries[replacement] = seed;
+    }
+}
+
+fn blend_surface_point_from_frame(
+    (center, tangent, first, second, radius): BlendSurfaceFrame,
+    v: f64,
+) -> Point3 {
+    let alpha = signed_angle(first, second, tangent);
+    let radial = rodrigues_rotate(first, tangent, v * alpha);
+    Point3::new(
+        center.x + radius * radial.x,
+        center.y + radius * radial.y,
+        center.z + radius * radial.z,
+    )
+}
+
+/// Evaluate the u derivative of one blend surface.
+#[cfg(test)]
+pub(crate) fn blend_surface_u_derivative(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    blend_surface_u_derivative_with_index_and_budget(&index, surface, u, v, depth, &geometry_budget)
+}
+
+fn blend_surface_u_derivative_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition {
+        supports,
+        spine,
+        radius,
+        ..
+    }) = blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let Some(carrier) = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    let Some(center) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                cadmpeg_ir::eval::decode::curve_point(admission, &carrier.geometry, u)
+            }),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(velocity) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                cadmpeg_ir::eval::decode::curve_tangent(admission, &carrier.geometry, u)
+            }),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(acceleration) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                cadmpeg_ir::eval::curve_second_derivative(admission, &carrier.geometry, u)
+            }),
+    )?
+    else {
+        return Ok(None);
+    };
+    let speed = velocity.norm();
+    if !speed.is_finite() || speed == 0.0 {
+        return Ok(None);
+    }
+    let tangent = Vector3::new(velocity.x / speed, velocity.y / speed, velocity.z / speed);
+    let tangential_acceleration = tangent.dot(acceleration.get());
+    let tangent_derivative = Vector3::new(
+        (acceleration.x - tangential_acceleration * tangent.x) / speed,
+        (acceleration.y - tangential_acceleration * tangent.y) / speed,
+        (acceleration.z - tangential_acceleration * tangent.z) / speed,
+    );
+    let contact_context = BlendContactDerivativeContext {
+        index,
+        spine,
+        parameter: u,
+        center: center.get(),
+        center_derivative: velocity.get(),
+        radius,
+        depth: depth + 1,
+    };
+    let Some((first, first_derivative)) =
+        contact_context.direction_derivative(supports[0], geometry_budget)?
+    else {
+        return Ok(None);
+    };
+    let Some((second, second_derivative)) =
+        contact_context.direction_derivative(supports[1], geometry_budget)?
+    else {
+        return Ok(None);
+    };
+    let ((first, first_derivative), (second, second_derivative)) =
+        if section_start_support(first, second, tangent) == 0 {
+            ((first, first_derivative), (second, second_derivative))
+        } else {
+            ((second, second_derivative), (first, first_derivative))
+        };
+
+    let cross = first.cross(second);
+    let cosine = first.dot(second);
+    let sine = cross.dot(tangent);
+    let cosine_derivative = first_derivative.dot(second) + first.dot(second_derivative);
+    let cross_derivative = first_derivative.cross(second) + first.cross(second_derivative);
+    let sine_derivative = cross_derivative.dot(tangent) + cross.dot(tangent_derivative);
+    let angle_denominator = cosine * cosine + sine * sine;
+    if !angle_denominator.is_finite() || angle_denominator == 0.0 {
+        return Ok(None);
+    }
+    let alpha = sine.atan2(cosine);
+    let alpha_derivative =
+        (cosine * sine_derivative - sine * cosine_derivative) / angle_denominator;
+    let theta = v * alpha;
+    let theta_derivative = v * alpha_derivative;
+    let theta_cosine = theta.cos();
+    let theta_sine = theta.sin();
+    let tangent_cross_first = tangent.cross(first);
+    let tangent_cross_first_derivative =
+        tangent_derivative.cross(first) + tangent.cross(first_derivative);
+    let tangent_dot_first = tangent.dot(first);
+    let tangent_dot_first_derivative =
+        tangent_derivative.dot(first) + tangent.dot(first_derivative);
+    let radial_component = |first: f64,
+                            first_derivative: f64,
+                            tangent_cross_first: f64,
+                            tangent_cross_first_derivative: f64,
+                            tangent: f64,
+                            tangent_derivative: f64| {
+        first_derivative * theta_cosine - first * theta_sine * theta_derivative
+            + tangent_cross_first_derivative * theta_sine
+            + tangent_cross_first * theta_cosine * theta_derivative
+            + tangent_derivative * tangent_dot_first * (1.0 - theta_cosine)
+            + tangent * tangent_dot_first_derivative * (1.0 - theta_cosine)
+            + tangent * tangent_dot_first * theta_sine * theta_derivative
+    };
+    let radial_derivative = Vector3::new(
+        radial_component(
+            first.x,
+            first_derivative.x,
+            tangent_cross_first.x,
+            tangent_cross_first_derivative.x,
+            tangent.x,
+            tangent_derivative.x,
+        ),
+        radial_component(
+            first.y,
+            first_derivative.y,
+            tangent_cross_first.y,
+            tangent_cross_first_derivative.y,
+            tangent.y,
+            tangent_derivative.y,
+        ),
+        radial_component(
+            first.z,
+            first_derivative.z,
+            tangent_cross_first.z,
+            tangent_cross_first_derivative.z,
+            tangent.z,
+            tangent_derivative.z,
+        ),
+    );
+    Ok(Some(Vector3::new(
+        velocity.x + radius * radial_derivative.x,
+        velocity.y + radius * radial_derivative.y,
+        velocity.z + radius * radial_derivative.z,
+    )))
+}
+
+struct BlendContactDerivativeContext<'index, 'a> {
+    index: &'index cadmpeg_ir::index::ModelIndex<'a>,
+    spine: &'index CurveId,
+    parameter: f64,
+    center: Point3,
+    center_derivative: Vector3,
+    radius: f64,
+    depth: usize,
+}
+
+impl BlendContactDerivativeContext<'_, '_> {
+    fn direction_derivative(
+        &self,
+        support: &SurfaceId,
+        geometry_budget: &GeometryWorkBudget<'_>,
+    ) -> Result<Option<(Vector3, Vector3)>, cadmpeg_core::decode::ResourceLimit> {
+        if self.depth >= 32 {
+            return Ok(None);
+        }
+        let Some(pcurve) = spine_contact_pcurve_with_index(
+            self.index,
+            support,
+            self.spine,
+            self.radius,
+            self.depth + 1,
+            geometry_budget.ctx,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+            geometry_budget.ctx,
+            pcurve,
+            self.parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(uv_derivative) = cadmpeg_ir::eval::finite_or_refusal(pcurve_tangent(
+            geometry_budget.ctx,
+            pcurve,
+            self.parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(support) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                .within_work_slice(geometry_budget, |admission| {
+                    model_surface_partials_by_id(admission, self.index, support, uv.u, uv.v)
+                }),
+        )?
+        else {
+            return Ok(None);
+        };
+        let support = support.into_raw();
+        let contact_derivative = Vector3::new(
+            support.du.x * uv_derivative.u + support.dv.x * uv_derivative.v,
+            support.du.y * uv_derivative.u + support.dv.y * uv_derivative.v,
+            support.du.z * uv_derivative.u + support.dv.z * uv_derivative.v,
+        );
+        let offset = Vector3::new(
+            support.point.x - self.center.x,
+            support.point.y - self.center.y,
+            support.point.z - self.center.z,
+        );
+        let magnitude = offset.norm();
+        if !magnitude.is_finite() || magnitude == 0.0 {
+            return Ok(None);
+        }
+        let direction = Vector3::new(
+            offset.x / magnitude,
+            offset.y / magnitude,
+            offset.z / magnitude,
+        );
+        let offset_derivative = Vector3::new(
+            contact_derivative.x - self.center_derivative.x,
+            contact_derivative.y - self.center_derivative.y,
+            contact_derivative.z - self.center_derivative.z,
+        );
+        let radial_derivative = direction.dot(offset_derivative);
+        let direction_derivative = Vector3::new(
+            (offset_derivative.x - radial_derivative * direction.x) / magnitude,
+            (offset_derivative.y - radial_derivative * direction.y) / magnitude,
+            (offset_derivative.z - radial_derivative * direction.z) / magnitude,
+        );
+        Ok(Some((direction, direction_derivative)))
+    }
+}
+
+fn blend_surface_frame_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<BlendSurfaceFrame>, cadmpeg_core::decode::ResourceLimit> {
+    let mut contact_seeds = BlendContactSeedCache::default();
+    blend_surface_frame_with_index_and_budget_and_options(
+        index,
+        surface,
+        u,
+        depth,
+        false,
+        &mut contact_seeds,
+        geometry_budget,
+    )
+}
+
+fn blend_surface_frame_with_index_and_budget_and_options(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    depth: usize,
+    allow_offset_contact: bool,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<BlendSurfaceFrame>, cadmpeg_core::decode::ResourceLimit> {
+    Ok(blend_section_frame_with_index_and_budget_and_options(
+        index,
+        surface,
+        u,
+        depth,
+        allow_offset_contact,
+        contact_seeds,
+        geometry_budget,
+    )?
+    .map(|(frame, _)| frame))
+}
+
+/// The serialized ordinal of the support whose contact is the `s = 0` rail
+/// at spine parameter `u`. Where a contact does not evaluate at `u`, the
+/// blend keeps the rail order of its last evaluated section. A blend with no
+/// evaluated section takes the rail on its first serialized support, and the
+/// cache records that assumption.
+fn blend_section_start_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+    let mut contact_seeds = BlendContactSeedCache::default();
+    for allow_offset_contact in [false, true] {
+        if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
+            index,
+            surface,
+            u,
+            depth,
+            allow_offset_contact,
+            &mut contact_seeds,
+            geometry_budget,
+        )? {
+            return Ok(start);
+        }
+    }
+    let mut cache = geometry_budget.blend_frame_cache().borrow_mut();
+    Ok(cache.section_start(surface).unwrap_or_else(|| {
+        cache
+            .section_orders_assumed
+            .insert(surface.as_str().to_owned());
+        0
+    }))
+}
+
+/// The section boundary `s` of the rail on the support with serialized
+/// `ordinal` at spine parameter `u`.
+pub(super) fn blend_support_section_boundary_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    ordinal: usize,
+    u: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<f64, cadmpeg_core::decode::ResourceLimit> {
+    let start = blend_section_start_with_index_and_budget(index, surface, u, 0, geometry_budget)?;
+    Ok(if ordinal == start { 0.0 } else { 1.0 })
+}
+
+/// The serialized ordinal of the support whose contact is the `s = 0` rail.
+/// The section arc from that contact to the other one turns against the
+/// spine tangent, so `Pu × Pv` points away from the ball centre.
+fn section_start_support(first: Vector3, second: Vector3, tangent: Vector3) -> usize {
+    usize::from(first.cross(second).dot(tangent) > 0.0)
+}
+
+fn blend_section_frame_with_index_and_budget_and_options(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    depth: usize,
+    allow_offset_contact: bool,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<BlendSectionFrame>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    if !allow_offset_contact {
+        let cached =
+            geometry_budget
+                .blend_frame_cache()
+                .borrow()
+                .get(surface, u, allow_offset_contact);
+        if let Some((frame, cost)) = cached {
+            if !geometry_budget.charge_by(cost.max(1)) {
+                return Ok(None);
+            }
+            return Ok(Some(frame));
+        }
+    }
+    let before = geometry_budget.consumed();
+    let frame = (|| -> Result<Option<BlendSectionFrame>, cadmpeg_core::decode::ResourceLimit> {
+        let Some(CircularBlendDefinition {
+            supports,
+            spine,
+            radius,
+            ..
+        }) = blend_surface_definition_with_index(index, surface)
+        else {
+            return Ok(None);
+        };
+        let Some(center) =
+            model_curve_point_with_index_and_budget(index, spine, u, geometry_budget)?
+        else {
+            return Ok(None);
+        };
+        let Some(tangent) =
+            model_curve_tangent_with_index_and_budget(index, spine, u, geometry_budget)?
+        else {
+            return Ok(None);
+        };
+        let mut directions = [None, None];
+        for (ordinal, direction) in directions.iter_mut().enumerate() {
+            let Some(unit) = section_contact_direction_with_index_and_budget(
+                index,
+                &BallContactQuery {
+                    support: supports[ordinal],
+                    spine,
+                    parameter: u,
+                    center,
+                    radius,
+                },
+                depth + 1,
+                allow_offset_contact,
+                contact_seeds,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            *direction = Some(unit);
+        }
+        let [Some(first), Some(second)] = directions else {
+            return Ok(None);
+        };
+        let start = section_start_support(first, second, tangent);
+        let (first, second) = if start == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        Ok(Some(((center, tangent, first, second, radius), start)))
+    })()?;
+    if let Some((_, start)) = frame {
+        geometry_budget
+            .blend_frame_cache()
+            .borrow_mut()
+            .remember_section_start(surface, start);
+    }
+    if !allow_offset_contact {
+        if let (Some(frame), Some(cost)) = (frame, geometry_budget.consumed().checked_sub(before)) {
+            geometry_budget.blend_frame_cache().borrow_mut().remember(
+                surface,
+                u,
+                allow_offset_contact,
+                frame,
+                cost,
+            );
+        }
+    }
+    Ok(frame)
+}
+
+// Keep the frame inputs, recursion depth, contact policy, seed cache, and
+// caller-owned work slice explicit at this geometry boundary.
+
+struct SpineContactLocation<'inputs> {
+    support: &'inputs SurfaceId,
+    spine: &'inputs CurveId,
+    parameter: f64,
+    radius: f64,
+}
+
+/// One support of a rolling-ball section at spine parameter `parameter`:
+/// the ball centre `C` and the ball radius.
+struct BallContactQuery<'inputs> {
+    support: &'inputs SurfaceId,
+    spine: &'inputs CurveId,
+    parameter: f64,
+    center: Point3,
+    radius: f64,
+}
+
+/// The unit direction from the ball centre to the contact on one blend
+/// support. A complete spine lane gives the contact, and otherwise the
+/// certified support projection of the centre. Where the projection has
+/// no certificate, its parameters seed the exact contact solve.
+fn section_contact_direction_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    query: &BallContactQuery<'_>,
+    depth: usize,
+    allow_offset_contact: bool,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let unit = |point: Point3| {
+        FiniteVector3::new(Vector3::new(
+            point.x - query.center.x,
+            point.y - query.center.y,
+            point.z - query.center.z,
+        ))
+        .and_then(FiniteVector3::unit_nonzero)
+    };
+    let spine_lane = spine_contact_point_with_index_and_budget_and_options(
+        index,
+        &SpineContactLocation {
+            support: query.support,
+            spine: query.spine,
+            parameter: query.parameter,
+            radius: query.radius,
+        },
+        depth + 1,
+        allow_offset_contact,
+        contact_seeds,
+        geometry_budget,
+    )?;
+    if let Some(point) = spine_lane {
+        return Ok(unit(point));
+    }
+    if let Some(direction) = surface_contact_direction_with_index_and_budget(
+        index,
+        query.support,
+        query.center,
+        query.radius,
+        depth + 1,
+        geometry_budget,
+    )? {
+        return Ok(Some(direction));
+    }
+    if blend_surface_definition_with_index(index, query.support).is_some() {
+        return Ok(None);
+    }
+    let Some(seed) = projected_contact_parameters_with_index_and_budget(
+        index,
+        query.support,
+        query.center,
+        query.radius,
+        depth + 1,
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(
+        exact_ball_contact_with_index_and_budget(index, query, seed, geometry_budget)?
+            .and_then(unit),
+    )
+}
+
+/// Newton steps of the closest-point solve from one seed.
+// resource-cap: MAX_BALL_CONTACT_ITERATIONS = 4
+const MAX_BALL_CONTACT_ITERATIONS: usize = 32;
+/// Step halvings before a closest-point step is rejected.
+// resource-cap: MAX_BALL_CONTACT_STEP_HALVINGS = 4
+const MAX_BALL_CONTACT_STEP_HALVINGS: usize = 16;
+/// Parameter step, relative to the parameter magnitude, at which the
+/// closest-point solve has converged.
+const EPS_BALL_CONTACT_PARAMETER_STEP: f64 = 1.0e-14;
+
+/// The exact rolling-ball contact on a support from the seed `seed`: the
+/// support point `Q` closest to the ball centre `C`, where `|Q - C| = r`
+/// within the linear tolerance, the certificate of a projected contact. A
+/// closest point at another distance is a different root, and the solve
+/// returns no contact. Newton steps on the squared distance use
+/// difference-quotient second partials and fall back to the Gauss-Newton
+/// step where that Hessian is not positive definite.
+fn exact_ball_contact_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    query: &BallContactQuery<'_>,
+    seed: Point2,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let center = query.center;
+    if !seed.is_finite() || !center.is_finite() || !query.radius.is_finite() {
+        return Ok(None);
+    }
+    let linear = index.ir().tolerances.linear.get();
+    let domain = match index
+        .surfaces(query.support.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(|carrier| &carrier.geometry)
+    {
+        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))) => {
+            surface_parameter_domain_with_index(index, query.support, geometry_budget.ctx)?
+        }
+        _ => None,
+    };
+    let clamp = |mut parameters: Point2| {
+        if let Some([u_domain, v_domain]) = domain {
+            parameters.u = parameters.u.clamp(u_domain[0], u_domain[1]);
+            parameters.v = parameters.v.clamp(v_domain[0], v_domain[1]);
+        }
+        parameters
+    };
+    let partials = |parameters: Point2| {
+        cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                .within_work_slice(geometry_budget, |admission| {
+                    model_surface_partials_by_id(
+                        admission,
+                        index,
+                        query.support,
+                        parameters.u,
+                        parameters.v,
+                    )
+                }),
+        )
+        .map(|partials| partials.map(cadmpeg_ir::eval::SurfacePartials::into_raw))
+    };
+    let offset =
+        |point: Point3| Vector3::new(point.x - center.x, point.y - center.y, point.z - center.z);
+    let mut parameters = clamp(seed);
+    let Some(mut current) = partials(parameters)? else {
+        return Ok(None);
+    };
+    for _ in 0..MAX_BALL_CONTACT_ITERATIONS {
+        let residual = offset(current.point);
+        if tangential_offset(residual, current.du, current.dv)
+            .is_some_and(|tangential| tangential <= linear)
+        {
+            break;
+        }
+        let distance = residual.norm();
+        let Some(step) = ball_contact_newton_step(
+            &BallContactPoint {
+                parameters,
+                residual,
+                du: current.du,
+                dv: current.dv,
+            },
+            domain,
+            &partials,
+        )?
+        else {
+            return Ok(None);
+        };
+        if step.u.abs() <= EPS_BALL_CONTACT_PARAMETER_STEP * (1.0 + parameters.u.abs())
+            && step.v.abs() <= EPS_BALL_CONTACT_PARAMETER_STEP * (1.0 + parameters.v.abs())
+        {
+            break;
+        }
+        let mut scale = 1.0;
+        let mut accepted = None;
+        for _ in 0..MAX_BALL_CONTACT_STEP_HALVINGS {
+            let candidate = clamp(Point2::new(
+                parameters.u - scale * step.u,
+                parameters.v - scale * step.v,
+            ));
+            if let Some(next) = partials(candidate)? {
+                if offset(next.point).norm() <= distance {
+                    accepted = Some((candidate, next));
+                    break;
+                }
+            }
+            scale *= 0.5;
+        }
+        let Some((candidate, next)) = accepted else {
+            break;
+        };
+        let moved = candidate.u.to_bits() != parameters.u.to_bits()
+            || candidate.v.to_bits() != parameters.v.to_bits();
+        parameters = candidate;
+        current = next;
+        if !moved {
+            break;
+        }
+    }
+    let residual = offset(current.point);
+    let Some(tangential) = tangential_offset(residual, current.du, current.dv) else {
+        return Ok(None);
+    };
+    let at_radius = (residual.norm() - query.radius).abs() <= linear;
+    let closest = tangential <= linear;
+    Ok((at_radius && closest).then_some(current.point))
+}
+
+/// The length of the component of `offset` in the tangent plane that the
+/// partials `du` and `dv` span.
+fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
+    let normal = FiniteVector3::new(du.cross(dv)).and_then(FiniteVector3::unit_nonzero)?;
+    let normal_distance = offset.dot(normal);
+    Some(
+        Vector3::new(
+            offset.x - normal_distance * normal.x,
+            offset.y - normal_distance * normal.y,
+            offset.z - normal_distance * normal.z,
+        )
+        .norm(),
+    )
+}
+
+/// A support point of the closest-point solve and its first partials.
+struct BallContactPoint {
+    parameters: Point2,
+    residual: Vector3,
+    du: Vector3,
+    dv: Vector3,
+}
+
+/// The parameter step `H⁻¹ g` of the squared distance `½|S - C|²` at
+/// `point`, with `g = (r·Su, r·Sv)` and the Hessian
+/// `H = JᵀJ + (r·Suu, r·Suv; r·Suv, r·Svv)`. The second partials are the
+/// difference quotients of the first partials. Where `H` is not positive
+/// definite, the step is the Gauss-Newton step.
+fn ball_contact_newton_step(
+    point: &BallContactPoint,
+    domain: Option<[[f64; 2]; 2]>,
+    partials: &impl Fn(
+        Point2,
+    ) -> Result<
+        Option<cadmpeg_ir::eval::SurfacePartials<Point3, Vector3>>,
+        cadmpeg_core::decode::ResourceLimit,
+    >,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let BallContactPoint {
+        parameters,
+        residual,
+        du,
+        dv,
+    } = *point;
+    let gauss_newton = || {
+        FiniteVector3::new(du)
+            .zip(FiniteVector3::new(dv))
+            .and_then(|(du, dv)| least_squares_step(du, dv, residual))
+            .map(|(u, v)| Point2::new(u.get(), v.get()))
+    };
+    let shifted =
+        |along_u: bool| -> Result<Option<(Vector3, Vector3)>, cadmpeg_core::decode::ResourceLimit> {
+            let (value, axis) = if along_u {
+                (parameters.u, domain.map(|domain| domain[0]))
+            } else {
+                (parameters.v, domain.map(|domain| domain[1]))
+            };
+            let step = parameter_derivative_step(value, axis);
+            for signed in [step, -step] {
+                let at = if along_u {
+                    Point2::new(parameters.u + signed, parameters.v)
+                } else {
+                    Point2::new(parameters.u, parameters.v + signed)
+                };
+                if axis.is_some_and(|axis| !(axis[0]..=axis[1]).contains(&(value + signed))) {
+                    continue;
+                }
+                if let Some(next) = partials(at)? {
+                    let quotient = |after: Vector3, before: Vector3| {
+                        Vector3::new(
+                            (after.x - before.x) / signed,
+                            (after.y - before.y) / signed,
+                            (after.z - before.z) / signed,
+                        )
+                    };
+                    return Ok(Some((quotient(next.du, du), quotient(next.dv, dv))));
+                }
+            }
+            Ok(None)
+        };
+    let (Some((duu, duv)), Some((_, dvv))) = (shifted(true)?, shifted(false)?) else {
+        return Ok(gauss_newton());
+    };
+    let h_uu = du.dot(du) + residual.dot(duu);
+    let h_uv = du.dot(dv) + residual.dot(duv);
+    let h_vv = dv.dot(dv) + residual.dot(dvv);
+    let g_u = residual.dot(du);
+    let g_v = residual.dot(dv);
+    let determinant = h_uu * h_vv - h_uv * h_uv;
+    if !(h_uu > 0.0 && determinant > 0.0 && determinant.is_finite()) {
+        return Ok(gauss_newton());
+    }
+    let step = Point2::new(
+        (h_vv * g_u - h_uv * g_v) / determinant,
+        (h_uu * g_v - h_uv * g_u) / determinant,
+    );
+    Ok(if step.is_finite() {
+        Some(step)
+    } else {
+        gauss_newton()
+    })
+}
+
+fn blend_boundary_point_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    parameter: f64,
+    boundary: usize,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let cached = geometry_budget
+        .blend_frame_cache()
+        .borrow()
+        .get_boundary_point(surface, parameter, boundary);
+    if let Some((point, cost)) = cached {
+        if !geometry_budget.charge_by(cost.max(1)) {
+            return Ok(None);
+        }
+        return Ok(Some(point));
+    }
+    let before = geometry_budget.consumed();
+    let Some(CircularBlendDefinition {
+        supports,
+        spine,
+        radius,
+        ..
+    }) = blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let start = blend_section_start_with_index_and_budget(
+        index,
+        surface,
+        parameter,
+        depth + 1,
+        geometry_budget,
+    )?;
+    let Some(support) = supports.get(boundary ^ start) else {
+        return Ok(None);
+    };
+    let point = spine_contact_point_with_index_and_budget(
+        index,
+        support,
+        spine,
+        parameter,
+        radius,
+        depth + 1,
+        geometry_budget,
+    )?;
+    if let (Some(point), Some(cost)) = (point, geometry_budget.consumed().checked_sub(before)) {
+        geometry_budget
+            .blend_frame_cache()
+            .borrow_mut()
+            .remember_boundary_point(surface, parameter, boundary, point, cost);
+    }
+    Ok(point)
+}
+
+// Boundary inversion carries the geometric query state and the shared work
+// slice explicitly so nested certification cannot allocate a private budget.
+
+struct BlendBoundaryFit<'inputs> {
+    surface: &'inputs SurfaceId,
+    point: Point3,
+    boundary: usize,
+    seed: Option<f64>,
+    fit_tolerance: f64,
+    depth: usize,
+}
+
+fn blend_boundary_parameter_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    blend_boundary_fit: &BlendBoundaryFit<'_>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let &BlendBoundaryFit {
+        surface,
+        point,
+        boundary,
+        seed,
+        fit_tolerance,
+        depth,
+    } = blend_boundary_fit;
+
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition { spine, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    // A circular blend's u parameter is its spine parameter. Invert that
+    // defining carrier directly, then certify the requested boundary point.
+    let Some(parameter) =
+        closest_spine_parameter_with_index_and_budget(index, spine, point, seed, geometry_budget)
+    else {
+        return Ok(None);
+    };
+    Ok(blend_boundary_point_with_index_and_budget(
+        index,
+        surface,
+        parameter,
+        boundary,
+        depth + 1,
+        geometry_budget,
+    )?
+    .filter(|candidate| Point3::distance(*candidate, point) <= fit_tolerance)
+    .map(|_| parameter))
+}
+
+/// The point, seed, and tolerance one boundary inversion must reproduce.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundaryInverseTarget {
+    /// Model-space target point in millimetres.
+    pub(crate) point: Point3,
+    /// Optional parameter seed.
+    pub(crate) seed: Option<Point2>,
+    /// Fit tolerance in millimetres.
+    pub(crate) tolerance: f64,
+}
+
+pub(super) fn blend_boundary_parameter_from_support_pcurve_with_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    blend: &SurfaceId,
+    support: &SurfaceId,
+    support_pcurve: &PcurveGeometry,
+    curve_parameter: f64,
+    target: BoundaryInverseTarget,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(carrier) = index.surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    let support_geometry = &carrier.geometry;
+    blend_boundary_parameter_from_support_pcurve_with_geometry_and_budget(
+        index,
+        blend,
+        &SupportCurveSample {
+            support,
+            support_geometry,
+            support_pcurve,
+            curve_parameter,
+        },
+        target,
+        geometry_budget,
+    )
+}
+
+struct SupportCurveSample<'inputs> {
+    support: &'inputs SurfaceId,
+    support_geometry: &'inputs SurfaceGeometry,
+    support_pcurve: &'inputs PcurveGeometry,
+    curve_parameter: f64,
+}
+
+fn blend_boundary_parameter_from_support_pcurve_with_geometry_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    blend: &SurfaceId,
+    support_curve_sample: &SupportCurveSample<'_>,
+    target: BoundaryInverseTarget,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let &SupportCurveSample {
+        support,
+        support_geometry,
+        support_pcurve,
+        curve_parameter,
+    } = support_curve_sample;
+
+    let Some(CircularBlendDefinition {
+        supports,
+        spine,
+        radius,
+        ..
+    }) = blend_surface_definition_with_index(index, blend)
+    else {
+        return Ok(None);
+    };
+    let mut selected = None;
+    for (ordinal, candidate) in supports.into_iter().enumerate() {
+        if parameterization_equivalent_surfaces_with_index(index, candidate, support)?
+            && selected.replace(ordinal).is_some()
+        {
+            return Ok(None);
+        }
+    }
+    let Some(support_ordinal) = selected else {
+        return Ok(None);
+    };
+    let Some(contact_pcurve) =
+        spine_contact_pcurve_with_index(index, support, spine, radius, 0, geometry_budget.ctx)?
+    else {
+        return Ok(None);
+    };
+    blend_boundary_parameter_from_contact_pcurve(
+        index,
+        &ContactCurveSample {
+            support,
+            support_geometry,
+            contact_pcurve,
+            blend,
+            support_ordinal,
+            support_pcurve,
+            curve_parameter,
+        },
+        target,
+        geometry_budget,
+    )
+}
+
+pub(super) struct ContactCurveSample<'inputs> {
+    pub(super) support: &'inputs SurfaceId,
+    pub(super) support_geometry: &'inputs SurfaceGeometry,
+    pub(super) contact_pcurve: &'inputs PcurveGeometry,
+    pub(super) blend: &'inputs SurfaceId,
+    pub(super) support_ordinal: usize,
+    pub(super) support_pcurve: &'inputs PcurveGeometry,
+    pub(super) curve_parameter: f64,
+}
+
+pub(super) fn blend_boundary_parameter_from_contact_pcurve(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    contact_curve_sample: &ContactCurveSample<'_>,
+    target: BoundaryInverseTarget,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let &ContactCurveSample {
+        support,
+        support_geometry,
+        contact_pcurve,
+        blend,
+        support_ordinal,
+        support_pcurve,
+        curve_parameter,
+    } = contact_curve_sample;
+
+    let Some(support_uv) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, support_pcurve, curve_parameter),
+    )?
+    else {
+        return Ok(None);
+    };
+    let seeded = match target.seed {
+        Some(seed) => closest_pcurve_parameter_from_seed(
+            geometry_budget.ctx,
+            contact_pcurve,
+            support_uv.get(),
+            seed.u,
+        )?,
+        None => None,
+    };
+    let parameter = match seeded {
+        Some(parameter) => Some(parameter),
+        None => closest_pcurve_parameter_from_coarse_grid(
+            geometry_budget.ctx,
+            contact_pcurve,
+            support_uv.get(),
+        )?,
+    };
+    let Some(parameter) = parameter else {
+        return Ok(None);
+    };
+    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+        geometry_budget.ctx,
+        contact_pcurve,
+        parameter,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
+        index,
+        support,
+        support_geometry,
+        uv.u,
+        uv.v,
+        0,
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    if Point3::distance(candidate, target.point) > target.tolerance {
+        return Ok(None);
+    }
+    let boundary = blend_support_section_boundary_with_index_and_budget(
+        index,
+        blend,
+        support_ordinal,
+        parameter,
+        geometry_budget,
+    )?;
+    Ok(Some(Point2::new(parameter, boundary)))
+}
+
+/// One source-chart sample carried from a blend boundary onto a support chart.
+pub(crate) struct SourcePcurveSample<'inputs> {
+    /// Blend surface the sample was taken on.
+    pub(crate) blend: &'inputs SurfaceId,
+    /// Support surface the sample transfers onto.
+    pub(crate) support: &'inputs SurfaceId,
+    /// Serialized source pcurve.
+    pub(crate) source_pcurve: &'inputs PcurveGeometry,
+    /// Parameter of the sample on the source pcurve.
+    pub(crate) curve_parameter: f64,
+}
+
+/// Transfer a source-chart sample from a blend boundary onto its declared
+/// support chart.
+///
+/// Nested blend supports are inverted from the source sample directly.  For
+/// analytic and offset supports, the serialized spine contact chart remains
+/// the fast path, with a bounded 3D closest-point fallback.  Every result is
+/// certified by reproducing the source sample on the target support.
+pub(crate) fn blend_support_parameter_from_source_pcurve(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    source_pcurve_sample: &SourcePcurveSample<'_>,
+    target: BoundaryInverseTarget,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let &SourcePcurveSample {
+        blend,
+        support,
+        source_pcurve,
+        curve_parameter,
+    } = source_pcurve_sample;
+
+    let Some(CircularBlendDefinition { supports, .. }) =
+        blend_surface_definition_with_index(index, blend)
+    else {
+        return Ok(None);
+    };
+    let mut matches = 0;
+    for candidate in supports {
+        if parameterization_equivalent_surfaces_with_index(index, candidate, support)? {
+            matches += 1;
+        }
+    }
+    if matches != 1 {
+        return Ok(None);
+    }
+    let Some(source_uv) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, source_pcurve, curve_parameter),
+    )?
+    else {
+        return Ok(None);
+    };
+    if !target.point.is_finite() || !target.tolerance.is_finite() || target.tolerance < 0.0 {
+        return Ok(None);
+    }
+
+    // A nested blend support does not use the source blend's spine contact
+    // chart.  Its completed boundary lane is a separate intersection whose
+    // pcurve is carried by the source blend.  Invert the already evaluated
+    // source sample on the declared support and require point reproduction;
+    // the support declaration is the relation proof and the fit is the
+    // geometric certificate.
+    if blend_surface_definition_with_index(index, support).is_some() {
+        if let Some(parameters) = blend_surface_parameters_from_point_with_index_and_budget(
+            index,
+            support,
+            target.point,
+            target.seed,
+            target.tolerance,
+            contact_seeds,
+            geometry_budget,
+        )? {
+            return Ok(Some(parameters));
+        }
+    }
+
+    let Some(CircularBlendDefinition { spine, radius, .. }) =
+        blend_surface_definition_with_index(index, blend)
+    else {
+        return Ok(None);
+    };
+    let Some(contact_pcurve) =
+        spine_contact_pcurve_with_index(index, support, spine, radius, 0, geometry_budget.ctx)?
+    else {
+        return Ok(None);
+    };
+    let certify =
+        |parameter: f64| -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(candidate) = decoded_surface_point_inner_with_budget(
+                index,
+                support,
+                uv.u,
+                uv.v,
+                0,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            Ok((Point3::distance(candidate, target.point) <= target.tolerance).then_some(uv.get()))
+        };
+    if let Some(uv) = certify(source_uv.u)? {
+        return Ok(Some(uv));
+    }
+    let Some(parameter) = closest_contact_pcurve_parameter_with_geometry_and_budget(
+        index,
+        support,
+        contact_pcurve,
+        target.point,
+        Some(source_uv.u),
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    certify(parameter)
+}
+
+/// Invert blend-surface parameters from one model-space point.
+pub(crate) fn blend_surface_parameters_from_point_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    fit_tolerance: f64,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    // A circular blend sample can lie on the finite continuation of either
+    // rail.  Keep both chart domains bounded and require point reproduction
+    // before admitting the recovered section parameter.
+    let Some(CircularBlendDefinition { spine, radius, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let Some(parameter) = closest_spine_parameter_with_index_and_budget(
+        index,
+        spine,
+        point,
+        seed.map(|seed| seed.u),
+        geometry_budget,
+    ) else {
+        return Ok(None);
+    };
+    let Some((center, tangent, first, second, _)) =
+        blend_surface_frame_with_index_and_budget_and_options(
+            index,
+            surface,
+            parameter,
+            0,
+            true,
+            contact_seeds,
+            geometry_budget,
+        )?
+    else {
+        return Ok(None);
+    };
+    let Some(radial) = FiniteVector3::new(Vector3::new(
+        point.x - center.x,
+        point.y - center.y,
+        point.z - center.z,
+    ))
+    .and_then(FiniteVector3::unit_nonzero) else {
+        return Ok(None);
+    };
+    let alpha = signed_angle(first, second, tangent);
+    if !alpha.is_finite() || alpha.abs() <= BLEND_INVERSE_MIN_SWEEP {
+        return Ok(None);
+    }
+    let theta = signed_angle(first, radial, tangent);
+    let mut candidates = Vec::new();
+    for section_domain in [
+        BlendSectionDomain::Canonical,
+        BlendSectionDomain::SourceContinuation,
+    ] {
+        for turn in -2..=2 {
+            let raw_v = (theta + f64::from(turn) * std::f64::consts::TAU) / alpha;
+            let Some(v) = section_domain.clamp_near_boundary(raw_v) else {
+                continue;
+            };
+            let candidate =
+                blend_surface_point_from_frame((center, tangent, first, second, radius), v);
+            let distance = Point3::distance(candidate, point);
+            if distance.is_finite() && distance <= fit_tolerance {
+                candidates.push((
+                    Point2::new(parameter, v),
+                    seed.map_or(v.abs(), |seed| (v - seed.v).abs()),
+                    distance,
+                ));
+            }
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .min_by(|first, second| {
+            first
+                .2
+                .total_cmp(&second.2)
+                .then_with(|| first.1.total_cmp(&second.1))
+        })
+        .map(|(parameters, _, _)| parameters))
+}
+
+fn closest_contact_pcurve_parameter_with_geometry_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    support: &SurfaceId,
+    contact_pcurve: &PcurveGeometry,
+    point: Point3,
+    seed: Option<f64>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let Some((domain, periodic)) = pcurve_domain(contact_pcurve) else {
+        return Ok(None);
+    };
+    let normalize = |parameter: f64| {
+        if periodic {
+            canonical_periodic_parameter(domain, true, parameter)
+        } else {
+            parameter.clamp(domain[0], domain[1])
+        }
+    };
+    let distance =
+        |parameter: f64| -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(candidate) = decoded_surface_point_inner_with_budget(
+                index,
+                support,
+                uv.u,
+                uv.v,
+                0,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            let distance = candidate.distance(point);
+            Ok(distance.is_finite().then_some(distance))
+        };
+    let mut best = None;
+    for index in 0..=COARSE_CONTACT_PCURVE_SEARCH_INTERVALS {
+        let Some(parameter) = cadmpeg_ir::math::interpolate(
+            domain[0],
+            domain[1],
+            {
+                let Some(value) = cadmpeg_core::convert::f64_from_index(index) else {
+                    return Ok(None);
+                };
+                value
+            } / {
+                let Some(value) =
+                    cadmpeg_core::convert::f64_from_index(COARSE_CONTACT_PCURVE_SEARCH_INTERVALS)
+                else {
+                    return Ok(None);
+                };
+                value
+            },
+        ) else {
+            continue;
+        };
+        let parameter = parameter.get();
+        if let Some(candidate_distance) = distance(parameter)? {
+            if best.is_none_or(|(_, best_distance)| candidate_distance <= best_distance) {
+                best = Some((parameter, candidate_distance));
+            }
+        }
+    }
+    if let Some(seed) = seed.filter(|seed| seed.is_finite()) {
+        let parameter = normalize(seed);
+        if let Some(candidate_distance) = distance(parameter)? {
+            if best.is_none_or(|(_, best_distance)| candidate_distance <= best_distance) {
+                best = Some((parameter, candidate_distance));
+            }
+        }
+    }
+    let Some((mut parameter, mut best_distance)) = best else {
+        return Ok(None);
+    };
+    for _ in 0..LOCAL_CONTACT_PCURVE_SEARCH_STEPS {
+        let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+            geometry_budget.ctx,
+            contact_pcurve,
+            parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(uv_tangent) = cadmpeg_ir::eval::finite_or_refusal(pcurve_tangent(
+            geometry_budget.ctx,
+            contact_pcurve,
+            parameter,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+                .within_work_slice(geometry_budget, |admission| {
+                    model_surface_partials_by_id(admission, index, support, uv.u, uv.v)
+                }),
+        )?
+        else {
+            return Ok(None);
+        };
+        let tangent = Vector3::new(
+            partials.du.x * uv_tangent.u + partials.dv.x * uv_tangent.v,
+            partials.du.y * uv_tangent.u + partials.dv.y * uv_tangent.v,
+            partials.du.z * uv_tangent.u + partials.dv.z * uv_tangent.v,
+        );
+        let Some(unit) = FiniteVector3::new(tangent).and_then(FiniteVector3::unit_nonzero) else {
+            break;
+        };
+        let scale = tangent.x.abs().max(tangent.y.abs()).max(tangent.z.abs());
+        let scaled_length = (tangent.x / scale)
+            .hypot(tangent.y / scale)
+            .hypot(tangent.z / scale);
+        let difference = Vector3::new(
+            partials.point.x - point.x,
+            partials.point.y - point.y,
+            partials.point.z - point.z,
+        );
+        let residual_scale = difference
+            .x
+            .abs()
+            .max(difference.y.abs())
+            .max(difference.z.abs());
+        if residual_scale == 0.0 {
+            break;
+        }
+        let projection = Vector3::new(
+            difference.x / residual_scale,
+            difference.y / residual_scale,
+            difference.z / residual_scale,
+        )
+        .dot(unit);
+        let Some(step) = cadmpeg_ir::math::product_quotient(
+            [residual_scale, projection],
+            [scale, scaled_length],
+        )
+        .map(cadmpeg_ir::scalar::FiniteReal::get) else {
+            break;
+        };
+        let previous = parameter;
+        let next = normalize(parameter - step);
+        let Some(distance) = distance(next)? else {
+            break;
+        };
+        if distance >= best_distance {
+            break;
+        }
+        best_distance = distance;
+        parameter = next;
+        if (next - previous).abs()
+            <= (64.0 * f64::EPSILON * domain[1] - 64.0 * f64::EPSILON * domain[0]).abs()
+        {
+            break;
+        }
+    }
+    Ok(Some(parameter))
+}
+
+const LOCAL_PCURVE_SEARCH_STEPS: usize = 12;
+const COARSE_PCURVE_SEARCH_INTERVALS: usize = 16;
+const LOCAL_CONTACT_PCURVE_SEARCH_STEPS: usize = 12;
+const COARSE_CONTACT_PCURVE_SEARCH_INTERVALS: usize = 16;
+
+fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
+    let PcurveGeometry::Nurbs { nurbs } = pcurve else {
+        return None;
+    };
+    let degree = usize::try_from(nurbs.degree()).ok()?;
+    let count = nurbs.pole_rows().count();
+    let domain = [*nurbs.knots().get(degree)?, *nurbs.knots().get(count)?];
+    (domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1])
+        .then_some((domain, nurbs.periodic()))
+}
+
+fn closest_pcurve_parameter_from_coarse_grid(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    point: Point2,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let Some((domain, _)) = pcurve_domain(pcurve) else {
+        return Ok(None);
+    };
+    let mut closest = None;
+    for index in 0..=COARSE_PCURVE_SEARCH_INTERVALS {
+        let Some(parameter) = cadmpeg_ir::math::interpolate(
+            domain[0],
+            domain[1],
+            {
+                let Some(value) = cadmpeg_core::convert::f64_from_index(index) else {
+                    return Ok(None);
+                };
+                value
+            } / {
+                let Some(value) =
+                    cadmpeg_core::convert::f64_from_index(COARSE_PCURVE_SEARCH_INTERVALS)
+                else {
+                    return Ok(None);
+                };
+                value
+            },
+        ) else {
+            return Ok(None);
+        };
+        let parameter = parameter.get();
+        let Some(candidate) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                pcurve,
+                parameter,
+            ))?
+        else {
+            return Ok(None);
+        };
+        let distance = (candidate.u - point.u).hypot(candidate.v - point.v);
+        if !distance.is_finite() {
+            continue;
+        }
+        if closest.is_none_or(|(_, current)| distance < current) {
+            closest = Some((parameter, distance));
+        }
+    }
+    let Some((parameter, _)) = closest else {
+        return Ok(None);
+    };
+    closest_pcurve_parameter_from_seed(ctx, pcurve, point, parameter)
+}
+
+fn closest_pcurve_parameter_from_seed(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    point: Point2,
+    seed: f64,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let Some((domain, periodic)) = pcurve_domain(pcurve) else {
+        return Ok(None);
+    };
+    let mut parameter = if periodic {
+        canonical_periodic_parameter(domain, true, seed)
+    } else {
+        seed.clamp(domain[0], domain[1])
+    };
+    for _ in 0..LOCAL_PCURVE_SEARCH_STEPS {
+        let Some(candidate) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                pcurve,
+                parameter,
+            ))?
+        else {
+            return Ok(None);
+        };
+        let Some(tangent) =
+            cadmpeg_ir::eval::finite_or_refusal(pcurve_tangent(ctx, pcurve, parameter))?
+        else {
+            return Ok(None);
+        };
+        let tangent_scale = tangent.u.abs().max(tangent.v.abs());
+        if tangent_scale == 0.0 {
+            return Ok(None);
+        }
+        let tangent = Point2::new(tangent.u / tangent_scale, tangent.v / tangent_scale);
+        let speed_squared = tangent.u * tangent.u + tangent.v * tangent.v;
+        let gradient = (candidate.u - point.u) * tangent.u + (candidate.v - point.v) * tangent.v;
+        let Some(step) =
+            cadmpeg_ir::math::product_quotient([gradient], [speed_squared, tangent_scale])
+        else {
+            return Ok(None);
+        };
+        let step = step.get();
+        let next = if periodic {
+            canonical_periodic_parameter(domain, true, parameter - step)
+        } else {
+            (parameter - step).clamp(domain[0], domain[1])
+        };
+        if next == parameter {
+            return Ok(Some(next));
+        }
+        let next_fraction = cadmpeg_ir::math::parameter_fraction(next, domain[0], domain[1]);
+        let current_fraction =
+            cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1]);
+        let (Some(next_fraction), Some(current_fraction)) = (next_fraction, current_fraction)
+        else {
+            return Ok(None);
+        };
+        if (next_fraction.get() - current_fraction.get()).abs() <= 64.0 * f64::EPSILON {
+            return Ok(Some(next));
+        }
+        parameter = next;
+    }
+    Ok(Some(parameter))
+}
+
+/// Return the closest parameters of one NURBS pcurve.
+#[cfg(test)]
+pub(crate) fn closest_pcurve_parameters(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    point: Point2,
+    seed: Option<f64>,
+) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
+    let PcurveGeometry::Nurbs { nurbs } = pcurve else {
+        return Ok(None);
+    };
+    let Ok(degree) = usize::try_from(nurbs.degree()) else {
+        return Ok(None);
+    };
+    let count = nurbs.pole_rows().count();
+    let (Some(lower), Some(upper)) = (nurbs.knots().get(degree), nurbs.knots().get(count)) else {
+        return Ok(None);
+    };
+    let domain = [*lower, *upper];
+    if !domain[0].is_finite() || !domain[1].is_finite() || domain[0] >= domain[1] {
+        return Ok(None);
+    }
+    if seed.is_some_and(|seed| !seed.is_finite()) {
+        return Ok(None);
+    }
+    let search_seed = seed.map(|seed| canonical_periodic_parameter(domain, nurbs.periodic(), seed));
+    let lanes =
+        cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes::new(nurbs.pole_rows());
+    let Some(homogeneous) = homogeneous_pcurve_spans(
+        ctx,
+        degree,
+        nurbs.knots(),
+        lanes.points(),
+        lanes.weights(),
+        point,
+    )?
+    else {
+        return Ok(None);
+    };
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    let candidates = if degree != 1 || nurbs.weights().is_some() {
+        let Some(candidates) =
+            stationary_rational_distance_candidates(&homogeneous, search_seed, &geometry_budget)
+        else {
+            return Ok(None);
+        };
+        closest_parameter_candidates(candidates, search_seed)
+    } else {
+        let candidates = nurbs
+            .control_points()
+            .windows(2)
+            .enumerate()
+            .filter_map(|(index, segment)| {
+                let start = segment[0];
+                let end = segment[1];
+                let direction = Point2::new(end.u - start.u, end.v - start.v);
+                let squared_length = direction.u * direction.u + direction.v * direction.v;
+                if !squared_length.is_finite() || squared_length == 0.0 {
+                    return None;
+                }
+                let fraction = (((point.u - start.u) * direction.u
+                    + (point.v - start.v) * direction.v)
+                    / squared_length)
+                    .clamp(0.0, 1.0);
+                let span_start = *nurbs.knots().get(index + 1)?;
+                let span_end = *nurbs.knots().get(index + 2)?;
+                if !span_start.is_finite() || !span_end.is_finite() || span_start >= span_end {
+                    return None;
+                }
+                let projected = Point2::new(
+                    start.u + fraction * direction.u,
+                    start.v + fraction * direction.v,
+                );
+                let squared_distance =
+                    (projected.u - point.u).powi(2) + (projected.v - point.v).powi(2);
+                Some((
+                    span_start + fraction * (span_end - span_start),
+                    squared_distance,
+                ))
+            })
+            .collect::<Vec<_>>();
+        closest_parameter_candidates(candidates, search_seed)
+    };
+    Ok(candidates
+        .map(|candidates| lift_periodic_parameters(candidates, domain, nurbs.periodic(), seed)))
+}
+
+struct HomogeneousCurveSpans<const DIMENSION: usize> {
+    extraction: Vec<HomogeneousBezierSpan<DIMENSION>>,
+    coordinate_tolerance: f64,
+}
+
+#[cfg(test)]
+fn homogeneous_pcurve_spans(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    degree: usize,
+    knots: &[f64],
+    control_points: &[Point2],
+    weights: Option<&[f64]>,
+    point: Point2,
+) -> Result<Option<HomogeneousCurveSpans<3>>, cadmpeg_core::CodecError> {
+    let count = control_points.len();
+    let Some(expected_knots) = count
+        .checked_add(degree)
+        .and_then(|length| length.checked_add(1))
+    else {
+        return Ok(None);
+    };
+    if degree == 0
+        || count <= degree
+        || knots.len() != expected_knots
+        || knots.iter().any(|knot| !knot.is_finite())
+        || !knots.windows(2).all(|pair| pair[0] <= pair[1])
+        || control_points.iter().any(|control| !control.is_finite())
+        || !point.is_finite()
+    {
+        return Ok(None);
+    }
+    if weights.is_some_and(|weights| {
+        weights.len() != count
+            || weights
+                .iter()
+                .any(|weight| !weight.is_finite() || *weight <= 0.0)
+    }) {
+        return Ok(None);
+    }
+    let coordinate_scale = control_points
+        .iter()
+        .flat_map(|control| [control.u, control.v])
+        .chain([point.u, point.v])
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+    let mut controls = ctx.alloc_filled(count, [0.0; 3], "nx blend pcurve controls")?;
+    for (index, control) in control_points.iter().enumerate() {
+        let weight = weights.map_or(1.0, |weights| weights[index]);
+        controls[index] = [
+            weight * (control.u - point.u),
+            weight * (control.v - point.v),
+            weight,
+        ];
+    }
+    if controls.iter().flatten().any(|value| !value.is_finite()) {
+        return Ok(None);
+    }
+    let Some(spans) = homogeneous_spans(degree, knots, &controls) else {
+        return Ok(None);
+    };
+    Ok(Some(HomogeneousCurveSpans {
+        extraction: spans,
+        coordinate_tolerance: 64.0 * f64::EPSILON * coordinate_scale,
+    }))
+}
+
+fn stationary_rational_distance_candidates<const DIMENSION: usize>(
+    homogeneous: &HomogeneousCurveSpans<DIMENSION>,
+    seed: Option<f64>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Option<Vec<(f64, f64)>> {
+    let mut candidates = Vec::new();
+    for span in &homogeneous.extraction {
+        let derivative = rational_squared_distance_derivative(&span.controls)?;
+        let roots = scalar_bezier_roots_with_budget(
+            ScalarBezierSpan {
+                domain: span.domain,
+                controls: derivative,
+            },
+            geometry_budget,
+        )?;
+        let (roots, constant_seed) = match roots {
+            ScalarBezierRoots::Constant => (
+                Vec::new(),
+                seed.filter(|seed| (span.domain[0]..=span.domain[1]).contains(seed)),
+            ),
+            ScalarBezierRoots::Isolated(roots) => (roots, None),
+        };
+        for parameter in [span.domain[0], span.domain[1]]
+            .into_iter()
+            .chain(roots)
+            .chain(constant_seed)
+        {
+            let distance = homogeneous_residual_distance(&span.controls, parameter, span.domain);
+            candidates.push((
+                parameter,
+                if distance <= homogeneous.coordinate_tolerance {
+                    0.0
+                } else {
+                    distance * distance
+                },
+            ));
+        }
+    }
+    Some(candidates)
+}
+
+fn rational_squared_distance_derivative<const DIMENSION: usize>(
+    controls: &[[f64; DIMENSION]],
+) -> Option<Vec<f64>> {
+    // For residual R/W, half the squared-distance derivative has numerator
+    // ((R·R')W - (R·R)W'). Positive weights make its roots exactly the finite
+    // stationary parameters of the rational span.
+    // A common homogeneous factor cannot change stationary parameters.
+    let scale = controls
+        .iter()
+        .flatten()
+        .try_fold(0.0_f64, |scale, value| {
+            value.is_finite().then_some(scale.max(value.abs()))
+        })?;
+    let exponent = cadmpeg_ir::math::power_of_two_bound(scale)?;
+    let mut normalized_controls = Vec::new();
+    normalized_controls.try_reserve_exact(controls.len()).ok()?;
+    for control in controls {
+        let mut normalized = *control;
+        for value in &mut normalized {
+            let scaled = cadmpeg_ir::math::scale_power_of_two(*value, -exponent)?;
+            *value = scaled.get();
+        }
+        normalized_controls.push(normalized);
+    }
+    let weight: Vec<f64> = normalized_controls
+        .iter()
+        .map(|control| control[DIMENSION - 1])
+        .collect();
+    let weight_derivative = difference_controls(&weight);
+    let mut residual_squared = None;
+    let mut residual_derivative = None;
+    for axis in 0..DIMENSION - 1 {
+        let residual: Vec<f64> = normalized_controls
+            .iter()
+            .map(|control| control[axis])
+            .collect();
+        let derivative = difference_controls(&residual);
+        let squared = bernstein_product(&residual, &residual)?;
+        let differentiated = bernstein_product(&residual, &derivative)?;
+        residual_squared = match residual_squared {
+            Some(accumulated) => add_bernstein_polynomials(accumulated, squared),
+            None => Some(squared),
+        };
+        residual_derivative = match residual_derivative {
+            Some(accumulated) => add_bernstein_polynomials(accumulated, differentiated),
+            None => Some(differentiated),
+        };
+        if residual_squared.is_none() || residual_derivative.is_none() {
+            return None;
+        }
+    }
+    let (Some(residual_squared), Some(residual_derivative)) =
+        (residual_squared, residual_derivative)
+    else {
+        return None;
+    };
+    let first = bernstein_product(&residual_derivative, &weight)?;
+    let second = bernstein_product(&residual_squared, &weight_derivative)?;
+    subtract_bernstein_polynomials(first, second)
+}
+
+fn difference_controls(values: &[f64]) -> Vec<f64> {
+    values.windows(2).map(|pair| pair[1] - pair[0]).collect()
+}
+
+fn bernstein_product(first: &[f64], second: &[f64]) -> Option<Vec<f64>> {
+    let first_degree = first.len().checked_sub(1)?;
+    let second_degree = second.len().checked_sub(1)?;
+    let degree = first_degree.checked_add(second_degree)?;
+    let mut product = Vec::new();
+    product.try_reserve_exact(degree + 1).ok()?;
+    for index in 0..=degree {
+        let value = (|| {
+            let denominator = binomial_coefficient(degree, index)?;
+            let lower = index - index.min(second_degree);
+            let upper = index.min(first_degree);
+            (lower..=upper)
+                .map(|first_index| {
+                    let second_index = index - first_index;
+                    Some(
+                        first[first_index]
+                            * second[second_index]
+                            * binomial_coefficient(first_degree, first_index)?
+                            * binomial_coefficient(second_degree, second_index)?
+                            / denominator,
+                    )
+                })
+                .sum::<Option<f64>>()
+                .filter(|value| value.is_finite())
+        })();
+        product.push(value?);
+    }
+    Some(product)
+}
+
+fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
+    let k = k.min(n.checked_sub(k)?);
+    (1..=k).try_fold(1.0, |value, index| {
+        let next = value * cadmpeg_core::convert::f64_from_index(n - k + index)?
+            / cadmpeg_core::convert::f64_from_index(index)?;
+        next.is_finite().then_some(next)
+    })
+}
+
+fn add_bernstein_polynomials(first: Vec<f64>, second: Vec<f64>) -> Option<Vec<f64>> {
+    (first.len() == second.len()).then_some(())?;
+    let mut result = first;
+    for (value, addend) in result.iter_mut().zip(second) {
+        *value += addend;
+    }
+    result
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(result)
+}
+
+fn subtract_bernstein_polynomials(first: Vec<f64>, second: Vec<f64>) -> Option<Vec<f64>> {
+    (first.len() == second.len()).then_some(())?;
+    let mut result = first;
+    for (value, subtrahend) in result.iter_mut().zip(second) {
+        *value -= subtrahend;
+    }
+    result
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(result)
+}
+
+/// The roots of one scalar Bezier span inside a certified search.
+pub enum ScalarBezierRoots {
+    /// The span is identically zero over its domain.
+    Constant,
+    /// Isolated roots of the span, in parameter order.
+    Isolated(Vec<f64>),
+}
+
+/// One scalar Bezier span expressed over a parameter domain.
+#[derive(Clone)]
+pub struct ScalarBezierSpan {
+    /// Parameter domain of the span.
+    pub domain: [f64; 2],
+    /// Bernstein controls of the scalar span.
+    pub controls: Vec<f64>,
+}
+
+/// Return the isolated roots of one scalar Bezier span within the geometry budget.
+pub fn scalar_bezier_roots_with_budget(
+    span: ScalarBezierSpan,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Option<ScalarBezierRoots> {
+    let scale = span
+        .controls
+        .iter()
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+    let tolerance = 64.0 * f64::EPSILON * scale;
+    let constant = span.controls.iter().all(|value| *value == 0.0);
+    if constant {
+        return Some(ScalarBezierRoots::Constant);
+    }
+    let mut parameters = Vec::new();
+    if span
+        .controls
+        .first()
+        .is_some_and(|value| value.abs() <= tolerance)
+    {
+        parameters.push(span.domain[0]);
+    }
+    if span
+        .controls
+        .last()
+        .is_some_and(|value| value.abs() <= tolerance)
+    {
+        parameters.push(span.domain[1]);
+    }
+    let domain = span.domain;
+    let mut intervals = Vec::new();
+    intervals.push(span);
+    while let Some(span) = intervals.pop() {
+        if !geometry_budget.charge() {
+            return None;
+        }
+        if scalar_bernstein_sign_variations(&span.controls) == 0 {
+            continue;
+        }
+        let middle = cadmpeg_ir::math::interpolate(span.domain[0], span.domain[1], 0.5)?;
+        let middle = middle.get();
+        if middle == span.domain[0] || middle == span.domain[1] {
+            let first_value =
+                scalar_bezier_value(&span.controls, span.domain[0], span.domain).abs();
+            let second_value =
+                scalar_bezier_value(&span.controls, span.domain[1], span.domain).abs();
+            let (parameter, value) = if first_value.total_cmp(&second_value).is_le() {
+                (span.domain[0], first_value)
+            } else {
+                (span.domain[1], second_value)
+            };
+            if value <= tolerance {
+                parameters.push(parameter);
+            }
+            continue;
+        }
+        let (first, second) = subdivide_scalar_bezier_span(span, middle);
+        if first.controls.last().is_some_and(|value| *value == 0.0) {
+            parameters.push(middle);
+        }
+        intervals.push(second);
+        intervals.push(first);
+    }
+    parameters.sort_by(f64::total_cmp);
+    parameters.dedup_by(|first, second| {
+        let first = cadmpeg_ir::math::parameter_fraction(*first, domain[0], domain[1]);
+        let second = cadmpeg_ir::math::parameter_fraction(*second, domain[0], domain[1]);
+        first.zip(second).is_some_and(|(first, second)| {
+            (first.get() - second.get()).abs() <= 64.0 * f64::EPSILON
+        })
+    });
+    Some(ScalarBezierRoots::Isolated(parameters))
+}
+
+fn scalar_bernstein_sign_variations(controls: &[f64]) -> usize {
+    // Bernstein-form Descartes variation bounds the roots in the open span.
+    // Exact zero controls do not contribute a sign.
+    controls
+        .iter()
+        .copied()
+        .filter(|value| *value != 0.0)
+        .map(f64::is_sign_positive)
+        .fold((None, 0), |(previous, variations), positive| {
+            (
+                Some(positive),
+                variations + usize::from(previous.is_some_and(|previous| previous != positive)),
+            )
+        })
+        .1
+}
+
+fn subdivide_scalar_bezier_span(
+    span: ScalarBezierSpan,
+    middle: f64,
+) -> (ScalarBezierSpan, ScalarBezierSpan) {
+    let count = span.controls.len();
+    let mut levels = span.controls;
+    let first: Vec<f64> = (0..count)
+        .map(|level| {
+            let control = levels[0];
+            for index in 0..count - level - 1 {
+                levels[index] = levels[index].midpoint(levels[index + 1]);
+            }
+            control
+        })
+        .collect();
+    // The final levels are the controls of the second half.
+    (
+        ScalarBezierSpan {
+            domain: [span.domain[0], middle],
+            controls: first,
+        },
+        ScalarBezierSpan {
+            domain: [middle, span.domain[1]],
+            controls: levels,
+        },
+    )
+}
+
+fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f64 {
+    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
+    let mut inline = [0.0_f64; INLINE_BEZIER_CONTROLS];
+    let mut spilled;
+    let values: &mut [f64] = match inline.get_mut(..controls.len()) {
+        Some(values) => {
+            values.copy_from_slice(controls);
+            values
+        }
+        None => {
+            spilled = controls.to_vec();
+            &mut spilled
+        }
+    };
+    for level in 1..values.len() {
+        for index in 0..values.len() - level {
+            values[index] = (1.0 - fraction) * values[index] + fraction * values[index + 1];
+        }
+    }
+    values[0]
+}
+
+/// The control count up to which a Bezier evaluation runs in a stack buffer.
+const INLINE_BEZIER_CONTROLS: usize = 16;
+
+/// Return the residual distance of homogeneous control values to a parameter on the same span.
+pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
+    controls: &[[f64; DIMENSION]],
+    parameter: f64,
+    domain: [f64; 2],
+) -> f64 {
+    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
+    let mut inline = [[0.0_f64; DIMENSION]; INLINE_BEZIER_CONTROLS];
+    let mut spilled;
+    let values: &mut [[f64; DIMENSION]] = match inline.get_mut(..controls.len()) {
+        Some(values) => {
+            values.copy_from_slice(controls);
+            values
+        }
+        None => {
+            spilled = controls.to_vec();
+            &mut spilled
+        }
+    };
+    for level in 1..values.len() {
+        for index in 0..values.len() - level {
+            values[index] = std::array::from_fn(|axis| {
+                (1.0 - fraction) * values[index][axis] + fraction * values[index + 1][axis]
+            });
+        }
+    }
+    values[0][..DIMENSION - 1]
+        .iter()
+        .map(|value| value / values[0][DIMENSION - 1])
+        .fold(0.0, f64::hypot)
+}
+
+fn closest_parameter_candidates(
+    candidates: impl IntoIterator<Item = (f64, f64)>,
+    seed: Option<f64>,
+) -> Option<Vec<f64>> {
+    let candidates_copy = candidates.into_iter().collect::<Vec<_>>();
+    let minimum_distance = candidates_copy
+        .iter()
+        .map(|candidate| candidate.1)
+        .min_by(f64::total_cmp)?;
+    let mut nearest = Vec::new();
+    for candidate in candidates_copy {
+        let scale = candidate
+            .1
+            .abs()
+            .max(minimum_distance.abs())
+            .max(f64::MIN_POSITIVE);
+        if (candidate.1 - minimum_distance).abs() <= 128.0 * f64::EPSILON * scale {
+            nearest.push(candidate.0);
+        }
+    }
+    nearest.sort_by(|first, second| {
+        seed.map_or_else(
+            || first.total_cmp(second),
+            |seed| {
+                (first - seed)
+                    .abs()
+                    .total_cmp(&(second - seed).abs())
+                    .then_with(|| first.total_cmp(second))
+            },
+        )
+    });
+    nearest.dedup_by(|first, second| first.to_bits() == second.to_bits());
+    (!nearest.is_empty()).then_some(nearest)
+}
+
+fn canonical_periodic_parameter(domain: [f64; 2], periodic: bool, parameter: f64) -> f64 {
+    if !periodic {
+        return parameter;
+    }
+    cadmpeg_ir::math::wrap_parameter(parameter, domain[0], domain[1])
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
+}
+
+fn lift_periodic_parameters(
+    mut parameters: Vec<f64>,
+    domain: [f64; 2],
+    periodic: bool,
+    seed: Option<f64>,
+) -> Vec<f64> {
+    let Some(seed) = seed.filter(|_| periodic) else {
+        return parameters;
+    };
+    let period = domain[1] - domain[0];
+    for parameter in &mut parameters {
+        *parameter = if period.is_finite() {
+            super::offset::lift_periodic_parameter(*parameter, seed, period)
+        } else {
+            let half_period = domain[1] * 0.5 - domain[0] * 0.5;
+            let shifted = [
+                *parameter,
+                (*parameter + half_period) + half_period,
+                (*parameter - half_period) - half_period,
+            ];
+            match shifted
+                .into_iter()
+                .filter(|candidate| candidate.is_finite())
+                .min_by(|left, right| {
+                    (left * 0.5 - seed * 0.5)
+                        .abs()
+                        .total_cmp(&(right * 0.5 - seed * 0.5).abs())
+                }) {
+                Some(best) => best,
+                None => *parameter,
+            }
+        };
+    }
+    parameters.sort_by(|first, second| {
+        if period.is_finite() {
+            (first - seed)
+                .abs()
+                .total_cmp(&(second - seed).abs())
+                .then_with(|| first.total_cmp(second))
+        } else {
+            (first * 0.5 - seed * 0.5)
+                .abs()
+                .total_cmp(&(second * 0.5 - seed * 0.5).abs())
+                .then_with(|| first.total_cmp(second))
+        }
+    });
+    parameters.dedup_by(|first, second| first.to_bits() == second.to_bits());
+    parameters
+}
+
+fn spine_contact_point_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    support: &SurfaceId,
+    spine: &CurveId,
+    parameter: f64,
+    radius: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let mut contact_seeds = BlendContactSeedCache::default();
+    spine_contact_point_with_index_and_budget_and_options(
+        index,
+        &SpineContactLocation {
+            support,
+            spine,
+            parameter,
+            radius,
+        },
+        depth,
+        false,
+        &mut contact_seeds,
+        geometry_budget,
+    )
+}
+
+// Keep the support relation, recursion policy, bounded seed cache, and work
+// slice together so nested contact evaluation cannot hide an allocation.
+fn spine_contact_point_with_index_and_budget_and_options(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    spine_contact_location: &SpineContactLocation<'_>,
+    depth: usize,
+    allow_offset_contact: bool,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let &SpineContactLocation {
+        support,
+        spine,
+        parameter,
+        radius,
+    } = spine_contact_location;
+
+    (|| -> Option<Result<Point3, cadmpeg_core::decode::ResourceLimit>> {
+        (depth < 32).then_some(())?;
+        if let Some(pcurve) = match spine_contact_pcurve_with_index(
+            index,
+            support,
+            spine,
+            radius,
+            depth + 1,
+            geometry_budget.ctx,
+        ) {
+            Ok(value) => value,
+            Err(limit) => return Some(Err(limit)),
+        } {
+            let uv =
+                match cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, pcurve, parameter) {
+                    Ok(uv) => uv,
+                    Err(EvaluationFailure::ResourceLimit(limit)) => return Some(Err(limit)),
+                    Err(_) => return None,
+                };
+            return decoded_surface_point_inner_with_budget(
+                index,
+                support,
+                uv.u,
+                uv.v,
+                depth + 1,
+                geometry_budget,
+            )
+            .transpose();
+        }
+        if !allow_offset_contact {
+            return None;
+        }
+        let lineage =
+            match surface_offset_lineage_with_index(index, support, depth + 1, geometry_budget.ctx)
+            {
+                Ok(value) => value,
+                Err(limit) => return Some(Err(limit)),
+            };
+        let support_carrier = if let Some((base, _)) = lineage {
+            index.surfaces(base.as_str(), cadmpeg_ir::index::StandardIndex)
+        } else {
+            None
+        };
+        let support_has_nurbs_parameterization = support_carrier.is_some_and(|surface| {
+            matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+            )
+        });
+        if !support_has_nurbs_parameterization {
+            return None;
+        }
+        spine_contact_point_from_offset_side_with_index_and_budget(
+            index,
+            &SpineContactLocation {
+                support,
+                spine,
+                parameter,
+                radius,
+            },
+            depth + 1,
+            contact_seeds,
+            geometry_budget,
+        )
+        .transpose()
+    })()
+    .transpose()
+}
+
+fn spine_contact_point_from_offset_side_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    spine_contact_location: &SpineContactLocation<'_>,
+    depth: usize,
+    contact_seeds: &mut BlendContactSeedCache,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let &SpineContactLocation {
+        support,
+        spine,
+        parameter,
+        radius,
+    } = spine_contact_location;
+
+    (|| -> Option<Result<Point3, cadmpeg_core::decode::ResourceLimit>> {
+        (depth < 32).then_some(())?;
+        let tolerance = index.ir().tolerances.linear.get();
+        if !radius.is_finite() || radius <= 0.0 {
+            return None;
+        }
+        let center =
+            match model_curve_point_with_index_and_budget(index, spine, parameter, geometry_budget)
+            {
+                Ok(Some(center)) => center,
+                Ok(None) => return None,
+                Err(limit) => return Some(Err(limit)),
+            };
+        let tangent = match model_curve_tangent_with_index_and_budget(
+            index,
+            spine,
+            parameter,
+            geometry_budget,
+        ) {
+            Ok(Some(tangent)) => tangent,
+            Ok(None) => return None,
+            Err(limit) => return Some(Err(limit)),
+        };
+        let procedurals =
+            index.procedural_curves_for_curve(spine.as_str(), cadmpeg_ir::index::StandardIndex)?;
+        let mut selected = None;
+        for candidate in procedurals {
+            if let ProceduralCurveDefinition::Intersection { context, .. } = candidate.definition()
+            {
+                selected = Some((*candidate, context));
+                break;
+            }
+        }
+        let (procedural, context) = selected?;
+        let contact_fit_tolerance = procedural
+            .cache_fit_tolerance()
+            .filter(|fit| fit.get() > 0.0)
+            .map_or(tolerance, |fit| tolerance.max(fit.get()));
+        let mut offset_surfaces = [None, None];
+        for (slot, side) in offset_surfaces.iter_mut().zip(context.sides()) {
+            let Some(surface) = side.surface.as_ref() else {
+                continue;
+            };
+            // A contact chart can belong to a neighboring offset of the same support.
+            let distance = match constant_surface_offset_between_with_index(
+                index,
+                support,
+                surface,
+                depth + 1,
+                geometry_budget.ctx,
+            ) {
+                Ok(Some(distance)) => distance,
+                Ok(None) => continue,
+                Err(limit) => return Some(Err(limit)),
+            };
+            if blend_contact_offset_matches(0.0, distance, radius) {
+                *slot = Some((surface, distance.abs()));
+            }
+        }
+        let mut candidates = Vec::new();
+        for side in context.sides() {
+            let (Some(side_surface), Some(pcurve)) = (&side.surface, &side.pcurve) else {
+                continue;
+            };
+            let side_uv = match cadmpeg_ir::eval::decode::pcurve_uv(
+                geometry_budget.ctx,
+                &pcurve.geometry,
+                parameter,
+            ) {
+                Ok(side_uv) => side_uv,
+                Err(EvaluationFailure::ResourceLimit(limit)) => return Some(Err(limit)),
+                Err(_) => continue,
+            };
+            let side_point = match decoded_surface_point_inner_with_budget(
+                index,
+                side_surface,
+                side_uv.u,
+                side_uv.v,
+                depth + 1,
+                geometry_budget,
+            ) {
+                Ok(Some(point)) => point,
+                Ok(None) => continue,
+                Err(limit) => return Some(Err(limit)),
+            };
+            for (offset_surface, offset_distance) in offset_surfaces.iter().flatten() {
+                let cached_seed = contact_seeds.seed_for(support, spine, parameter, offset_surface);
+                let inverse_seed = if cached_seed.is_some() {
+                    cached_seed
+                } else if let Some(domain) = match surface_parameter_domain_with_index(
+                    index,
+                    offset_surface,
+                    geometry_budget.ctx,
+                ) {
+                    Ok(value) => value,
+                    Err(limit) => return Some(Err(limit)),
+                } {
+                    match coarse_model_surface_parameters(
+                        index,
+                        offset_surface,
+                        side_point,
+                        domain,
+                        geometry_budget,
+                    ) {
+                        Ok(seed) => seed,
+                        Err(limit) => return Some(Err(limit)),
+                    }
+                } else {
+                    None
+                };
+                let Some(inverse_seed) = inverse_seed else {
+                    continue;
+                };
+                let parameters = match refine_offset_surface_parameters_with_index_and_budget(
+                    index,
+                    offset_surface,
+                    side_point,
+                    inverse_seed,
+                    contact_fit_tolerance,
+                    geometry_budget,
+                ) {
+                    Ok(parameters) => parameters,
+                    Err(limit) => return Some(Err(limit)),
+                };
+                let Some(parameters) = parameters else {
+                    continue;
+                };
+                let offset_point = match decoded_surface_point_inner_with_budget(
+                    index,
+                    offset_surface,
+                    parameters.u,
+                    parameters.v,
+                    depth + 1,
+                    geometry_budget,
+                ) {
+                    Ok(Some(point)) => point,
+                    Ok(None) => continue,
+                    Err(limit) => return Some(Err(limit)),
+                };
+                let offset_fit = Point3::distance(offset_point, side_point);
+                if offset_fit > contact_fit_tolerance {
+                    continue;
+                }
+                let reproduced = match decoded_surface_point_inner_with_budget(
+                    index,
+                    support,
+                    parameters.u,
+                    parameters.v,
+                    depth + 1,
+                    geometry_budget,
+                ) {
+                    Ok(Some(point)) => point,
+                    Ok(None) => continue,
+                    Err(limit) => return Some(Err(limit)),
+                };
+                let offset_error =
+                    (Point3::distance(side_point, reproduced) - offset_distance).abs();
+                if offset_error > contact_fit_tolerance {
+                    continue;
+                }
+                let Some(radial) = FiniteVector3::new(Vector3::new(
+                    reproduced.x - center.x,
+                    reproduced.y - center.y,
+                    reproduced.z - center.z,
+                )) else {
+                    continue;
+                };
+                let radial_length = radial.norm();
+                if !radial_length.is_finite()
+                    || (radial_length - radius).abs() > contact_fit_tolerance
+                {
+                    continue;
+                }
+                let Some(radial) = radial.unit_nonzero() else {
+                    continue;
+                };
+                // The gate is the stated fit tolerance over the stated radius. A
+                // floor under it would admit a contact the source's own tolerance
+                // rejects, so a large radius states a strict gate and keeps it.
+                let angular_tolerance = contact_fit_tolerance / radius;
+                if radial.dot(tangent).abs() > angular_tolerance {
+                    continue;
+                }
+                candidates.push((reproduced, (*offset_surface, parameters)));
+            }
+        }
+        let [(candidate, (offset_surface, parameters))] = candidates.as_slice() else {
+            return None;
+        };
+        let contact_seed = BlendContactSeed {
+            support: support.as_str().to_owned(),
+            spine: spine.as_str().to_owned(),
+            parameter,
+            offset_surface: offset_surface.as_str().to_owned(),
+            parameters: *parameters,
+        };
+        contact_seeds.remember(contact_seed);
+        Some(Ok(*candidate))
+    })()
+    .transpose()
+}
+
+pub(super) fn spine_contact_pcurve_with_index<'a>(
+    index: &cadmpeg_ir::index::ModelIndex<'a>,
+    support: &SurfaceId,
+    spine: &CurveId,
+    radius: f64,
+    depth: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<&'a PcurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
+    let _depth = ctx.enter_nested_limit("spine contact lookup depth")?;
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(procedural) =
+        index.procedural_curves_for_curve(spine.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(None);
+    };
+    let mut context = None;
+    for candidate in procedural {
+        if let ProceduralCurveDefinition::Intersection {
+            context: candidate, ..
+        } = candidate.definition()
+        {
+            context = Some(candidate);
+            break;
+        }
+    }
+    let Some(context) = context else {
+        return Ok(None);
+    };
+    let mut selected = None;
+    for side in context.sides() {
+        let (Some(side_surface), Some(pcurve)) = (&side.surface, &side.pcurve) else {
+            continue;
+        };
+        let Some(offset) = constant_surface_offset_between_with_index(
+            index,
+            support,
+            side_surface,
+            depth + 1,
+            ctx,
+        )?
+        else {
+            continue;
+        };
+        if blend_contact_offset_matches(0.0, offset, radius)
+            && selected.replace(&pcurve.geometry).is_some()
+        {
+            return Ok(None);
+        }
+    }
+    Ok(selected)
+}
+
+/// Return the constant offset distance between two model surfaces.
+#[cfg(test)]
+pub(crate) fn constant_surface_offset_between(
+    ir: &CadIr,
+    support: &SurfaceId,
+    offset_surface: &SurfaceId,
+    depth: usize,
+) -> Option<f64> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    constant_surface_offset_between_with_index(
+        &index,
+        support,
+        offset_surface,
+        depth,
+        &service_decode_context(),
+    )
+    .unwrap_or_else(|error| panic!("the service context admits the offset query: {error:?}"))
+}
+
+fn constant_surface_offset_between_with_index(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    support: &SurfaceId,
+    offset_surface: &SurfaceId,
+    depth: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let _depth = ctx.enter_nested_limit("constant surface offset depth")?;
+    let Some((support_base, support_offset)) =
+        surface_offset_lineage_with_index(index, support, depth + 1, ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some((offset_base, offset_distance)) =
+        surface_offset_lineage_with_index(index, offset_surface, depth + 1, ctx)?
+    else {
+        return Ok(None);
+    };
+    if support_base == offset_base {
+        return Ok(Some(offset_distance - support_offset));
+    }
+    let Some(support_carrier) =
+        index.surfaces(support_base.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(None);
+    };
+    let Some(offset_carrier) =
+        index.surfaces(offset_base.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(None);
+    };
+    let base_offset =
+        match analytic_surface_offset(&support_carrier.geometry, &offset_carrier.geometry) {
+            Some(offset) => Some(offset),
+            None => {
+                blend_surface_offset_with_index(index, support_base, offset_base, depth + 1, ctx)?
+            }
+        };
+    Ok(base_offset.map(|base_offset| base_offset + offset_distance - support_offset))
+}
+
+fn blend_surface_offset_with_index(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    support: &SurfaceId,
+    offset: &SurfaceId,
+    depth: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let _depth = ctx.enter_nested_limit("blend surface offset depth")?;
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition {
+        supports: support_carriers,
+        spine: support_spine,
+        radius: support_radius,
+        reversed: support_reversed,
+    }) = blend_surface_definition_with_index(index, support)
+    else {
+        return Ok(None);
+    };
+    let Some(CircularBlendDefinition {
+        supports: offset_carriers,
+        spine: offset_spine,
+        radius: offset_radius,
+        reversed: offset_reversed,
+    }) = blend_surface_definition_with_index(index, offset)
+    else {
+        return Ok(None);
+    };
+    if support_spine != offset_spine {
+        return Ok(None);
+    }
+    let distance = offset_radius - support_radius;
+    let magnitude = distance.abs();
+    let mut matches = 0;
+    for permutation in [[0usize, 1usize], [1usize, 0usize]] {
+        let mut matched = true;
+        for (support_index, offset_index) in permutation.into_iter().enumerate() {
+            if support_reversed[support_index] != offset_reversed[offset_index] {
+                matched = false;
+                break;
+            }
+            let distance = constant_surface_offset_between_with_index(
+                index,
+                support_carriers[support_index],
+                offset_carriers[offset_index],
+                depth + 1,
+                ctx,
+            )?;
+            if !distance
+                .is_some_and(|distance| blend_contact_offset_matches(0.0, distance, magnitude))
+            {
+                matched = false;
+                break;
+            }
+        }
+        matches += usize::from(matched);
+    }
+    Ok((matches == 1).then_some(distance))
+}
+
+/// Return the constant offset distance between two analytic carriers, when one offsets the other.
+pub fn analytic_surface_offset(support: &SurfaceGeometry, offset: &SurfaceGeometry) -> Option<f64> {
+    match (support, offset) {
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface_2)),
+        ) if {
+            let support_normal = plane_surface.frame().axis().as_raw();
+            let support_u = plane_surface.frame().reference().as_raw();
+            let offset_normal = plane_surface_2.frame().axis().as_raw();
+            let offset_u = plane_surface_2.frame().reference().as_raw();
+            support_normal == offset_normal && support_u == offset_u
+        } =>
+        {
+            let support_origin = plane_surface.origin();
+            let support_normal = plane_surface.frame().axis().as_raw();
+            let offset_origin = plane_surface_2.origin();
+            let delta = Vector3::new(
+                offset_origin.x - support_origin.x,
+                offset_origin.y - support_origin.y,
+                offset_origin.z - support_origin.z,
+            );
+            let distance = delta.dot(*support_normal);
+            let residual = Vector3::new(
+                delta.x - distance * support_normal.x,
+                delta.y - distance * support_normal.y,
+                delta.z - distance * support_normal.z,
+            );
+            let scale = [
+                support_origin.x,
+                support_origin.y,
+                support_origin.z,
+                offset_origin.x,
+                offset_origin.y,
+                offset_origin.z,
+                distance,
+            ]
+            .into_iter()
+            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+            let tolerance = 64.0 * f64::EPSILON * scale;
+            (residual.dot(residual) <= tolerance * tolerance).then_some(distance)
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface_2)),
+        ) if {
+            let support_origin = cylinder_surface.origin();
+            let support_axis = cylinder_surface.frame().axis().as_raw();
+            let support_ref = cylinder_surface.frame().reference().as_raw();
+            let offset_origin = cylinder_surface_2.origin();
+            let offset_axis = cylinder_surface_2.frame().axis().as_raw();
+            let offset_ref = cylinder_surface_2.frame().reference().as_raw();
+            support_origin == offset_origin
+                && support_axis == offset_axis
+                && support_ref == offset_ref
+        } =>
+        {
+            let support_radius = cylinder_surface.radius().get();
+            let offset_radius = cylinder_surface_2.radius().get();
+            Some(offset_radius - support_radius)
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface_2)),
+        ) if {
+            let support_axis = cone_surface.frame().axis().as_raw();
+            let support_ref = cone_surface.frame().reference().as_raw();
+            let support_ratio = cone_surface.ratio().get();
+            let support_angle = cone_surface.half_angle().get();
+            let offset_axis = cone_surface_2.frame().axis().as_raw();
+            let offset_ref = cone_surface_2.frame().reference().as_raw();
+            let offset_ratio = cone_surface_2.ratio().get();
+            let offset_angle = cone_surface_2.half_angle().get();
+            support_axis == offset_axis
+                && support_ref == offset_ref
+                && support_ratio.to_bits() == 1.0_f64.to_bits()
+                && offset_ratio.to_bits() == 1.0_f64.to_bits()
+                && support_angle.to_bits() == offset_angle.to_bits()
+        } =>
+        {
+            let support_origin = cone_surface.origin();
+            let support_axis = cone_surface.frame().axis().as_raw();
+            let support_radius = cone_surface.radius().get();
+            let support_angle = cone_surface.half_angle().get();
+            let offset_origin = cone_surface_2.origin();
+            let offset_radius = cone_surface_2.radius().get();
+            let delta = Vector3::new(
+                offset_origin.x - support_origin.x,
+                offset_origin.y - support_origin.y,
+                offset_origin.z - support_origin.z,
+            );
+            let axial_delta = delta.dot(*support_axis);
+            let residual = Vector3::new(
+                delta.x - axial_delta * support_axis.x,
+                delta.y - axial_delta * support_axis.y,
+                delta.z - axial_delta * support_axis.z,
+            );
+            let radial_delta = offset_radius - support_radius;
+            let distance = radial_delta * support_angle.cos() - axial_delta * support_angle.sin();
+            let tangent_residual =
+                radial_delta * support_angle.sin() + axial_delta * support_angle.cos();
+            let scale = [
+                support_origin.x,
+                support_origin.y,
+                support_origin.z,
+                offset_origin.x,
+                offset_origin.y,
+                offset_origin.z,
+                support_radius,
+                offset_radius,
+                axial_delta,
+                distance,
+                tangent_residual,
+            ]
+            .into_iter()
+            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+            let tolerance = 64.0 * f64::EPSILON * scale;
+            (distance.is_finite()
+                && residual.dot(residual) <= tolerance * tolerance
+                && tangent_residual.abs() <= tolerance)
+                .then_some(distance)
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface_2)),
+        ) if {
+            let support_center = sphere_surface.center();
+            let support_axis = sphere_surface.frame().axis().as_raw();
+            let support_ref = sphere_surface.frame().reference().as_raw();
+            let support_radius = sphere_surface.radius().get();
+            let offset_center = sphere_surface_2.center();
+            let offset_axis = sphere_surface_2.frame().axis().as_raw();
+            let offset_ref = sphere_surface_2.frame().reference().as_raw();
+            let offset_radius = sphere_surface_2.radius().get();
+            support_center == offset_center
+                && support_axis == offset_axis
+                && support_ref == offset_ref
+                && support_radius.signum().to_bits() == offset_radius.signum().to_bits()
+        } =>
+        {
+            let support_radius = sphere_surface.radius().get();
+            let offset_radius = sphere_surface_2.radius().get();
+            Some((offset_radius - support_radius) * support_radius.signum())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface_2)),
+        ) if {
+            let support_center = torus_surface.center();
+            let support_axis = torus_surface.frame().axis().as_raw();
+            let support_ref = torus_surface.frame().reference().as_raw();
+            let support_major = torus_surface.major_radius().get();
+            let support_minor = torus_surface.minor_radius().get();
+            let offset_center = torus_surface_2.center();
+            let offset_axis = torus_surface_2.frame().axis().as_raw();
+            let offset_ref = torus_surface_2.frame().reference().as_raw();
+            let offset_major = torus_surface_2.major_radius().get();
+            let offset_minor = torus_surface_2.minor_radius().get();
+            support_center == offset_center
+                && support_axis == offset_axis
+                && support_ref == offset_ref
+                && support_major.to_bits() == offset_major.to_bits()
+                && support_minor.signum().to_bits() == offset_minor.signum().to_bits()
+                && support_major > support_minor.abs()
+                && offset_major > offset_minor.abs()
+        } =>
+        {
+            let support_minor = torus_surface.minor_radius().get();
+            let offset_minor = torus_surface_2.minor_radius().get();
+            Some((offset_minor - support_minor) * support_minor.signum())
+        }
+        _ => None,
+    }
+}
+
+/// Return whether a contact offset and a spine-side offset equal the blend radius.
+pub(crate) fn blend_contact_offset_matches(
+    support_offset: f64,
+    spine_side_offset: f64,
+    radius: f64,
+) -> bool {
+    let actual = (spine_side_offset - support_offset).abs();
+    let expected = radius.abs();
+    let scale = actual.max(expected).max(1.0);
+    actual.is_finite()
+        && expected.is_finite()
+        && (actual - expected).abs() <= 64.0 * f64::EPSILON * scale
+}
+
+fn surface_offset_lineage_with_index<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &'a SurfaceId,
+    depth: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<(&'a SurfaceId, f64)>, cadmpeg_core::decode::ResourceLimit> {
+    let _depth = ctx.enter_nested_limit("surface offset lineage depth")?;
+    if depth >= 32 {
+        return Ok(None);
+    }
+    if index
+        .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let Some(procedural) =
+        index.procedural_surface_for_surface(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(Some((surface, 0.0)));
+    };
+    let ProceduralSurfaceDefinition::Offset(definition_payload) = procedural.definition() else {
+        return Ok(Some((surface, 0.0)));
+    };
+    let support = definition_payload.support();
+    let distance = definition_payload.distance().get();
+    Ok(
+        surface_offset_lineage_with_index(index, support, depth + 1, ctx)?
+            .map(|(base, accumulated)| (base, accumulated + distance)),
+    )
+}
+
+pub(super) struct CircularBlendDefinition<'a> {
+    pub(super) supports: [&'a SurfaceId; 2],
+    pub(super) spine: &'a CurveId,
+    pub(super) radius: f64,
+    pub(super) reversed: [bool; 2],
+}
+
+pub(super) fn blend_surface_definition_with_index<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+) -> Option<CircularBlendDefinition<'a>> {
+    let procedural =
+        index.procedural_surface_for_surface(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    blend_surface_definition_from_procedural(procedural)
+}
+
+fn blend_surface_definition_from_procedural(
+    procedural: &ProceduralSurface,
+) -> Option<CircularBlendDefinition<'_>> {
+    let ProceduralSurfaceDefinition::Blend(definition_payload) = procedural.definition() else {
+        return None;
+    };
+    let (
+        [Some(first), Some(second)],
+        Some(spine),
+        BlendRadiusLaw::Constant { signed_radius },
+        BlendCrossSection::Circular,
+    ) = (
+        definition_payload.supports(),
+        definition_payload.spine(),
+        definition_payload.radius(),
+        definition_payload.cross_section(),
+    )
+    else {
+        return None;
+    };
+
+    let radius = signed_radius.get().abs();
+    (radius > 0.0).then_some(CircularBlendDefinition {
+        supports: [&first.surface, &second.surface],
+        spine,
+        radius,
+        reversed: [first.reversed, second.reversed],
+    })
+}
+
+/// Return the contact direction of one circular blend surface.
+#[cfg(any(test, feature = "test-support"))]
+pub fn surface_contact_direction(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    center: Point3,
+    radius: f64,
+    depth: usize,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    surface_contact_direction_with_index(ctx, &index, surface, center, radius, depth)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn surface_contact_direction_with_index(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    center: Point3,
+    radius: f64,
+    depth: usize,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    surface_contact_direction_with_index_and_budget(
+        index,
+        surface,
+        center,
+        radius,
+        depth,
+        &geometry_budget,
+    )
+}
+
+fn surface_contact_direction_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    center: Point3,
+    radius: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let ir = index.ir();
+    if let Some(direction) = blend_surface_contact_direction_with_budget(
+        index,
+        surface,
+        center,
+        depth + 1,
+        geometry_budget,
+    )? {
+        return Ok(Some(direction));
+    }
+    let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    let tolerance = ir.tolerances.linear.get();
+    let requires_radius_certificate = matches!(
+        &carrier.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+            | SurfaceGeometry::Procedural { .. }
+    );
+    let Some(parameters) = projected_contact_parameters_with_index_and_budget(
+        index,
+        surface,
+        center,
+        radius,
+        depth,
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(contact) = decoded_surface_point_inner_with_budget(
+        index,
+        surface,
+        parameters.u,
+        parameters.v,
+        depth + 1,
+        geometry_budget,
+    )?
+    else {
+        return Ok(None);
+    };
+    let offset = Vector3::new(
+        contact.x - center.x,
+        contact.y - center.y,
+        contact.z - center.z,
+    );
+    Ok(
+        (!requires_radius_certificate || (offset.norm() - radius).abs() <= tolerance)
+            .then(|| FiniteVector3::new(offset).and_then(FiniteVector3::unit_nonzero))
+            .flatten(),
+    )
+}
+
+/// The support parameters that the projection of the ball centre gives:
+/// the B-spline or offset inversion within `r` plus the linear tolerance,
+/// the blend inversion, the generator foot on a cone, or the analytic
+/// parameters of the centre on another analytic surface.
+fn projected_contact_parameters_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    center: Point3,
+    radius: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 || !radius.is_finite() || radius <= 0.0 {
+        return Ok(None);
+    }
+    let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    let tolerance = index.ir().tolerances.linear.get();
+    Ok(match carrier.geometry.solved() {
+        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => fit_nurbs_surface_parameter(
+            geometry_budget.ctx,
+            nurbs,
+            center,
+            None,
+            radius + tolerance,
+            geometry_budget,
+        )?
+        .map(cadmpeg_ir::units::FinitePoint2::get),
+        None => {
+            let offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
+                index,
+                surface,
+                center,
+                None,
+                Some(radius + tolerance),
+                geometry_budget,
+            )?;
+            if offset.is_some() {
+                offset
+            } else {
+                blend_surface_parameters_inner(
+                    index,
+                    surface,
+                    &BlendSurfaceFit {
+                        point: center,
+                        seed: None,
+                        fit_tolerance: None,
+                        grid: BlendParameterGrid::Disabled,
+                        section_domain: BlendSectionDomain::Canonical,
+                        depth: depth + 1,
+                    },
+                    geometry_budget,
+                )?
+            }
+        }
+        Some(SolvedSurfaceGeometry::Cone(cone)) => cone_generator_foot_parameters(cone, center),
+        geometry => geometry
+            .and_then(|geometry| {
+                cadmpeg_ir::eval::analytic_surface_parameters_solved(geometry, center)
+            })
+            .map(Point2::from),
+    })
+}
+
+/// The parameters of the point closest to `point` on the cone generator in
+/// the meridian half-plane of `point`. In axial and radial coordinates
+/// `(h, ρ)` the generator is `(v, R + v·tan α)`, and its foot is
+/// `v = h·cos²α + (ρ - R)·sin α·cos α`.
+fn cone_generator_foot_parameters(
+    cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
+    point: Point3,
+) -> Option<Point2> {
+    use cadmpeg_ir::math::portable::Portable;
+
+    let origin = cone.origin().get();
+    let axis = *cone.frame().axis().as_raw();
+    let reference = *cone.frame().reference().as_raw();
+    let transverse = axis.cross(reference);
+    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
+    let (x, y, height) = (
+        offset.dot(reference),
+        offset.dot(transverse),
+        offset.dot(axis),
+    );
+    let ratio = cone.ratio().get();
+    let angle = (y / ratio).portable_atan2(x);
+    let radial = x.hypot(y / ratio);
+    let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
+    let along = height * cosine * cosine + (radial - cone.radius().get()) * sine * cosine;
+    let parameters = Point2::new(angle, along);
+    parameters.is_finite().then_some(parameters)
+}
+
+fn blend_surface_contact_direction_with_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    if depth >= 32 {
+        return Ok(None);
+    }
+    let Some(CircularBlendDefinition { spine, .. }) =
+        blend_surface_definition_with_index(index, surface)
+    else {
+        return Ok(None);
+    };
+    let Some(u) =
+        closest_spine_parameter_with_index_and_budget(index, spine, point, None, geometry_budget)
+    else {
+        return Ok(None);
+    };
+    let Some(frame) =
+        blend_surface_frame_with_index_and_budget(index, surface, u, depth + 1, geometry_budget)?
+    else {
+        return Ok(None);
+    };
+    let Some(radial) = FiniteVector3::new(Vector3::new(
+        point.x - frame.0.x,
+        point.y - frame.0.y,
+        point.z - frame.0.z,
+    ))
+    .and_then(FiniteVector3::unit_nonzero) else {
+        return Ok(None);
+    };
+    let sweep = signed_angle(frame.2, frame.3, frame.1);
+    if !sweep.is_finite() || sweep.abs() <= EPS_BLEND_EXACT_GEOMETRY {
+        return Ok(None);
+    }
+    let angle = signed_angle(frame.2, radial, frame.1);
+    let within_section = (-2..=2)
+        .map(|turn| (angle + f64::from(turn) * std::f64::consts::TAU) / sweep)
+        .any(|v| BlendSectionDomain::Canonical.contains(v));
+    // The section angle selects the contact direction within the section
+    // plane. The radial component along the spine tangent stays, so a
+    // station whose radial is not normal to the tangent, such as a vertex of
+    // a polyline spine, keeps the contact on the station ball toward `point`.
+    let candidate = if within_section {
+        ball_point(frame, radial)
+    } else {
+        let along = radial.dot(frame.1);
+        let across = Vector3::new(
+            radial.x - along * frame.1.x,
+            radial.y - along * frame.1.y,
+            radial.z - along * frame.1.z,
+        )
+        .norm();
+        let boundary_point = |v: f64| {
+            let boundary = blend_surface_point_from_frame(frame, v);
+            FiniteVector3::new(Vector3::new(
+                along * frame.1.x + across * (boundary.x - frame.0.x) / frame.4,
+                along * frame.1.y + across * (boundary.y - frame.0.y) / frame.4,
+                along * frame.1.z + across * (boundary.z - frame.0.z) / frame.4,
+            ))
+            .and_then(FiniteVector3::unit_nonzero)
+            .map(|direction| ball_point(frame, direction))
+        };
+        let (Some(first), Some(last)) = (boundary_point(0.0), boundary_point(1.0)) else {
+            return Ok(None);
+        };
+        if Point3::distance(first, point) <= Point3::distance(last, point) {
+            first
+        } else {
+            last
+        }
+    };
+    Ok(FiniteVector3::new(Vector3::new(
+        candidate.x - point.x,
+        candidate.y - point.y,
+        candidate.z - point.z,
+    ))
+    .and_then(FiniteVector3::unit_nonzero))
+}
+
+/// The point of the ball of `frame` in the unit `direction` from its centre.
+fn ball_point(frame: BlendSurfaceFrame, direction: Vector3) -> Point3 {
+    Point3::new(
+        frame.0.x + frame.4 * direction.x,
+        frame.0.y + frame.4 * direction.y,
+        frame.0.z + frame.4 * direction.z,
+    )
+}
+
+fn model_curve_point_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    parameter: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                cadmpeg_ir::eval::decode::curve_point(admission, &carrier.geometry, parameter)
+            }),
+    )
+    .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+}
+
+fn model_curve_tangent_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    parameter: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(None);
+    };
+    cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                cadmpeg_ir::eval::decode::curve_tangent(admission, &carrier.geometry, parameter)
+            }),
+    )
+    .map(|tangent| tangent.and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero))
+}
+
+/// Return the closest spine parameter to one model point.
+#[cfg(test)]
+pub(crate) fn closest_spine_parameter(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    curve: &CurveId,
+    point: Point3,
+    seed: Option<f64>,
+) -> Option<f64> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+    closest_spine_parameter_with_index_and_budget(&index, curve, point, seed, &geometry_budget)
+}
+
+pub(super) fn closest_spine_parameter_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    point: Point3,
+    seed: Option<f64>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Option<f64> {
+    let carrier = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    match carrier.geometry.solved() {
+        Some(SolvedCurveGeometry::Line(line_curve)) => {
+            let origin = line_curve.origin().get();
+            let direction = *line_curve.direction().as_raw();
+            Some(
+                (point.x - origin.x) * direction.x
+                    + (point.y - origin.y) * direction.y
+                    + (point.z - origin.z) * direction.z,
+            )
+        }
+        Some(geometry @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))) => {
+            closest_periodic_analytic_curve_parameter_with_budget(
+                geometry,
+                point,
+                seed,
+                geometry_budget,
+            )
+        }
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            closest_nurbs_curve_parameter_with_budget(nurbs, point, seed, geometry_budget)
+        }
+        _ => None,
+    }
+}
+
+fn closest_periodic_analytic_curve_parameter_with_budget(
+    geometry: &SolvedCurveGeometry,
+    point: Point3,
+    seed: Option<f64>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Option<f64> {
+    if seed.is_some_and(|seed| !seed.is_finite()) {
+        return None;
+    }
+    let (center, axis, reference, ellipse) = match geometry {
+        SolvedCurveGeometry::Circle(circle_curve) => {
+            let center = circle_curve.center().get();
+            let axis = circle_curve.frame().axis().as_raw();
+            let ref_direction = circle_curve.frame().reference().as_raw();
+            (center, *axis, *ref_direction, None)
+        }
+        SolvedCurveGeometry::Ellipse(ellipse_curve) => {
+            let center = ellipse_curve.center().get();
+            let axis = ellipse_curve.frame().axis().as_raw();
+            let major_direction = ellipse_curve.frame().reference().as_raw();
+            (center, *axis, *major_direction, Some(ellipse_curve))
+        }
+        _ => return None,
+    };
+    let transverse = axis.cross(reference);
+    let delta = Vector3::new(point.x - center.x, point.y - center.y, point.z - center.z);
+    let phase = delta.dot(transverse).atan2(delta.dot(reference));
+    if !phase.is_finite() {
+        return None;
+    }
+    let circle_parameter = seed.map_or(phase, |seed| {
+        phase + ((seed - phase) / std::f64::consts::TAU).round() * std::f64::consts::TAU
+    });
+    if !circle_parameter.is_finite() {
+        return None;
+    }
+    let Some(ellipse_curve) = ellipse else {
+        return Some(circle_parameter);
+    };
+    let anchor = seed.unwrap_or(phase);
+    let major_radius = ellipse_curve.major_radius().get();
+    let minor_radius = ellipse_curve.minor_radius().get();
+    let x = delta.dot(reference);
+    let y = delta.dot(transverse);
+    // The normal offset is constant over the ellipse. Normalize its planar
+    // objective before forming products or ranking candidate parameters.
+    let scale = major_radius.max(minor_radius).max(x.abs()).max(y.abs());
+    let (major_radius, minor_radius, x, y) = (
+        major_radius / scale,
+        minor_radius / scale,
+        x / scale,
+        y / scale,
+    );
+    let difference = minor_radius * minor_radius - major_radius * major_radius;
+    let coefficients = [
+        -minor_radius * y,
+        2.0 * (difference + major_radius * x),
+        0.0,
+        2.0 * (major_radius * x - difference),
+        minor_radius * y,
+    ];
+    let constant_distance = coefficients.iter().all(|coefficient| *coefficient == 0.0);
+    let roots = real_polynomial_roots(&coefficients)?;
+    let parameters = roots
+        .into_iter()
+        .map(|root| 2.0 * root.atan())
+        .chain([0.0, std::f64::consts::PI])
+        .chain(constant_distance.then_some(anchor))
+        .map(|parameter| {
+            parameter
+                + ((anchor - parameter) / std::f64::consts::TAU).round() * std::f64::consts::TAU
+        });
+    let mut candidates = Vec::new();
+    for parameter in parameters {
+        if !geometry_budget.charge() {
+            return None;
+        }
+        candidates.push((
+            parameter,
+            (major_radius * parameter.cos() - x).hypot(minor_radius * parameter.sin() - y),
+        ));
+    }
+    closest_parameter_candidates(candidates, Some(anchor))
+        .and_then(|parameters| parameters.into_iter().next())
+}
+
+/// Return the real roots of one polynomial given in coefficient order.
+pub(crate) fn real_polynomial_roots(coefficients: &[f64]) -> Option<Vec<f64>> {
+    if coefficients
+        .iter()
+        .any(|coefficient| !coefficient.is_finite())
+    {
+        return None;
+    }
+    let mut roots = polynomial_roots_in_unit_interval(coefficients)?;
+    let reversed = coefficients.iter().rev().copied().collect::<Vec<_>>();
+    let reversed_roots = polynomial_roots_in_unit_interval(&reversed)?;
+    roots.extend(
+        reversed_roots
+            .into_iter()
+            .filter(|root| *root != 0.0)
+            .map(f64::recip),
+    );
+    roots.sort_by(f64::total_cmp);
+    roots.dedup_by(|first, second| {
+        (*first - *second).abs() <= 256.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
+    });
+    Some(roots)
+}
+
+fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
+    let mut coefficients = coefficients.to_vec();
+    while coefficients
+        .last()
+        .is_some_and(|coefficient| *coefficient == 0.0)
+    {
+        coefficients.pop();
+    }
+    if coefficients.is_empty() {
+        return Some(Vec::new());
+    }
+    let degree = coefficients.len().checked_sub(1)?;
+    if degree == 0 {
+        return Some(Vec::new());
+    }
+    let scale = coefficients
+        .iter()
+        .fold(0.0_f64, |scale, coefficient| scale.max(coefficient.abs()));
+    if !scale.is_finite() || scale == 0.0 {
+        return Some(Vec::new());
+    }
+    for coefficient in &mut coefficients {
+        *coefficient /= scale;
+    }
+    if degree == 1 {
+        let root = -coefficients[0] / coefficients[1];
+        return root.is_finite().then(|| {
+            if (-1.0..=1.0).contains(&root) {
+                vec![root]
+            } else {
+                Vec::new()
+            }
+        });
+    }
+    let derivative = coefficients
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(degree, coefficient)| {
+            Some(*coefficient * cadmpeg_core::convert::f64_from_index(degree)?)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut critical = polynomial_roots_in_unit_interval(&derivative)?;
+    critical.sort_by(f64::total_cmp);
+    critical.dedup_by(|first, second| {
+        (*first - *second).abs() <= 64.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
+    });
+    let value = |parameter| polynomial_value(&coefficients, parameter);
+    let tolerance = |parameter: f64| {
+        256.0
+            * f64::EPSILON
+            * coefficients.iter().rev().fold(0.0, |bound, coefficient| {
+                bound * parameter.abs() + coefficient.abs()
+            })
+    };
+    let mut roots = critical
+        .iter()
+        .copied()
+        .filter(|root| value(*root).abs() <= tolerance(*root))
+        .collect::<Vec<_>>();
+    let partitions = std::iter::once(-1.0)
+        .chain(critical)
+        .chain(std::iter::once(1.0))
+        .collect::<Vec<_>>();
+    for pair in partitions.windows(2) {
+        let mut lower = pair[0];
+        let mut upper = pair[1];
+        let mut lower_value = value(lower);
+        let upper_value = value(upper);
+        if lower_value.abs() <= tolerance(lower) {
+            roots.push(lower);
+            continue;
+        }
+        if upper_value.abs() <= tolerance(upper) {
+            roots.push(upper);
+            continue;
+        }
+        if lower_value.is_sign_positive() == upper_value.is_sign_positive() {
+            continue;
+        }
+        for _ in 0..128 {
+            let middle = lower + (upper - lower) * 0.5;
+            if middle == lower || middle == upper {
+                break;
+            }
+            let middle_value = value(middle);
+            if middle_value.abs() <= tolerance(middle) {
+                lower = middle;
+                upper = middle;
+                break;
+            }
+            if middle_value.is_sign_positive() == lower_value.is_sign_positive() {
+                lower = middle;
+                lower_value = middle_value;
+            } else {
+                upper = middle;
+            }
+        }
+        roots.push(lower + (upper - lower) * 0.5);
+    }
+    roots.sort_by(f64::total_cmp);
+    roots.dedup_by(|first, second| {
+        (*first - *second).abs() <= 256.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
+    });
+    Some(roots)
+}
+
+fn polynomial_value(coefficients: &[f64], parameter: f64) -> f64 {
+    coefficients
+        .iter()
+        .rev()
+        .fold(0.0, |value, coefficient| value * parameter + coefficient)
+}
+
+/// Return the closest parameter on a model NURBS curve within the geometry budget.
+pub(crate) fn closest_nurbs_curve_parameter_with_budget(
+    curve: &NurbsCurve,
+    point: Point3,
+    seed: Option<f64>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Option<f64> {
+    let Ok(degree) = usize::try_from(curve.degree()) else {
+        return None;
+    };
+    let count = curve.pole_rows().count();
+    if !point.is_finite() {
+        return None;
+    }
+    let (Some(lower), Some(upper)) = (curve.knots().get(degree), curve.knots().get(count)) else {
+        return None;
+    };
+    let domain = [*lower, *upper];
+    if domain[0] >= domain[1] || seed.is_some_and(|seed| !seed.is_finite()) {
+        return None;
+    }
+    let search_seed = seed.map(|seed| canonical_periodic_parameter(domain, curve.periodic(), seed));
+    let mut weights = Vec::new();
+    if curve.pole_rows().weight_at(0).is_some() {
+        weights.try_reserve_exact(count).ok()?;
+        for index in 0..count {
+            let weight = curve.pole_rows().weight_at(index)?;
+            weights.push(weight);
+        }
+        if weights.iter().any(|weight| *weight <= 0.0) {
+            return None;
+        }
+    }
+    let coordinate_scale = curve
+        .control_points()
+        .iter()
+        .flat_map(|control| [control.x, control.y, control.z])
+        .chain([point.x, point.y, point.z])
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+    let residuals: Vec<Point3> = curve
+        .control_points()
+        .iter()
+        .map(|control| {
+            Point3::new(
+                control.x - point.x,
+                control.y - point.y,
+                control.z - point.z,
+            )
+        })
+        .collect();
+    let controls = positive_controls(
+        &residuals,
+        (!weights.is_empty()).then_some(weights.as_slice()),
+    )?;
+    let spans = homogeneous_spans(degree, curve.knots(), &controls)?;
+    let homogeneous = HomogeneousCurveSpans {
+        extraction: spans,
+        coordinate_tolerance: 64.0 * f64::EPSILON * coordinate_scale,
+    };
+    let candidates =
+        stationary_rational_distance_candidates(&homogeneous, search_seed, geometry_budget)?;
+    let parameters = closest_parameter_candidates(candidates, search_seed)?;
+    let parameters = lift_periodic_parameters(parameters, domain, curve.periodic(), seed);
+    parameters.into_iter().next()
+}
+
+fn signed_angle(first: Vector3, second: Vector3, axis: Vector3) -> f64 {
+    first.cross(second).dot(axis).atan2(first.dot(second))
+}
+
+fn rodrigues_rotate(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
+    let cross = axis.cross(vector);
+    let dot = axis.dot(vector);
+    Vector3::new(
+        vector.x * angle.cos() + cross.x * angle.sin() + axis.x * dot * (1.0 - angle.cos()),
+        vector.y * angle.cos() + cross.y * angle.sin() + axis.y * dot * (1.0 - angle.cos()),
+        vector.z * angle.cos() + cross.z * angle.sin() + axis.z * dot * (1.0 - angle.cos()),
+    )
+}
+
+/// Return the base carrier and accumulated distance of an offset lineage.
+#[cfg(any(test, feature = "test-support"))]
+pub fn surface_offset_lineage(
+    ir: &CadIr,
+    surface: &SurfaceId,
+    depth: usize,
+) -> Result<Option<(SurfaceId, f64)>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    Ok(
+        surface_offset_lineage_with_index(&index, surface, depth, &service_decode_context())?
+            .map(|(base, distance)| (base.clone(), distance)),
+    )
+}
+
+#[cfg(test)]
+mod tests;

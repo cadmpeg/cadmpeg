@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The per-stream XT parse cache.
+//!
+//! [`ParsedStreams`] parses every expensive per-stream family once and indexes
+//! it by stream ordinal: the fixed-record topology [`Graph`], the offset, blend,
+//! swept, spun, trimmed-curve, and surface-curve records, and the
+//! surface-intersection scan. The node graph itself belongs to
+//! [`crate::xt::topology`]; this module caches the parses built from it.
+//!
+//! A Deltas stream keeps its sequential record owner and an empty semantic
+//! view, so its physical events stay separable from partition semantics.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use cadmpeg_core::CodecError;
+
+use crate::records::DeltasRecords;
+use crate::xt::carrier::intersection::{self, ChartPointLayout, CurveScan};
+use crate::xt::carrier::nurbs;
+use crate::xt::issue::XtLoss;
+use crate::xt::record::FixedLayout;
+use crate::xt::topology::{
+    BlendSurface, Graph, OffsetSurface, SpunSurface, SurfaceCurve, SweptSurface, TrimmedCurve,
+};
+use crate::xt::{XtKind, XtStream};
+
+/// The serialized chart point layout one stream form declares.
+#[must_use]
+pub fn chart_point_layout(kind: XtKind) -> Option<ChartPointLayout> {
+    match kind {
+        XtKind::Partition | XtKind::Plain => Some(ChartPointLayout::Xyz3),
+        XtKind::Deltas => Some(ChartPointLayout::Ext11),
+        XtKind::Unresolved | XtKind::Preview => None,
+    }
+}
+
+/// One stream's semantic source bytes and retained Deltas record owner.
+pub struct TopologyStream<'a> {
+    /// Semantic stream bytes; empty for a Deltas stream.
+    pub source: &'a [u8],
+    /// Sequential Deltas record owner, for a Deltas stream.
+    pub(crate) deltas: Option<DeltasRecords<'a>>,
+}
+
+/// Split every offered stream into its semantic bytes and Deltas owner.
+///
+/// A Deltas stream contributes no semantic bytes: its partition retains its own
+/// input, and the sequential record owner stays separate.
+///
+/// # Errors
+///
+/// Returns the host resource refusal when the Deltas framing read fails.
+pub fn prepare_topology_streams<'a>(
+    streams: &[XtStream<'a>],
+) -> Result<Vec<TopologyStream<'a>>, CodecError> {
+    let mut semantic = Vec::new();
+    for stream in streams {
+        let (source, deltas): (&[u8], _) = if stream.kind == XtKind::Deltas {
+            (&[], Some(DeltasRecords::read(stream.bytes)?))
+        } else {
+            (stream.bytes, None)
+        };
+        semantic.push(TopologyStream { source, deltas });
+    }
+    Ok(semantic)
+}
+
+/// Pair each eligible delta stream with the nearest preceding partition stream
+/// of the same schema. `eligible_deltas`, when `Some`, restricts pairing to
+/// those delta ordinals; when `None`, every delta stream is eligible.
+#[must_use]
+pub fn pair_stream_indices(
+    streams: &[XtStream<'_>],
+    eligible_deltas: Option<&BTreeSet<usize>>,
+) -> BTreeMap<usize, Vec<usize>> {
+    let mut pairs = BTreeMap::<usize, Vec<usize>>::new();
+    // The latest partition seen so far for each schema is the nearest preceding one.
+    let mut latest_partition = BTreeMap::new();
+    for (ordinal, stream) in streams.iter().enumerate() {
+        if stream.kind == XtKind::Partition {
+            latest_partition.insert(stream.schema, ordinal);
+            continue;
+        }
+        if stream.kind != XtKind::Deltas
+            || eligible_deltas.is_some_and(|eligible| !eligible.contains(&ordinal))
+        {
+            continue;
+        }
+        if let Some(&partition) = latest_partition.get(&stream.schema) {
+            pairs.entry(partition).or_default().push(ordinal);
+        }
+    }
+    pairs
+}
+
+/// Cached primary topology and geometry. Deltas streams retain an empty view.
+pub struct StreamView<'a> {
+    /// Original stream bytes; empty for Deltas streams.
+    pub source: &'a [u8],
+    /// Topology record graph.
+    pub graph: Rc<Graph>,
+    /// Type-60 offset surfaces.
+    pub offset_surfaces: Vec<OffsetSurface>,
+    /// Type-56 rolling-ball blend surfaces.
+    pub blend_surfaces: Vec<BlendSurface>,
+    /// Type-67 swept surfaces.
+    pub(crate) swept_surfaces: Vec<SweptSurface>,
+    /// Type-68 spun surfaces.
+    pub(crate) spun_surfaces: Vec<SpunSurface>,
+    /// Type-133 trimmed curves.
+    pub trimmed_curves: Vec<TrimmedCurve>,
+    /// Type-137 surface curves.
+    pub surface_curves: Vec<SurfaceCurve>,
+    /// Intersection-construction scan.
+    pub intersections: CurveScan,
+}
+
+impl<'a> StreamView<'a> {
+    fn without_geometry(source: &'a [u8], graph: Graph) -> Self {
+        StreamView {
+            source,
+            graph: Rc::new(graph),
+            offset_surfaces: Vec::new(),
+            blend_surfaces: Vec::new(),
+            swept_surfaces: Vec::new(),
+            spun_surfaces: Vec::new(),
+            trimmed_curves: Vec::new(),
+            surface_curves: Vec::new(),
+            intersections: CurveScan::default(),
+        }
+    }
+
+    /// Parse cached primary families from their original stream bytes.
+    fn parse_uniform(
+        bytes: &'a [u8],
+        kind: XtKind,
+        layout: &dyn FixedLayout,
+    ) -> Result<Self, CodecError> {
+        let graph = Rc::new(Graph::parse_source(bytes, layout)?);
+        Ok(StreamView {
+            source: bytes,
+            offset_surfaces: graph.offset_surfaces(),
+            blend_surfaces: graph.blend_surfaces(),
+            swept_surfaces: graph.swept_surfaces(),
+            spun_surfaces: graph.spun_surfaces(),
+            trimmed_curves: graph.trimmed_curves(),
+            surface_curves: graph.surface_curves(),
+            intersections: match chart_point_layout(kind) {
+                Some(point_layout) => {
+                    intersection::scan_with_graph(layout, bytes, &graph, kind, point_layout)?
+                }
+                None => CurveScan::default(),
+            },
+            graph,
+        })
+    }
+}
+
+/// One stream's shared parses, raw source, and deferred geometry inputs.
+struct StreamParse<'a> {
+    view: StreamView<'a>,
+    primary: Option<crate::records::PrimaryRecords<'a>>,
+    deltas: Option<DeltasRecords<'a>>,
+}
+
+/// Every expensive per-stream Parasolid parse, once per stream, indexed by
+/// stream ordinal. NURBS parsing remains deferred until requested.
+pub struct ParsedStreams<'a> {
+    streams: Vec<StreamParse<'a>>,
+}
+
+impl<'a> ParsedStreams<'a> {
+    /// Parse primary geometry once and retain the Deltas owner for native consumers.
+    ///
+    /// `layout` is the fixed-record profile the topology graph reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host resource refusal when a bounded stream read fails.
+    pub fn parse(streams: &[XtStream<'a>], layout: &dyn FixedLayout) -> Result<Self, CodecError> {
+        let mut topology = prepare_topology_streams(streams)?;
+        let mut parsed = Vec::new();
+        for (ordinal, stream) in streams.iter().enumerate() {
+            let source = topology[ordinal].source;
+            let primary = match stream.kind {
+                XtKind::Partition | XtKind::Plain | XtKind::Unresolved => {
+                    crate::records::PrimaryRecords::read(stream.bytes)?
+                }
+                XtKind::Deltas | XtKind::Preview => None,
+            };
+            let view = match stream.kind {
+                XtKind::Deltas => {
+                    let graph = topology[ordinal]
+                        .deltas
+                        .as_ref()
+                        .and_then(DeltasRecords::unestablished_base)
+                        .map_or_else(Graph::default, |unestablished| {
+                            Graph::default().with_unestablished_base(unestablished)
+                        });
+                    StreamView::without_geometry(source, graph)
+                }
+                XtKind::Preview => StreamView::without_geometry(source, Graph::default()),
+                XtKind::Partition | XtKind::Plain | XtKind::Unresolved => {
+                    StreamView::parse_uniform(stream.bytes, stream.kind, layout)?
+                }
+            };
+            parsed.push(StreamParse {
+                view,
+                primary,
+                deltas: topology[ordinal].deltas.take(),
+            });
+        }
+        Ok(Self { streams: parsed })
+    }
+
+    /// The facts of every primary record the graph left untyped, in stream order.
+    #[must_use]
+    pub fn primary_facts(&self) -> Vec<XtLoss> {
+        self.streams
+            .iter()
+            .enumerate()
+            .flat_map(|(ordinal, stream)| {
+                let graph = &stream.view.graph;
+                graph
+                    .unestablished_base()
+                    .filter(|unestablished| !unestablished.embedded)
+                    .map(move |unestablished| XtLoss::SchemaBaseUnestablished {
+                        stream: ordinal,
+                        base: unestablished.base,
+                        offset: unestablished.offset,
+                    })
+                    .into_iter()
+                    .chain(graph.assumed_schema().map(move |assumed| {
+                        XtLoss::SchemaFieldListsAssumed {
+                            stream: ordinal,
+                            schema: assumed.schema,
+                            lists: assumed.lists,
+                        }
+                    }))
+                    .chain(
+                        graph
+                            .primary_family_counts()
+                            .iter()
+                            .map(move |(kind, count)| XtLoss::PrimaryFamilyUnread {
+                                stream: ordinal,
+                                kind: *kind,
+                                count: *count,
+                            }),
+                    )
+            })
+            .collect()
+    }
+
+    /// The framed primary records of the stream at `ordinal`, read once.
+    #[must_use]
+    pub fn primary(&self, ordinal: usize) -> Option<&crate::records::PrimaryRecords<'a>> {
+        self.streams.get(ordinal)?.primary.as_ref()
+    }
+
+    /// The retained Deltas record owner of the stream at `ordinal`.
+    #[must_use]
+    pub fn deltas(&self, ordinal: usize) -> Option<&DeltasRecords<'a>> {
+        self.streams.get(ordinal)?.deltas.as_ref()
+    }
+
+    /// Take every retained Deltas record owner.
+    pub fn take_deltas(&mut self) -> Vec<Option<DeltasRecords<'a>>> {
+        self.streams
+            .iter_mut()
+            .map(|stream| stream.deltas.take())
+            .collect()
+    }
+
+    /// The cached parses of the stream at `ordinal`.
+    #[must_use]
+    pub fn stream(&self, ordinal: usize) -> &StreamView<'a> {
+        &self.streams[ordinal].view
+    }
+
+    /// Iterate `(ordinal, parses)` over every stream.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &StreamView<'a>)> {
+        self.streams
+            .iter()
+            .enumerate()
+            .map(|(ordinal, stream)| (ordinal, &stream.view))
+    }
+
+    /// Parse NURBS geometry for the selected primary stream when requested.
+    ///
+    /// `layout` is the fixed-record profile the NURBS descriptors read.
+    #[must_use]
+    pub fn parse_nurbs(&self, ordinal: usize, layout: &dyn FixedLayout) -> nurbs::Parsed {
+        let stream = &self.streams[ordinal];
+        nurbs::parse_with_graph(layout, stream.view.source, &stream.view.graph)
+    }
+}
+
+#[cfg(test)]
+mod tests;

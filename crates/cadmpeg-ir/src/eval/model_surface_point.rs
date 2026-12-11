@@ -33,6 +33,7 @@ use super::variable_blend_has_current_cache;
 use super::EvaluationFailure;
 use super::ModelEvaluationDepthGuard;
 use super::ModelEvaluationIdentity;
+use super::PartialOrder;
 use super::UNREACHED_POINT;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -497,15 +498,22 @@ pub(super) fn model_surface_point_by_id_inner(
                     return Some(evaluation);
                 }
                 if normal {
-                    let placed_normal = model_surface_jet_by_id(admission, index, source, u, v)
-                        .map_err(|failure| failure.map(|_| ()))
-                        .and_then(|jet| {
-                            let [du, dv] = placed_vectors(*transform, jet.first?)?;
-                            du.get()
-                                .cross(dv.get())
-                                .unit()
-                                .ok_or(EvaluationFailure::NoValue)
-                        });
+                    let placed_normal = model_surface_jet_by_id(
+                        admission,
+                        index,
+                        source,
+                        u,
+                        v,
+                        PartialOrder::First,
+                    )
+                    .map_err(|failure| failure.map(|_| ()))
+                    .and_then(|jet| {
+                        let [du, dv] = placed_vectors(*transform, jet.first?)?;
+                        du.get()
+                            .cross(dv.get())
+                            .unit()
+                            .ok_or(EvaluationFailure::NoValue)
+                    });
                     if let Some(refusal) = refusal_of(&placed_normal) {
                         return Some(refused(refusal));
                     }

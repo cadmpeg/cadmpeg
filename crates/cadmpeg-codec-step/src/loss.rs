@@ -451,6 +451,9 @@ pub(crate) enum StepLossCode {
     /// A shape aspect has no part in the direction that its relationships state,
     /// so it takes those of the other direction.
     PmiAspectDirectionAssumed,
+    /// A datum feature with no item of its own takes the items of the datum
+    /// that it establishes.
+    PmiDatumFeatureItemsAssumed,
     /// A geometric tolerance relationship does not join two segments of one kind.
     PmiToleranceRelationshipUnmapped,
     /// A leader curve's points cannot be stated in the presentation's plane.
@@ -699,6 +702,7 @@ impl StepLossCode {
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
+            Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
             Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
             Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
             Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
@@ -968,6 +972,7 @@ impl StepLossCode {
             | Self::CalloutTextApart
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
+            | Self::PmiDatumFeatureItemsAssumed
             | Self::PmiToleranceRelationshipUnmapped
             | Self::PmiLeaderPathUnplaced
             | Self::PmiValueFormatDisagreed
@@ -1235,6 +1240,7 @@ mod tests {
                 "pmi.callout-text-apart",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
+                "pmi.datum-feature-items-assumed",
                 "pmi.tolerance-relationship-unmapped",
                 "pmi.leader-path-unplaced",
                 "pmi.value-format-disagreed",

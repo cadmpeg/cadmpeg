@@ -104,7 +104,7 @@ fn sketch_records(
         source_settings: BTreeMap::new(),
         native_ref: None,
     };
-    let entities = source
+    let mut entities = source
         .all_entities()
         .map(|entity| {
             Ok(SketchEntity {
@@ -121,5 +121,32 @@ fn sketch_records(
             })
         })
         .collect::<Mapping<Vec<_>>>()?;
+    for entity in source.all_entities() {
+        if let super::super::sketch::SolvedGeometry::Text { anchor, .. } = &entity.geometry {
+            use cadmpeg_ir::design::ops::sketch::{
+                DefiningRole, EntityDefinition, EntityRole, PlanarCurve,
+            };
+            let mut point = entities
+                .iter()
+                .find(|row| row.id == entity.id)
+                .ok_or("the sketch text entity is missing")?
+                .clone();
+            point.id = cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
+                "{}.anchor",
+                entity.id.as_str()
+            ))
+            .map_err(|_| "the sketch text anchor id is invalid")?;
+            point.definition = EntityDefinition::Free(PlanarCurve::Point(
+                cadmpeg_ir::units::FinitePoint2::new(*anchor)
+                    .ok_or("the sketch text anchor is invalid")?,
+            ));
+            point.roles = vec![EntityRole {
+                of: entity.id.clone(),
+                role: DefiningRole::Anchor,
+            }];
+            point.construction = Some(true);
+            entities.push(point);
+        }
+    }
     Ok((sketch, entities))
 }
