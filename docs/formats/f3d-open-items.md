@@ -1161,7 +1161,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None.
 
-**Note.** The decoder reads the one-operand form of a `Linear Dimension*` parameter as the single-source form under the checks of that form: a source curve with a null secondary identity, and a unique same-Sketch result with a non-null secondary identity whose offset matches the parameter. It also requires an operand role of `1`, `2`, or `6`, a parameter that equals no length, chord, or radius of the source and whose locus groups do not project as an offset, and a projection for each candidate result. A frame with the linear-diameter kind mask is not read in this form. Each offset read in this form charges `sketch.offset-one-operand-assumed`. A frame that fails a check keeps its native dimension.
+**Note.** The decoder reads the one-operand form of a `Linear Dimension*` parameter as the single-source form under the checks of that form: a source curve with a null secondary identity, and a unique same-Sketch result with a non-null secondary identity whose nonzero offset agrees with the converted parameter magnitude within `max(T, 1e-9 * (1 + max(|s|, |m|)))`. The parameter factor is `1` for a positive stored value or `-1` for a negative stored value. It also requires an operand role of `1`, `2`, or `6`, a parameter that equals no length, chord, or radius of the source and whose locus groups do not project as an offset, and a projection for each candidate result. A frame with the linear-diameter kind mask is not read in this form. Each offset read in this form charges `sketch.offset-one-operand-assumed`. A frame that fails a check keeps its native dimension.
 
 ### DR-918. Varying bytes of the serializer-trigger, Scene and settings records of a Base Feature design
 
