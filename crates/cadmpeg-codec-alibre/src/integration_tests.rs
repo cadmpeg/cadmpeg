@@ -348,9 +348,18 @@ fn a_loft_keeps_its_spline_faces_as_cached_carriers() {
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 4);
     assert!(loss_kinds(&result).contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()));
-    // The loft's coedges name pcurve records, and the IR holds none of them.
-    assert!(result.ir().geometry.pcurves.is_empty());
-    assert!(loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
+    assert!(!result.ir().geometry.pcurves.is_empty());
+    assert_eq!(
+        result
+            .ir()
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| coedge.pcurves.len() == 1)
+            .count(),
+        16
+    );
+    assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
     let nurbs = result
         .ir()
         .geometry
@@ -400,6 +409,133 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
 /// faces, and the same planar caps. The measurer states no box and no volume
 /// for a body with B-spline faces, so the twin carries the design box and the
 /// part is compared with the twin through its points and faces.
+#[test]
+fn loft_pcurve_images_follow_their_edges_within_model_tolerance() {
+    use cadmpeg_ir::eval::{
+        model_curve_parameter_near_point_in_index, model_curve_point_by_id,
+        nurbs_pcurve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_partials,
+    };
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+    let result = decode(LOFT);
+    let ir = result.ir();
+    let geometry = &ir.geometry;
+    let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    let tolerance = ir.tolerances.linear.get();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+    let mut maximum = 0.0_f64;
+    let mut uses = 0;
+    for coedge in &geometry.coedges {
+        let owner = geometry
+            .loops
+            .iter()
+            .find(|owner| owner.id == coedge.owner_loop)
+            .unwrap();
+        let face = geometry
+            .faces
+            .iter()
+            .find(|face| face.id == owner.face)
+            .unwrap();
+        let surface = geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)
+            .unwrap();
+        for use_ in &coedge.pcurves {
+            let Some(SolvedSurfaceGeometry::Nurbs(surface)) = surface.geometry.solved() else {
+                panic!("loft pcurve support is a NURBS surface");
+            };
+            let pcurve = geometry
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .unwrap();
+            let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+                panic!("loft pcurve is a NURBS curve");
+            };
+            let edge = geometry
+                .edges
+                .iter()
+                .find(|edge| edge.id == coedge.edge)
+                .unwrap();
+            let curve_id = edge.carrier.curve().unwrap();
+            let points = nurbs
+                .control_points()
+                .into_iter()
+                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .collect::<Vec<_>>();
+            let weights = nurbs.weights().map(|weights| {
+                weights
+                    .into_iter()
+                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                    .collect::<Vec<_>>()
+            });
+            let domain =
+                nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), points.len()).unwrap();
+            let [start, end] = match use_.parameter_range {
+                Some(range) => range.endpoints(),
+                None => [domain.lower(), domain.upper()],
+            };
+            let mut seed = match edge.carrier.param_range() {
+                Some(range) => {
+                    let [lower, upper] = range.get();
+                    lower.midpoint(upper)
+                }
+                None => 0.0,
+            };
+            for sample in 0..=32 {
+                let parameter = start + (end - start) * f64::from(sample) / 32.0;
+                let uv = nurbs_pcurve_uv(
+                    &ctx,
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    &points,
+                    weights.as_deref(),
+                    parameter,
+                )
+                .unwrap()
+                .get();
+                let point = nurbs_surface_partials(&ctx, surface, uv.u, uv.v)
+                    .unwrap()
+                    .point
+                    .get();
+                let at =
+                    model_curve_parameter_near_point_in_index(&ctx, &index, curve_id, point, seed)
+                        .unwrap()
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "pcurve witness missing: coedge={} curve={} sample={} use=[{},{}] domain=[{},{}] tolerance={} seed={}",
+                                coedge.id,
+                                curve_id,
+                                sample,
+                                start,
+                                end,
+                                domain.lower(),
+                                domain.upper(),
+                                tolerance,
+                                seed
+                            )
+                        });
+                seed = at.get();
+                let edge_point = model_curve_point_by_id((&ctx).into(), &index, curve_id, seed)
+                    .unwrap()
+                    .get();
+                maximum = maximum.max(point.distance(edge_point));
+            }
+            uses += 1;
+        }
+    }
+    assert_eq!(uses, 16);
+    assert!(
+        maximum <= tolerance,
+        "pcurve deviation {maximum} exceeds model tolerance {tolerance}"
+    );
+    ctx.finish_session().unwrap();
+}
+
 #[test]
 fn the_loft_is_the_solid_its_step_twin_is() {
     let twin = cadmpeg_codec_step::StepCodec::default()

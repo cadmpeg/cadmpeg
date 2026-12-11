@@ -368,17 +368,17 @@ pub(super) fn walk_reachable_topology(
                                             prec,
                                             5,
                                             "exp_par_cur",
-                                        ) {
+                                        )
+                                        .or_else(|| {
+                                            nurbs::toks::payload_subtype_toks(prec, 5, "exppc")
+                                        }) {
                                             nurbs::pcurve::explicit_pcurve_cache(span)
                                                 .map(|pcurve| Ok((pcurve, true)))
                                         } else if let Some(span) =
                                             nurbs::toks::payload_subtype_toks(prec, 5, "ref")
                                         {
-                                            // The interior opens with the `ref`
-                                            // identifier the lookup matched; the
-                                            // index is the field after it.
                                             match span.interior() {
-                                                [_name, Token::Long(index), ..] =>
+                                                [_, Token::Long(index), ..] | [Token::Long(index)] =>
                                                     nurbs::pcurve::explicit_pcurve_cache_from_subtype_ref(
                                                         *index,
                                                         token_table,

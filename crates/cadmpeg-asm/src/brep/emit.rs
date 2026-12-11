@@ -4343,6 +4343,7 @@ pub(super) fn emit_pcurves(
                 let fit_tolerance = match (r.chunk(3), r.chunk(4)) {
                     (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
                         nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
+                            .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
                             .and_then(nurbs::pcurve::pcurve_fit_tolerance)
                     }
                     _ => None,
