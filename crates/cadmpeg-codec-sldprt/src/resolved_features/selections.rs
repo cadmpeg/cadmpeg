@@ -713,7 +713,7 @@ pub(super) fn compact_surface_selections(
                 }
                 candidates
             }
-            NativeClassKind::ReferencePlane => {
+            NativeClassKind::ReferencePlane | NativeClassKind::ProfileFeature => {
                 face_reference_plane_selection_candidates(ctx, lane, start, end)?
             }
             NativeClassKind::PlanarSurface => {

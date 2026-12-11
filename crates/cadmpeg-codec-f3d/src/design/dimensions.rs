@@ -2538,6 +2538,7 @@ pub(crate) fn constraint_parameters(
         | Definition::Concentric { .. }
         | Definition::Coradial { .. }
         | Definition::Collinear { .. }
+        | Definition::Fixed { .. }
         | Definition::Symmetric { .. }
         | Definition::Horizontal { .. }
         | Definition::Vertical { .. }

@@ -1076,6 +1076,14 @@ conflict with an independently established model-feature definition.
 
 **Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input.
 
+### DE-40. Chamfer dimension forms other than one distance
+
+**Question.** Which field selects a chamfer's dimension scheme, and which `dim_array` elements state the setbacks of a chamfer with two distances, with a distance and an angle, or with an offset distance (O x O)?
+
+**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder does not read a chamfer with several elements or with another `dim_type`.
+
+**Need.** Save chamfers of each scheme (D x D, 45 x D, O x O, D1 x D2, Angle x D) on perpendicular and non-perpendicular faces. Compare the feature records to find the scheme selector, the element order, the `dim_type` of the angle, and the face of each distance, so an O x O chamfer can be refused or converted.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding

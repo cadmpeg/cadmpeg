@@ -7,15 +7,14 @@ use cadmpeg_test_support::EditableDecodeResult;
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-8;
 const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 
-use crate::decode::blend::analytic_surface_offset;
-use crate::decode::build::{
-    ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
-};
 use crate::test_support::test_bytes::put_f64;
 use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_bytes::put_vec3;
 use crate::test_support::test_bytes::record;
+use crate::test_support::test_bytes::record_offset;
 use crate::test_support::test_bytes::zlib_compress;
+use crate::test_support::test_deltas::circle_topology_partition_stream;
+use crate::test_support::test_deltas::ellipse_topology_partition_stream;
 use crate::test_support::test_deltas::topology_with_escaped_geometry_envelopes;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_prt::prt_with_named_payloads;
@@ -28,8 +27,14 @@ use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::quarter_disc_topology_partition_stream;
 use crate::test_support::test_streams::shared_region_shells_partition_stream;
 use crate::test_support::test_streams::topology_partition_stream;
+use cadmpeg_parasolid::xt::carrier::blend::analytic_surface_offset;
+use cadmpeg_parasolid::xt::project::{
+    ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
+};
 
-use crate::framing::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::record::FixedLayout;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -318,6 +323,151 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
         .is_ok());
 }
 
+fn decode_with_null_vertex_fin(mut stream: Vec<u8>) -> cadmpeg_ir::document::CadIr {
+    let fin = stream
+        .windows(4)
+        .position(|window| window == [0, 17, 0, 7])
+        .expect("fin record");
+    put_ref(&mut stream, fin + 12, 1);
+    let mut input = Cursor::new(prt_with_partition(&stream));
+    NxCodec
+        .decode(&mut input, &DecodeOptions::default())
+        .unwrap()
+        .ir()
+        .clone()
+}
+
+#[test]
+fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
+    for stream in [
+        circle_topology_partition_stream(),
+        ellipse_topology_partition_stream(),
+    ] {
+        let ir = decode_with_null_vertex_fin(stream);
+        let edge = ir.geometry.edges.first().expect("closed edge");
+        assert!(edge
+            .start()
+            .is_some_and(|start| start.as_str().contains("closed-edge")));
+        assert_eq!(edge.start(), edge.end());
+        assert_eq!(
+            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            Some([0.0, std::f64::consts::TAU])
+        );
+        assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+            .expect("validate the neutral model")
+            .is_ok());
+    }
+}
+
+#[test]
+fn closed_edges_keep_no_range_outside_the_full_turn_rule() {
+    let on_line = decode_with_null_vertex_fin(topology_partition_stream());
+    let with_vertex = {
+        let mut input = Cursor::new(prt_with_partition(&circle_topology_partition_stream()));
+        NxCodec
+            .decode(&mut input, &DecodeOptions::default())
+            .unwrap()
+            .ir()
+            .clone()
+    };
+    for ir in [on_line, with_vertex] {
+        let edge = ir.geometry.edges.first().expect("closed edge");
+        assert_eq!(edge.start(), edge.end());
+        assert_eq!(edge.param_range(), None);
+    }
+}
+
+#[test]
+fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
+    let mut stream = circle_topology_partition_stream();
+    let edge = stream
+        .windows(4)
+        .position(|window| window == [0, 16, 0, 8])
+        .expect("edge record");
+    put_ref(&mut stream, edge + 24, 13);
+    let mut trim = record(133, 85);
+    put_ref(&mut trim, 2, 13);
+    trim[18] = b'+';
+    put_ref(&mut trim, 19, 12);
+    put_f64(&mut trim, 69, std::f64::consts::FRAC_PI_2);
+    put_f64(
+        &mut trim,
+        77,
+        std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU,
+    );
+    stream.extend(trim);
+    let ir = decode_with_null_vertex_fin(stream);
+    let edge = ir.geometry.edges.first().expect("closed edge");
+    let start = edge.start().expect("closed edge start");
+    assert!(start.as_str().contains("closed-edge"));
+    assert_eq!(edge.end(), Some(start));
+    let position = vertex_position(&ir, start);
+    assert!(position.x.abs() < 1e-9 && (position.y - 10.0).abs() < 1e-9 && position.z.abs() < 1e-9);
+    assert_ne!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, std::f64::consts::TAU])
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+fn vertex_position(
+    ir: &cadmpeg_ir::document::CadIr,
+    vertex: &cadmpeg_ir::ids::VertexId,
+) -> cadmpeg_ir::math::Point3 {
+    let point = &ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|candidate| &candidate.id == vertex)
+        .expect("vertex")
+        .point;
+    ir.geometry
+        .points
+        .iter()
+        .find(|candidate| &candidate.id == point)
+        .expect("vertex point")
+        .position()
+        .get()
+}
+
+#[test]
+fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
+    let mut stream = circle_topology_partition_stream();
+    let fin = stream
+        .windows(4)
+        .position(|window| window == [0, 17, 0, 7])
+        .expect("fin record");
+    put_ref(&mut stream, fin + 14, 20);
+    let point = stream
+        .windows(4)
+        .position(|window| window == [0, 29, 0, 11])
+        .expect("vertex point");
+    put_vec3(&mut stream, point + 16, [-0.01, 0.0, 0.0]);
+    let mut partner = record(17, 23);
+    put_ref(&mut partner, 2, 20);
+    put_ref(&mut partner, 6, 1);
+    put_ref(&mut partner, 8, 1);
+    put_ref(&mut partner, 10, 1);
+    put_ref(&mut partner, 12, 10);
+    put_ref(&mut partner, 14, 7);
+    put_ref(&mut partner, 16, 8);
+    put_ref(&mut partner, 18, 12);
+    partner[22] = b'-';
+    stream.extend(partner);
+    let ir = decode_with_null_vertex_fin(stream);
+    let edge = ir.geometry.edges.first().expect("closed edge");
+    assert_ne!(edge.start(), edge.end());
+    assert_ne!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, std::f64::consts::TAU])
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
 #[test]
 fn decode_keeps_a_closed_edge_whose_partner_fin_has_no_links() {
     let mut stream = topology_partition_stream();
@@ -446,12 +596,22 @@ fn decode_retains_topology_owned_point_at_origin() {
         .expect("point record");
     put_vec3(&mut stream, point + 16, [0.0, 0.0, 0.0]);
 
-    assert_eq!(crate::geometry::points(&stream).len(), 1);
-    let graph = crate::topology::Graph::parse(&stream);
+    assert_eq!(
+        cadmpeg_parasolid::xt::carrier::points(
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+            &stream
+        )
+        .len(),
+        1
+    );
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     assert_eq!(
         graph
             .get(NodeKind::Point, 11)
-            .and_then(crate::topology::Node::point_position)
+            .and_then(cadmpeg_parasolid::xt::topology::Node::point_position)
             .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
     );
@@ -488,7 +648,10 @@ fn decode_orders_graph_only_origin_before_later_nonzero_point() {
     put_vec3(&mut second, 16, [0.04, 0.05, 0.06]);
     stream.extend(second);
 
-    let graph = crate::topology::Graph::parse(&stream);
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     let points = ordered_point_candidates(&graph);
     assert_eq!(points.len(), 2);
     assert_eq!(points[0].1.pos(), first);
@@ -528,7 +691,10 @@ fn decode_orders_graph_only_escaped_analytics_before_later_records() {
     put_vec3(&mut line, 43, [0.0, 1.0, 0.0]);
     stream.extend(line);
 
-    let graph = crate::topology::Graph::parse(&stream);
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     let surfaces = ordered_surface_candidates(&graph);
     assert_eq!(surfaces.len(), 2);
     assert_eq!(surfaces[0].1.pos(), first_surface);
@@ -555,8 +721,18 @@ fn decode_rejects_scanner_geometry_with_an_ambiguous_record_identity() {
     let mut stream = plane.clone();
     stream.extend(plane);
 
-    assert_eq!(crate::geometry::surfaces(&stream).len(), 2);
-    let graph = crate::topology::Graph::parse(&stream);
+    assert_eq!(
+        cadmpeg_parasolid::xt::carrier::surfaces(
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+            &stream
+        )
+        .len(),
+        2
+    );
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     assert!(graph.get(NodeKind::Plane, 77).is_none());
     assert!(ordered_surface_candidates(&graph).is_empty());
 }
@@ -800,8 +976,10 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
             .windows(4)
             .position(|window| window == [0, 50, 0, 6])
             .expect("face plane");
-        let mut distinct_support =
-            stream[plane..plane + crate::layout::plane_payload::LEN].to_vec();
+        let plane_len =
+            FixedLayout::fixed_len(&ParasolidFixedLayout, u16::from(NodeKind::Plane.code()))
+                .expect("the plane record has a fixed length");
+        let mut distinct_support = stream[plane..plane + plane_len].to_vec();
         put_ref(&mut distinct_support, 2, 26);
         stream.extend(distinct_support);
         let surface_curve = stream
@@ -898,7 +1076,7 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
     put_f64(
         &mut stream,
         surface_curve + 25,
-        crate::decode::MISSING_TOLERANCE,
+        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
     );
     let mut input = Cursor::new(prt_with_partition(&stream));
     let result = NxCodec
@@ -1176,7 +1354,11 @@ fn face_orientation_composes_with_analytic_surface_sense() {
     use cadmpeg_ir::topology::Sense;
 
     let stream = topology_partition_stream();
-    let graph = crate::topology::Graph::parse_source(&stream).unwrap();
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse_source(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    )
+    .unwrap();
     let face = graph.get(NodeKind::Face, 4).unwrap();
     let face_bytes = &stream[face.pos()..face.end()];
     let face_signs = face_bytes
@@ -1398,7 +1580,10 @@ mod intersection_charts;
 #[test]
 fn graph_analytic_candidates_do_not_scan_discarded_fallbacks() {
     let stream = single_point_candidate_stream();
-    let graph = crate::topology::Graph::parse(&stream);
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
     let candidates = ordered_point_candidates(&graph);
     assert_eq!(candidates.len(), 1);
     assert_eq!(
@@ -1408,7 +1593,7 @@ fn graph_analytic_candidates_do_not_scan_discarded_fallbacks() {
 }
 
 #[test]
-fn decode_does_not_use_forward_fin_for_zero_partner_reference() {
+fn decode_reads_a_zero_partner_reference_as_null() {
     let mut stream = topology_partition_stream();
     let fin = stream.windows(4).position(|w| w == [0, 17, 0, 7]).unwrap();
     put_ref(&mut stream, fin + 14, 0);
@@ -1416,7 +1601,169 @@ fn decode_does_not_use_forward_fin_for_zero_partner_reference() {
     let result = NxCodec
         .decode(&mut input, &DecodeOptions::default())
         .unwrap();
-    assert!(result.ir().geometry.edges.is_empty());
-    assert!(result.ir().geometry.coedges.is_empty());
-    assert!(result.ir().geometry.loops.is_empty());
+    assert!(!result.ir().geometry.edges.is_empty());
+    assert!(!result.ir().geometry.coedges.is_empty());
+    assert!(!result.ir().geometry.loops.is_empty());
+}
+
+#[test]
+fn a_reversed_analytic_surface_sense_reverses_the_face() {
+    use cadmpeg_ir::topology::Sense;
+
+    let stream = topology_partition_stream();
+    let plane = record_offset(&stream, 50, 6);
+    assert_eq!(stream[plane + 18], b'+');
+    let face_senses = |bytes: &[u8]| {
+        let mut input = Cursor::new(prt_with_partition(bytes));
+        let decoded = NxCodec
+            .decode(&mut input, &DecodeOptions::default())
+            .unwrap();
+        decoded
+            .ir()
+            .geometry
+            .faces
+            .iter()
+            .map(|face| face.sense)
+            .collect::<Vec<_>>()
+    };
+    let forward = face_senses(&stream);
+    assert!(!forward.is_empty());
+    assert!(forward.iter().all(|sense| *sense == Sense::Forward));
+
+    let mut reversed_stream = stream.clone();
+    reversed_stream[plane + 18] = b'-';
+    let reversed = face_senses(&reversed_stream);
+    assert_eq!(reversed.len(), forward.len());
+    assert!(reversed.iter().all(|sense| *sense == Sense::Reversed));
+}
+
+#[test]
+fn graph_reads_the_swept_surface_section_and_direction() {
+    let mut stream = record(67, 53);
+    put_ref(&mut stream, 2, 11);
+    stream[18] = b'+';
+    put_ref(&mut stream, 19, 6);
+    put_vec3(&mut stream, 21, [0.0, 0.0, 1.0]);
+    put_f64(&mut stream, 45, -3.14158e13);
+
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
+    let swept = graph.swept_surfaces();
+    assert_eq!(swept.len(), 1);
+    assert_eq!(swept[0].xmt, 11);
+    assert_eq!(swept[0].section, 6);
+    assert_eq!(*swept[0].direction.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(swept[0].pos, 0);
+}
+
+#[test]
+fn graph_reads_a_full_revolution_spun_surface() {
+    let mut stream = record(68, 165);
+    put_ref(&mut stream, 2, 11);
+    stream[18] = b'+';
+    put_ref(&mut stream, 19, 6);
+    put_vec3(&mut stream, 21, [0.0, 0.0, 0.0]);
+    put_vec3(&mut stream, 45, [0.0, 0.0, 1.0]);
+    for at in [69, 93, 117, 125] {
+        put_f64(
+            &mut stream,
+            at,
+            cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+        );
+    }
+    put_vec3(&mut stream, 133, [1.0, 0.0, 0.0]);
+    put_f64(&mut stream, 157, 0.5);
+
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
+    let spun = graph.spun_surfaces();
+    assert_eq!(spun.len(), 1);
+    assert_eq!(spun[0].xmt, 11);
+    assert_eq!(spun[0].profile, 6);
+    assert!(spun[0].full_revolution);
+    assert_eq!(*spun[0].axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+}
+
+#[test]
+fn graph_reads_a_bounded_revolution_spun_surface() {
+    let mut stream = record(68, 165);
+    put_ref(&mut stream, 2, 11);
+    stream[18] = b'+';
+    put_ref(&mut stream, 19, 6);
+    put_vec3(&mut stream, 21, [0.0, 0.0, 0.0]);
+    put_vec3(&mut stream, 45, [0.0, 0.0, 1.0]);
+    put_f64(&mut stream, 69, 0.25);
+    for at in [93, 117, 125] {
+        put_f64(
+            &mut stream,
+            at,
+            cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+        );
+    }
+    put_vec3(&mut stream, 133, [1.0, 0.0, 0.0]);
+    put_f64(&mut stream, 157, 0.5);
+
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &stream,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
+    let spun = graph.spun_surfaces();
+    assert_eq!(spun.len(), 1);
+    assert!(!spun[0].full_revolution);
+}
+
+#[test]
+fn a_face_without_a_carrier_still_transfers_its_topology() {
+    let mut stream = Vec::new();
+    stream.extend_from_slice(
+        b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00",
+    );
+
+    let mut body = record(12, 24);
+    put_ref(&mut body, 2, 2);
+    stream.extend_from_slice(&body);
+
+    let mut region = record(19, 16);
+    put_ref(&mut region, 2, 30);
+    stream.extend_from_slice(&region);
+
+    let mut shell = record(13, 24);
+    put_ref(&mut shell, 2, 3);
+    for (at, value) in [
+        (8, 1),
+        (10, 2),
+        (12, 1),
+        (14, 4),
+        (16, 1),
+        (18, 1),
+        (20, 30),
+        (22, 1),
+    ] {
+        put_ref(&mut shell, at, value);
+    }
+    stream.extend_from_slice(&shell);
+
+    let mut face = record(14, 39);
+    put_ref(&mut face, 2, 4);
+    put_f64(&mut face, 10, 0.000_2);
+    for (at, value) in [(18, 1), (20, 1), (22, 1), (24, 3), (26, 7)] {
+        put_ref(&mut face, at, value);
+    }
+    face[28] = b'+';
+    stream.extend_from_slice(&face);
+
+    let mut input = Cursor::new(prt_with_partition(&stream));
+    let result = NxCodec
+        .decode(&mut input, &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert_eq!(result.ir().geometry.surfaces.len(), 1);
+    assert!(matches!(
+        result.ir().geometry.surfaces[0].geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+    ));
 }

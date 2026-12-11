@@ -6,9 +6,11 @@ mod construction_order;
 mod scan;
 mod sheet_metal;
 
+mod assumed_schema;
 mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
+mod extrusion_block_74;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;

@@ -31,25 +31,20 @@ use crate::native::operation::History;
 use crate::native::TypedNative;
 use crate::parasolid::{self, Stream, StreamKind};
 
-mod blend;
 mod build;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
-mod geometry_work;
 pub(crate) mod ids;
 pub(crate) mod jpeg;
-mod lanes;
-mod nurbs_fit;
-mod offset;
-pub(crate) mod pcurves;
 pub(crate) mod procedural_owners;
 pub(crate) mod report;
-mod support_uv;
+mod selection;
+mod xt_host;
 
-use build::{retain_live_annotations, try_decode_geometry};
+use build::try_decode_geometry;
+use cadmpeg_parasolid::xt::project::retain_live_annotations;
 use emit::{source_meta, unknown_stream};
 
-const MISSING_TOLERANCE: f64 = -31_415_800_000_000.0;
 /// Parsed container data shared by inspection and entity decoding.
 pub(crate) struct Scan<'a> {
     /// Parsed SPLMSSTR container.
@@ -392,6 +387,9 @@ fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native
         }
     }
     for (index, stream) in scan.streams.iter().enumerate() {
+        if stream.inflated.is_empty() {
+            continue;
+        }
         if !stream.kind().is_parasolid() {
             body.losses
                 .push(NxLossCode::NonParasolidStreamOmitted.note(format!(
@@ -420,42 +418,6 @@ pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usiz
         }
     }
     (total, classified)
-}
-
-/// Aggregate carrier counts across the decoded streams, for reporting.
-#[derive(Debug, Default)]
-struct Counts {
-    points: usize,
-    planes: usize,
-    cylinders: usize,
-    cones: usize,
-    spheres: usize,
-    tori: usize,
-    nurbs_surfaces: usize,
-    offset_surfaces: usize,
-    blend_surfaces: usize,
-    lines: usize,
-    circles: usize,
-    ellipses: usize,
-    nurbs_curves: usize,
-    intersection_curves: usize,
-    intersection_rejections: crate::intersection::RejectionCounts,
-}
-
-impl Counts {
-    fn surfaces(&self) -> usize {
-        self.planes
-            + self.cylinders
-            + self.cones
-            + self.spheres
-            + self.tori
-            + self.nurbs_surfaces
-            + self.offset_surfaces
-            + self.blend_surfaces
-    }
-    fn curves(&self) -> usize {
-        self.lines + self.circles + self.ellipses + self.nurbs_curves + self.intersection_curves
-    }
 }
 
 /// The document of a decode that has no geometry, with the records and parts
@@ -506,10 +468,28 @@ fn build_metadata_ir(
             TypedNative::ContainerOnly,
         )?;
     } else {
-        let mut parsed = crate::native::substrate::ParsedStreams::parse(scan)?;
-        let mut stream_parts = build::PendingParts::default();
-        build::give_up_unread(scan, &parsed, &mut stream_parts)?;
-        stream_parts.give_up(ctx, scan, |_| false, &mut given_up)?;
+        let xt_streams = parasolid::xt_streams(&scan.streams);
+        let mut parsed = cadmpeg_parasolid::xt::graph::ParsedStreams::parse(
+            &xt_streams,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+        )?;
+        losses.extend(parsed.primary_facts().iter().map(crate::loss::xt_loss));
+        let part_streams = metadata_part_streams(&xt_streams)?;
+        let mut stream_parts = cadmpeg_parasolid::xt::give_up::PendingParts::new("nx");
+        cadmpeg_parasolid::xt::give_up::give_up_unread(
+            &parsed,
+            &xt_streams,
+            &part_streams,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+            &mut stream_parts,
+        )?;
+        losses.extend(stream_parts.give_up(
+            ctx,
+            |si| xt_streams.get(si).map(|stream| stream.bytes),
+            crate::loss::xt_loss,
+            |_| false,
+            &mut given_up,
+        )?);
         let model = crate::native::model::NativeModel::extract(
             ctx,
             &scan.container,
@@ -537,6 +517,32 @@ fn build_metadata_ir(
         history,
         given_up,
     })
+}
+
+/// Each Parasolid stream of a metadata decode as its given-up parts name it.
+fn metadata_part_streams(
+    streams: &[cadmpeg_parasolid::xt::XtStream<'_>],
+) -> Result<Vec<cadmpeg_parasolid::xt::give_up::PartStream>, CodecError> {
+    use cadmpeg_parasolid::xt::identity::{XtIdentityKind, XtScopeRole};
+    let identity = xt_host::NX_PROFILES.identity;
+    let container = identity.scope(XtScopeRole::Container)?;
+    streams
+        .iter()
+        .enumerate()
+        .filter(|(_, stream)| stream.kind != cadmpeg_parasolid::xt::XtKind::Preview)
+        .map(|(index, stream)| {
+            Ok(cadmpeg_parasolid::xt::give_up::PartStream {
+                index,
+                ordinal: index,
+                name: identity
+                    .stream_handle(index, stream.kind.label())?
+                    .name()
+                    .clone(),
+                holder: container
+                    .id_from_display_kind(identity.kind(XtIdentityKind::RetainedStream), index)?,
+            })
+        })
+        .collect()
 }
 
 fn build_container_body(

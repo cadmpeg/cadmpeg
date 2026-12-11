@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::HashMap;
 
-use super::{attach_surface_curve, tolerant_edge_curve, Brep};
+use super::fin_link::tolerant_edge_curve;
+use super::{attach_surface_curve, Brep};
 use crate::brep::sp_curve::SurfaceCurveCarrier;
 use crate::brep::topology::Coedge;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};

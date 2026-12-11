@@ -337,7 +337,7 @@ pub(crate) fn project(
                 lane,
                 own,
                 datums,
-                read::selections::Hops::read(lane, scan, persistent, active),
+                read::selections::Hops::read(lane, scan, persistent, active, &mut Vec::new()),
                 read::objects::Objects::read(ctx, histories, lane, form_padding, witnessed)?,
                 ir.tolerances.angular.get(),
             ),
@@ -373,7 +373,7 @@ pub(crate) fn project(
         lanes,
         datums,
         datums,
-        read::selections::Hops::read(lanes, scan, persistent, active),
+        read::selections::Hops::read(lanes, scan, persistent, active, losses),
         objects,
         ir.tolerances.angular.get(),
     );

@@ -16,6 +16,7 @@ pub(crate) enum SolidEdgeLossCode {
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
+    FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureOperandsPending,
     FeatureKindUnknown,
@@ -31,6 +32,7 @@ pub(crate) enum SolidEdgeLossCode {
     CurveUnsupported,
     EdgeTrimUnresolved,
     KernelUnverified,
+    KernelSchemaFieldsAssumed,
     AttributesPending,
     WireTopologyUnsupported,
     BodyKindAssumed,
@@ -73,6 +75,10 @@ impl SolidEdgeLossCode {
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureTypeRelationUnread => (
+                "feature.type-relation-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FeatureNavigatorAbsent => {
                 ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
             }
@@ -115,6 +121,10 @@ impl SolidEdgeLossCode {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
             Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelSchemaFieldsAssumed => (
+                "kernel.schema-fields-assumed",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,

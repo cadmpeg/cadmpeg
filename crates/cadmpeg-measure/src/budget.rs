@@ -12,12 +12,16 @@
 //! whose slice runs out is not checked.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
 use cadmpeg_ir::units::FinitePoint2;
 
+use crate::canonical::placement::Placement;
+use crate::canonical::surface::canal::CanalColumn;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::{fast_map, FastMap};
@@ -62,6 +66,15 @@ const MAX_EDGE_MEASURE_WORK: usize = 1 << 22;
 /// cap runs again each time, with the same value and charge.
 // resource-cap: MAX_REUSED_EVALUATIONS = N
 const MAX_REUSED_EVALUATIONS: usize = 1 << 16;
+
+/// Canal columns one item slice keeps. At the cap the slice forgets the
+/// columns it kept and keeps those it computes next.
+// resource-cap: MAX_REUSED_CANAL_COLUMNS = N
+const MAX_REUSED_CANAL_COLUMNS: usize = 1 << 15;
+
+/// Distinct canals whose columns one item slice keeps.
+// resource-cap: MAX_REUSED_CANALS = N
+const MAX_REUSED_CANALS: usize = 64;
 
 /// The work profile of a measurement pass.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -115,6 +128,14 @@ pub(crate) struct PassAllowance {
     starved: Cell<bool>,
     face_limit: usize,
     edge_limit: usize,
+    wanted: Option<Wanted>,
+}
+
+/// The item a pass measures ahead of a decision, and the last position
+/// that decision needs: every position while it is unknown.
+struct Wanted {
+    position: usize,
+    last: Arc<AtomicUsize>,
 }
 
 impl PassAllowance {
@@ -126,6 +147,7 @@ impl PassAllowance {
             starved: Cell::new(false),
             face_limit: MAX_FACE_MEASURE_WORK,
             edge_limit: MAX_EDGE_MEASURE_WORK,
+            wanted: None,
         }
     }
 
@@ -163,7 +185,24 @@ impl PassAllowance {
             starved: Cell::new(false),
             face_limit,
             edge_limit,
+            wanted: None,
         }
+    }
+
+    /// The pass, measuring the item at `position`, with its charges
+    /// refused once `position` lies past `last`, the last position a
+    /// decision over the items needs.
+    pub(crate) fn wanted_up_to(mut self, position: usize, last: Arc<AtomicUsize>) -> Self {
+        self.wanted = Some(Wanted { position, last });
+        self
+    }
+
+    /// Whether the decision that the pass measures ahead of no longer
+    /// needs its item.
+    fn unwanted(&self) -> bool {
+        self.wanted
+            .as_ref()
+            .is_some_and(|wanted| wanted.position > wanted.last.load(Ordering::Relaxed))
     }
 
     /// Charge work already executed by a parallel chunk against this pass.
@@ -203,6 +242,7 @@ impl PassAllowance {
             truncated: self.work.remaining() < limit,
             pass: self,
             reused: RefCell::new(fast_map()),
+            columns: RefCell::default(),
         }
     }
 }
@@ -213,8 +253,48 @@ impl PassAllowance {
 pub(crate) enum Reusable {
     /// The parameter-plane point of a pcurve.
     PcurvePoint(usize, u64),
-    /// The parameter-plane tangent of a pcurve.
-    PcurveTangent(usize, u64),
+    /// The parameter-plane point and tangent of a pcurve, from one
+    /// evaluation.
+    PcurvePointTangent(usize, u64),
+}
+
+/// The value of a reusable call that an item slice keeps.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Kept {
+    Point(FinitePoint2),
+    PointTangent(PcurvePointTangent),
+}
+
+/// A value an item slice can keep for a reusable call.
+pub(crate) trait Keep: Copy {
+    fn kept(self) -> Kept;
+    fn of(kept: Kept) -> Option<Self>;
+}
+
+impl Keep for FinitePoint2 {
+    fn kept(self) -> Kept {
+        Kept::Point(self)
+    }
+
+    fn of(kept: Kept) -> Option<Self> {
+        match kept {
+            Kept::Point(point) => Some(point),
+            Kept::PointTangent(_) => None,
+        }
+    }
+}
+
+impl Keep for PcurvePointTangent {
+    fn kept(self) -> Kept {
+        Kept::PointTangent(self)
+    }
+
+    fn of(kept: Kept) -> Option<Self> {
+        match kept {
+            Kept::PointTangent(value) => Some(value),
+            Kept::Point(_) => None,
+        }
+    }
 }
 
 /// The capped work slice of one face or edge.
@@ -224,7 +304,18 @@ pub(crate) struct ItemBudget<'pass> {
     pass: &'pass PassAllowance,
     /// Values of reusable calls made under this slice, with the work each
     /// charged.
-    reused: RefCell<FastMap<Reusable, (FinitePoint2, usize)>>,
+    reused: RefCell<FastMap<Reusable, (Kept, usize)>>,
+    /// Canal columns computed under this slice, with the work each charged.
+    columns: RefCell<ReusedColumns>,
+}
+
+/// The canal columns an item slice keeps: each canal by its blend and body
+/// placement, and each column by its canal and the bits of its spine
+/// parameter.
+#[derive(Default)]
+struct ReusedColumns {
+    canals: Vec<(usize, Placement)>,
+    columns: FastMap<(usize, u64), (CanalColumn, usize)>,
 }
 
 impl ItemBudget<'_> {
@@ -235,6 +326,7 @@ impl ItemBudget<'_> {
             truncated: self.truncated && self.work.remaining() < limit,
             pass: self.pass,
             reused: RefCell::new(fast_map()),
+            columns: RefCell::default(),
         }
     }
 
@@ -253,9 +345,10 @@ impl ItemBudget<'_> {
         self.work.exhausted()
     }
 
-    /// Charge `units` of work, or report the item's slice exhausted.
+    /// Charge `units` of work, or report the item's slice exhausted. A pass
+    /// whose item is no longer needed refuses every charge.
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
-        if self.work.charge_by(units) {
+        if !self.pass.unwanted() && self.work.charge_by(units) {
             Ok(())
         } else {
             Err(self.exhaustion())
@@ -281,16 +374,16 @@ impl ItemBudget<'_> {
     /// Run one reusable evaluator call under the item slice. A call this
     /// slice made before returns its value again and charges the work it
     /// charged, when the slice can pay that work; otherwise it runs again.
-    pub(crate) fn evaluate_reusable<R>(
+    pub(crate) fn evaluate_reusable<T: Keep, R>(
         &self,
         ctx: &DecodeContext<'_>,
         call: Reusable,
         run: impl for<'slice> FnOnce(
             EvaluationAdmission<'slice, 'slice>,
-        ) -> Result<FinitePoint2, EvaluationFailure<R>>,
-    ) -> Measure<FinitePoint2> {
+        ) -> Result<T, EvaluationFailure<R>>,
+    ) -> Measure<T> {
         let known = self.reused.borrow().get(&call).copied();
-        if let Some((value, units)) = known {
+        if let Some((value, units)) = known.and_then(|(kept, units)| Some((T::of(kept)?, units))) {
             if self.repay(ctx, units) {
                 return Ok(value);
             }
@@ -299,10 +392,59 @@ impl ItemBudget<'_> {
         if let (Ok(value), Some(units)) = (&result, units) {
             let mut reused = self.reused.borrow_mut();
             if reused.len() < MAX_REUSED_EVALUATIONS {
-                reused.insert(call, (*value, units));
+                reused.insert(call, (value.kept(), units));
             }
         }
         result
+    }
+
+    /// The column of the canal of blend `blend` under `placement` at spine
+    /// parameter `t` that this slice kept, charging the work it charged.
+    /// `None`, charging nothing, when the slice kept no such column or
+    /// cannot pay that work: the column is then computed again.
+    pub(crate) fn known_canal_column(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (blend, placement): (usize, Placement),
+        t: f64,
+    ) -> Option<CanalColumn> {
+        let reused = self.columns.borrow();
+        let canal = reused
+            .canals
+            .iter()
+            .position(|known| *known == (blend, placement))?;
+        let (column, units) = reused.columns.get(&(canal, t.to_bits())).copied()?;
+        drop(reused);
+        self.repay(ctx, units).then_some(column)
+    }
+
+    /// Keep `column`, the column of the canal of blend `blend` under
+    /// `placement` at spine parameter `t`, whose computation charged
+    /// `units` as [`Self::charged`] records them.
+    pub(crate) fn keep_canal_column(
+        &self,
+        (blend, placement): (usize, Placement),
+        t: f64,
+        column: CanalColumn,
+        units: usize,
+    ) {
+        let mut reused = self.columns.borrow_mut();
+        let known = reused
+            .canals
+            .iter()
+            .position(|known| *known == (blend, placement));
+        let canal = known.or_else(|| {
+            (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
+                reused.canals.push((blend, placement));
+                reused.canals.len() - 1
+            })
+        });
+        if let Some(canal) = canal {
+            if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                reused.columns.clear();
+            }
+            reused.columns.insert((canal, t.to_bits()), (column, units));
+        }
     }
 
     /// Run `compute` under this slice, with the work units it charged when
@@ -423,18 +565,22 @@ mod tests {
         assert!(!pass.exhausted());
     }
 
-    /// One pcurve point or tangent evaluation at `t`.
-    fn pcurve_call(
+    /// One pcurve point evaluation at `t`.
+    fn pcurve_point(
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-        tangent: bool,
         t: f64,
     ) -> Result<cadmpeg_ir::units::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
-        if tangent {
-            cadmpeg_ir::eval::pcurve_tangent(admission, geometry, t)
-        } else {
-            cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
-        }
+        cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
+    }
+
+    /// One pcurve point and tangent evaluation at `t`.
+    fn pcurve_point_tangent(
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
+        geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+        t: f64,
+    ) -> cadmpeg_ir::eval::PcurvePointTangent {
+        cadmpeg_ir::eval::pcurve_point_and_tangent(admission, geometry, t)
     }
 
     #[test]
@@ -469,11 +615,19 @@ mod tests {
         let ample = PassAllowance::new(MAX_FACE_MEASURE_WORK);
         let slice = ample.face_slice();
         for (tangent, t) in calls {
-            slice
-                .evaluate(&ctx, |admission| {
-                    pcurve_call(admission, &geometry, tangent, t)
-                })
-                .unwrap();
+            if tangent {
+                slice
+                    .evaluate(&ctx, |admission| {
+                        Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
+                            admission, &geometry, t,
+                        ))
+                    })
+                    .unwrap();
+            } else {
+                slice
+                    .evaluate(&ctx, |admission| pcurve_point(admission, &geometry, t))
+                    .unwrap();
+            }
         }
         let total = ample.used();
         assert!(total > calls.len());
@@ -482,21 +636,33 @@ mod tests {
             let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
             let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
             for (tangent, t) in calls {
-                let call = if tangent {
-                    Reusable::PcurveTangent(address, t.to_bits())
-                } else {
-                    Reusable::PcurvePoint(address, t.to_bits())
-                };
-                let expected = fresh_slice.evaluate(&ctx, |admission| {
-                    pcurve_call(admission, &geometry, tangent, t)
-                });
                 let mut ran = false;
-                let got = reused_slice.evaluate_reusable(&ctx, call, |admission| {
-                    ran = true;
-                    pcurve_call(admission, &geometry, tangent, t)
-                });
+                let (expected, got) = if tangent {
+                    let call = Reusable::PcurvePointTangent(address, t.to_bits());
+                    let expected = fresh_slice.evaluate(&ctx, |admission| {
+                        Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
+                            admission, &geometry, t,
+                        ))
+                    });
+                    let got = reused_slice.evaluate_reusable(&ctx, call, |admission| {
+                        ran = true;
+                        Ok::<_, cadmpeg_ir::eval::EvaluationFailure<Point2>>(pcurve_point_tangent(
+                            admission, &geometry, t,
+                        ))
+                    });
+                    (format!("{expected:?}"), format!("{got:?}"))
+                } else {
+                    let call = Reusable::PcurvePoint(address, t.to_bits());
+                    let expected = fresh_slice
+                        .evaluate(&ctx, |admission| pcurve_point(admission, &geometry, t));
+                    let got = reused_slice.evaluate_reusable(&ctx, call, |admission| {
+                        ran = true;
+                        pcurve_point(admission, &geometry, t)
+                    });
+                    (format!("{expected:?}"), format!("{got:?}"))
+                };
                 reuses += usize::from(!ran);
-                assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
+                assert_eq!(expected, got, "{allowance}");
                 assert_eq!(
                     (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
                     (reused.used(), reused_slice.exhausted(), reused.exhausted()),

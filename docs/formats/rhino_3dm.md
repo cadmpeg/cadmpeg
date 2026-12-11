@@ -3901,6 +3901,50 @@ Without the final domain, edge domain equals proxy domain. Proxy reversal is
 an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
+The semantic writer writes an open edge of a face that states no parameter
+range over the range that its vertices fix on its curve. A wire edge is not
+ranged by this rule: it is written as a curve object (§12) over its curve's
+own range. Each vertex inverts onto the
+curve within the edge's coincidence allowance: the largest of the
+coincidence tolerance, the document linear tolerance, and the tolerances of
+the edge, its two vertices and the cache fit of its curve. An edge that runs
+against its line or aperiodic NURBS curve is written with its ends exchanged
+and its uses reversed, where no trim or use curve fixes its direction. Where
+the curve passes a vertex on two arcs, the edge takes the shortest arc that
+the writer can state: one that passes neither vertex between its ends and
+that runs in the curve's direction, unless the curve is an aperiodic NURBS
+curve whose direction no trim or use curve fixes
+(`writer.edge-range-assumed`). A circle or ellipse edge whose end lies at or
+before its start on the curve runs across the seam. A line, circle or ellipse
+edge whose vertex lies beyond the allowance is ranged between the vertices'
+feet on the curve and is charged `export:record.invalid`. On any other
+ranged edge, a vertex farther from the end of the range than the largest of
+the coincidence tolerance, the document linear tolerance, the edge's
+tolerance, its own tolerance and the cache fit of the curve has its
+tolerance raised to that distance, and the vertices invert again with the
+raised tolerances until no tolerance rises. The writer then raises each
+vertex of such an edge that lies farther from the end of the range than
+the reach of its endpoint check, the larger of its own tolerance and the
+edge's tolerance (the document linear tolerance where the edge states none,
+and at least 10⁻¹⁰), to that distance. Both raises are charged
+`geometry.vertex-tolerance-widened`. A parabola or hyperbola edge takes a
+range only where both vertices invert within the allowance and its end lies
+after its start on the curve. An edge keeps no range where no range
+follows from its curve and vertices, where its vertices fix a range against
+the direction of a curve that is not a line, a circle or an ellipse, or an
+aperiodic NURBS curve, or where a trim or use curve fixes its direction
+against its line or aperiodic NURBS curve. Such an edge leaves out the
+faces that use it. A face that uses a ranged edge is written where each trim
+that the writer writes for it from a pcurve lies within the trim tolerance
+of its edge curve and of its coedge's vertices: the largest of the face,
+edge and pcurve fit tolerances. A written plane trim that is not the exact
+projection of its edge is charged `export:record.invalid`. A face with a
+trim beyond the trim tolerance or outside the parameter domain of its NURBS
+surface, a singular trim that leaves its vertex, or a trim that cannot be
+measured, is left out, with the edge and the finding
+(`writer.record-omitted`). The edges that only such faces use stay
+unranged where every other ranged edge keeps its range.
+
 ### 15.3 Trim
 
 Common fields:
@@ -3960,6 +4004,42 @@ serialized coincident 3D vertex and does not invent a pcurve. A slit loop
 (type 3) is a closed directed ring. Trim value 7 is reserved and source-
 invalid; CADIR retains its raw enumeration only when the remaining typed
 references and ring invariants are admissible.
+
+The semantic writer writes the trims of a face on a cylinder, cone, sphere,
+torus, or NURBS surface periodic in a direction, also under a placement, in
+that surface's parameters. The period of an angle is 2π, and that of a NURBS
+direction is its knot domain. This applies to each loop of two or more trims
+where each coedge's pcurve is rebuilt from its own uses, on a face whose
+trims include no pcurve projected from its edge, and where the trims do not
+meet in those parameters as the pcurves state them. The writer runs each
+pcurve whose uses state no interval from its coedge's start, whatever
+interval its record states: such a use takes that interval in either
+direction. On an edge whose ends are two different vertices, it takes the
+direction in which the sum of the distances from the end images to the
+coedge's start and end vertices is less than half the sum in the other
+direction. On another edge, it takes the direction in which the image of the
+point an eighth of the pcurve's domain from its start lies at less than half
+the distance from the edge curve point an eighth of the edge's range from
+the end that the coedge leaves as from the point an eighth from the other
+end. Each pcurve after the first then moves by whole periods to start where
+the one before it ends. Trims meet where they differ by at most `1e-6` times
+the larger of the period and 1 in a periodic parameter, and by at most
+`1e-6` in another. In boundary order, each loop that closes so then moves as
+a whole by the whole number of periods nearest the difference between the
+middle of the control-point bounds of the face's other stated trims and of
+the loops moved before it, and the middle of its own bounds. A loop with no
+such trims does not move. The writer keeps the moved trims where the control
+points of all trims of the face then span at most the period times
+`1 + 1e-12` in each periodic parameter, the bound of a written periodic
+patch. It writes a loop as stated where a direction is not decided or where
+the loop does not close, and every loop of the face as stated where the
+trims span more. Where the stated trims of the face span more than that
+bound, the writer keeps the moved trims only where each trim, run through
+the surface, lies within a tolerance of its edge curve at the samples of its
+knot spans and of its coedge's start and end vertices at its ends. That
+tolerance is the larger of the face's write tolerance, the edge's tolerance,
+and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
+trims as stated.
 
 ### 15.4 Loop and face
 

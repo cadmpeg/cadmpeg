@@ -48,7 +48,7 @@ pub enum Analytic {
 
 /// The number of value fields of an analytic node type after `sense`.
 #[must_use]
-pub fn value_count(kind: u16) -> Option<usize> {
+pub(crate) fn value_count(kind: u16) -> Option<usize> {
     match kind {
         LINE => Some(6),
         PLANE => Some(9),
@@ -100,7 +100,7 @@ pub fn cone_half_angle(sine: f64, cosine: f64) -> Result<Angle, Refusal> {
 /// fields `v`, in base-schema order after `sense` and in metres. Every
 /// value is finite, every axis and reference vector is a unit vector, each
 /// axis is perpendicular to its reference vector, each radius has the sign
-/// its type requires, and a cone half-angle obeys [`cone_half_angle`].
+/// its type requires, and a cone half-angle obeys `cone_half_angle`.
 ///
 /// # Errors
 ///
@@ -184,15 +184,19 @@ fn analytic_fields(kind: u16, v: &[f64], half_angle: Angle) -> Option<Analytic> 
             )),
             false,
         ),
-        TORUS => surface(
-            SolvedSurfaceGeometry::Torus(TorusSurface::new(
-                point()?,
-                frame(&v[3..6], &v[8..11])?,
-                PositiveLength::new(length(v[6].abs()))?,
-                NonZeroLength::from(PositiveLength::new(length(v[7]))?),
-            )),
-            v[6].is_sign_negative(),
-        ),
+        TORUS => {
+            let negative_major = v[6].is_sign_negative();
+            surface(
+                SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+                    point()?,
+                    frame(&v[3..6], &v[8..11])?,
+                    PositiveLength::new(length(v[6].abs()))?,
+                    NonZeroLength::from(PositiveLength::new(length(v[7]))?),
+                    negative_major,
+                )),
+                negative_major,
+            )
+        }
         _ => None,
     }
 }

@@ -71,10 +71,12 @@ const TURN_LENGTH_RATIO: f64 = 1e-6;
 /// The samples of one edge, from its start vertex to its end vertex.
 #[derive(Debug)]
 pub(crate) struct EdgeSamples {
-    /// Curve parameters, increasing; empty for an edge with no curve.
+    /// Curve parameters, increasing; empty for a degenerate edge.
     pub(crate) params: Vec<f64>,
     pub(crate) points: Vec<Point3>,
-    /// The edge has no curve: its samples are its two vertices.
+    /// The edge has no curve, or is closed on one vertex on a curve of one
+    /// point at that vertex and states no parameter range: its samples are
+    /// its two vertices.
     pub(crate) degenerate: bool,
 }
 
@@ -287,6 +289,18 @@ impl Sampler<'_, '_> {
                     edge.id
                 )));
             }
+            (Some(curve), Some(ends))
+                if ends.start == ends.end
+                    && edge.param_range().is_none()
+                    && self.is_point_at(curve, edge, &ends.start)? =>
+            {
+                let vertex = self.vertex_point(&ends.start)?;
+                EdgeSamples {
+                    params: Vec::new(),
+                    points: vec![vertex, vertex],
+                    degenerate: true,
+                }
+            }
             (Some(curve), Some(ends)) => self.sample(
                 edge,
                 curve,
@@ -305,6 +319,42 @@ impl Sampler<'_, '_> {
             }
         };
         Ok(Arc::new(samples))
+    }
+
+    /// Whether `curve` is a degenerate curve, one point, that lies at
+    /// `vertex` within the largest of the tolerances of `edge` and `vertex`
+    /// and the chord tolerance.
+    fn is_point_at(
+        &self,
+        curve: &CurveId,
+        edge: &Edge,
+        vertex: &cadmpeg_ir::ids::VertexId,
+    ) -> Result<bool, Refusal> {
+        let degenerate = matches!(
+            self.index
+                .curves(curve.as_str(), StandardIndex)
+                .and_then(|curve| curve.geometry.solved())
+                .map(basis),
+            Some(SolvedCurveGeometry::Degenerate(_))
+        );
+        if !degenerate {
+            return Ok(false);
+        }
+        let Some(point) = self.curve_point(curve, 0.0)? else {
+            return Ok(false);
+        };
+        let at = self.vertex_point(vertex)?;
+        let reach = [
+            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
+            self.index
+                .vertices(vertex.as_str(), StandardIndex)
+                .and_then(|vertex| vertex.tolerance)
+                .map(|tolerance| tolerance.magnitude().get()),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(self.chord, f64::max);
+        Ok(distance(point, at) <= reach)
     }
 
     fn sample(

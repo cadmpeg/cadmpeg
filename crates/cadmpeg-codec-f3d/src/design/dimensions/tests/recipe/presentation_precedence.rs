@@ -31,6 +31,7 @@ fn curve(record_index: u32) -> SketchCurveIdentity {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 

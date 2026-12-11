@@ -195,14 +195,15 @@ pub(super) fn refine(
         };
         let next = normalize([uv[0] + step_u.get(), uv[1] + step_v.get()]);
         let moved = [step_u.get().abs(), step_v.get().abs()];
-        let reached = match chart.partials(eval, next[0], next[1]) {
-            Ok(reached) => reached,
+        let distance = partials.point.distance(point);
+        let reached = match chart.partials_unless(eval, next[0], next[1], |reached| {
+            reached.distance(point) > distance
+        }) {
+            Ok(Some(reached)) => reached,
+            Ok(None) => break,
             Err(failure) if skipped(&failure) => break,
             Err(failure) => return Err(failure),
         };
-        if reached.point.distance(point) > partials.point.distance(point) {
-            break;
-        }
         uv = next;
         partials = reached;
         if moved[0] <= resolution[0] && moved[1] <= resolution[1] {

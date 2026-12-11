@@ -80,6 +80,9 @@ pub(super) fn measure(
         | Kind::Diameter { parameter, .. }
         | Kind::MajorRadius { parameter, .. }
         | Kind::MinorRadius { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
+        Kind::RepeatedRadius { parameter, .. } | Kind::RepeatedDiameter { parameter, .. } => {
+            Measure::Parameter(parameter, Quantity::LENGTH)
+        }
         Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
         Kind::Offset {
             parameter: Some(parameter),
@@ -95,9 +98,7 @@ pub(super) fn measure(
         | Kind::RepeatedDistance { .. }
         | Kind::RepeatedLength { .. }
         | Kind::ParallelLineSetDistance { .. }
-        | Kind::AngleToAxis { .. }
-        | Kind::RepeatedRadius { .. }
-        | Kind::RepeatedDiameter { .. } => Measure::Unread,
+        | Kind::AngleToAxis { .. } => Measure::Unread,
         Kind::Coincident { .. }
         | Kind::CoincidentLoci { .. }
         | Kind::Midpoint { .. }
@@ -107,6 +108,7 @@ pub(super) fn measure(
         | Kind::Symmetric { .. }
         | Kind::Horizontal { .. }
         | Kind::Vertical { .. }
+        | Kind::Fixed { .. }
         | Kind::SameCoordinate { .. }
         | Kind::Parallel { .. }
         | Kind::Perpendicular { .. }
@@ -147,6 +149,7 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
         } => ("symmetric", vec![named(first), named(second), (axis, None)]),
         Kind::Horizontal { entity } => ("horizontal", vec![(entity, None)]),
         Kind::Vertical { entity } => ("vertical", vec![(entity, None)]),
+        Kind::Fixed { entity } => ("fixed", vec![(entity, None)]),
         Kind::SameCoordinate {
             first,
             second,
@@ -317,6 +320,7 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
             a: entity(of),
             b: None,
         },
+        Kind::Fixed { entity: of } => SketchRelation::Fixed { of: entity(of) },
         Kind::Equal { first, second } => SketchRelation::Equal {
             members: vec![entity(first), entity(second)],
         },
@@ -339,33 +343,32 @@ pub(super) fn geometric(kind: &Kind, points: &Points<'_>) -> Option<SketchRelati
     })
 }
 
-/// The polygon on `members`: its center is the one member that no line joins
-/// to another member, and its vertices are the other members in boundary
-/// order, where the line that joins each two consecutive vertices is one edge.
+/// The polygon on `members`: its center is the one member without which the
+/// other members, in member order, close a ring in which the line that joins
+/// each two consecutive vertices is one edge.
 fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRelation<Planar>> {
-    let joined = |member: &SketchEntityId| {
-        members
+    let ring = |center: usize| {
+        let vertices = members
             .iter()
-            .any(|other| other != member && points.joining(member, other).is_some())
+            .enumerate()
+            .filter(|(index, _)| *index != center)
+            .map(|(_, member)| member)
+            .collect::<Vec<_>>();
+        if vertices.len() < 3 {
+            return None;
+        }
+        vertices
+            .iter()
+            .zip(vertices.iter().cycle().skip(1))
+            .map(|(a, b)| points.joining(a, b))
+            .collect::<Option<Vec<_>>>()
     };
-    let mut centers = members.iter().filter(|member| !joined(member));
-    let (Some(center), None) = (centers.next(), centers.next()) else {
+    let mut rings = (0..members.len()).filter_map(|center| Some((center, ring(center)?)));
+    let (Some((center, edges)), None) = (rings.next(), rings.next()) else {
         return None;
     };
-    let vertices = members
-        .iter()
-        .filter(|member| *member != center)
-        .collect::<Vec<_>>();
-    if vertices.len() < 3 {
-        return None;
-    }
-    let edges = vertices
-        .iter()
-        .zip(vertices.iter().cycle().skip(1))
-        .map(|(a, b)| points.joining(a, b))
-        .collect::<Option<Vec<_>>>()?;
     Some(SketchRelation::Polygon(SketchPolygon {
-        center: center.clone(),
+        center: members[center].clone(),
         edges,
         circle: None,
         inscribed: None,
@@ -436,6 +439,10 @@ pub(super) fn dimension(
         Kind::Diameter { entity, .. } => radial(entity, RadialMeasure::Diameter),
         Kind::MajorRadius { entity, .. } => radial(entity, RadialMeasure::MajorRadius),
         Kind::MinorRadius { entity, .. } => radial(entity, RadialMeasure::MinorRadius),
+        Kind::RepeatedRadius { entities, .. } => radial(entities.first()?, RadialMeasure::Radius),
+        Kind::RepeatedDiameter { entities, .. } => {
+            radial(entities.first()?, RadialMeasure::Diameter)
+        }
         Kind::Angle { first, second, .. } => Some(SketchRelation::Angle {
             between: AngleOperands::Between([points.entity(first), points.entity(second)]),
             sector: None,
@@ -481,6 +488,22 @@ fn offset(
             .collect(),
         distance,
     }))
+}
+
+/// The relation that a dimension of `kind` states beside its own: a repeated
+/// radius or diameter measures its first entity, and its entities are equal.
+pub(super) fn companion(kind: &Kind, points: &Points<'_>) -> Option<SketchRelation<Planar>> {
+    match kind {
+        Kind::RepeatedRadius { entities, .. } | Kind::RepeatedDiameter { entities, .. } => {
+            Some(SketchRelation::Equal {
+                members: entities
+                    .iter()
+                    .map(|entity| points.entity(entity))
+                    .collect(),
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The relation that states `kind` by its name, on `operands` and with
