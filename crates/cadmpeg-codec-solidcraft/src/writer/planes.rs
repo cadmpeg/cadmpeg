@@ -2,8 +2,10 @@
 //! Lower a neutral plane construction to a `SolidCraft` `PlaneRef`.
 //!
 //! A plane with no inputs keeps the resolved frame as a custom plane. A
-//! single whole-plane coincident or offset input stays live. Anything else
-//! is refused: a parameterized plane is never frozen into that custom frame.
+//! single whole-plane coincident or offset input stays live. An unread offset
+//! parent is recovered when the resolved frame is that offset of one principal
+//! plane and the offset's number agrees. Anything else is refused: a
+//! parameterized plane is never frozen into that custom frame.
 
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{
@@ -11,11 +13,15 @@ use cadmpeg_ir::design::construction::{
     Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 
 use super::lower::Lineage;
+
+const FRAME_AGREEMENT: f64 = 1.0e-6;
 
 pub(super) struct LoweredPlane {
     pub plane: Value,
@@ -24,6 +30,7 @@ pub(super) struct LoweredPlane {
 }
 
 pub(super) fn construction_plane_ref(
+    ir: &CadIr,
     plane: &Construction<kinds::Plane>,
     lineage: &Lineage,
 ) -> Result<LoweredPlane, CodecError> {
@@ -45,10 +52,11 @@ pub(super) fn construction_plane_ref(
     let [input] = plane.inputs.as_slice() else {
         return Err(refuse("has unsupported inputs"));
     };
-    live_plane(plane, input, lineage)
+    live_plane(ir, plane, input, lineage)
 }
 
 fn live_plane(
+    ir: &CadIr,
     plane: &Construction<kinds::Plane>,
     input: &ConstructionInput,
     lineage: &Lineage,
@@ -59,7 +67,7 @@ fn live_plane(
     if role.subject != Subject::Whole {
         return Err(refuse("input does not constrain the whole plane"));
     }
-    let base = base_plane(input, lineage)?;
+    let base = base_plane(ir, plane, input, lineage)?;
     let reversed = input.reversed == Some(true);
     let (json_plane, offset) = match &role.relation {
         Relation::Coincident => {
@@ -125,7 +133,12 @@ struct BasePlane {
     normal: [f64; 3],
 }
 
-fn base_plane(input: &ConstructionInput, lineage: &Lineage) -> Result<BasePlane, CodecError> {
+fn base_plane(
+    ir: &CadIr,
+    plane: &Construction<kinds::Plane>,
+    input: &ConstructionInput,
+    lineage: &Lineage,
+) -> Result<BasePlane, CodecError> {
     let Some(InputReference::Picks(selection)) = &input.reference else {
         return Err(refuse("does not reference a pick"));
     };
@@ -133,12 +146,15 @@ fn base_plane(input: &ConstructionInput, lineage: &Lineage) -> Result<BasePlane,
         return Err(refuse("reference is not an input pick"));
     }
     let Picks::Named(picks) = &selection.picks else {
-        return Err(refuse("reference is not a named pick"));
+        let Some(entity) = recover_principal_offset(ir, plane, input) else {
+            return Err(refuse("reference is not a named pick"));
+        };
+        return origin_plane(entity);
     };
     let [pick] = picks.as_slice() else {
         return Err(refuse("reference is not one pick"));
     };
-    if pick.context.is_some() || pick.native.is_some() || pick.domain.is_some() {
+    if pick.context.is_some() || pick.domain.is_some() {
         return Err(refuse("reference pick has unsupported fields"));
     }
     match &pick.target {
@@ -168,6 +184,72 @@ fn base_plane(input: &ConstructionInput, lineage: &Lineage) -> Result<BasePlane,
         }
         _ => Err(refuse("does not reference a principal or datum plane")),
     }
+}
+
+fn recover_principal_offset(
+    ir: &CadIr,
+    plane: &Construction<kinds::Plane>,
+    input: &ConstructionInput,
+) -> Option<PrincipalEntity> {
+    if !matches!(input.role.as_ref(), Some(role) if matches!(&role.relation, Relation::Offset))
+        || !matches!(&input.reference, Some(InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread))
+    {
+        return None;
+    }
+    let (origin, normal) = frame_of(plane.resolved.as_ref()?);
+    let ScalarDimension::Length(distance) = input.value.as_ref()? else {
+        return None;
+    };
+    let value = evaluated_length(ir, distance)?;
+    if !value.is_finite() {
+        return None;
+    }
+    let signed = if input.reversed == Some(true) {
+        -value
+    } else {
+        value
+    };
+    [
+        (PrincipalEntity::XyPlane, [0.0, 0.0, 1.0]),
+        (PrincipalEntity::XzPlane, [0.0, 1.0, 0.0]),
+        (PrincipalEntity::YzPlane, [1.0, 0.0, 0.0]),
+    ]
+    .into_iter()
+    .find(|(_, axis)| {
+        let alignment = dot(normal, *axis);
+        let along = dot(origin, *axis);
+        let off = origin
+            .iter()
+            .zip(*axis)
+            .map(|(coordinate, component)| coordinate - component * along)
+            .map(|residual| residual * residual)
+            .sum::<f64>()
+            .sqrt();
+        alignment > 1.0 - FRAME_AGREEMENT
+            && off < FRAME_AGREEMENT
+            && (along - signed).abs() < FRAME_AGREEMENT
+    })
+    .map(|(entity, _)| entity)
+}
+
+fn evaluated_length(ir: &CadIr, distance: &Dimension<Length>) -> Option<f64> {
+    match distance {
+        Dimension::Literal(length) => Some(length.get()),
+        Dimension::Parameter(id) => ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| &parameter.id == id)
+            .and_then(|parameter| match parameter.value.as_ref() {
+                Some(ParameterValue::Number(number)) => Some(number.get()),
+                _ => None,
+            }),
+        Dimension::Negated(_) => None,
+    }
+}
+
+fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
+    left.iter().zip(right).map(|(a, b)| a * b).sum()
 }
 
 fn origin_plane(entity: PrincipalEntity) -> Result<BasePlane, CodecError> {

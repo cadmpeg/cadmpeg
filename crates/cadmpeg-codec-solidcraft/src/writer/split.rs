@@ -19,7 +19,7 @@ pub(super) fn record(
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
-    if !split.native_options.is_empty() || !split.source_settings.is_empty() {
+    if !split.native_options.is_empty() || !split_settings_ok(&split.source_settings) {
         return Err(refuse("has unsupported options"));
     }
     let SplitMode::ByTools {
@@ -75,7 +75,7 @@ pub(super) fn record(
     let Some(body) = body else {
         return Err(refuse("has no target faces"));
     };
-    let tool = super::planes::construction_plane_ref(tool, lineage)?;
+    let tool = super::planes::construction_plane_ref(ir, tool, lineage)?;
     if !suppressed {
         lineage.splits.insert(
             feature.clone(),
@@ -98,6 +98,12 @@ pub(super) fn record(
         "body": body,
         "plane": tool.plane,
     }))
+}
+
+fn split_settings_ok(settings: &cadmpeg_ir::design::options::NativeOptions) -> bool {
+    settings
+        .keys()
+        .all(|key| key.as_str() == "f3d:extend_splitting_tool")
 }
 
 fn refuse(message: &str) -> CodecError {

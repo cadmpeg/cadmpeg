@@ -83,7 +83,7 @@ fn seeds(
             let mut replays = Vec::new();
             let mut seed_ids = Vec::new();
             for pick in picks.as_slice() {
-                if pick.context.is_some() || pick.native.is_some() {
+                if pick.context.is_some() || pick.domain.is_some() {
                     return Err(refuse());
                 }
                 let PickTarget::FeatureResult(feature) = &pick.target else {
@@ -128,6 +128,63 @@ fn run_supported<Q>(run: &cadmpeg_ir::design::ops::shared::PatternRun<Q>) -> boo
         && run.increments.is_empty()
 }
 
+/// A second axis Fusion stores for a one-direction pattern: no resolved
+/// direction, one instance, and a zero pitch or span.
+fn inactive_linear(
+    ir: &cadmpeg_ir::document::CadIr,
+    linear: &cadmpeg_ir::design::ops::shared::LinearRun,
+) -> bool {
+    use cadmpeg_ir::design::ops::shared::Spacing;
+    if linear.direction.resolved.is_some() {
+        return false;
+    }
+    let (count, distance) = match &linear.run.spacing {
+        Spacing::Pitch { count, pitch } => (count.as_ref(), pitch.as_ref()),
+        Spacing::Span { count, span } => (count.as_ref(), span.as_ref()),
+        _ => return false,
+    };
+    count_is_one(ir, count) && length_is_zero(ir, distance)
+}
+
+fn count_is_one(
+    ir: &cadmpeg_ir::document::CadIr,
+    count: Option<&cadmpeg_ir::design::dimension::Dimension<u32>>,
+) -> bool {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    match count {
+        Some(Dimension::Literal(1)) => true,
+        Some(Dimension::Parameter(id)) => ir.design.parameters.iter().any(|parameter| {
+            &parameter.id == id
+                && match parameter.value.as_ref() {
+                    Some(ParameterValue::Integer(1)) => true,
+                    Some(ParameterValue::Number(number)) => number.get() == 1.0,
+                    _ => false,
+                }
+        }),
+        _ => false,
+    }
+}
+
+fn length_is_zero(
+    ir: &cadmpeg_ir::document::CadIr,
+    distance: Option<&cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length>>,
+) -> bool {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    match distance {
+        Some(Dimension::Literal(length)) => length.get() == 0.0,
+        Some(Dimension::Parameter(id)) => ir.design.parameters.iter().any(|parameter| {
+            &parameter.id == id
+                && matches!(
+                    parameter.value.as_ref(),
+                    Some(ParameterValue::Number(number)) if number.get() == 0.0
+                )
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn pattern(
     ir: &cadmpeg_ir::document::CadIr,
     lineage: &mut Lineage,
@@ -161,8 +218,14 @@ pub(super) fn pattern(
         )
     };
     let record = match &pattern.layout {
-        PatternLayout::Linear(layout) if layout.seed_only.is_none() => {
+        PatternLayout::Linear(layout)
+            if matches!(
+                layout.seed_only,
+                None | Some(cadmpeg_ir::design::dimension::Dimension::Literal(false))
+            ) =>
+        {
             let mut output = json!({"type":"rectangular"});
+            let mut emitted = false;
             for (index, linear) in [Some(&layout.first), layout.second.as_ref()]
                 .into_iter()
                 .enumerate()
@@ -172,6 +235,9 @@ pub(super) fn pattern(
                 };
                 if !run_supported(&linear.run) {
                     return Err(refuse());
+                }
+                if inactive_linear(ir, linear) {
+                    continue;
                 }
                 let direction = linear.direction.resolved.ok_or_else(refuse)?;
                 let dir = cadmpeg_ir::math::Vector3::from(direction);
@@ -190,6 +256,10 @@ pub(super) fn pattern(
                     }
                     _ => return Err(refuse()),
                 }
+                emitted = true;
+            }
+            if !emitted {
+                return Err(refuse());
             }
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"pattern","features":features,"bodies":bodies,"join":join,"pattern":output})
         }

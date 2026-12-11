@@ -400,7 +400,7 @@ fn serialize_features(
                 let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
                     return Err(refuse("unsupported datum"));
                 };
-                let lowered_plane = super::planes::construction_plane_ref(plane, &lowered.lineage)?;
+                let lowered_plane = super::planes::construction_plane_ref(ir, plane, &lowered.lineage)?;
                 lowered.lineage.datum_planes.insert(item.feature.id.clone(), item.id);
                 lowered.lineage.datum_plane_frames.insert(
                     item.feature.id.clone(),
@@ -1726,6 +1726,114 @@ mod tests {
         );
     }
 
+    fn yz_frame(x: f64) -> PlaneValue {
+        plane_value([x, 0.0, 0.0], UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
+    }
+
+    fn unread_offset(distance: Dimension<Length>, reversed: Option<bool>) -> ConstructionInput {
+        ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            }),
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            })),
+            value: Some(ScalarDimension::Length(distance)),
+            reversed,
+        }
+    }
+
+    fn f3d_native(record: i64) -> cadmpeg_ir::design::names::NativeName {
+        cadmpeg_ir::design::names::NativeName {
+            codec: cadmpeg_ir::codec_id!("f3d"),
+            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![record]),
+        }
+    }
+
+    fn stamp_native(input: &mut ConstructionInput, record: i64) {
+        let Some(InputReference::Picks(selection)) = &mut input.reference else {
+            panic!("plane pick");
+        };
+        let Picks::Named(picks) = &mut selection.picks else {
+            panic!("named pick");
+        };
+        let mut items = picks.clone().into_vec();
+        items[0].native = Some(f3d_native(record));
+        selection.picks = Picks::Named(Members::new(items).unwrap());
+    }
+
+    #[test]
+    fn unread_offset_of_a_principal_plane_stays_live() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "YZ"}, "distance": "split_x"})
+        );
+
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(
+                vec![unread_offset(distance, Some(true))],
+                Some(yz_frame(-30.0)),
+            ),
+        );
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(output["features"][0]["plane"]["distance"], "-(split_x)");
+        assert_eq!(
+            output["features"][0]["plane"]["base"],
+            json!({"type": "origin", "name": "YZ"})
+        );
+    }
+
+    #[test]
+    fn a_mismatched_unread_offset_is_refused() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
+        push_plane(
+            &mut ir,
+            constructed_plane(vec![unread_offset(distance, None)], Some(yz_frame(30.0))),
+        );
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("named pick"));
+    }
+
+    #[test]
+    fn native_on_a_principal_plane_pick_still_emits_the_offset() {
+        let mut ir = design::cube();
+        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 30.0);
+        let mut input = plane_input(
+            Relation::Offset,
+            PickTarget::Principal {
+                entity: PrincipalEntity::YzPlane,
+                container: None,
+            },
+            Some(ScalarDimension::Length(distance)),
+            None,
+        );
+        stamp_native(&mut input, 4);
+        push_plane(
+            &mut ir,
+            constructed_plane(vec![input], Some(yz_frame(30.0))),
+        );
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            output["features"][0]["plane"],
+            json!({"type": "offset", "base": {"type": "origin", "name": "YZ"}, "distance": "split_x"})
+        );
+    }
+
     #[test]
     fn reversed_offset_negates_the_distance_and_a_flip_wraps_the_base() {
         let mut ir = design::cube();
@@ -2353,6 +2461,134 @@ mod tests {
         assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
         let report = eval_cli("authored-chain", &output);
         assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
+    }
+
+    fn extend_tool_setting(
+    ) -> BTreeMap<cadmpeg_ir::design::names::CodecName, cadmpeg_ir::design::options::NativeOption>
+    {
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
+            cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(true)),
+        )])
+    }
+
+    fn inactive_second() -> cadmpeg_ir::design::ops::shared::LinearRun {
+        use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
+        cadmpeg_ir::design::ops::shared::LinearRun {
+            direction: Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: None,
+                resolved_in: BTreeMap::new(),
+            },
+            run: PatternRun {
+                spacing: Spacing::Pitch {
+                    count: Some(Dimension::Literal(1)),
+                    pitch: Some(Dimension::Literal(Length::ZERO)),
+                },
+                sides: None,
+                seed: None,
+                increments: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn an_f3d_extend_setting_does_not_refuse_a_plane_split() {
+        let mut ir = split_plate(
+            split_name("SplitFace1", Some(SplitSide::Positive), None),
+            Some(witness_at([20.0, 25.0, 10.0])),
+        );
+        let FeatureOperation::Split(split) =
+            &mut design::feature(&mut ir, "SplitFace1").definition.operation
+        else {
+            panic!("split");
+        };
+        split.source_settings = extend_tool_setting();
+        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(
+            feature(&output, "Sketch2")["plane"]["name"],
+            "F2:top#[F4:split:+]"
+        );
+    }
+
+    #[test]
+    fn a_false_seed_only_and_an_inactive_axis_write_one_direction() {
+        use cadmpeg_ir::design::ops::shared::PatternLayout;
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(2), 15.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Linear(layout) = &mut pattern.layout else {
+            panic!("linear");
+        };
+        layout.seed_only = Some(Dimension::Literal(false));
+        layout.second = Some(inactive_second());
+        design::push_feature(&mut ir, "Pattern1", operation);
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        let pattern = &feature(&output, "Pattern1")["pattern"];
+        assert_eq!(pattern["dir1"], json!([1.0, 0.0, 0.0]));
+        assert_eq!(pattern["count1"], "2");
+        assert!(pattern.get("dir2").is_none());
+    }
+
+    #[test]
+    fn a_feature_seed_native_name_still_writes_the_pattern() {
+        use cadmpeg_ir::design::ops::body::PatternSeeds;
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(2), 15.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternSeeds::Features { features, .. } = &mut pattern.seeds else {
+            panic!("seeds");
+        };
+        let Picks::Named(picks) = &mut features.picks else {
+            panic!("picks");
+        };
+        let mut items = picks.clone().into_vec();
+        items[0].native = Some(f3d_native(9));
+        features.picks = Picks::Named(Members::new(items).unwrap());
+        design::push_feature(&mut ir, "Pattern1", operation);
+        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+        assert_eq!(feature(&output, "Pattern1")["features"], json!([6]));
+    }
+
+    #[test]
+    fn a_true_seed_only_and_an_empty_pattern_stay_refused() {
+        use cadmpeg_ir::design::ops::shared::PatternLayout;
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(2), 15.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Linear(layout) = &mut pattern.layout else {
+            panic!("linear");
+        };
+        layout.second = Some(layout.first.clone());
+        layout.seed_only = Some(Dimension::Literal(true));
+        design::push_feature(&mut ir, "Pattern1", operation);
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported"));
+
+        let mut ir = blind_cut_plate();
+        let mut operation = rectangular("Cut1", Dimension::Literal(1), 0.0);
+        let FeatureOperation::Pattern(pattern) = &mut operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Linear(layout) = &mut pattern.layout else {
+            panic!("linear");
+        };
+        layout.first.direction.resolved = None;
+        layout.first.run.spacing = cadmpeg_ir::design::ops::shared::Spacing::Pitch {
+            count: Some(Dimension::Literal(1)),
+            pitch: Some(Dimension::Literal(Length::ZERO)),
+        };
+        design::push_feature(&mut ir, "Pattern1", operation);
+        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported"));
     }
 
     #[test]

@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Verify SolidCraft evaluation, saved caches, and cache-free reopens.
 
-The default smoke check evaluates generated designs and their edits. Use
---convert INPUT to convert a design, compare its saved geometry, and check
-optional parameter edits. Select binaries with --cli and --cadmpeg.
+The default smoke check evaluates generated designs and their edits, then
+proves the split-face model through neutral CADIR, a saved SolidCraft
+container, and Fusion-shaped CADIR. Use --convert INPUT to convert a design,
+compare its saved geometry, and check optional parameter edits. Select
+binaries with --cli and --cadmpeg.
 """
 
 import argparse
@@ -29,12 +31,22 @@ DEFAULT_CLI = next((path for path in DEFAULT_CLIS if path.exists()), DEFAULT_CLI
 VOLUME_TOLERANCE = 0.1
 
 
-def evaluate(cli: Path, design: Path, out: Path, *, save: Path | None = None, edit: str | None = None) -> dict:
+def evaluate(
+    cli: Path,
+    design: Path,
+    out: Path,
+    *,
+    save: Path | None = None,
+    edit: str | None = None,
+    allow_errors: bool = False,
+) -> dict:
     command = [str(cli), "run" if save else "eval", str(design)]
     if edit is not None:
         command += ["--param", edit]
     if save is not None:
         command += ["--save", str(save)]
+    if allow_errors:
+        command.append("--allow-errors")
     subprocess.run(
         command + ["--json-out", str(out)],
         check=True,
@@ -547,6 +559,305 @@ def verify_public_f3d_vertical_slice(cli: Path, cadmpeg: Path, folder: Path) -> 
     return failures
 
 
+SPLIT_FEATURES = [
+    "Sketch1",
+    "Extrude1",
+    "SplitPlane",
+    "SplitFace1",
+    "Sketch2",
+    "Cut1",
+    "Pattern1",
+    "Sketch3",
+    "Extrude2",
+]
+NEGATIVE_PIECE = "F2:top#[F4:split:-]"
+POSITIVE_PIECE = "F2:top#[F4:split:+]"
+
+
+def strip_replay(value):
+    """Drop source and native records so a later encode cannot replay them."""
+    if isinstance(value, dict):
+        return {
+            key: strip_replay(item)
+            for key, item in value.items()
+            if key not in {"source", "native"}
+        }
+    if isinstance(value, list):
+        return [strip_replay(item) for item in value]
+    return value
+
+
+def convert_container(cadmpeg: Path, cadir: Path, output: Path) -> None:
+    subprocess.run(
+        [
+            str(cadmpeg),
+            "convert",
+            "--from",
+            "cadir",
+            str(cadir),
+            "-o",
+            str(output),
+            "--to",
+            "solidcraft:container-1-v87",
+            "--force",
+        ],
+        check=True,
+    )
+
+
+def document_json(path: Path) -> tuple[dict, list[str]]:
+    with zipfile.ZipFile(path) as archive:
+        return json.loads(archive.read("document.json")), archive.namelist()
+
+
+def native_chain(path: Path, label: str) -> list[str]:
+    try:
+        document, names = document_json(path)
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        return [f"{label}: could not read the container: {error}"]
+    failures = []
+    if any(name.startswith("blobs/") for name in names):
+        failures.append(f"{label}: container has blobs")
+    features = document.get("features", [])
+    got = [feature.get("name") for feature in features]
+    if got != SPLIT_FEATURES:
+        failures.append(f"{label}: feature order {got}")
+    if any(feature.get("type") == "import" or feature.get("step_blob") for feature in features):
+        failures.append(f"{label}: a feature is an import")
+    sketch = next((feature for feature in features if feature.get("name") == "Sketch2"), {})
+    plane = str(sketch.get("plane", {}).get("name", ""))
+    if POSITIVE_PIECE not in plane:
+        failures.append(f"{label}: Sketch2 plane {plane}")
+    pattern = next((feature for feature in features if feature.get("name") == "Pattern1"), {})
+    pattern = pattern.get("pattern", {})
+    if pattern.get("count1") != "pat_count" or pattern.get("spacing1") != "pat_spacing":
+        failures.append(f"{label}: pattern {pattern}")
+    return failures
+
+
+def body_volumes(result: dict, label: str, expected: dict[str, float]) -> list[str]:
+    found = {body.get("name"): body.get("volume_mm3") for body in result.get("bodies", [])}
+    failures = []
+    for name, volume in expected.items():
+        actual = found.get(name)
+        if not isinstance(actual, (int, float)) or not math.isclose(actual, volume, abs_tol=1e-3):
+            failures.append(f"{label}: {name} volume {actual}, expected {volume}")
+    return failures
+
+
+def feature_error(result: dict, name: str) -> str:
+    for item in result.get("timeline", []):
+        if item.get("name") == name:
+            return str(item.get("error") or "")
+    return ""
+
+
+def query_faces(cli: Path, design: Path, folder: Path, label: str, edit: str | None = None) -> list:
+    script = folder / "faces-script.json"
+    script.write_text(
+        json.dumps([{"command": "model.faces", "params": {"body": "Body1"}}]),
+        encoding="utf-8",
+    )
+    out = folder / f"{label}-faces.json"
+    command = [str(cli), "run", str(script), "--in", str(design), "--results", "--json-out", str(out)]
+    if edit is not None:
+        command += ["--param", edit]
+    subprocess.run(command, check=True, capture_output=True)
+    raw = json.loads(out.read_text(encoding="utf-8"))
+    payload = raw.get("results", raw) if isinstance(raw, dict) else raw
+    if isinstance(payload, list):
+        payload = payload[0] if payload else {}
+    faces = payload.get("faces", []) if isinstance(payload, dict) else []
+    return faces if isinstance(faces, list) else []
+
+
+def expect_negative_piece(faces: list, label: str, area: float, centroid_x: float) -> list[str]:
+    face = next((item for item in faces if item.get("name") == NEGATIVE_PIECE), None)
+    if face is None:
+        return [f"{label}: missing {NEGATIVE_PIECE}"]
+    failures = []
+    actual_area = face.get("area")
+    centroid = face.get("centroid") or []
+    actual_x = centroid[0] if centroid else None
+    if not isinstance(actual_area, (int, float)) or not math.isclose(actual_area, area, abs_tol=1e-3):
+        failures.append(f"{label}: area {actual_area}, expected {area}")
+    if not isinstance(actual_x, (int, float)) or not math.isclose(actual_x, centroid_x, abs_tol=1e-3):
+        failures.append(f"{label}: centroid X {actual_x}, expected {centroid_x}")
+    return failures
+
+
+def prove_split_face(cli: Path, design: Path, folder: Path, label: str) -> list[str]:
+    slug = label.replace(" ", "-")
+    failures = native_chain(design, label)
+    saved = folder / f"{slug}-saved.sc"
+    baseline = evaluate(cli, design, folder / f"{slug}-baseline.json", save=saved)
+    failures += check_report(baseline, f"{label} baseline")
+    failures += body_volumes(baseline, f"{label} baseline", {"Body1": 79040, "Body2": 8000})
+    failures += cold_reopen(cli, saved, folder, slug, baseline, exact=True)
+    failures += expect_negative_piece(
+        query_faces(cli, design, folder, f"{slug}-base"),
+        f"{label} baseline face",
+        1200,
+        15,
+    )
+    failures += expect_negative_piece(
+        query_faces(cli, design, folder, f"{slug}-split", "split_x=20 mm"),
+        f"{label} split_x=20",
+        800,
+        10,
+    )
+    for name, edit, expected in (
+        ("height", "plate_h=35 mm", {"Body1": 139040, "Body2": 8000}),
+        ("count", "pat_count=4", {"Body1": 78720, "Body2": 8000}),
+        ("spacing", "pat_spacing=12 mm", {"Body1": 79040, "Body2": 8000}),
+        ("body2", "b2_h=30 mm", {"Body1": 79040, "Body2": 12000}),
+    ):
+        result = evaluate(cli, design, folder / f"{slug}-{name}.json", edit=edit)
+        failures += check_report(result, f"{label} {name}")
+        failures += body_volumes(result, f"{label} {name}", expected)
+    for value in ("120 mm", "-20 mm"):
+        result = evaluate(
+            cli,
+            design,
+            folder / f"{slug}-miss-{value.split()[0]}.json",
+            edit=f"split_x={value}",
+            allow_errors=True,
+        )
+        split_error = feature_error(result, "SplitFace1")
+        sketch_error = feature_error(result, "Sketch2")
+        where = f"{label} split_x={value}"
+        if "does not cross" not in split_error:
+            failures.append(f"{where}: SplitFace1 error {split_error!r}")
+        if POSITIVE_PIECE not in sketch_error or "no longer exists" not in sketch_error:
+            failures.append(f"{where}: Sketch2 error {sketch_error!r}")
+        failures += body_volumes(result, where, {"Body2": 8000})
+    return failures
+
+
+def emit_split_face_cadir(folder: Path) -> dict[str, Path]:
+    outputs = {
+        "CADMPEG_SPLIT_FACE_CADIR_OUT": folder / "route_a.cadir.json",
+        "CADMPEG_SPLIT_FACE_F3D_CADIR_OUT": folder / "route_c.cadir.json",
+        "CADMPEG_PATTERN_IDENTICAL_CADIR_OUT": folder / "pattern_identical.cadir.json",
+        "CADMPEG_PATTERN_HOLE_CADIR_OUT": folder / "pattern_hole.cadir.json",
+    }
+    env = dict(os.environ)
+    for key, path in outputs.items():
+        env[key] = str(path)
+    subprocess.run(
+        [
+            "cargo",
+            "test",
+            "-q",
+            "-p",
+            "cadmpeg",
+            "--test",
+            "integration",
+            "split_face_pattern::emit_split_face_cadir",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ],
+        cwd=ROOT,
+        env=env,
+        check=True,
+    )
+    missing = [str(path) for path in outputs.values() if not path.is_file()]
+    if missing:
+        raise RuntimeError(f"split-face CADIR was not written: {missing}")
+    return outputs
+
+
+def verify_pattern_methods(cli: Path, cadmpeg: Path, folder: Path, identical: Path, hole: Path) -> list[str]:
+    failures = []
+    hole_volume = 48000.0 - 400.0 * math.pi
+    rigid_hole = 48000.0 - 320.0 * math.pi
+    for label, cadir, expected in (
+        ("identical", identical, 46720.0),
+        ("hole", hole, hole_volume),
+    ):
+        design = folder / f"pattern-{label}.sc"
+        convert_container(cadmpeg, cadir, design)
+        result = evaluate(cli, design, folder / f"pattern-{label}.json")
+        failures += check_report(result, f"pattern {label}")
+        bodies = result.get("bodies", [])
+        actual = bodies[0].get("volume_mm3") if len(bodies) == 1 else None
+        if not isinstance(actual, (int, float)) or not math.isclose(actual, expected, abs_tol=0.05):
+            failures.append(f"pattern {label}: volume {actual}, expected {expected}")
+        if label == "hole" and isinstance(actual, (int, float)) and math.isclose(actual, rigid_hole, abs_tol=0.05):
+            failures.append(f"pattern hole: volume {actual} matches a rigid copy")
+    return failures
+
+
+def verify_split_face_routes(cli: Path, cadmpeg: Path, folder: Path) -> list[str]:
+    subprocess.run(["cargo", "build", "-q", "--bin", "cadmpeg"], cwd=ROOT, check=True)
+    emitted = emit_split_face_cadir(folder)
+    route_a = folder / "route_a.sc"
+    route_c = folder / "route_c.sc"
+    convert_container(cadmpeg, emitted["CADMPEG_SPLIT_FACE_CADIR_OUT"], route_a)
+    convert_container(cadmpeg, emitted["CADMPEG_SPLIT_FACE_F3D_CADIR_OUT"], route_c)
+    failures = []
+    try:
+        if document_json(route_a)[0] != document_json(route_c)[0]:
+            failures.append("route A and route C wrote different SolidCraft documents")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+        failures.append(f"route A/C document compare: {error}")
+    failures += prove_split_face(cli, route_a, folder, "route A")
+    failures += prove_split_face(cli, route_c, folder, "route C")
+
+    saved = folder / "route_a_saved.sc"
+    subprocess.run(
+        [
+            str(cli),
+            "run",
+            "--in",
+            str(route_a),
+            "--save",
+            str(saved),
+            "--json-out",
+            str(folder / "route_a_saved.json"),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    route_b_cadir = folder / "route_b.cadir.json"
+    subprocess.run(
+        [
+            str(cadmpeg),
+            "convert",
+            str(saved),
+            "-o",
+            str(route_b_cadir),
+            "--to",
+            "cadir",
+            "--full-decode",
+            "--force",
+        ],
+        check=True,
+    )
+    sidecar = route_b_cadir.with_suffix(".fidelity.json")
+    if not sidecar.is_file():
+        return failures + [f"route B: missing fidelity sidecar {sidecar.name}"]
+    sidecar.unlink()
+    for extra in folder.glob("*.fidelity.json"):
+        extra.unlink()
+    route_b_cadir.write_text(
+        json.dumps(strip_replay(json.loads(route_b_cadir.read_text(encoding="utf-8")))),
+        encoding="utf-8",
+    )
+    route_b = folder / "route_b.sc"
+    convert_container(cadmpeg, route_b_cadir, route_b)
+    failures += prove_split_face(cli, route_b, folder, "route B")
+    failures += verify_pattern_methods(
+        cli,
+        cadmpeg,
+        folder,
+        emitted["CADMPEG_PATTERN_IDENTICAL_CADIR_OUT"],
+        emitted["CADMPEG_PATTERN_HOLE_CADIR_OUT"],
+    )
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -601,6 +912,7 @@ def main() -> int:
                 + verify_dependency_cut_live_downstream(cli, folder)
                 + verify_assembly(cli, folder)
                 + verify_suppressed_body(cli, folder)
+                + verify_split_face_routes(cli, args.cadmpeg, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"
