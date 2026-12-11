@@ -87,8 +87,10 @@ pub(crate) struct CoedgeUse<'ir> {
 pub(crate) struct Sample {
     pub(crate) uv: [f64; 2],
     pub(crate) duv: [f64; 2],
-    /// The uncertainty of `uv` beyond the inversion resolution; infinite for
-    /// a parameter the chart does not determine at the sample's point.
+    /// The uncertainty of `uv`: the Gauss–Newton step that remains from `uv`
+    /// to the boundary point, plus the chart's own uncertainty of the
+    /// parameters there; infinite for a parameter the chart does not
+    /// determine at the sample's point.
     pub(crate) uncertainty: [f64; 2],
 }
 
@@ -510,10 +512,21 @@ impl<'ir> Piece<'ir> {
                     None if singular => singular_velocity(partials.dv, tangent)?,
                     None => parameter_velocity(partials.du, partials.dv, tangent)?,
                 };
-                let uncertainty = match chart {
+                let residual = point.vector_from(partials.point);
+                let remaining = if singular {
+                    singular_velocity(partials.dv, residual)
+                } else {
+                    parameter_velocity(partials.du, partials.dv, residual)
+                }
+                .unwrap_or([f64::INFINITY; 2]);
+                let chart_uncertainty = match chart {
                     Chart::Canal(canal) => canal.parameter_uncertainty(eval, lifted, &partials)?,
                     _ => [0.0; 2],
                 };
+                let uncertainty = [
+                    remaining[0].abs() + chart_uncertainty[0],
+                    remaining[1].abs() + chart_uncertainty[1],
+                ];
                 {
                     let mut cache = self.sample_cache.borrow_mut();
                     if cache.len() < 512 {
