@@ -505,14 +505,16 @@ mesh_offset_data
 ```
 
 This list has 36 fields. The 35-field list omits `boundary_lattice`. The
-34-field list omits both lattice fields. The 29-field list also omits `mesh`,
+34-field list omits both lattice fields. The 33-field list, the schema-30000
+list of §2.2, also omits `mesh_offset_data`; a list that declares a lattice
+field declares `mesh_offset_data`. The 29-field list also omits `mesh`,
 `polyline`, `boundary_mesh`, `boundary_polyline`, and `mesh_offset_data`.
 The 27-field list further omits `child` and `lowest_node_id`. Each list is
 selected by its edit program; a following header does not bound a BODY tail.
 
 The 27-field BODY has 20 pointers, two integers, two doubles, and three bytes.
 The 29-field BODY has 21 pointers, three integers, two doubles, and three
-bytes. The 34-, 35-, and 36-field forms have 26, 27, and 28 pointers,
+bytes. The 33-, 34-, 35-, and 36-field forms have 25, 26, 27, and 28 pointers,
 respectively, with three integers, two doubles, and three bytes each. The
 instance length is the XMT identity width, plus four bytes per integer,
 sixteen bytes for the two doubles, three enum bytes, and the sum of each
@@ -804,6 +806,8 @@ Topology node layouts (logical offsets, pre-shift):
 | POINT (29)  | `attributes +8`, `owner +10`, `next +12`, `prev +14`, `xyz:3×f64 +16` (meters)                                                                                                                                                   |
 | REGION (19) | `node_id +4`; referenced by SHELL                                                                                                                                                                                                |
 
+A FACE `sense` of `+` (`2b`) keeps the orientation of its surface and `-` (`2d`) reverses it. In a record that the schema frames, a FACE `sense` byte of another value reads forward: the face keeps the forward sense, and the projection reports the FACE. A FACE that a tag scan finds without a schema frames only with `sense` `+` or `-`.
+
 An edge FIN has `sense` `+` (`2b`) or `-` (`2d`) and a non-null `edge`, and bounds the EDGE that `FIN.edge` names; `+` reads forward and `-` reads reversed. A vertex-loop FIN has `sense` `?` (`3f`), `forward_fin` and `backward_fin` equal to its own xmt, null `other_fin`, and null `edge`; its `vertex` names the VERTEX at which its LOOP bounds the face. A vertex-loop FIN is the single FIN of its LOOP. The vertex-loop form is the complete grammar of a FIN with `sense` `?`, so a FIN with `sense` `?` of another form frames no FIN. An isolated loop is one vertex. Its single FIN is a vertex-loop FIN, or a FIN with `sense` `+` or `-` that is its own forward and backward partner, states null `other_fin`, `edge`, and `curve` references, and names a vertex. The isolated loop's boundary is that vertex. BODY and REGION ownership records admit
 by identity and span; their payload field contract belongs to typed projections.
 
@@ -835,6 +839,28 @@ A FACE or EDGE with no stated tolerance holds the missing-tolerance sentinel
 and at body +9 in the Deltas framing. Each large index moves the fields after
 it by two bytes in both framings.
 
+The compact topology readers name the primary framing `bare` and the Deltas
+framing `tripled`. With every index small, each body has these fields. `refs`
+is the run of pointers after the fixed-width fields before it, in the order of
+the node layout table above; `surface_front_refs` is the FACE run from
+`next_on_surface`; `owner` is the VERTEX `owner` pointer. A `u16` pointer is the
+primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
+
+| Record | Body length | Body fields |
+| ------ | ----------: | ----------- |
+| `face_bare` | 37 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (u16), `tolerance +8` (f64), `refs +16` (u16[5]), `sense +26` (u8), `surface_front_refs +27` (u16[5]) |
+| `face_tripled` | 48 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (bytes[3]), `tolerance +9` (f64), `refs +17` (bytes[15]), `sense +32` (u8), `surface_front_refs +33` (bytes[15]) |
+| `loop_bare` | 14 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[4]) |
+| `loop_tripled` | 18 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]) |
+| `edge_bare` | 30 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (u16), `tolerance +8` (f64), `refs +16` (u16[7]) |
+| `edge_tripled` | 38 | `identity +0` (u16), `node_id +2` (u32), `attributes_head +6` (bytes[3]), `tolerance +9` (f64), `refs +17` (bytes[21]) |
+| `fin_bare` | 21 | `identity +0` (u16), `refs +2` (u16[9]), `sense +20` (u8) |
+| `fin_tripled` | 30 | `identity +0` (u16), `refs +2` (bytes[27]), `sense +29` (u8) |
+| `vertex_bare` | 26 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[5]), `tolerance +16` (f64), `owner +24` (u16) |
+| `vertex_tripled` | 32 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[15]), `tolerance +21` (f64), `owner +29` (bytes[3]) |
+| `point_bare` | 38 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[4]), `xyz +14` (f64[3]) |
+| `point_tripled` | 42 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]), `xyz +18` (f64[3]) |
+
 A **body-shape SHELL** requires the invariant fields `attributes`, `next_shell`, and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
 
 Within one physical graph view, each fixed-record `(type, XMT)` identity is
@@ -861,7 +887,7 @@ referenced list and its instances resolve.
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | vertices | FIN-referenced VERTEX nodes; coordinates from same-stream POINT nodes                                                                                                                                                                                                                                                                      |
 | edges    | one per EDGE node; `FIN.vertex` is the vertex at the end of its FIN, and a FIN begins at `FIN.other_fin → FIN.vertex`, or at `FIN.backward_fin → FIN.vertex` when `other_fin` is null; a forward `EDGE.fin` runs along its EDGE and a reversed one against it; the EDGE runs along its curve when the curve's common-header sense is `+` and against it when the sense is `-`; canonical start/end order follows the curve direction and each coedge sense is relative to that order; the carrier resolves through non-null `EDGE.curve`, otherwise through the first `FIN.curve` in radial order from `EDGE.fin` that resolves to a carrier |
-| loops    | walked from `FACE.loop` through the null-terminated LOOP chain; each FIN ring closes at its first FIN with reciprocal forward/backward links; non-null partner FINs reciprocally reference one another and carry the same EDGE; a ring of one isolated FIN bounds the loop by its vertex; a LOOP whose ring does not resolve is omitted from its FACE, and a FACE from which a LOOP is omitted, or whose loop chain does not resolve, is partial |
+| loops    | walked from `FACE.loop` through the null-terminated LOOP chain; each FIN ring closes at its first FIN with reciprocal forward/backward links; when every FIN of a ring states a `forward_fin` but a `forward_fin` names no FIN of the LOOP whose `backward_fin` returns, the ring that the `backward_fin` links close is the ring, the unpaired `forward_fin` is not read, and the loss names the assumption; non-null partner FINs reciprocally reference one another and carry the same EDGE; a ring of one isolated FIN bounds the loop by its vertex; a LOOP whose ring does not resolve is omitted from its FACE, and a FACE from which a LOOP is omitted, or whose loop chain does not resolve, is partial |
 | faces    | one per FACE node, with resolved surface when available                                                                                                                                                                                                                                                                                    |
 | bodies   | one per validated body-shape SHELL                                                                                                                                                                                                                                                                                                         |
 
@@ -955,7 +981,7 @@ BODY, REGION, and SHELL records contain no placement reference. POINT coordinate
 
 Body-shape SHELL validation: invariant/ref predicate passes; `body_ref` and `region_ref` are non-null; `first_face`→FACE in the SHELL's stream. A null `face_anchor` requires the `FACE.next` walk to close at null with visited faces back-referencing the SHELL. A non-null `face_anchor` equals `first_face` and selects all FACE records that back-reference the SHELL.
 
-**Periodic faces / closed edges.** Parasolid stores a periodic surface as one face. A full-circle/ellipse edge stores no trim interval or wrap-count field and references the bare CIRCLE/ELLIPSE. Its one-FIN loop has `forward_fin == backward_fin == self`. The FIN vertex is either a VERTEX shared by both edge ends or the null reference; the null form's canonical topological point is the analytic curve point at parameter zero. On a closed edge whose carrier is a procedural parametric surface curve, that point is the support surface at the start of the surface curve domain. A BLEND_SURF support gives that point by the canal law of §6.5 at the support parameters of the pcurve start. The full revolution has parameter identity `[0, 2π]`. A vertexless ring EDGE has two FINs with opposite senses and null vertex references, and both FINs name the EDGE. The interval of a TRIMMED_CURVE that bounds a ring EDGE, with its limits in ascending order, spans exactly one revolution of a CIRCLE or ELLIPSE, or exactly the closed domain of another curve; an EDGE with any other interval, for example a half or a double revolution, is withheld. A FACE that loses a ring EDGE in this way is partial. Each face-owned FIN forms a one-FIN LOOP. On a sheet boundary, the partner of the face-owned FIN is a dummy FIN whose `loop`, `forward_fin`, and `backward_fin` are null. A rangeless B_CURVE ring traverses its effective knot domain, whose evaluated ends coincide. A TRIMMED_CURVE interval that spans one revolution of a CIRCLE or ELLIPSE also forms a ring, and the low limit of the interval fixes its closure point. An EDGE with `curve == 1` has no curve record and is the surface-intersection locus of its incident faces. A FACE that stores no loop on an offset of a NURBS support periodic in both parameters covers the complete closed surface. Its BODY, REGION, and SHELL links retain their ownership roles.
+**Periodic faces / closed edges.** Parasolid stores a periodic surface as one face. A full-circle/ellipse edge stores no trim interval or wrap-count field and references the bare CIRCLE/ELLIPSE. Its one-FIN loop has `forward_fin == backward_fin == self`. The FIN vertex is either a VERTEX shared by both edge ends or the null reference; the null form's canonical topological point is the analytic curve point at parameter zero. On a closed edge whose carrier is a procedural parametric surface curve, that point is the support surface at the start of the surface curve domain. A BLEND_SURF support gives that point by the canal law of §6.5 at the support parameters of the pcurve start. The full revolution has parameter identity `[0, 2π]`. A vertexless ring EDGE has two FINs with opposite senses and null vertex references, and both FINs name the EDGE. The interval of a TRIMMED_CURVE that bounds a ring EDGE, with its limits in ascending order, spans exactly one revolution of a CIRCLE or ELLIPSE, or exactly the closed domain of another curve; an EDGE with any other interval, for example a half or a double revolution, is withheld. A FACE that loses a ring EDGE in this way is partial. Each face-owned FIN forms a one-FIN LOOP. On a sheet boundary, the partner of the face-owned FIN is a dummy FIN whose `loop`, `forward_fin`, and `backward_fin` are null. A rangeless B_CURVE ring traverses its effective knot domain, whose evaluated ends coincide. Its canonical topological point is the B_CURVE point at the first knot. The EDGE's curve range is one period from the first knot on a periodic B_CURVE, and the knot domain on another B_CURVE whose domain starts at the first knot. A TRIMMED_CURVE interval that spans one revolution of a CIRCLE or ELLIPSE also forms a ring, and the low limit of the interval fixes its closure point. An EDGE with `curve == 1` has no curve record and is the surface-intersection locus of its incident faces. A FACE that stores no loop on an offset of a NURBS support periodic in both parameters covers the complete closed surface. Its BODY, REGION, and SHELL links retain their ownership roles.
 
 ### 5.4 Part structure
 
@@ -1028,7 +1054,7 @@ Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPS
 
 **SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Null `start`, `end`, `start_param`, and `end_param` values select a full revolution. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
-**OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. A parameter-space curve on an OFFSET_SURF states the parameters of its recursive support in the units of that support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. The OFFSET_SURF normal is `∂P/∂u × ∂P/∂v` in the parameters of its recursive support. The header sense orients this normal, and the owning FACE's sense composes with it. Outside a B_SURFACE support's active knot rectangle, the support extends each end span past the knot domain: the rational polynomial of the end span evaluates at the out-of-domain parameter. The offset at an extended point follows the B_SURFACE-oriented support normal at that extended point. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
+**OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. A parameter-space curve on an OFFSET_SURF states the parameters of its recursive support in the units of that support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. A zero distance gives the support surface with the same parameterization and normal; its point equals the support point, also at a degenerate support normal. The validity check and the distance are independent fields. The OFFSET_SURF normal is `∂P/∂u × ∂P/∂v` in the parameters of its recursive support. The header sense orients this normal, and the owning FACE's sense composes with it. Outside a B_SURFACE support's active knot rectangle, the support extends each end span past the knot domain: the rational polynomial of the end span evaluates at the out-of-domain parameter. The offset at an extended point follows the B_SURFACE-oriented support normal at that extended point. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
 
 ```text
 Pu = (Au·W − A·Wu)/W²,  Pv = (Av·W − A·Wv)/W²,  normal = normalize(Pu × Pv)
@@ -1266,7 +1292,9 @@ each point of the extended chart. When a term reference does not resolve, exactl
 must carry the intersection curve, both edge vertices must resolve through
 VERTEX and POINT, and exactly one ordering must match the chart endpoints
 within `chordal_error`. The matching topology point replaces only the missing
-term witness. Direct tagged, `0xff`-escaped, and descriptor-inline record framing
+term witness. Without that EDGE match the construction stores no curve, unless the
+host reads the chart endpoint as the missing end; that reading charges a named
+loss (`sldprt.md` §7.3). Direct tagged, `0xff`-escaped, and descriptor-inline record framing
 is retained. Within one physical stream a duplicate term-use XMT invalidates
 that endpoint identity for carrier construction. Unselected Deltas records do not replace primary endpoint witnesses.
 
@@ -1318,7 +1346,7 @@ torus:    Y = A×X;  P = C_mm + (R + r·cos v)·(cos u · X + sin u · Y) + r·s
 
 ### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
 
-**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the ordered interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. On a periodic pcurve basis, the interval spans at most one period and can cross the seam.
+**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. A FIN whose `curve` is a TRIMMED_CURVE runs from `parm_1` to `parm_2`: `parm_1` is the parameter at the start of the FIN, and the coedge's pcurve use is the directed interval from `parm_1` to `parm_2`. An SP_CURVE basis with sense `-` runs against its `b_curve` parameter, so a FIN trim on it has `parm_1 > parm_2`. On a periodic pcurve basis, the interval spans at most one period and can cross the seam.
 
 The typed source record retains the basis reference, both stored model-space points in millimetres, both parameters in basis units, and the inflated-stream offset. Topological transfer aliases the wrapper to its terminal basis carrier and applies the validated parameter range to the owning edge.
 
@@ -1375,6 +1403,7 @@ convex edge along that curve. A rolling ball on a pair touches that material
 from outside. The ball touches one surface where its contact on that surface
 lies on the material side of the other surface. Elsewhere the ball touches
 the common edge, and its centre is at the ball radius from the edge. The
+contact on the edge is the point of the pair's spine nearest the centre. The
 material side of each surface is the side opposite the spine over the blend
 face. The spine chart of a pair can continue past its blend face and cross a
 surface there. One blend face can touch either surface, and the edge along its
@@ -1387,6 +1416,12 @@ the blend on the pair side is one member of the pair:
   distance of the other member differs from the radius by more than half of
   the radius at every station;
 - else the member that shares an edge with the face.
+
+The first rule applies only when both members are surfaces. A member that is
+itself a constant-radius blend is that blend's rolling ball, and the pair is
+then no wedge of two surfaces. Where such a pair supports a blend that another
+blend rolls on, the inner ball at each spine station rolls on the member
+whose distance from the station differs least from the radius.
 
 A support reference that names neither a surface node nor a support pair
 states no blend surface.
@@ -1411,10 +1446,20 @@ or SPUN_SURF support states its extent through the FACE that it carries. A
 support construction that no FACE carries states no ruling extent, and the
 blend then has no solved surface.
 
-A solved cache of the blend surface is fitted to these sections. Its fit
+A solved cache of the blend surface is fitted to these sections. The cache
+runs along the spine in `u` and across each section in `v`, from the contact
+on the first serialized support at `v = 0` to the contact on the second at
+`v = 1`. Where `∂u × ∂v` points toward the ball centre, the cache states a
+reversed normal, so that its oriented normal points away from the centre. Its fit
 tolerance covers its largest distance from the FACE vertices. A cache
 whose distance from a FACE vertex is more than a quarter of the radius lies on
-another branch of the ball. A cache is approximate when its distance from a
+another branch of the ball. A blend whose support is another constant-radius
+blend solves after that support, and the solved cache of the support is its
+surface in the section solve. A support blend that the rolling-ball fit rolls
+on reproduces its stored spine chart, not a refined spine. A refined spine
+keeps the parameters of its stored chart; where no ball centre solves along
+the refined spine, or the FACE vertices span no interval of it, the
+rolling-ball fit runs along the stored chart. A cache is approximate when its distance from a
 FACE vertex, or from a point along the FACE edges, is more than its fit
 tolerance plus the largest tolerance that the FACE edges state (`1e-3` mm
 when that is larger), or more than a quarter of the radius. The seam vertices
@@ -1423,11 +1468,17 @@ of a ring face alone do not show that a cache spans the complete ring.
 A BLEND_SURF used by a FACE transfers as a procedural surface carrier. The
 carrier references the complete typed source record. The carrier and blend
 construction reference each other; oriented supports, spine, radius law, and
-cross-section remain in the construction. The source record retains both
+cross-section remain in the construction. A construction that no solved cache
+carries lists its supports in rail order: the support whose contact is the
+`s = 0` rail of the canal law comes first, so that the construction's `v`
+runs from its first support as the FIN and intersection SP_CURVEs on the
+blend state `s`. The rail order is read at the spine parameters nearest the
+vertices of the blend's FACEs; a construction whose sections there do not
+evaluate, or disagree, keeps the serialized order. The source record retains both
 signed support offsets and both dimensionless thumb weights in serialized
 support order.
 
-`values[0:2]` are the signed support offsets `range[2]` in meters. Both are zero, or both are nonzero with magnitudes equal within `1e-9` meter; the magnitude gives the rolling-ball radius `r = |range|`. Two zero ranges define the zero-radius canal of the edge between the two supports: the canal is the spine curve, which is the support intersection. A blend that rolls on that edge names the zero-radius canal as a support. Its spine lies on the offset of the zero-radius canal by `r`, which is the pipe of radius `r` about the edge. The neutral constant-radius law retains the sign of `range[0]`; each oriented support independently retains its own range sign. `values[2:4]` are dimensionless `thumb_weight[2]`. Support reference 2 identifies the ball-centre spine. Spine families include:
+`values[0:2]` are the signed support offsets `range[2]` in meters. Both are zero, or both are nonzero with magnitudes equal within `1e-9` meter; the magnitude gives the rolling-ball radius `r = |range|`. Two zero ranges define the zero-radius canal of the edge between the two supports: the canal is the spine curve, which is the support intersection. A blend that rolls on that edge names the zero-radius canal as a support. Its spine lies on the offset of the zero-radius canal by `r`, which is the pipe of radius `r` about the edge. The neutral constant-radius law retains the `range` sign of the construction's first support; each oriented support independently retains its own range sign. `values[2:4]` are dimensionless `thumb_weight[2]`. Support reference 2 identifies the ball-centre spine. Spine families include:
 
 - **Offset-intersection spine:** a type-38 whose two supports are both OFFSET_SURF, with base refs and offsets mirroring the blend's supports and `range` (`O_i = base_i + range_i · oriented_normal_i`). Freeform (NURBS-offset) bases.
 - **Direct-supports spine:** a type-38 on the original analytic supports directly.

@@ -96,9 +96,18 @@ pub fn nurbs_surface_parameter_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
-    Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
-        ctx, surface, point, seed,
-    )?)
+    let key = || {
+        super::inverse_cache::key(&(
+            [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
+            seed.map(|p| [p.u.to_bits(), p.v.to_bits()]),
+            surface,
+        ))
+    };
+    super::inverse_cache::surface(key, || {
+        Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+            ctx, surface, point, seed,
+        )?)
+    })
 }
 
 /// The point and first partials of one B-spline surface at `(u, v)`.
@@ -248,6 +257,13 @@ fn analytic_first_partials(
             let reference = *torus.frame().reference().as_raw();
             let transverse = axis.cross(reference);
             let minor = torus.minor_radius().get();
+            // A reversed parameter frame turns the azimuth by `π` and
+            // reflects the latitude, as `analytic_surface_parameters` reads.
+            let (u, v, direction) = if torus.parameter_frame_reversed() {
+                (u + std::f64::consts::PI, std::f64::consts::PI - v, -1.0)
+            } else {
+                (u, v, 1.0)
+            };
             let (u_sine, u_cosine) = u.sin_cos();
             let (v_sine, v_cosine) = v.sin_cos();
             let ring = minor.mul_add(v_cosine, torus.major_radius().get());
@@ -260,9 +276,9 @@ fn analytic_first_partials(
                 ]),
                 combine(&[(-ring * u_sine, reference), (ring * u_cosine, transverse)]),
                 combine(&[
-                    (-minor * v_sine * u_cosine, reference),
-                    (-minor * v_sine * u_sine, transverse),
-                    (minor * v_cosine, axis),
+                    (-direction * minor * v_sine * u_cosine, reference),
+                    (-direction * minor * v_sine * u_sine, transverse),
+                    (direction * minor * v_cosine, axis),
                 ]),
             )
         }
@@ -289,6 +305,12 @@ const ROUNDING_RELATIVE: f64 = 16.0 * f64::EPSILON;
 /// normal there: the surface's own parameter inverse refined by Gauss-Newton
 /// steps on the squared distance, or `None` where the surface has no
 /// inverse or the steps do not converge.
+///
+/// A surface whose parameters are large, such as a plane or cylinder whose
+/// origin lies far from the model, places its points no finer than the
+/// rounding of those parameters. Steps there stop shrinking above the fixed
+/// tolerance, so once the steps run out, a final step within that rounding
+/// still converges.
 #[must_use]
 pub(crate) fn analytic_surface_foot(
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
@@ -300,9 +322,11 @@ pub(crate) fn analytic_surface_foot(
     let parameters = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?;
     let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
     let [mut u, mut v] = [parameters.get().u, parameters.get().v];
+    let mut last = None;
     for _ in 0..MAX_FOOT_STEPS {
         let partials = analytic_first_partials(solved, u, v)?;
         let (at, du, dv) = (partials.point.get(), partials.du.get(), partials.dv.get());
+        let (u_before, v_before) = (u, v);
         let residual = point.vector_from(at);
         let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
         let determinant = uu * vv - uv * uv;
@@ -319,18 +343,22 @@ pub(crate) fn analytic_surface_foot(
         let moved = (du.x * step_u + dv.x * step_v)
             .hypot(du.y * step_u + dv.y * step_v)
             .hypot(du.z * step_u + dv.z * step_v);
+        let foot = (
+            at,
+            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length),
+        );
         if moved <= tolerance {
-            return Some((
-                at,
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-            ));
+            return Some(foot);
         }
+        let parameter_rounding =
+            ROUNDING_RELATIVE * (u_before.abs() * max_norm(du)).max(v_before.abs() * max_norm(dv));
+        last = (moved <= rounding_scale(at).max(parameter_rounding)).then_some(foot);
     }
-    None
+    last
+}
+
+fn max_norm(vector: cadmpeg_ir::math::Vector3) -> f64 {
+    vector.x.abs().max(vector.y.abs()).max(vector.z.abs())
 }
 
 /// The rounding of a plain floating-point step near `point`.

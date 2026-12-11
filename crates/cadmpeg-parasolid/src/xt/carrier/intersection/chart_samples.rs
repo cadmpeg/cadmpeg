@@ -121,6 +121,20 @@ impl ChartSamples {
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 
+    /// The samples with the first (`end == 0`) or the last sample moved to
+    /// `point`, at that sample's parameter.
+    pub(super) fn with_endpoint(&self, end: usize, point: Point3) -> Option<Self> {
+        let point = FinitePoint3::new(point)?;
+        let mut samples: Vec<_> = self.samples.iter().copied().collect();
+        let terminal = if end == 0 {
+            samples.first_mut()?
+        } else {
+            samples.last_mut()?
+        };
+        terminal.0 = point;
+        cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
+    }
+
     /// Replace the parameterization when both charts have the same sample count.
     pub(super) fn replace_parameters_from(&mut self, other: &Self) -> bool {
         if self.samples.len() != other.samples.len() || self.samples.len() < 2 {

@@ -6,8 +6,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 
 use super::StreamHeader;
+use cadmpeg_parasolid::xt::emitted::spline::{ARRAY_HEADER_LEN, B_CURVE_SHORT_LEN};
+
 use crate::layout::{
-    bspline_array_header as array_header, parasolid_b_curve_short as curve_header,
     parasolid_construction_prefix as construction_prefix,
     parasolid_nurbs_curve_short as nurbs_header,
 };
@@ -296,6 +297,10 @@ struct Node {
     end: usize,
     next: u32,
     target: u32,
+    multiplicities: u32,
+    knots: u32,
+    degree: u16,
+    distinct_knots: usize,
     count: usize,
     dimension: u16,
     values: usize,
@@ -308,13 +313,13 @@ fn node_at(bytes: &[u8], at: usize, kind: u16, first: bool, max_type: u16) -> Op
     }
     let frame_start = cursor.at;
     let min_size = match kind {
-        134 => curve_header::LEN,
+        134 => B_CURVE_SHORT_LEN,
         136 => nurbs_header::LEN,
-        45 => array_header::LEN,
+        45 | 127 | 128 => ARRAY_HEADER_LEN,
         _ => return None,
     };
     bytes.get(frame_start..frame_start.checked_add(min_size)?)?;
-    let count = if kind == 45 {
+    let count = if matches!(kind, 45 | 127 | 128) {
         usize::try_from(cursor.int()?).ok()?
     } else {
         0
@@ -325,6 +330,10 @@ fn node_at(bytes: &[u8], at: usize, kind: u16, first: bool, max_type: u16) -> Op
         end: 0,
         next: 1,
         target: 1,
+        multiplicities: 1,
+        knots: 1,
+        degree: 0,
+        distinct_knots: 0,
         count,
         dimension: 0,
         values: 0,
@@ -360,14 +369,17 @@ fn node_at(bytes: &[u8], at: usize, kind: u16, first: bool, max_type: u16) -> Op
             }
             (cursor.byte()? == 0).then_some(())?;
             cursor.byte()?;
+            node.degree = degree;
+            node.distinct_knots = usize::try_from(knots).ok()?;
             node.target = cursor.reference()?;
-            cursor.reference()?;
-            cursor.reference()?;
+            node.multiplicities = cursor.reference()?;
+            node.knots = cursor.reference()?;
         }
-        45 => {
-            (count > 0 && count <= bytes.len() / 8).then_some(())?;
+        45 | 127 | 128 => {
+            let width = if kind == 127 { 2 } else { 8 };
+            (count > 0 && count <= bytes.len() / width).then_some(())?;
             node.values = cursor.at;
-            cursor.at = cursor.at.checked_add(count.checked_mul(8)?)?;
+            cursor.at = cursor.at.checked_add(count.checked_mul(width)?)?;
             bytes.get(node.values..cursor.at)?;
         }
         _ => return None,
@@ -415,11 +427,129 @@ fn referenced_node(
     selected
 }
 
-pub(crate) fn control_vertices(
+/// A construction curve: its control vertices and, when the stream states a
+/// valid knot vector, the spline they define.
+pub(crate) struct ConstructionCurve {
+    pub(crate) vertices: Vec<Point3>,
+    pub(crate) spline: Option<Spline>,
+}
+
+/// The degree and the full knot vector of a construction curve; each distinct
+/// knot value appears as often as its multiplicity states.
+pub(crate) struct Spline {
+    degree: usize,
+    knots: Vec<f64>,
+}
+
+impl ConstructionCurve {
+    /// Points on the stated curve: the end points and `per_span` points in each
+    /// non-empty knot span. `None` when the stream states no valid knot vector.
+    pub(crate) fn sample(
+        &self,
+        ctx: &DecodeContext<'_>,
+        per_span: u32,
+    ) -> Result<Option<Vec<Point3>>, CodecError> {
+        let Some(spline) = &self.spline else {
+            return Ok(None);
+        };
+        let (degree, knots) = (spline.degree, &spline.knots);
+        let spans = (degree..self.vertices.len())
+            .filter(|&span| knots[span] < knots[span + 1])
+            .collect::<Vec<_>>();
+        if spans.is_empty() || per_span == 0 {
+            return Ok(None);
+        }
+        let Some(total) = usize::try_from(per_span)
+            .ok()
+            .and_then(|width| spans.len().checked_mul(width))
+            .and_then(|count| count.checked_add(1))
+        else {
+            return Ok(None);
+        };
+        let mut points = ctx.alloc_filled(
+            total,
+            Point3::new(0.0, 0.0, 0.0),
+            "sample SLDPRT construction curve",
+        )?;
+        let mut slots = points.iter_mut();
+        for (position, &span) in spans.iter().enumerate() {
+            let steps = per_span + u32::from(position + 1 == spans.len());
+            for step in 0..steps {
+                let fraction = f64::from(step) / f64::from(per_span);
+                let t = knots[span] + (knots[span + 1] - knots[span]) * fraction;
+                let (Some(slot), Some(point)) = (slots.next(), self.point_in_span(span, t)) else {
+                    return Ok(None);
+                };
+                *slot = point;
+            }
+        }
+        Ok(Some(points))
+    }
+
+    /// De Boor evaluation at `t` inside the knot span starting at index `span`.
+    fn point_in_span(&self, span: usize, t: f64) -> Option<Point3> {
+        let spline = self.spline.as_ref()?;
+        let (degree, knots) = (spline.degree, &spline.knots);
+        let mut work = self.vertices.get(span - degree..=span)?.to_vec();
+        for level in 1..=degree {
+            for j in (level..=degree).rev() {
+                let left = knots[span - degree + j];
+                let alpha = (t - left) / (knots[span + 1 + j - level] - left);
+                let (a, b) = (work[j - 1], work[j]);
+                work[j] = Point3::new(
+                    (1.0 - alpha) * a.x + alpha * b.x,
+                    (1.0 - alpha) * a.y + alpha * b.y,
+                    (1.0 - alpha) * a.z + alpha * b.z,
+                );
+            }
+        }
+        let point = *work.get(degree)?;
+        point.is_finite().then_some(point)
+    }
+}
+
+/// The full knot vector that the stream states for `nurbs`, or `None` when a
+/// reference is missing, a count disagrees, a multiplicity exceeds the order,
+/// the multiplicities do not sum to the vertex count plus the order, or the
+/// knots decrease.
+fn spline_of(
+    bytes: &[u8],
+    start: usize,
+    nurbs: &Node,
+    vertex_count: usize,
+    max_type: u16,
+    work: &WorkBudget,
+) -> Option<Spline> {
+    let degree = usize::from(nurbs.degree);
+    let multiplicities = referenced_node(bytes, start, 127, nurbs.multiplicities, max_type, work)?;
+    let values = referenced_node(bytes, start, 128, nurbs.knots, max_type, work)?;
+    if multiplicities.count != nurbs.distinct_knots || values.count != nurbs.distinct_knots {
+        return None;
+    }
+    let mut knots = Vec::new();
+    let mut previous = f64::NEG_INFINITY;
+    for index in 0..values.count {
+        let multiplicity = usize::from(View::u16_be_at(bytes, multiplicities.values + index * 2)?);
+        let value = View::f64_be_at(bytes, values.values + index * 8)?;
+        if !value.is_finite() || value < previous || multiplicity == 0 || multiplicity > degree + 1
+        {
+            return None;
+        }
+        previous = value;
+        let target = knots.len().checked_add(multiplicity)?;
+        if target > vertex_count.checked_add(degree + 1)? {
+            return None;
+        }
+        knots.resize(target, value);
+    }
+    (knots.len() == vertex_count + degree + 1).then_some(Spline { degree, knots })
+}
+
+pub(crate) fn construction_curve(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     header: &StreamHeader,
-) -> Result<Option<Vec<Point3>>, CodecError> {
+) -> Result<Option<ConstructionCurve>, CodecError> {
     if !header.schema.value().as_bytes().ends_with(b"_13006") {
         return Ok(None);
     }
@@ -447,13 +577,13 @@ pub(crate) fn control_vertices(
         };
         if nurbs.dimension != 3
             || nurbs.count.checked_mul(3) != Some(vertices.count)
-            || selected.replace(vertices).is_some()
+            || selected.replace((vertices, nurbs)).is_some()
         {
             return Ok(None);
         }
         head = curve.next;
     }
-    let Some(vertices) = selected else {
+    let Some((vertices, nurbs)) = selected else {
         return Ok(None);
     };
     let Some(count) = bounded_len(
@@ -480,7 +610,12 @@ pub(crate) fn control_vertices(
             return Ok(None);
         }
     }
-    Ok(Some(points))
+    let spline = spline_of(bytes, start, &nurbs, points.len(), max_type, &work)
+        .filter(|spline| spline.degree < points.len());
+    Ok(Some(ConstructionCurve {
+        vertices: points,
+        spline,
+    }))
 }
 
 #[cfg(test)]

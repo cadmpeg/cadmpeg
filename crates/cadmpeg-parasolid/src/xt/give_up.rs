@@ -32,8 +32,11 @@ pub struct PartStream {
     /// Ordinal of the stream in the decoded document, which the loss text
     /// names.
     pub ordinal: usize,
-    /// Name of the stream.
+    /// Name of the stream that the decoded records' provenance names.
     pub name: StreamName,
+    /// Name of the stream that the given-up parts of the XT stream name. It
+    /// names this XT stream and no other stream of the document.
+    pub part_name: StreamName,
     /// Retained record that holds the stream bytes.
     pub holder: Identity,
 }
@@ -58,7 +61,7 @@ fn stream_part<'a>(
     bytes: &'a [u8],
 ) -> Part<'a> {
     Part::at(codec, kind, u64_from_index(pos), bytes, [ArenaClass::Model])
-        .in_stream(stream.name.clone())
+        .in_stream(stream.part_name.clone())
         .contained_in(stream.holder.clone())
         .digest_only()
 }
