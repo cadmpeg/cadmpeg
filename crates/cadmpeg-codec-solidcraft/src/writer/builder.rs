@@ -380,7 +380,11 @@ fn serialize_features(
                 return super::body_ops::pattern(&lowered.lineage, pattern, item.id, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
             }
             if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
-                return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
+                if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {
+                    return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
+                }
+                if !item.suppressed && index + 1 < lowered.features.len() { return Err(refuse("SolidCraft moved body lineage is unavailable for downstream features")); }
+                return super::body_ops::motion(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
@@ -396,6 +400,14 @@ fn serialize_features(
                 )?
             } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
                 super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
+            } else if let FeatureOperation::Shell(shell) = &item.feature.definition.operation {
+                super::dressup::shell(ir, &lowered.lineage, shell, item.id, item.feature.name.as_deref().unwrap_or("Shell"), item.suppressed)?
+            } else if let FeatureOperation::Offset(offset) = &item.feature.definition.operation {
+                super::dressup::offset(ir, &lowered.lineage, offset, item.id, item.feature.name.as_deref().unwrap_or("Offset"), item.suppressed)?
+            } else if let FeatureOperation::Draft(draft) = &item.feature.definition.operation {
+                super::dressup::draft(ir, &lowered.lineage, draft, item.id, item.feature.name.as_deref().unwrap_or("Draft"), item.suppressed)?
+            } else if let FeatureOperation::Hole(hole) = &item.feature.definition.operation {
+                super::dressup::hole(ir, &lowered.lineage, hole, item.id, item.feature.name.as_deref().unwrap_or("Hole"), item.suppressed)?
             } else if let FeatureOperation::Fillet(fillet) = &item.feature.definition.operation {
                 super::dressup::fillet(
                     ir,

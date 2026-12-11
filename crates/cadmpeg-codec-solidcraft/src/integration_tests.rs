@@ -1502,6 +1502,7 @@ mod replay {
         )
         .unwrap();
         for (name, scenario) in [
+            ("shell.sc", super::sketch_writer::shell_ir()),
             ("pattern.sc", super::sketch_writer::rectangular_pattern_ir()),
             (
                 "dependency-cut.sc",

@@ -362,6 +362,19 @@ def verify_revolve(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_shell_and_hole(cli: Path, folder: Path) -> list[str]:
+    failures = []
+    for label, edit, expected in (("cold", None, 3392), ("edited", "t=3 mm", 4668)):
+        saved = folder / f"shell-{label}-saved.sc"
+        result = evaluate(cli, folder / "shell.sc", folder / f"shell-{label}.json", save=saved, edit=edit)
+        failures += check_report(result, f"shell {label}")
+        bodies = result.get("bodies", [])
+        if len(bodies) != 1 or not math.isclose(bodies[0].get("volume_mm3", 0), expected, rel_tol=1e-9, abs_tol=1e-6):
+            failures.append(f"shell {label}: expected volume {expected}, got {bodies}")
+        failures += cold_reopen(cli, saved, folder, f"shell-{label}", result, exact=True)
+    return failures
+
+
 def verify_chamfer(cli: Path, folder: Path) -> list[str]:
     saved = folder / "chamfer-saved.sc"
     result = evaluate(cli, folder / "scenario-chamfer.sc", folder / "chamfer.json", save=saved)
@@ -488,6 +501,7 @@ def main() -> int:
                 + check_scenario_b(cli, folder)
                 + verify_scenario_c1(cli, folder)
                 + verify_scenario_c(cli, folder)
+                + verify_shell_and_hole(cli, folder)
                 + verify_chamfer(cli, folder)
                 + verify_revolve(cli, folder)
                 + verify_pattern_and_mirror(cli, folder)

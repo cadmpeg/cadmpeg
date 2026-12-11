@@ -1252,3 +1252,187 @@ fn generated_revolve_preserves_spans() {
         assert_eq!(feature["axis"], json!({"type":"world","axis":"Y"}));
     }
 }
+
+pub(super) fn shell_ir() -> CadIr {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::options::Thickness;
+    use cadmpeg_ir::design::selection::{
+        Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
+    };
+    let source = json!({"format":"solidcraft/87","name":"Shell","units":"mm",
+        "params":[{"name":"t","expr":"2 mm","unit":"mm","model":false}],
+        "features":[{"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"20 mm","width":"20 mm","height":"20 mm","operation":"new_body"},
+        {"id":2,"name":"Shell","type":"shell","faces":[[10,10,20]],"thickness":"2 mm","direction":"inside"}]});
+    let decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let base = ir.design.features[0].id.clone();
+    let parameter = ir.design.parameters[0].id.clone();
+    let FeatureOperation::Shell(shell) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    shell.removed = Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(vec![Picked {
+                target: PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: base,
+                    role: None,
+                    generator: None,
+                    index: None,
+                }),
+                context: None,
+                native: None,
+                domain: None,
+                witness: Some(Witness {
+                    point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        10.0, 10.0, 20.0,
+                    )),
+                    direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+                    ..Witness::default()
+                }),
+                resolved: None,
+            }])
+            .unwrap(),
+        ),
+        native: None,
+    };
+    let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness else {
+        panic!()
+    };
+    *value = Some(Dimension::Parameter(parameter));
+    ir
+}
+
+#[test]
+fn shell_writes_live_thickness_and_face() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let ir = shell_ir();
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["features"][1]["type"], "shell");
+    assert_eq!(doc["features"][1]["thickness"], "t");
+    assert_eq!(doc["features"][1]["face_names"], json!(["F1:+z"]));
+    assert_eq!(doc["features"][1]["faces"], json!([[10.0, 10.0, 20.0]]));
+}
+
+#[test]
+fn dressup_and_move_records() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    let scenarios = [
+        (
+            json!({"id":2,"name":"Offset","type":"offset_face","faces":[[10,10,20]],"distance":"2 mm"}),
+            "offset_face",
+        ),
+        (
+            json!({"id":2,"name":"Draft","type":"draft","faces":[[10,10,20]],"neutral":"XY","pull":[0,0,1],"angle":"0.1 rad"}),
+            "draft",
+        ),
+        (
+            json!({"id":2,"name":"Hole","type":"hole","position":[10,10,20],"direction":[0,0,-1],"diameter":"4 mm","depth":"10 mm","hole":{"type":"simple"}}),
+            "hole",
+        ),
+        (
+            json!({"id":2,"name":"Hole","type":"hole","position":[10,10,20],"direction":[0,0,-1],"diameter":"4 mm","hole":{"type":"counterbore","cb_diameter":"6 mm","cb_depth":"2 mm"}}),
+            "hole",
+        ),
+    ];
+    for (operation, expected) in scenarios {
+        let mut ir = shell_ir();
+        let FeatureOperation::Shell(shell) = &ir.design.features[1].definition.operation else {
+            panic!()
+        };
+        let selection = shell.removed.clone();
+        let source = json!({"format":"solidcraft/87","name":"Features","units":"mm","params":[],"features":[{"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"20 mm","width":"20 mm","height":"20 mm","operation":"new_body"}, operation]});
+        let decoded = EditableDecodeResult::from(
+            SolidcraftCodec
+                .decode(
+                    &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                    &DecodeOptions {
+                        demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap(),
+        );
+        let mut op = decoded.ir().design.features[1].definition.operation.clone();
+        match &mut op {
+            FeatureOperation::Offset(offset) => offset.sets[0].faces = selection,
+            FeatureOperation::Draft(draft) => draft.sets[0].faces = Some(selection),
+            FeatureOperation::Hole(_) => (),
+            _ => panic!("operation was not decoded"),
+        }
+        ir.design.features[1].definition.operation = op;
+        let plan = SolidcraftCodec
+            .plan(
+                EncodeInput::new(&ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        assert_eq!(doc["features"][1]["type"], expected);
+        if expected == "hole" {
+            assert_eq!(
+                doc["features"][1]["hole"]["type"],
+                operation["hole"]["type"]
+            );
+        }
+    }
+    let ir = body_operation_ir(
+        &json!({"id":2,"name":"Move","type":"move","bodies":["Body1"],"translate":["2 mm","0 mm","0 mm"],"copy":false}),
+    );
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["features"][1]["type"], "move");
+    assert_eq!(
+        doc["features"][1]["translate"],
+        json!(["2 mm", "0 mm", "0 mm"])
+    );
+    let mut ir = body_operation_ir(
+        &json!({"id":2,"name":"Move","type":"move","bodies":["Body1"],"translate":["0 mm","0 mm","0 mm"],"rotate_axis":[0,0,1],"angle":"1 rad","copy":true}),
+    );
+    let FeatureOperation::TransformBodies(motion) = &mut ir.design.features[1].definition.operation
+    else {
+        panic!()
+    };
+    motion.transformation.steps.truncate(1);
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["features"][1]["rotate_axis"], json!([0.0, 0.0, 1.0]));
+    assert_eq!(doc["features"][1]["angle"], "1 rad");
+    assert_eq!(doc["features"][1]["copy"], true);
+}

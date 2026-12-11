@@ -14,7 +14,7 @@ fn refuse() -> CodecError {
     CodecError::NotImplemented("SolidCraft body operation has unsupported inputs or options".into())
 }
 
-fn bodies(
+pub(super) fn bodies(
     lineage: &Lineage,
     selection: &cadmpeg_ir::design::selection::SetSelection,
 ) -> Result<Vec<String>, CodecError> {
@@ -357,6 +357,73 @@ pub(super) fn remove(
     Ok(
         json!({"id": id, "name": name, "suppressed": suppressed, "type": "remove", "bodies": bodies}),
     )
+}
+
+pub(super) fn motion(
+    lineage: &Lineage,
+    transform: &cadmpeg_ir::design::ops::body::TransformBodies,
+    id: u64,
+    name: &str,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::body::{TransformMode, TransformStep};
+    if !transform.native_options.is_empty() || !transform.source_settings.is_empty() {
+        return Err(refuse());
+    }
+    let copy = match &transform.mode {
+        Some(TransformMode::Move) => false,
+        Some(TransformMode::Copy {
+            count: Some(Dimension::Literal(1)),
+            divisions: None,
+        }) => true,
+        _ => return Err(refuse()),
+    };
+    let selected = bodies(lineage, &transform.bodies)?;
+    if selected.is_empty() {
+        return Err(refuse());
+    }
+    let mut output = json!({"id":id,"name":name,"suppressed":suppressed,"type":"move","bodies":selected,"copy":copy});
+    let mut steps = transform.transformation.steps.as_slice();
+    if let Some(TransformStep::Rotate { axis, angle }) = steps.first() {
+        if !axis.inputs.is_empty()
+            || !axis.after.is_empty()
+            || axis.mode.is_some()
+            || axis.solution.is_some()
+        {
+            return Err(refuse());
+        }
+        let axis = axis.resolved.as_ref().ok_or_else(refuse)?;
+        let origin = axis.origin.get();
+        let direction = cadmpeg_ir::math::Vector3::from(axis.direction);
+        output["rotate_axis"] = json!([direction.x, direction.y, direction.z]);
+        output["origin"] = json!([origin.x, origin.y, origin.z]);
+        output["angle"] = json!(super::expr::dimension(
+            angle.as_ref(),
+            &lineage.parameters,
+            cadmpeg_ir::scalar::Angle::get,
+            " rad"
+        )?);
+        steps = &steps[1..];
+    }
+    let length = |v| {
+        super::expr::dimension(
+            v,
+            &lineage.parameters,
+            cadmpeg_ir::scalar::Length::get,
+            " mm",
+        )
+    };
+    output["translate"] = match steps {
+        [TransformStep::Components { frame: None, delta }] => json!([
+            length(delta[0].as_ref())?,
+            length(delta[1].as_ref())?,
+            length(delta[2].as_ref())?
+        ]),
+        [] if output.get("angle").is_some() => json!(["0 mm", "0 mm", "0 mm"]),
+        _ => return Err(refuse()),
+    };
+    Ok(output)
 }
 
 #[cfg(test)]

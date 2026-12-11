@@ -244,3 +244,347 @@ pub(super) fn chamfer(
     }
     Ok(Value::Object(output))
 }
+
+fn faces(
+    ir: &CadIr,
+    lineage: &Lineage,
+    selection: &cadmpeg_ir::design::selection::SetSelection,
+) -> Result<Vec<super::references::ResolvedFace>, CodecError> {
+    if selection.at != Anchor::Input || selection.native.is_some() {
+        return Err(refuse("face selection state is unsupported"));
+    }
+    let Picks::Named(picks) = &selection.picks else {
+        return Err(refuse("face selection is unsupported"));
+    };
+    picks
+        .as_slice()
+        .iter()
+        .map(|pick| {
+            if !pick
+                .witness
+                .as_ref()
+                .is_some_and(|w| w.point.is_some() || w.frame.is_some() || w.surface.is_some())
+            {
+                return Err(refuse("face has no witness point"));
+            }
+            super::references::resolve_face(ir, lineage, pick, None)
+        })
+        .collect()
+}
+
+fn face_record(
+    kind: &str,
+    id: u64,
+    name: &str,
+    suppressed: bool,
+    selected: &[super::references::ResolvedFace],
+    lineage: &Lineage,
+) -> Result<Value, CodecError> {
+    let mut bodies = selected.iter().map(|face| &face.body);
+    let body = bodies
+        .next()
+        .or_else(|| (lineage.active_bodies.len() == 1).then(|| &lineage.active_bodies[0]));
+    if bodies.any(|other| Some(other) != body) {
+        return Err(refuse("faces target different bodies"));
+    }
+    let mut record = json!({"id":id,"name":name,"suppressed":suppressed,"type":kind,
+        "faces":selected.iter().map(|face| face.point).collect::<Vec<_>>(),
+        "face_names":selected.iter().map(|face| &face.name).collect::<Vec<_>>()});
+    if let Some(body) = body {
+        record["body"] = json!(body);
+    }
+    Ok(record)
+}
+
+pub(super) fn shell(
+    ir: &CadIr,
+    lineage: &Lineage,
+    value: &cadmpeg_ir::design::ops::dressup::ShellFeature,
+    id: u64,
+    name: &str,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    if !value.faces.is_empty()
+        || value.join.is_some()
+        || value.face_meeting.is_some()
+        || !value.native_options.is_empty()
+        || !value.source_settings.is_empty()
+    {
+        return Err(refuse("shell options are unsupported"));
+    }
+    let Some(Thickness::OneSide {
+        value: thickness,
+        side,
+    }) = &value.thickness
+    else {
+        return Err(refuse("shell thickness is unsupported"));
+    };
+    let direction = match side {
+        Some(WallSide::Inside) => "inside",
+        Some(WallSide::Outside) => "outside",
+        _ => return Err(refuse("shell side is unsupported")),
+    };
+    let mut record = face_record(
+        "shell",
+        id,
+        name,
+        suppressed,
+        &faces(ir, lineage, &value.removed)?,
+        lineage,
+    )?;
+    if let Some(bodies) = &value.bodies {
+        let bodies = super::body_ops::bodies(lineage, bodies)?;
+        let [body] = bodies.as_slice() else {
+            return Err(refuse("shell requires one body"));
+        };
+        if record
+            .get("body")
+            .and_then(Value::as_str)
+            .is_some_and(|selected| selected != body)
+        {
+            return Err(refuse("shell body conflicts with faces"));
+        }
+        record["body"] = json!(body);
+    }
+    if record.get("body").is_none() {
+        return Err(refuse("shell body is ambiguous"));
+    }
+    record["direction"] = json!(direction);
+    record["thickness"] = json!(super::expr::dimension(
+        thickness.as_ref(),
+        &lineage.parameters,
+        PositiveLength::get,
+        " mm"
+    )?);
+    Ok(record)
+}
+
+pub(super) fn offset(
+    ir: &CadIr,
+    lineage: &Lineage,
+    value: &cadmpeg_ir::design::ops::dressup::Offset,
+    id: u64,
+    name: &str,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
+    use cadmpeg_ir::design::ops::dressup::OffsetResult;
+    if !matches!(value.result, OffsetResult::Move {})
+        || value.join.is_some()
+        || value.face_meeting.is_some()
+        || !value.native_options.is_empty()
+        || !value.source_settings.is_empty()
+    {
+        return Err(refuse("offset options are unsupported"));
+    }
+    let [set] = value.sets.as_slice() else {
+        return Err(refuse("offset requires one set"));
+    };
+    let mut record = face_record(
+        "offset_face",
+        id,
+        name,
+        suppressed,
+        &faces(ir, lineage, &set.faces)?,
+        lineage,
+    )?;
+    if record["faces"].as_array().is_none_or(Vec::is_empty) {
+        return Err(refuse("offset faces are empty"));
+    }
+    record["distance"] = json!(super::expr::dimension(
+        set.distance.as_ref(),
+        &lineage.parameters,
+        cadmpeg_ir::scalar::Length::get,
+        " mm"
+    )?);
+    Ok(record)
+}
+
+pub(super) fn draft(
+    ir: &CadIr,
+    lineage: &Lineage,
+    value: &cadmpeg_ir::design::ops::dressup::Draft,
+    id: u64,
+    name: &str,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
+    use cadmpeg_ir::design::ops::dressup::DraftAngle;
+    if value.parting.is_some()
+        || value.steps.is_some()
+        || !value.native_options.is_empty()
+        || !value.source_settings.is_empty()
+    {
+        return Err(refuse("draft options are unsupported"));
+    }
+    let [set] = value.sets.as_slice() else {
+        return Err(refuse("draft requires one set"));
+    };
+    if set.fixed.is_some() {
+        return Err(refuse("draft fixed edges are unsupported"));
+    }
+    let Some(DraftAngle::One(angle)) = &set.angle else {
+        return Err(refuse("draft angle is unsupported"));
+    };
+    if value.neutral.as_ref().is_some_and(|p| {
+        !p.inputs.is_empty() || !p.after.is_empty() || p.mode.is_some() || p.solution.is_some()
+    }) || value.pull.as_ref().is_some_and(|p| {
+        !p.inputs.is_empty() || !p.after.is_empty() || p.mode.is_some() || p.solution.is_some()
+    }) {
+        return Err(refuse("draft construction references are unsupported"));
+    }
+    let plane = value
+        .neutral
+        .as_ref()
+        .and_then(|p| p.resolved.as_ref())
+        .ok_or_else(|| refuse("draft plane is unresolved"))?;
+    let pull = value
+        .pull
+        .as_ref()
+        .and_then(|p| p.resolved)
+        .ok_or_else(|| refuse("draft direction is unresolved"))?;
+    let origin = plane.origin.get();
+    let x = cadmpeg_ir::math::Vector3::from(plane.x_axis);
+    let n = cadmpeg_ir::math::Vector3::from(plane.normal);
+    let y = n.cross(x);
+    let pull = cadmpeg_ir::math::Vector3::from(pull);
+    let selected = faces(
+        ir,
+        lineage,
+        set.faces
+            .as_ref()
+            .ok_or_else(|| refuse("draft faces are missing"))?,
+    )?;
+    if selected.is_empty() {
+        return Err(refuse("draft faces are empty"));
+    }
+    let mut record = face_record("draft", id, name, suppressed, &selected, lineage)?;
+    record["neutral"] = json!({"type":"custom", "plane":{"origin":[origin.x,origin.y,origin.z],"x_dir":[x.x,x.y,x.z],"y_dir":[y.x,y.y,y.z]}});
+    record["pull"] = json!([pull.x, pull.y, pull.z]);
+    record["angle"] = json!(super::expr::dimension(
+        Some(angle),
+        &lineage.parameters,
+        cadmpeg_ir::scalar::SlopeAngle::get,
+        " rad"
+    )?);
+    Ok(record)
+}
+
+pub(super) fn hole(
+    ir: &CadIr,
+    lineage: &Lineage,
+    value: &cadmpeg_ir::design::ops::dressup::Hole,
+    id: u64,
+    name: &str,
+    suppressed: bool,
+) -> Result<Value, CodecError> {
+    use cadmpeg_ir::design::ops::dressup::{
+        DepthTo, HoleBottom, HoleHead, HolePositions, HoleShape,
+    };
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::options::Targets;
+    if value.standard.is_some()
+        || value.thread.is_some()
+        || !value.series.is_empty()
+        || !value.native_options.is_empty()
+        || !value.source_settings.is_empty()
+        || !matches!(
+            &value.targets,
+            None | Some(Targets::Selected(
+                cadmpeg_ir::design::selection::Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Unread,
+                    native: None
+                }
+            ))
+        )
+    {
+        return Err(refuse("hole options are unsupported"));
+    }
+    let HolePositions::Placed(positions) = &value.positions else {
+        return Err(refuse("hole positions are unsupported"));
+    };
+    let [position] = positions.as_slice() else {
+        return Err(refuse("hole requires one position"));
+    };
+    if !position.inputs.is_empty()
+        || !position.after.is_empty()
+        || position.mode.is_some()
+        || position.solution.is_some()
+        || value.direction.as_ref().is_some_and(|d| {
+            !d.inputs.is_empty() || !d.after.is_empty() || d.mode.is_some() || d.solution.is_some()
+        })
+    {
+        return Err(refuse("hole construction references are unsupported"));
+    }
+    let position = position
+        .resolved
+        .as_ref()
+        .ok_or_else(|| refuse("hole position is unresolved"))?
+        .get();
+    let direction = value
+        .direction
+        .as_ref()
+        .and_then(|d| d.resolved)
+        .ok_or_else(|| refuse("hole direction is unresolved"))?;
+    let direction = cadmpeg_ir::math::Vector3::from(direction);
+    let HoleShape::Bore(bore) = &value.shape else {
+        return Err(refuse("hole shape is unsupported"));
+    };
+    if bore.taper.is_some()
+        || bore.near_chamfer.is_some()
+        || bore.neck_chamfer.is_some()
+        || bore.far_chamfer.is_some()
+    {
+        return Err(refuse("hole bore options are unsupported"));
+    }
+    let length = |v| super::expr::dimension(v, &lineage.parameters, PositiveLength::get, " mm");
+    let angle = |v| super::expr::dimension(v, &lineage.parameters, InteriorAngle::get, " rad");
+    let tip = match &bore.bottom {
+        None | Some(HoleBottom::Flat) => None,
+        Some(HoleBottom::DrillPoint {
+            angle: a,
+            depth_to: None | Some(DepthTo::Shoulder),
+        }) => Some(angle(a.as_ref())?),
+        _ => return Err(refuse("hole bottom is unsupported")),
+    };
+    let mut treatment = match &bore.head {
+        None | Some(HoleHead::Plain) => match &tip {
+            Some(t) => json!({"type":"drilled","tip_angle":t}),
+            None => json!({"type":"simple"}),
+        },
+        Some(HoleHead::Counterbore { diameter, depth }) => {
+            json!({"type":"counterbore","cb_diameter":length(diameter.as_ref())?,"cb_depth":length(depth.as_ref())?})
+        }
+        Some(HoleHead::Countersink(cone)) if cone.depth.is_none() => {
+            json!({"type":"countersink","cs_diameter":length(cone.diameter.as_ref())?,"cs_angle":angle(cone.angle.as_ref())?})
+        }
+        _ => return Err(refuse("hole head is unsupported")),
+    };
+    if let Some(tip) = tip {
+        treatment["tip_angle"] = json!(tip);
+    }
+    let depth = match &value.extent {
+        Some(Limit::ThroughAll) => Value::Null,
+        Some(Limit::Amount(v)) => json!(super::expr::dimension(
+            Some(v),
+            &lineage.parameters,
+            cadmpeg_ir::scalar::Length::get,
+            " mm"
+        )?),
+        _ => return Err(refuse("hole extent is unsupported")),
+    };
+    let mut record = json!({"id":id,"name":name,"suppressed":suppressed,"type":"hole","position":[position.x,position.y,position.z],"direction":[direction.x,direction.y,direction.z],"diameter":length(bore.diameter.as_ref())?,"depth":depth,"hole":treatment});
+    if let Some(start) = &value.start {
+        let selected = faces(ir, lineage, start)?;
+        let [face] = selected.as_slice() else {
+            return Err(refuse("hole requires one start face"));
+        };
+        record["face_names"] = json!([face.name]);
+        record["body"] = json!(face.body);
+    } else if lineage.active_bodies.len() == 1 {
+        record["body"] = json!(lineage.active_bodies[0]);
+    } else {
+        return Err(refuse("hole body is ambiguous"));
+    }
+    Ok(record)
+}
