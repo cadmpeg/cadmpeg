@@ -23,6 +23,8 @@ use cadmpeg_ir::units::FiniteVector;
 use super::super::exact::projected::{Projection, Support};
 use super::super::exact::Spline;
 
+pub(super) mod band;
+
 /// The largest difference from one of the absolute cosine between a circle's
 /// axis and the support's axis, for a circle about that axis.
 const AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -227,6 +229,8 @@ pub(super) struct Projected {
     /// The reason each face whose NURBS edge has no patch pcurve is not
     /// written.
     pub(super) refusals: HashMap<String, String>,
+    /// The seam edge added to each band face.
+    pub(super) seams: Vec<band::Seam>,
 }
 
 /// The parameter box of `traces` on the surface `surface` and the patch
@@ -311,10 +315,13 @@ fn turns_to(u: f64, target: f64) -> f64 {
 /// the edge tolerance, or a NURBS edge without an exact patch pcurve gets
 /// none. The result names the reason for each face that a NURBS edge leaves
 /// without a patch pcurve: with the edge, or with the surface where the
-/// patch box does not hold the pcurves.
+/// patch box does not hold the pcurves. A band face, whose two loops
+/// cannot close in the parameters, gets the seam of [`band::seam`] where its
+/// one joined loop closes, and the result names each seam added.
 pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected, ResourceLimit> {
     let mut computed = Vec::new();
     let mut projected = Projected::default();
+    let mut bands = Vec::new();
     {
         let geometry = &ir.geometry;
         let surfaces = geometry
@@ -361,6 +368,16 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                 .flatten()
                 .any(|coedge| !coedge.pcurves.is_empty())
             {
+                continue;
+            }
+            if let Some((chain, band)) =
+                band::seam(ctx, ir, face, &surface.geometry, &form, &face_loops)?
+            {
+                bands.push(band);
+                computed.extend(chain.into_iter().filter_map(|trace| match trace {
+                    Trace::Line(line) => Some(line),
+                    Trace::Projected { .. } => None,
+                }));
                 continue;
             }
             let mut traces = Vec::new();
@@ -449,6 +466,9 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             }));
         }
     }
+    projected
+        .seams
+        .extend(bands.into_iter().map(|band| band.add_to(ir)));
     for line in computed {
         let Some(id) = super::derived_id(line.coedge.as_str(), "pcurve", "analytic")
             .and_then(|id| PcurveId::try_from(id).ok())
@@ -512,11 +532,6 @@ fn loop_lines(
     form: &Revolved,
     coedges: &[&Coedge],
 ) -> Result<Result<Vec<Trace>, Untraced>, ResourceLimit> {
-    let tolerance = super::super::stated_write_tolerance(None, ir).max(f64::EPSILON);
-    let meets = |end: Point2, start: Point2| {
-        (end.u - start.u).abs() * form.radius.max(1.0) <= tolerance
-            && (end.v - start.v).abs() <= tolerance
-    };
     let mut traced = Vec::with_capacity(coedges.len());
     let mut refusal = None;
     for coedge in coedges {
@@ -531,6 +546,25 @@ fn loop_lines(
     if let Some(reason) = refusal {
         return Ok(Err(Untraced::Refused(reason)));
     }
+    Ok(chained(ir, form, traced).ok_or(Untraced::Uncovered))
+}
+
+/// The document's linear tolerance, at least the degenerate write bound: the
+/// distance within which two traces meet, and within which a band's seam
+/// lies on its surface.
+fn joint_tolerance(ir: &CadIr) -> f64 {
+    super::super::stated_write_tolerance(None, ir).max(f64::EPSILON)
+}
+
+/// `traced`, each moved by whole turns of `u` to start where the previous
+/// one ends; `None` where one starts elsewhere or the last does not end
+/// where the first starts.
+fn chained(ir: &CadIr, form: &Revolved, traced: Vec<Trace>) -> Option<Vec<Trace>> {
+    let tolerance = joint_tolerance(ir);
+    let meets = |end: Point2, start: Point2| {
+        (end.u - start.u).abs() * form.radius.max(1.0) <= tolerance
+            && (end.v - start.v).abs() <= tolerance
+    };
     let mut chain: Vec<Trace> = Vec::new();
     for mut line in traced {
         let [start, _] = line.ends();
@@ -541,19 +575,13 @@ fn loop_lines(
         line.shift(turns);
         if let Some(previous) = chain.last() {
             if !meets(previous.ends()[1], line.ends()[0]) {
-                return Ok(Err(Untraced::Uncovered));
+                return None;
             }
         }
         chain.push(line);
     }
-    let (Some(first), Some(last)) = (chain.first(), chain.last()) else {
-        return Ok(Err(Untraced::Uncovered));
-    };
-    Ok(if meets(last.ends()[1], first.ends()[0]) {
-        Ok(chain)
-    } else {
-        Err(Untraced::Uncovered)
-    })
+    let (first, last) = (chain.first()?, chain.last()?);
+    meets(last.ends()[1], first.ends()[0]).then_some(chain)
 }
 
 /// The trace of `coedge`'s edge: the parameter line where the edge is a
