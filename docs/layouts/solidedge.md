@@ -271,9 +271,261 @@ Unstated regions:
 - `0..10` (10 B): §5.2 states no field before the centre x.
 - `34..35` (1 B): §5.2 states no field between the radius and the start angle.
 
+## `double_value`
+
+Spec §6.1 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `value` | `f64` | little | spec | as the `f64` at object offset 8. |
+
+Unstated regions:
+
+- `0..8` (8 B): §6.1 states no field before the value.
+
+## `dimension`
+
+Spec §7.1 · layout: byte offsets · size: 210 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 144 | 4 | `marker` | `u32` | little | spec | A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of · value `1` |
+| 148 | 4 | `target` | `u32` | little | spec | the object it dimensions at offset `p`, then a `u32` type code. The `u32` at |
+| 198 | 4 | `target_repeat` | `u32` | little | spec | `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in |
+| 202 | 8 | `value` | `f64` | little | spec | `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in |
+
+Unstated regions:
+
+- `0..144` (144 B): §7.1 states no field before the marker.
+- `152..198` (46 B): §7.1 states a type code at this offset and no value between the target and its repeat; the type code is not read.
+
+## `dimension_compact`
+
+Spec §7.1 · layout: byte offsets · size: 206 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 140 | 4 | `marker` | `u32` | little | spec | A `CLSID_JDim` object stores the `u32` value `1`, then the identifier `T` of · value `1` |
+| 144 | 4 | `target` | `u32` | little | spec | the object it dimensions at offset `p`, then a `u32` type code. The `u32` at |
+| 194 | 4 | `target_repeat` | `u32` | little | spec | `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in |
+| 198 | 8 | `value` | `f64` | little | spec | `p` + 50 is `T` again, and the `f64` at `p` + 54 is the value. `p` is 148 in |
+
+Unstated regions:
+
+- `0..140` (140 B): §7.1 states no field before the marker.
+- `148..194` (46 B): §7.1 states a type code at this offset and no value between the target and its repeat; the type code is not read.
+
+## `hole_prop_data`
+
+Spec §7.2 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `hole_type` | `u32` | little | spec | \| 8 \| `u32` hole type: `0` simple, `1` countersink, `2` counterbore, `3` tapped \| |
+| 12 | 8 | `diameter` | `f64` | little | spec | \| 12 \| `f64` hole diameter; the tap drill diameter of a tapped hole \| |
+| 20 | 8 | `head_diameter` | `f64` | little | spec | \| 20 \| `f64` counterbore or countersink diameter \| |
+| 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth \| |
+| 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
+| 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth \| |
+
+Unstated regions:
+
+- `0..8` (8 B): §7.2 states no field before the hole type.
+- `44..72` (28 B): §7.2 states no field between the countersink angle and the hole depth.
+
+## `hole_2d`
+
+Spec §7.2 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `x` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
+| 16 | 8 | `y` | `f64` | little | spec | values at object offsets 8 and 16 are the position x and y in the profile |
+
+Unstated regions:
+
+- `0..8` (8 B): §7.2 states no field before the position x.
+
+## `ref_axis`
+
+Spec §6.4 · layout: byte offsets · size: 61 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 1 | `marker` | `u8` | little | spec | object offset 12 is `3`. · value `3` |
+| 13 | 24 | `point` | `f64[3]` | little | spec | The three `f64` at offset 13 are a point on the |
+| 37 | 24 | `direction` | `f64[3]` | little | spec | axis in model space, and the three `f64` at offset 37 are the unit axis |
+
+Unstated regions:
+
+- `0..12` (12 B): §6.4 states no field before the axis marker.
+
+## `pattern_group`
+
+Spec §8.1 · layout: byte offsets · size: 341 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 106 | 4 | `fast_pattern_part` | `u32` | little | spec | \| 106 \| `u32` identifier of the `CLSID_JMPart` object with function `JMFastPatternFunction` \| |
+| 337 | 4 | `seed` | `u32` | little | spec | \| 337 \| `u32` identifier of the seed feature \| |
+
+Unstated regions:
+
+- `0..106` (106 B): §8.1 states no field before the fast-pattern part identifier.
+- `110..337` (227 B): §8.1 states no field between the fast-pattern part identifier and the seed.
+
+## `mirror_group`
+
+Spec §8.2 · layout: byte offsets · size: 333 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `seed_count` | `u32` | little | spec | \| 92 \| `u32` seed count `c` \| |
+| 96 | 4 | `first_seed` | `u32` | little | spec | \| 96 \| `c` `u32` seed feature identifiers \| |
+| 329 | 4 | `plane` | `u32` | little | spec | \| 329 \| for `c` = 1, `u32` identifier of the mirror plane \| |
+
+Unstated regions:
+
+- `0..92` (92 B): §8.2 states no field before the seed count.
+- `100..329` (229 B): §8.2 states no field between the seed list's first word and the mirror plane.
+
+## `reference_plane`
+
+Spec §8.2 · layout: byte offsets · size: 61 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 13 | 24 | `point` | `f64[3]` | little | spec | is mirrored. Its object stores three `f64` at offset 13, a point on the plane, |
+| 37 | 24 | `normal` | `f64[3]` | little | spec | and three `f64` at offset 37, the unit plane normal. |
+
+Unstated regions:
+
+- `0..13` (13 B): §8.2 states no field before the plane point.
+
+## `references_collection`
+
+Spec §9.1 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `count` | `u32` | little | spec | The `u32` at object offset 16 is the |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.1 states no field before the occurrence count.
+
+## `assembly_reference`
+
+Spec §9.2 · layout: byte offsets · size: 229 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 113 | 4 | `site` | `u32` | little | spec | \| 113 \| `u32` identifier of the `CLSID_JSite` object of the referenced document \| |
+| 125 | 72 | `rotation` | `f64[9]` | little | spec | \| 125 \| nine `f64`: the rotation `R`, row-major \| |
+| 197 | 24 | `translation` | `f64[3]` | little | spec | \| 197 \| three `f64`: the translation `t`, in metres \| |
+| 221 | 8 | `unit` | `f64` | little | spec | \| 221 \| `f64` `1` \| · value `1.0` |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.2 states no field before the state word.
+- `16..113` (97 B): The state word of §9.2 is not decoded into a field; §9.2 states no other field before the site identifier.
+- `117..125` (8 B): §9.2 states no field between the site identifier and the rotation.
+
+## `occurrence_structure_header`
+
+Spec §9.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `count` | `u32` | little | spec | A 20-byte header holds a `u32` entry count `n` at offset 16. |
+
+Unstated regions:
+
+- `0..16` (16 B): §9.4 states no field before the entry count.
+
+## `occurrence_structure_entry`
+
+Spec §9.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
+| 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
+
+Unstated regions:
+
+- `4..8` (4 B): §9.4 states no field between the flags and the occurrence identifier.
+- `12..20` (8 B): §9.4 states no field after the occurrence identifier.
+
+## `file_moniker`
+
+Spec §9.3 · layout: byte offsets · size: 22 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `clsid` | `bytes[16]` | little | spec | \| 0 \| the file moniker CLSID `{00000303-0000-0000-C000-000000000046}` \| · value `[3, 3, 0, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70]` |
+| 16 | 2 | `up_level` | `u16` | little | spec | \| 16 \| `u16` up-level count, `0` \| |
+| 18 | 4 | `path_len` | `u32` | little | spec | \| 18 \| `u32` byte count `n` \| |
+
+## `file_moniker_extension`
+
+Spec §9.3 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 20 | `reserved` | `bytes[20]` | little | spec | \| 0 \| 20 reserved bytes \| |
+| 20 | 4 | `size` | `u32` | little | spec | \| 20 \| `u32` size `s` of the remaining extension, `0` when the moniker stores no Unicode path \| |
+| 24 | 4 | `path_bytes` | `u32` | little | spec | \| 24 \| `u32` byte count `m` of the Unicode path; `s` is `m` + 6 \| |
+| 28 | 2 | `key` | `u16` | little | spec | \| 28 \| `u16` key value \| |
+
 ## `parts_lite_body_entry`
 
-Spec §8.2 · layout: byte offsets · size: 32 B
+Spec §12.2 · layout: byte offsets · size: 32 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`

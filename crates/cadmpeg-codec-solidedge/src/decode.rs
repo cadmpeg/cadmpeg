@@ -13,7 +13,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite, settings,
+    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite,
+    settings,
 };
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
@@ -66,6 +67,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         };
         ir.model.product_definitions.push(product);
         if let Ok(cluster) = cluster {
+            assembly::project(
+                ctx,
+                &snapshot,
+                cluster,
+                &definition,
+                &mut ir,
+                &mut body.losses,
+            )?;
             features::project(
                 ctx,
                 &snapshot,
