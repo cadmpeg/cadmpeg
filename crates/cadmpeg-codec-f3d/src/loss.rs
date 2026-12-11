@@ -110,6 +110,10 @@ pub(crate) enum F3dLossCode {
     WorkPlaneInferredAxisAssumed,
     /// A work plane states no relation for its construction.
     WorkPlaneConstructionUnread,
+    /// A work plane withholds the three-point construction of its placement
+    /// because no checked resolution of its three vertices or no solved frame
+    /// of its placement holds it.
+    WorkPlaneThreePointUnchecked,
     /// An offset work plane states its offset but not the plane it offsets.
     WorkPlaneOffsetParentUnread,
     /// A work plane states the roles of its inputs from its placement rule
@@ -138,6 +142,10 @@ pub(crate) enum F3dLossCode {
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
+    /// Planar sketch lines that store a unit auxiliary normal and `1` in the
+    /// third pad byte after two point references, and that project to a
+    /// planar sketch entity, are read as fixed lines.
+    SketchFixedLineAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -411,6 +419,14 @@ pub(crate) enum F3dLossCode {
     /// An operation of the design layer states an operand in the terms of the
     /// source alone.
     FeatureDesignOperandNative,
+    /// A Pattern or Remove Body selection whose group members are whole-body
+    /// reference tails names body browser nodes that bind no body, so those
+    /// picks stay native.
+    FeatureBodyTailUnbound,
+    /// A body browser node of a whole-body reference tail is assumed to name
+    /// the one body that the transition into the state of its creating scope
+    /// inserts.
+    FeatureBodyTailSlotAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// The Extrude prologue fails admission of its controls or extent.
@@ -677,8 +693,10 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
-    /// Planar sketch curves store the tail pad byte of a fixed line, and the
-    /// reader emits no Fixed relation for them.
+    /// Sketch curves store the tail pad byte of a fixed line but are circular
+    /// arcs, are lines that store no unit auxiliary normal, or are lines that
+    /// project to no planar sketch entity, so the reader emits no Fixed
+    /// relation for them.
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
@@ -686,8 +704,9 @@ pub(crate) enum F3dLossCode {
     SketchCurveUnprofiled,
     /// A sketch curve outside every closed profile loop bounds a region an Extrude selects.
     SketchCurveUnprofiledSelected,
-    /// Conic sketch curves keep their construction state unread and are read as
-    /// profile geometry.
+    /// Conic sketch curves whose frame does not end with the nested
+    /// sketch-curve sequence in the form that DR-1243 gives keep their
+    /// construction state unread and are read as profile geometry.
     SketchConicConstructionAssumed,
     /// A sketch curve outside whole-entity loops bounds a closed planar region.
     SketchCurveRegionBoundary,
@@ -782,6 +801,9 @@ pub(crate) enum F3dLossCode {
     FeatureProfilePiecePartitionAssumed,
     /// Profile selections use a face bounded by every named curve and later curves.
     FeatureProfileLaterCurveBoundaryAssumed,
+    /// A Revolve profile took the one of several equal candidate faces that
+    /// lies on one side of the Revolve axis.
+    FeatureProfileRevolveAxisSideAssumed,
     /// Extrude profile selections read a piece of a circle with a coincident
     /// twin over a partition with an assumed node at angle pi.
     FeatureProfileCoincidentCirclePieceAssumed,
@@ -1358,6 +1380,7 @@ impl F3dLossCode {
             Self::WorkPlaneFrameUnbound => "work-plane.frame-unbound",
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
+            Self::WorkPlaneThreePointUnchecked => "work-plane.three-point-unchecked",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
@@ -1375,6 +1398,7 @@ impl F3dLossCode {
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
+            Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
             Self::ChamferReferenceFaceAssumed => "feature.chamfer-reference-face-assumed",
@@ -1555,6 +1579,8 @@ impl F3dLossCode {
             }
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
+            Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
+            Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
@@ -1801,6 +1827,9 @@ impl F3dLossCode {
             Self::FeatureProfilePiecePartitionAssumed => "feature.profile-piece-partition-assumed",
             Self::FeatureProfileLaterCurveBoundaryAssumed => {
                 "feature.profile-later-curve-boundary-assumed"
+            }
+            Self::FeatureProfileRevolveAxisSideAssumed => {
+                "feature.profile-revolve-axis-side-assumed"
             }
             Self::FeatureProfileCoincidentCirclePieceAssumed => {
                 "feature.profile-coincident-circle-piece-assumed"
@@ -2297,6 +2326,7 @@ impl F3dLossCode {
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
+            | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
@@ -2314,6 +2344,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
+            | Self::SketchFixedLineAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2427,6 +2458,8 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
+            | Self::FeatureBodyTailUnbound
+            | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -2598,6 +2631,7 @@ impl F3dLossCode {
             | Self::FeatureProfileIslandAbsenceAssumed
             | Self::FeatureProfilePiecePartitionAssumed
             | Self::FeatureProfileLaterCurveBoundaryAssumed
+            | Self::FeatureProfileRevolveAxisSideAssumed
             | Self::FeatureProfileCoincidentCirclePieceAssumed
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
@@ -2894,6 +2928,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
+            | Self::SketchFixedLineAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -3004,6 +3039,8 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
+            | Self::FeatureBodyTailUnbound
+            | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -3022,6 +3059,7 @@ impl F3dLossCode {
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
+            | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
@@ -3179,6 +3217,7 @@ impl F3dLossCode {
             | Self::FeatureProfileIslandAbsenceAssumed
             | Self::FeatureProfilePiecePartitionAssumed
             | Self::FeatureProfileLaterCurveBoundaryAssumed
+            | Self::FeatureProfileRevolveAxisSideAssumed
             | Self::FeatureProfileCoincidentCirclePieceAssumed
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
@@ -3577,6 +3616,7 @@ mod tests {
                 "work-plane.frame-unbound",
                 "work-plane.inferred-axis-assumed",
                 "work-plane.construction-unread",
+                "work-plane.three-point-unchecked",
                 "work-plane.offset-parent-unread",
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
@@ -3593,6 +3633,7 @@ mod tests {
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
+                "sketch.fixed-line-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
                 "feature.chamfer-reference-face-assumed",
@@ -3725,6 +3766,8 @@ mod tests {
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
+                "feature.body-tail-unbound",
+                "feature.body-tail-slot-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",
@@ -3900,6 +3943,7 @@ mod tests {
                 "feature.profile-island-absence-assumed",
                 "feature.profile-piece-partition-assumed",
                 "feature.profile-later-curve-boundary-assumed",
+                "feature.profile-revolve-axis-side-assumed",
                 "feature.profile-coincident-circle-piece-assumed",
                 "feature.profile-polyline-side-assumed",
                 "feature.profile-cap-outline-assumed",

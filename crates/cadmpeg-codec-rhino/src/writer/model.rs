@@ -19,8 +19,8 @@ use crate::loss::RhinoLossCode;
 
 use super::{
     admit_pcurve, check_frame, check_nurbs_curve, check_nurbs_surface, close_point,
-    generated_projected_brep_c2_curve, singular_trim_iso, stated_write_tolerance,
-    validate_nurbs_trim, validate_singular_trim, EPS_WRITE_DEGENERATE,
+    generated_projected_brep_c2_curve, planar_trim_within, singular_trim_iso,
+    stated_write_tolerance, validate_nurbs_trim, validate_singular_trim, EPS_WRITE_DEGENERATE,
 };
 
 pub(super) struct WritableModel<'a> {
@@ -36,6 +36,19 @@ pub(super) struct WritableModel<'a> {
     /// `rhino:writer.attributes-omitted` for the face names and colors a Brep
     /// face does not hold.
     pub(super) losses: Vec<LossNote>,
+    /// The trims of the measured faces ([`Self::try_new`]) that leave
+    /// their edges.
+    pub(super) trim_misses: Vec<TrimMiss>,
+}
+
+/// A trim of a measured face that fails a Brep write check at its trim
+/// tolerance: one that leaves its edge curve or its coedge's vertices by more
+/// than that tolerance or cannot be measured, leaves the parameter domain of
+/// its NURBS surface, or, singular, leaves its vertex. The face, and the edge
+/// with the finding.
+pub(super) struct TrimMiss {
+    pub(super) face: String,
+    pub(super) reason: String,
 }
 
 pub(super) struct WritableVertex<'a> {
@@ -402,7 +415,14 @@ fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecEr
 }
 
 impl<'a> WritableModel<'a> {
-    pub(super) fn try_new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
+    /// The writable Brep of `ir`, with the trims of the faces of `measured`
+    /// that a check finds off their edges measured against their trim
+    /// tolerance.
+    pub(super) fn try_new(
+        ctx: &DecodeContext<'_>,
+        ir: &'a CadIr,
+        measured: &BTreeSet<String>,
+    ) -> Result<Self, CodecError> {
         let model = &ir.model;
         let geometry = &ir.geometry;
         let Some(body) = geometry
@@ -572,6 +592,7 @@ impl<'a> WritableModel<'a> {
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
         let mut findings = Vec::new();
+        let mut trim_misses = Vec::new();
         let mut edges = Vec::new();
         let mut used_curves = BTreeSet::new();
         for edge in ordered_edges {
@@ -909,6 +930,12 @@ impl<'a> WritableModel<'a> {
                             vertices[vertex].point,
                             &pcurve,
                         )? {
+                            if measured.contains(face.source.id.as_str()) {
+                                trim_misses.push(TrimMiss {
+                                    face: face.source.id.as_str().to_owned(),
+                                    reason: format!("edge {}: {finding}", coedge.edge.as_str()),
+                                });
+                            }
                             findings.push(record_invalid(EntityKind::Pcurve, finding));
                         }
                         let iso = singular_trim_iso(surfaces[face.surface], &pcurve);
@@ -935,13 +962,36 @@ impl<'a> WritableModel<'a> {
                             None => (generated, FiniteReal::raw_array(edges[edge].domain)),
                             Some(pcurve) => {
                                 if pcurve.payload != generated {
-                                    findings.push(record_invalid(
-                                        EntityKind::Pcurve,
-                                        format!(
-                                            "pcurve {} does not exactly match its directed planar C3 projection",
-                                            pcurve.source.id.as_str(),
-                                        ),
-                                    ));
+                                    let finding = format!(
+                                        "pcurve {} does not exactly match its directed planar C3 projection",
+                                        pcurve.source.id.as_str(),
+                                    );
+                                    let (from, to) = if reversed {
+                                        (edges[edge].end, edges[edge].start)
+                                    } else {
+                                        (edges[edge].start, edges[edge].end)
+                                    };
+                                    if measured.contains(face.source.id.as_str())
+                                        && !planar_trim_within(
+                                            ctx,
+                                            (origin, normal, u_axis),
+                                            face_tolerance,
+                                            &edges[edge],
+                                            &edge_samples[edge],
+                                            [vertices[from].point, vertices[to].point],
+                                            &pcurve,
+                                        )?
+                                    {
+                                        trim_misses.push(TrimMiss {
+                                            face: face.source.id.as_str().to_owned(),
+                                            reason: format!(
+                                                "edge {}: pcurve {} does not lie within the trim tolerance of its edge curve and of its coedge's vertices",
+                                                coedge.edge.as_str(),
+                                                pcurve.source.id.as_str(),
+                                            ),
+                                        });
+                                    }
+                                    findings.push(record_invalid(EntityKind::Pcurve, finding));
                                 }
                                 (pcurve.payload, pcurve.domain)
                             }
@@ -958,10 +1008,17 @@ impl<'a> WritableModel<'a> {
                         } else {
                             (edges[edge].start, edges[edge].end)
                         };
+                        let ends = [vertices[from].point, vertices[to].point];
                         if let Some(finding) = validate_nurbs_trim(
                             ctx, surface, face_tolerance, &edges[edge], &edge_samples[edge],
-                            [vertices[from].point, vertices[to].point], &pcurve,
+                            ends, &pcurve,
                         )? {
+                            if measured.contains(face.source.id.as_str()) {
+                                trim_misses.push(TrimMiss {
+                                    face: face.source.id.as_str().to_owned(),
+                                    reason: format!("edge {}: {finding}", coedge.edge.as_str()),
+                                });
+                            }
                             findings.push(record_invalid(EntityKind::Pcurve, finding));
                         }
                         (pcurve.payload, pcurve.domain)
@@ -994,6 +1051,7 @@ impl<'a> WritableModel<'a> {
             faces,
             surfaces,
             losses: findings,
+            trim_misses,
         };
         for loop_ in &result.loops {
             for (index, position) in loop_.coedges.iter().copied().enumerate() {

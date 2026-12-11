@@ -4,7 +4,10 @@
 //! The reader admits the simple entity instances `#n=NAME(arguments);` of the
 //! `DATA` section, with the parameter forms the Alibre schema writes: null
 //! `$`, omitted `*`, integers, reals, strings, enumerations, instance
-//! references, lists, and typed parameters.
+//! references, lists, and typed parameters. It also admits the complex entity
+//! instance `#n=( NAME(arguments) NAME(arguments) ... );` of the external
+//! mapping of ISO 10303-21, whose partial records follow one another with no
+//! separator.
 
 use std::collections::BTreeMap;
 
@@ -98,16 +101,50 @@ impl Value {
 }
 
 /// One entity instance.
+///
+/// A simple instance has its `name` and `args`, and no `parts`. A complex
+/// instance has an empty `name`, no `args`, and its partial records in
+/// `parts`, in the order of the stream, so a lookup of a simple instance by
+/// name never matches it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Instance {
     pub(crate) id: u32,
     pub(crate) name: String,
     pub(crate) args: Vec<Value>,
+    /// The partial records `(name, arguments)` of a complex instance.
+    pub(crate) parts: Vec<(String, Vec<Value>)>,
 }
 
 impl Instance {
     pub(crate) fn arg(&self, index: usize) -> Option<&Value> {
         self.args.get(index)
+    }
+
+    /// Whether the instance is a complex entity instance.
+    pub(crate) fn is_complex(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// The arguments of the partial record `name` of a complex instance.
+    pub(crate) fn part(&self, name: &str) -> Option<&[Value]> {
+        self.parts
+            .iter()
+            .find(|(part, _)| part == name)
+            .map(|(_, args)| args.as_slice())
+    }
+
+    /// The names of the partial records of a complex instance, joined by a
+    /// space, or the name of a simple instance.
+    pub(crate) fn label(&self) -> String {
+        if self.is_complex() {
+            self.parts
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            self.name.clone()
+        }
     }
 }
 
@@ -295,6 +332,39 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    /// The partial records of a complex instance after its opening
+    /// parenthesis, through the closing one. A partial record is a name and
+    /// its parenthesized arguments, and the records have no separator.
+    fn partial_records(&mut self) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
+        let mut parts = Vec::new();
+        loop {
+            self.skip_space();
+            match self.peek() {
+                Some(b')') => {
+                    self.bump();
+                    break;
+                }
+                Some(byte) if byte.is_ascii_alphabetic() => {
+                    let name = self.word().to_owned();
+                    self.require(b'(', "the arguments of a partial record")?;
+                    parts.push((name, self.list(0)?));
+                }
+                _ => {
+                    return Err(CodecError::malformed(format_args!(
+                        "STEP_DATA complex instance is not closed at byte {}",
+                        self.at
+                    )))
+                }
+            }
+        }
+        if parts.is_empty() {
+            return Err(CodecError::malformed(
+                "STEP_DATA complex instance has no partial record",
+            ));
+        }
+        Ok(parts)
+    }
+
     /// The parameters after an opening parenthesis, through the closing one.
     fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
         let mut items = Vec::new();
@@ -381,10 +451,15 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                     .map_err(|_| CodecError::malformed("STEP_DATA instance has no number"))?;
                 cursor.require(b'=', "'=' after an instance number")?;
                 cursor.skip_space();
-                let name = cursor.word().to_owned();
-                cursor.require(b'(', "the arguments of an instance")?;
                 cursor.parameters = 0;
-                let args = cursor.list(0)?;
+                let (name, args, parts) = if cursor.peek() == Some(b'(') {
+                    cursor.bump();
+                    (String::new(), Vec::new(), cursor.partial_records()?)
+                } else {
+                    let name = cursor.word().to_owned();
+                    cursor.require(b'(', "the arguments of an instance")?;
+                    (name, cursor.list(0)?, Vec::new())
+                };
                 cursor.require(b';', "';' after an instance")?;
                 ctx.charge_entities(1, "admit STEP_DATA instance")?;
                 ctx.charge_entities(
@@ -395,7 +470,15 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, Cod
                 )?;
                 if part
                     .instances
-                    .insert(id, Instance { id, name, args })
+                    .insert(
+                        id,
+                        Instance {
+                            id,
+                            name,
+                            args,
+                            parts,
+                        },
+                    )
                     .is_some()
                 {
                     return Err(CodecError::malformed(format_args!(
@@ -490,6 +573,80 @@ mod tests {
             assert!(parse(ctx, long.as_bytes()).is_err());
             let exact = format!("DATA;#1=A('{}');ENDSEC;", "x".repeat(MAX_STRING_OCTETS));
             assert!(parse(ctx, exact.as_bytes()).is_ok());
+        });
+    }
+
+    const COMPLEX: &str =
+        "#104=(\nBOUNDED_CURVE()\nB_SPLINE_CURVE(2,(#245,#246,#247),.CIRCULAR_ARC.,.F.,.F.)\n\
+         RATIONAL_B_SPLINE_CURVE((1.,0.707106781186548,1.))\nREPRESENTATION_ITEM($)\n);";
+
+    #[test]
+    fn reads_a_complex_instance_as_partial_records() {
+        let text = format!("DATA;#1=A(2);{COMPLEX}#105=B(#104);ENDSEC;");
+        let part = with_ctx(|ctx| parse(ctx, text.as_bytes()).unwrap());
+        let complex = part.get(104).unwrap();
+        assert!(complex.is_complex());
+        assert_eq!(complex.name, "");
+        assert!(complex.args.is_empty());
+        assert_eq!(complex.parts.len(), 4);
+        assert_eq!(
+            complex.label(),
+            "BOUNDED_CURVE B_SPLINE_CURVE RATIONAL_B_SPLINE_CURVE REPRESENTATION_ITEM"
+        );
+        assert_eq!(complex.part("BOUNDED_CURVE"), Some(&[][..]));
+        let curve = complex.part("B_SPLINE_CURVE").unwrap();
+        assert_eq!(curve[0].as_int(), Some(2));
+        assert_eq!(curve[1].refs(), Some(vec![245, 246, 247]));
+        assert_eq!(curve[2], Value::Enum("CIRCULAR_ARC".into()));
+        let weights = complex.part("RATIONAL_B_SPLINE_CURVE").unwrap();
+        assert_eq!(weights[0].as_list().map(<[Value]>::len), Some(3));
+        assert_eq!(
+            complex.part("REPRESENTATION_ITEM"),
+            Some(&[Value::Null][..])
+        );
+        assert_eq!(complex.part("CURVE"), None);
+        // A complex instance matches no simple name, and the instances around
+        // it read as before.
+        assert!(part.of(104, "B_SPLINE_CURVE").is_none());
+        assert!(!part.get(1).unwrap().is_complex());
+        assert_eq!(part.get(1).unwrap().label(), "A");
+        assert_eq!(
+            part.get(105).unwrap().arg(0).and_then(Value::as_ref),
+            Some(104)
+        );
+    }
+
+    #[test]
+    fn refuses_a_malformed_complex_instance() {
+        with_ctx(|ctx| {
+            // Not closed.
+            assert!(parse(ctx, b"DATA;#1=(A() B();ENDSEC;").is_err());
+            // A partial record without its arguments.
+            assert!(parse(ctx, b"DATA;#1=(A() B);ENDSEC;").is_err());
+            // A separator between the partial records.
+            assert!(parse(ctx, b"DATA;#1=(A(),B());ENDSEC;").is_err());
+            // No partial record.
+            assert!(parse(ctx, b"DATA;#1=( );ENDSEC;").is_err());
+            // No terminating semicolon.
+            assert!(parse(ctx, b"DATA;#1=(A() B())ENDSEC;").is_err());
+            assert!(parse(ctx, b"DATA;#1=(A() B());ENDSEC;").is_ok());
+        });
+    }
+
+    #[test]
+    fn counts_the_parameters_of_a_complex_instance() {
+        with_ctx(|ctx| {
+            let many = format!(
+                "DATA;#1=(A({}) B());ENDSEC;",
+                vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",")
+            );
+            assert!(parse(ctx, many.as_bytes()).is_err());
+            // The parameters of every partial record count together.
+            let half = vec!["1"; MAX_INSTANCE_PARAMETERS / 2 + 1].join(",");
+            let split = format!("DATA;#1=(A({half}) B({half}));ENDSEC;");
+            assert!(parse(ctx, split.as_bytes()).is_err());
+            let deep = format!("DATA;#1=(A({}{}));ENDSEC;", "(".repeat(40), ")".repeat(40));
+            assert!(parse(ctx, deep.as_bytes()).is_err());
         });
     }
 

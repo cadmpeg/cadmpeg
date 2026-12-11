@@ -64,6 +64,7 @@ mod blend_faces;
 mod fin_link;
 mod grouping;
 mod prune;
+mod ring_admission;
 mod sampled_minima;
 mod seams;
 mod wrapper_range;
@@ -75,6 +76,7 @@ use grouping::{
     unclassified_body_kind, withheld_counts,
 };
 use prune::{prune_rejected_topology, RingLoss};
+use ring_admission::{admit_vertexless_ring_edge, recover_dummy_partner_edge, DummyRecovery};
 use seams::{synthesize_cylinder_seams, synthesize_sphere_seams};
 use wrapper_range::wrapper_contained_range;
 
@@ -2444,122 +2446,6 @@ impl EdgeIncidence {
     }
 }
 
-/// Whether one FIN record is a sheet-boundary dummy: its loop and sibling
-/// links are all null sentinels, so it never walks in a face loop.
-fn is_boundary_dummy(fin: &topology::Coedge) -> bool {
-    fin.refs[1] <= 1 && fin.refs[2] <= 1 && fin.refs[3] <= 1
-}
-
-/// The outcome of sheet-boundary dummy-partner recovery for one edge whose
-/// canonical FIN has no walked incidence.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DummyRecovery {
-    /// The partner corroborates both endpoints in ring order: start, end,
-    /// and the walked partner incidence.
-    Admitted(u32, u32, EdgeIncidence),
-    /// A dummy-partner candidate fails corroboration and is withheld.
-    Withheld,
-    /// No dummy-partner candidate exists; the edge stays silently dropped.
-    Absent,
-}
-
-fn recover_dummy_partner_edge(
-    edge_attr: u32,
-    canonical: u32,
-    incidences: &[EdgeIncidence],
-    t: &topology::Tables,
-) -> DummyRecovery {
-    let Some(fin) = t.coedges().get(&canonical) else {
-        return DummyRecovery::Absent;
-    };
-    if !is_boundary_dummy(fin) || fin.refs[6] != edge_attr {
-        return DummyRecovery::Absent;
-    }
-    let partner_attr = fin.refs[5];
-    if partner_attr <= 1 || partner_attr == canonical {
-        return DummyRecovery::Absent;
-    }
-    let Some(partner) = t.coedges().get(&partner_attr) else {
-        return DummyRecovery::Absent;
-    };
-    if partner.refs[5] != canonical || partner.refs[6] != edge_attr {
-        return DummyRecovery::Absent;
-    }
-    let Some(incidence) = incidences
-        .iter()
-        .find(|incidence| incidence.fin == partner_attr)
-    else {
-        return DummyRecovery::Absent;
-    };
-    let vertexless = fin.refs[4] <= 1 && partner.refs[4] <= 1 && incidence.ring_vuse <= 1;
-    if !vertexless
-        && (fin.refs[4] <= 1 || partner.refs[4] <= 1 || fin.refs[4] != incidence.ring_vuse)
-    {
-        return DummyRecovery::Withheld;
-    }
-    let (start, end) = incidence.ends(fin.refs[4], partner.refs[4]);
-    DummyRecovery::Admitted(start, end, *incidence)
-}
-
-fn admit_vertexless_ring_edge(
-    [edge_attr, fin_attr, curve_attr]: [u32; 3],
-    closes: bool,
-    faces: &[WalkedFace],
-    t: &topology::Tables,
-) -> bool {
-    let Some(fin) = t.coedges().get(&fin_attr) else {
-        return false;
-    };
-    if fin.refs[6] != edge_attr || fin.refs[4] > 1 {
-        return false;
-    }
-    let partner_attr = fin.refs[5];
-    if partner_attr <= 1 || partner_attr == fin_attr {
-        return false;
-    }
-    let Some(partner) = t.coedges().get(&partner_attr) else {
-        return false;
-    };
-    if partner.refs[5] != fin_attr
-        || partner.refs[6] != edge_attr
-        || partner.refs[4] > 1
-        || partner.sense == fin.sense
-    {
-        return false;
-    }
-    if !closes || curve_attr <= 1 {
-        return false;
-    }
-    let mut single = false;
-    for face in faces {
-        for (loop_attr, ring) in &face.loops {
-            if ring.len() == 1 && ring[0] == fin_attr {
-                single = t
-                    .loops()
-                    .get(loop_attr)
-                    .is_some_and(|lp| t.bridges().contains_key(&lp.refs[2]));
-            }
-        }
-    }
-    if !single {
-        return false;
-    }
-    let partner_single_or_dummy = is_boundary_dummy(partner)
-        || faces
-            .iter()
-            .flat_map(|face| &face.loops)
-            .any(|(_, ring)| ring.len() == 1 && ring[0] == partner_attr);
-    if !partner_single_or_dummy {
-        return false;
-    }
-    let dummies = t
-        .coedges()
-        .values()
-        .filter(|ce| ce.refs[6] == edge_attr && is_boundary_dummy(ce))
-        .count();
-    dummies <= 1
-}
-
 /// Record one edge's endpoints and keep its chain-reachable vertices.
 struct KeptTopology<'a> {
     vertices: &'a mut HashSet<u32>,
@@ -2723,6 +2609,11 @@ fn decode_site(
         stream,
         solves,
     )?;
+    decoded.losses.extend(
+        site.assumed_schemas
+            .into_iter()
+            .map(topology::nodes::assumed_schema_loss),
+    );
     if !site.mesh_bodies.is_empty() {
         decoded.losses.push(crate::loss::SldprtLossCode::GeometryMeshBodyNotTransferred.note(
             format!(
@@ -2742,6 +2633,7 @@ struct SiteState {
     tables: topology::Tables,
     facts: entity::Facts,
     typed_facts: typed::Facts,
+    assumed_schemas: Vec<cadmpeg_parasolid::records::AssumedSchema>,
 }
 
 /// Read the streams of one site into one record state. `sequence` is the
@@ -2794,6 +2686,7 @@ fn scan_site(
     let mut deltas_typed = Vec::new();
     let mut deltas_blends = Vec::new();
     let mut mesh_bodies = HashSet::new();
+    let mut assumed_schemas = Vec::new();
     for (((payload, header), stream), deltas) in
         ordered.iter().zip(&entity_streams).zip(&deltas_records)
     {
@@ -2806,6 +2699,7 @@ fn scan_site(
             parsed = topology::nodes::sequence(payload);
             parsed.as_ref()
         };
+        assumed_schemas.extend(primary.and_then(PrimaryRecords::assumed_schema));
         if primary.is_some_and(|records| records.is_terminated() && records.records().is_empty())
             && empty_backward_partition(&entity_streams, &deltas_records)
         {
@@ -3061,6 +2955,7 @@ fn scan_site(
         tables,
         facts,
         typed_facts: evidence.typed,
+        assumed_schemas,
     })
 }
 
@@ -6284,10 +6179,12 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    let key = super::inverse_cache::key(&(
-        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
-        nurbs,
-    ));
+    let key = || {
+        super::inverse_cache::key(&(
+            [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+            nurbs,
+        ))
+    };
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
     })
