@@ -40,9 +40,9 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the logical and integer attributes of the operation and end-condition entities state?
 
-**Known.** `BLINDENDCONDITION` attribute 2 is a logical that is false for an extrusion on the sketch normal. `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` stores the integer 0 at attribute 1 and the integer 2 at attribute 7, and a logical at attribute 9. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
+**Known.** `BLINDENDCONDITION` attribute 2 is a logical that is false for an extrusion on the sketch normal. `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` stores the integer 0 at attribute 1 and the integer 2 at attribute 7, and a logical at attribute 9. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `FILLETOPERATION` stores two logicals at attributes 5 and 6, false in every fillet read, constant and variable. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
 
-**Need.** One save of each operation with a single control changed (reversed extrusion direction, symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch), with the changed attribute compared.
+**Need.** One save of each operation with a single control changed (reversed extrusion direction, symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch, each of the two fillet logicals), with the changed attribute compared.
 
 ### ALB-07. Edge and face selection
 
@@ -59,6 +59,14 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
 
 **Need.** A loft with tangent end conditions and a changed section count, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
+
+### ALB-13. Spatial sketch curves and constraints
+
+**Question.** Which records store spatial sketch arcs and splines, and which kinds of spatial constraint exist?
+
+**Known.** `DEFINESKETCHXYZOPERATION` attribute 1 references `DESIGNSKETCHXYZ`, whose attribute 1 references `SKETCHXYZ`. The sketch lists `FIGUREPRIMITIVEXYZ` records at attribute 1 and its `CONSTRAINTCONTEXTXYZ` at attribute 4. A primitive references geometry at attribute 2 and reference points at attribute 1. `LINEXYZ` holds a three-coordinate start point and a vector. `CONSTRAINTCONTEXTXYZ` lists `CONSTRAINTPAIRXYZ` records at attribute 0. The decoder retains lines and reference points; other geometry and each constraint carry a loss with the record class.
+
+**Need.** A spatial sketch with one arc, one spline, and one constraint of each kind, saved after each addition; compare the new geometry and constraint records.
 
 ### ALB-03. Other streams
 
@@ -110,10 +118,10 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** An assembly with a second configuration that suppresses and moves one occurrence, with the lists and the placement compared; a component with a second configuration that an inclusion selects.
 
-### ALB-12. Flexible subassemblies and the state of nested occurrences
+### ALB-12. Suppressed nested components and placed components of a flexible subassembly
 
-**Question.** How does an inclusion of a subassembly state the hidden, suppressed, and placed state of the components below it, and which attribute makes a subassembly flexible?
+**Question.** How does an inclusion of a subassembly state a suppressed component below it, and a component of a flexible subassembly that the top assembly moves?
 
-**Known.** An inclusion of a subassembly lists `DESIGNMEMBER` entities whose attribute 6 names a member of the subassembly. A visible nested member stores false at attribute 3. The decoder reports a hidden nested member as `alibre/assembly.nested-member-state-unread`. An inclusion of a subassembly lists no member of its own, so the decoder reads no hidden state for the occurrence itself. Attribute 10 of the inclusion holds false and may state flexibility.
+**Known.** Attribute 10 of the inclusion states a flexible subassembly, and attribute 27 of the configuration lists the flexible inclusions. A hidden nested member stores true at attribute 3 and is named by the hidden list of the configuration (`alibre.md` §5.2.2). The decoder states both. The API could not suppress a nested component, and it could not move a child of a flexible instance.
 
-**Need.** A subassembly with one hidden component and one suppressed component, and a flexible subassembly with a moved component, with the members and the attribute 10 compared.
+**Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.

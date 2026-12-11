@@ -44,7 +44,7 @@ use crate::xt::carrier::geometry_work::{
     MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK,
 };
 use crate::xt::carrier::intersection::{
-    IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
+    AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
 use crate::xt::carrier::nurbs::{CarrierRefusal, Parsed, UnresolvedControls};
@@ -239,10 +239,37 @@ pub trait XtHostHooks {
         false
     }
 
+    /// Whether the host completes the decoded boundary
+    /// ([`crate::xt::emitted::project::site::complete_boundaries`]) and then
+    /// states the uncached blend supports in rail order
+    /// ([`crate::xt::carrier::blend::state_blend_supports_in_rail_order`]).
+    /// Otherwise the decode states them in rail order.
+    fn completes_boundaries(&self) -> bool {
+        false
+    }
+
     /// Whether a vertexless ring edge requires a partner FIN that names its
     /// FIN back and has the opposite sense.
     fn ring_partners(&self) -> RingPartners {
         RingPartners::Optional
+    }
+
+    /// How the end of a sheet-boundary dummy FIN whose vertex is null is
+    /// read.
+    fn dummy_fin_end(&self) -> crate::xt::topology::DummyFinEnd {
+        crate::xt::topology::DummyFinEnd::Unread
+    }
+
+    /// How a LOOP whose FINs all state a forward link but whose forward links
+    /// are not all reciprocal is read.
+    fn unpaired_fin_link(&self) -> crate::xt::topology::UnpairedFinLink {
+        crate::xt::topology::UnpairedFinLink::Refused
+    }
+
+    /// How an open intersection chart end whose LIMIT is absent and that no
+    /// unique EDGE endpoint pair witnesses is read.
+    fn absent_limit(&self) -> AbsentLimit {
+        AbsentLimit::Refused
     }
 
     /// Whether the decode derives the intersection pcurves and support-UV
@@ -266,6 +293,17 @@ pub trait XtHostHooks {
 
     /// The source stream name this host states, when it states one.
     fn stream_name(
+        &self,
+        _stream_index: usize,
+        _stream: &XtStream<'_>,
+    ) -> Option<cadmpeg_ir::StreamName> {
+        None
+    }
+
+    /// The name of the XT stream alone that its given-up parts name, when
+    /// the stream that [`Self::stream_name`] states holds more than this XT
+    /// stream.
+    fn part_stream_name(
         &self,
         _stream_index: usize,
         _stream: &XtStream<'_>,
@@ -489,6 +527,9 @@ struct DecodeState {
     completion_streams: Vec<(usize, usize, StreamHandle)>,
     model_endpoint_witnesses: EndpointWitnesses,
     support_uv_lane_geometry_exhausted: bool,
+    /// The edges whose tolerance their intersection chart raised, with the
+    /// tolerance each EDGE record states.
+    chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
 /// The host facts and per-stream values every phase of one stream reads.
@@ -570,7 +611,8 @@ pub fn decode(
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut parsed = ParsedStreams::parse(streams, host.profile)?;
+    let mut parsed =
+        ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
     let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
@@ -589,6 +631,7 @@ pub fn decode(
         completion_streams: Vec::new(),
         model_endpoint_witnesses: EndpointWitnesses::new(),
         support_uv_lane_geometry_exhausted: false,
+        chart_edges: BTreeMap::new(),
     };
     let part_streams = part_streams(host, streams)?;
     give_up_unread(
@@ -628,6 +671,8 @@ pub fn decode(
             container_stream: host.container_stream.clone(),
             chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
             ring_partners: host.hooks.ring_partners(),
+            unpaired_fin_link: host.hooks.unpaired_fin_link(),
+            dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
         };
@@ -1583,6 +1628,12 @@ fn scan_intersections(
         }
         if curve.terminator_extended.contains(&true) {
             native_facts.push(XtLoss::IntersectionTerminatorChordAssumed {
+                stream: si,
+                offset: curve.pos,
+            });
+        }
+        if curve.limit_absent {
+            native_facts.push(XtLoss::IntersectionLimitAbsent {
                 stream: si,
                 offset: curve.pos,
             });
@@ -2546,6 +2597,7 @@ fn complete_stream_lanes(
         derived_bodies,
         model_endpoint_witnesses,
         support_uv_lane_geometry_exhausted,
+        chart_edges,
         ..
     } = state;
     let si = pass.si;
@@ -2692,6 +2744,7 @@ fn complete_stream_lanes(
     if let Some(body) = topology_projection.derived_body {
         derived_bodies.push((body, derived_body_kind(graph)));
     }
+    chart_edges.extend(topology_projection.chart_edges);
     let assumed_section_orders: BTreeSet<String> = [
         adaptive_geometry_budget,
         completion_geometry_budget,
@@ -2883,6 +2936,7 @@ fn finish_decode(
         completion_streams,
         model_endpoint_witnesses: _,
         support_uv_lane_geometry_exhausted,
+        chart_edges,
     } = state;
     let DecodeBudgets {
         transfer_limit,
@@ -2911,6 +2965,10 @@ fn finish_decode(
         && ir.geometry.edges.is_empty()
     {
         return Ok(Err(XtRefused { given_up }));
+    }
+    if !host.hooks.completes_boundaries() {
+        crate::xt::carrier::blend::state_blend_supports_in_rail_order(ctx, &mut ir)
+            .map_err(CodecError::from)?;
     }
     let transfer_facts = transfer_stream_extras(
         &mut ir,
@@ -2956,6 +3014,8 @@ fn finish_decode(
             container_stream: host.container_stream.clone(),
             chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
             ring_partners: host.hooks.ring_partners(),
+            unpaired_fin_link: host.hooks.unpaired_fin_link(),
+            dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
         };
@@ -3031,6 +3091,7 @@ fn finish_decode(
         stats,
         given_up,
         parts: Some(parts),
+        chart_edges,
     }))
 }
 
@@ -3094,10 +3155,15 @@ pub(crate) fn part_streams(
                 .name()
                 .clone(),
         };
+        let part_name = host
+            .hooks
+            .part_stream_name(index, stream)
+            .unwrap_or_else(|| name.clone());
         named.push(PartStream {
             index,
             ordinal,
             name,
+            part_name,
             holder: container_scope.id_from_display_kind(
                 host.profiles.identity.kind(XtIdentityKind::RetainedStream),
                 ordinal,

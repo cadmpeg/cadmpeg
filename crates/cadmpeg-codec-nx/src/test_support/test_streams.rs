@@ -783,7 +783,7 @@ fn push_base_body(s: &mut Vec<u8>, node_id: u32, res_linear: f64) {
 }
 
 /// A BODY at `xmt` whose first use declares the field list of edit-program
-/// `form` (27, 29, 34, 35, or 36). Each pointer is null and each integer is
+/// `form` (27, 29, 33, 34, 35, or 36). Each pointer is null and each integer is
 /// zero, except the fields `set` names; the BODY is a solid.
 pub(crate) fn declared_body(form: u8, xmt: u32, set: &[(&str, u32)]) -> Vec<u8> {
     use super::test_bytes::encoded_xmt;

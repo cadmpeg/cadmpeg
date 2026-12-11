@@ -323,8 +323,10 @@ pub(crate) fn region_area(
         else {
             continue;
         };
-        let integral = if (matches!(chart, Chart::Procedural(_) | Chart::Canal(_))
-            || chart.elliptic())
+        let integral = if (matches!(
+            chart,
+            Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
+        ) || chart.elliptic())
             && resolved.net_shift[0] != 0
         {
             loop_integral(eval, chart, resolved, region.base, scale)?
@@ -335,7 +337,10 @@ pub(crate) fn region_area(
         let rebase = match period {
             Some(period)
                 if turns != 0.0
-                    && !matches!(chart, Chart::Procedural(_) | Chart::Canal(_))
+                    && !matches!(
+                        chart,
+                        Chart::Procedural(_) | Chart::Canal(_) | Chart::Nurbs(_)
+                    )
                     && !chart.elliptic() =>
             {
                 (antiderivative(chart, integral.base)? - antiderivative(chart, region.base)?)
