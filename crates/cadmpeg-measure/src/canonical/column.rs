@@ -922,6 +922,8 @@ fn basis_sized<const N: usize>(
     }
     let mut left = [0.0; N];
     let mut right = [0.0; N];
+    // The final construction row uses the same quotients as the slopes.
+    let mut last_ratios = [0.0; N];
     // `table[j][r]` for `r <= j` holds knot differences; above it, basis
     // values of each degree.
     let mut table = [[0.0; N]; N];
@@ -937,18 +939,14 @@ fn basis_sized<const N: usize>(
             } else {
                 table[r][j - 1] / table[j][r]
             };
+            if j == p {
+                last_ratios[r] = ratio;
+            }
             table[r][j] = saved + right[r + 1] * ratio;
             saved = left[j - r] * ratio;
         }
         table[j][j] = saved;
     }
-    let quotient = |numerator: f64, denominator: f64| {
-        if denominator == 0.0 {
-            0.0
-        } else {
-            numerator / denominator
-        }
-    };
     let Some(scale) = f64_from_index(p) else {
         return false;
     };
@@ -957,16 +955,8 @@ fn basis_sized<const N: usize>(
         slopes[r] = if p == 0 {
             0.0
         } else {
-            let rising = if r >= 1 {
-                quotient(table[r - 1][p - 1], table[p][r - 1])
-            } else {
-                0.0
-            };
-            let falling = if r < p {
-                quotient(table[r][p - 1], table[p][r])
-            } else {
-                0.0
-            };
+            let rising = if r >= 1 { last_ratios[r - 1] } else { 0.0 };
+            let falling = if r < p { last_ratios[r] } else { 0.0 };
             scale * (rising - falling)
         };
         if !(values[r].is_finite() && slopes[r].is_finite()) {
@@ -1021,6 +1011,44 @@ mod tests {
     use crate::canonical::surface::{Chart, NurbsChart};
     use crate::context::Eval;
     use crate::test_support::builders::{service_context, Builder};
+
+    #[test]
+    fn bezier_basis_values_and_slopes() {
+        let mut values = [0.0; 4];
+        let mut slopes = [0.0; 4];
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            2,
+            2,
+            0.25,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[0.5625, 0.375, 0.0625]);
+        assert_eq!(&slopes[..3], &[-1.5, 1.0, 0.5]);
+
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            3,
+            3,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(values, [0.125, 0.375, 0.375, 0.125]);
+        assert_eq!(slopes, [-0.75, -0.75, 0.75, 0.75]);
+
+        assert!(super::basis_sized(
+            &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            2,
+            4,
+            0.5,
+            &mut values,
+            &mut slopes,
+        ));
+        assert_eq!(&values[..3], &[1.0, 0.0, 0.0]);
+        assert_eq!(&slopes[..3], &[-4.0, 4.0, 0.0]);
+    }
 
     /// A rational patch of degree two by three with an interior knot in each
     /// direction, sampled at its domain ends, its knots and between them.
