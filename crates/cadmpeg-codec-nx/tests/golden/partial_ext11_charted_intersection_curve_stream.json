@@ -199,21 +199,6 @@
                         "knots": [
                           0.0,
                           0.0,
-                          0.000625,
-                          0.00125,
-                          0.001875,
-                          0.0025,
-                          0.003125,
-                          0.00375,
-                          0.004375,
-                          0.005,
-                          0.005625,
-                          0.00625,
-                          0.006875,
-                          0.0075,
-                          0.008125,
-                          0.00875,
-                          0.009375,
                           0.01,
                           0.01
                         ],
@@ -224,66 +209,6 @@
                             {
                               "u": 0.0,
                               "v": 0.0
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 0.625
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 1.25
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 1.875
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 2.5
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 3.125
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 3.75
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 4.375000000000001
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 5.0
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 5.625
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 6.25
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 6.875
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 7.5
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 8.125
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 8.750000000000002
-                            },
-                            {
-                              "u": 0.0,
-                              "v": 9.375
                             },
                             {
                               "u": 0.0,
@@ -688,7 +613,7 @@
               "namespace": "nx"
             }
           },
-          "message": "Decoded 1 POINT carrier(s) verbatim from Parasolid POINT records (3×f64 big-endian, metres → millimetres), 2 analytic surface carrier(s) (2 plane, 0 cylinder, 0 cone, 0 sphere, 0 torus), and 2 analytic curve carrier(s) (1 line, 0 circle, 0 ellipse). All parameters are byte-exact at the document's millimetre scale.",
+          "message": "Decoded 1 POINT carrier(s) verbatim from Parasolid POINT records (3×f64 big-endian, metres → millimetres), 2 surface carrier(s) (2 plane, 0 cylinder, 0 cone, 0 sphere, 0 torus, 0 B-spline, 0 mesh, 0 offset, 0 blend, 0 swept, 0 spun), and 2 curve carrier(s) (1 line, 0 circle, 0 ellipse, 0 B-spline, 1 intersection, 0 polyline). Analytic parameters are byte-exact at the document's millimetre scale.",
           "severity": "info"
         },
         {

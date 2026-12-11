@@ -453,6 +453,7 @@ fn classify_parasolid_layer(
         "sldprt" => cadmpeg_codec_sldprt::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
         #[cfg(feature = "ironcad")]
         "ironcad" => cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
+        "xt" => cadmpeg_codec_xt::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
         _ => {
             return Err(AdmissionViolation::new(
                 snapshot,
@@ -525,6 +526,7 @@ fn check_parasolid_capabilities(registry: &RegistryRows) -> Result<(), Admission
             "ironcad",
             cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
         ),
+        ("xt", cadmpeg_codec_xt::XtCodec::VERIFIED_PARASOLID_GRAMMARS),
     ] {
         for dialect in verified {
             let pointer = format!("/support/{}", dialect.as_str());
