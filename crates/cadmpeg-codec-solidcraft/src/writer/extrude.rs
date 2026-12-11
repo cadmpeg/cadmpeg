@@ -84,18 +84,12 @@ pub(super) fn record(
         .ok_or_else(|| refuse("sketch feature is missing"))?;
     let operation = match &extrude.output.boolean {
         Some(Boolean::NewBody) => "new_body",
-        Some(Boolean::Apply { op, targets })
-            if targets
-                .as_ref()
-                .is_none_or(|t| *t == Targets::unread(Anchor::Input)) =>
-        {
-            match op {
-                BooleanOp::Join => "join",
-                BooleanOp::Cut => "cut",
-                BooleanOp::Intersect => "intersect",
-                _ => return Err(refuse("has an unsupported boolean")),
-            }
-        }
+        Some(Boolean::Apply { op, .. }) => match op {
+            BooleanOp::Join => "join",
+            BooleanOp::Cut => "cut",
+            BooleanOp::Intersect => "intersect",
+            _ => return Err(refuse("has an unsupported boolean")),
+        },
         _ => return Err(refuse("has an unsupported boolean")),
     };
     let reversed = match &extrude.direction {
@@ -187,9 +181,38 @@ pub(super) fn record(
             extent["taper2"] = json!(angle(value)?);
         }
     }
-    Ok(
-        json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": profiles, "extent": extent, "operation": operation}),
-    )
+    let mut result = json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": profiles, "extent": extent, "operation": operation});
+    if let Some(Boolean::Apply {
+        targets: Some(targets),
+        ..
+    }) = &extrude.output.boolean
+    {
+        if *targets != Targets::unread(Anchor::Input) {
+            let Targets::Selected(selection) = targets else {
+                return Err(refuse("has unsupported targets"));
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                return Err(refuse("has unsupported targets"));
+            };
+            let names = picks
+                .as_slice()
+                .iter()
+                .map(|pick| {
+                    let (PickTarget::Feature(id) | PickTarget::FeatureResult(id)) = &pick.target
+                    else {
+                        return Err(refuse("has unsupported target"));
+                    };
+                    lineage
+                        .feature_bodies
+                        .get(id)
+                        .cloned()
+                        .ok_or_else(|| refuse("target body has not been written"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            result["targets"] = json!(names);
+        }
+    }
+    Ok(result)
 }
 
 fn profile_selection(

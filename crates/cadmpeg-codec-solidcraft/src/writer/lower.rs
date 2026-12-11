@@ -20,9 +20,38 @@ use super::expr::{self, Names};
 
 #[derive(Default)]
 pub(super) struct Lineage {
+    pub body_counter: u64,
+    pub active_bodies: Vec<String>,
+    pub feature_bodies: BTreeMap<FeatureId, String>,
+    pub sketch_frames: BTreeMap<SketchId, ([f64; 3], [f64; 3])>,
+    pub producers: BTreeMap<FeatureId, ProducerMeta>,
     pub parameters: Names,
     pub features: BTreeMap<FeatureId, u64>,
     pub sketches: BTreeMap<SketchId, super::sketch::SketchEntityMap>,
+}
+
+pub(super) enum ProducerMeta {
+    Extrude {
+        target_id: u64,
+        sketch: SketchId,
+        body: String,
+        plane_origin: [f64; 3],
+        plane_normal: [f64; 3],
+        reversed: bool,
+        symmetric: bool,
+        start_offset: bool,
+        two_sided: bool,
+    },
+    PrimitiveBox {
+        target_id: u64,
+        body: String,
+    },
+    PrimitiveCylinder {
+        target_id: u64,
+        body: String,
+        base: [f64; 3],
+        axis: [f64; 3],
+    },
 }
 
 pub(super) struct LoweredParameter {

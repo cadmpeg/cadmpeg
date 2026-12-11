@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Resolve feature lineage to `SolidCraft` face references.
+
+use super::lower::{Lineage, ProducerMeta};
+use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
+use cadmpeg_ir::document::CadIr;
+use serde_json::Value;
+
+const FACE_ALIGNMENT_TOLERANCE: f64 = 1e-6;
+const FRAME_DEGENERACY_TOLERANCE: f64 = 1e-12;
+
+pub(super) struct ResolvedFace {
+    pub body: String,
+    pub origin_feature: u64,
+    pub name: String,
+    pub normal: [f64; 3],
+    pub point: [f64; 3],
+}
+
+fn fail() -> CodecError {
+    CodecError::NotImplemented("SolidCraft face reference cannot be resolved".into())
+}
+fn vec3(v: cadmpeg_ir::units::UnitVector3) -> [f64; 3] {
+    let v = cadmpeg_ir::math::Vector3::from(v);
+    [v.x, v.y, v.z]
+}
+fn point(p: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
+    let p = p.get();
+    [p.x, p.y, p.z]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+fn scale(a: [f64; 3], k: f64) -> [f64; 3] {
+    a.map(|x| x * k)
+}
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(a: [f64; 3]) -> Result<[f64; 3], CodecError> {
+    let len = dot(a, a).sqrt();
+    if !len.is_finite() || len < FRAME_DEGENERACY_TOLERANCE {
+        Err(fail())
+    } else {
+        Ok(scale(a, 1.0 / len))
+    }
+}
+fn unwrap_name(mut name: &TopoName) -> &TopoName {
+    while let TopoName::Modified { from, .. } | TopoName::Split { from, .. } = name {
+        name = from;
+    }
+    name
+}
+
+pub(super) fn resolve_face(
+    ir: &CadIr,
+    lineage: &Lineage,
+    pick: &Picked,
+    fallback_plane: Option<&FrameValue>,
+) -> Result<ResolvedFace, CodecError> {
+    if matches!(&pick.target, PickTarget::Entity(name) if matches!(unwrap_name(name), TopoName::Bounded { .. }))
+    {
+        if let Some((_, name)) = resolve_edge_name(ir, lineage, pick)? {
+            return Err(CodecError::NotImplemented(format!(
+                "SolidCraft sketch cannot attach to edge {name}"
+            )));
+        }
+    }
+    resolve_face_inner(lineage, pick, fallback_plane, false)
+}
+
+fn resolve_face_inner(
+    lineage: &Lineage,
+    pick: &Picked,
+    fallback_plane: Option<&FrameValue>,
+    name_only: bool,
+) -> Result<ResolvedFace, CodecError> {
+    let PickTarget::Entity(topo) = &pick.target else {
+        return Err(fail());
+    };
+    let TopoName::Generated {
+        kind: NameKind::Face,
+        feature,
+        role,
+        generator,
+        ..
+    } = unwrap_name(topo)
+    else {
+        return Err(fail());
+    };
+    let witness_frame = pick.witness.as_ref().and_then(|w| w.frame.as_ref());
+    let normal_hint = fallback_plane
+        .map(|f| vec3(f.z_axis))
+        .or_else(|| witness_frame.map(|f| vec3(f.z_axis)))
+        .or_else(|| pick.witness.as_ref().and_then(|w| w.direction.map(vec3)))
+        .or_else(|| {
+            pick.witness.as_ref().and_then(|w| match &w.surface {
+                Some(cadmpeg_ir::geometry::InlineSurface::Plane(p)) => {
+                    Some(vec3(*p.frame().axis()))
+                }
+                _ => None,
+            })
+        });
+    let witness_point = pick.witness.as_ref().and_then(|w| {
+        w.point
+            .map(point)
+            .or_else(|| w.frame.as_ref().map(|f| point(f.origin)))
+            .or_else(|| match &w.surface {
+                Some(cadmpeg_ir::geometry::InlineSurface::Plane(p)) => Some(point(p.origin())),
+                _ => None,
+            })
+    });
+    let (id, body, name, normal, default_point) =
+        match lineage.producers.get(feature).ok_or_else(fail)? {
+            ProducerMeta::Extrude {
+                target_id,
+                sketch,
+                body,
+                plane_origin,
+                plane_normal,
+                reversed,
+                symmetric,
+                start_offset,
+                two_sided,
+            } => {
+                let (name, normal) = match role {
+                    Some(GenerationRole::Start) => {
+                        let positive = if *symmetric && !*start_offset {
+                            false
+                        } else {
+                            *reversed
+                        };
+                        let role = if *start_offset {
+                            if *reversed {
+                                "cap:high"
+                            } else {
+                                "cap:low"
+                            }
+                        } else if *symmetric {
+                            "bottom"
+                        } else if *two_sided {
+                            if *reversed {
+                                "top"
+                            } else {
+                                "bottom"
+                            }
+                        } else {
+                            "start"
+                        };
+                        (
+                            role.to_owned(),
+                            scale(*plane_normal, if positive { 1.0 } else { -1.0 }),
+                        )
+                    }
+                    Some(GenerationRole::End) => {
+                        let role = if *start_offset {
+                            if *reversed {
+                                "cap:low"
+                            } else {
+                                "cap:high"
+                            }
+                        } else if *reversed {
+                            "bottom"
+                        } else {
+                            "top"
+                        };
+                        (
+                            role.to_owned(),
+                            scale(*plane_normal, if *reversed { -1.0 } else { 1.0 }),
+                        )
+                    }
+                    Some(GenerationRole::Side) => {
+                        let Some(Generator::SketchEntity(entity)) = generator else {
+                            return Err(fail());
+                        };
+                        let curve = lineage
+                            .sketches
+                            .get(sketch)
+                            .and_then(|m| m.0.get(entity))
+                            .and_then(|e| e.curve_id.as_ref())
+                            .ok_or_else(fail)?;
+                        (
+                            format!("side:{curve}"),
+                            normal_hint
+                                .or_else(|| name_only.then_some([1.0, 0.0, 0.0]))
+                                .ok_or_else(fail)?,
+                        )
+                    }
+                    _ => return Err(fail()),
+                };
+                (*target_id, body, name, normal, *plane_origin)
+            }
+            ProducerMeta::PrimitiveBox { target_id, body } => {
+                let n = normal_hint.ok_or_else(fail)?;
+                let axes = [
+                    ([1., 0., 0.], "+x"),
+                    ([-1., 0., 0.], "-x"),
+                    ([0., 1., 0.], "+y"),
+                    ([0., -1., 0.], "-y"),
+                    ([0., 0., 1.], "+z"),
+                    ([0., 0., -1.], "-z"),
+                ];
+                let (axis, name) = axes
+                    .into_iter()
+                    .find(|(axis, _)| dot(*axis, n) >= 1.0 - FACE_ALIGNMENT_TOLERANCE)
+                    .ok_or_else(fail)?;
+                (*target_id, body, name.to_owned(), axis, [0.; 3])
+            }
+            ProducerMeta::PrimitiveCylinder {
+                target_id,
+                body,
+                base,
+                axis,
+            } => {
+                let (name, n) = match role {
+                    Some(GenerationRole::Start) => ("bottom", scale(*axis, -1.)),
+                    Some(GenerationRole::End) => ("top", *axis),
+                    Some(GenerationRole::Side) => (
+                        "side",
+                        normal_hint
+                            .or_else(|| name_only.then_some([1.0, 0.0, 0.0]))
+                            .ok_or_else(fail)?,
+                    ),
+                    _ => return Err(fail()),
+                };
+                (*target_id, body, name.to_owned(), n, *base)
+            }
+        };
+    Ok(ResolvedFace {
+        body: body.clone(),
+        origin_feature: id,
+        name: format!("F{id}:{name}"),
+        normal: unit(normal)?,
+        point: witness_point
+            .or_else(|| fallback_plane.map(|f| point(f.origin)))
+            .unwrap_or(default_point),
+    })
+}
+
+pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<Value, CodecError> {
+    let n = unit(face.normal)?;
+    let z = vec3(frame.z_axis);
+    let x = vec3(frame.x_axis);
+    let y = vec3(frame.y_axis);
+    let alignment = dot(z, n);
+    let flipped = if alignment >= 1.0 - FACE_ALIGNMENT_TOLERANCE {
+        false
+    } else if alignment <= -1.0 + FACE_ALIGNMENT_TOLERANCE {
+        true
+    } else {
+        return Err(fail());
+    };
+    let y = if flipped { scale(y, -1.) } else { y };
+    let axis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+        .into_iter()
+        .find(|a| dot(*a, n).abs() < 0.6)
+        .ok_or_else(fail)?;
+    let cx = unit(sub(axis, scale(n, dot(axis, n))))?;
+    let cy = cross(n, cx);
+    let origin = point(frame.origin);
+    let delta = sub(origin, scale(n, dot(origin, n)));
+    let raw = [dot(x, cx), dot(x, cy)];
+    let length = (raw[0] * raw[0] + raw[1] * raw[1]).sqrt();
+    if length < FRAME_DEGENERACY_TOLERANCE {
+        return Err(fail());
+    }
+    let base = json!({"type":"face", "plane":{"origin":origin,"x_dir":x,"y_dir":y}, "at":face.point,"name":face.name, "anchor":{"target":{"body":face.body,"origin_feature":face.origin_feature,"name":face.name,"point":face.point,"certificate":{"kind":"lineage"}},"component":0,"path":[],"author_path":[],"coordinates":[dot(delta,cx),dot(delta,cy)],"x_axis":[raw[0]/length,raw[1]/length]}});
+    Ok(if flipped {
+        json!({"type":"flipped","base":base})
+    } else {
+        base
+    })
+}
+
+pub(super) fn edge_name(a: &str, b: &str) -> String {
+    if a <= b {
+        format!("{a}|{b}")
+    } else {
+        format!("{b}|{a}")
+    }
+}
+pub(super) fn resolve_edge_name(
+    _ir: &CadIr,
+    lineage: &Lineage,
+    pick: &Picked,
+) -> Result<Option<(String, String)>, CodecError> {
+    let PickTarget::Entity(name) = &pick.target else {
+        return Ok(None);
+    };
+    let TopoName::Bounded { faces, .. } = unwrap_name(name) else {
+        return Ok(None);
+    };
+    if faces.len() != 2 {
+        return Ok(None);
+    }
+    let mut resolved = Vec::new();
+    for face in faces {
+        let mut p = pick.clone();
+        p.target = PickTarget::Entity(face.clone());
+        resolved.push(resolve_face_inner(lineage, &p, None, true)?);
+    }
+    if resolved[0].body != resolved[1].body {
+        return Err(fail());
+    }
+    Ok(Some((
+        resolved[0].body.clone(),
+        edge_name(&resolved[0].name, &resolved[1].name),
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(z: f64) -> FrameValue {
+        cadmpeg_core::serde_erase::json::from_value(json!({"origin":{"x":2.0,"y":3.0,"z":4.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0},"y_axis":{"x":0.0,"y":z,"z":0.0},"z_axis":{"x":0.0,"y":0.0,"z":z}})).unwrap()
+    }
+
+    #[test]
+    fn sorted_edge_name_has_no_wrapper() {
+        assert_eq!(edge_name("F2:top", "F2:side:c1"), "F2:side:c1|F2:top");
+    }
+
+    #[test]
+    fn lineage_axes_skip_the_normal_axis() {
+        let frame = FrameValue {
+            origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                4.0, 2.0, 3.0,
+            ))
+            .unwrap(),
+            x_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            y_axis: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            z_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        };
+        let face = ResolvedFace {
+            body: "Body1".into(),
+            origin_feature: 1,
+            name: "F1:+x".into(),
+            normal: [1.0, 0.0, 0.0],
+            point: [4.0, 2.0, 3.0],
+        };
+        let plane = face_plane_ref(&face, &frame).unwrap();
+        assert_eq!(plane["anchor"]["coordinates"], json!([2.0, 3.0]));
+        assert_eq!(plane["anchor"]["x_axis"], json!([1.0, 0.0]));
+    }
+
+    #[test]
+    fn upright_and_flipped_face_planes_use_lineage_axes() {
+        let face = ResolvedFace {
+            body: "Body1".into(),
+            origin_feature: 2,
+            name: "F2:top".into(),
+            normal: [0.0, 0.0, 1.0],
+            point: [2.0, 3.0, 4.0],
+        };
+        let upright = face_plane_ref(&face, &frame(1.0)).unwrap();
+        assert_eq!(upright["anchor"]["coordinates"], json!([2.0, 3.0]));
+        assert_eq!(upright["anchor"]["x_axis"], json!([1.0, 0.0]));
+        let flipped = face_plane_ref(&face, &frame(-1.0)).unwrap();
+        assert_eq!(flipped["type"], "flipped");
+        assert_eq!(flipped["base"]["plane"]["y_dir"], json!([0.0, 1.0, 0.0]));
+    }
+}

@@ -325,7 +325,7 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
         .features
         .iter()
         .enumerate()
-        .map(|(index, item)| {
+        .map(|(index, item)| -> Result<Value, CodecError> {
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Sketch");
                 let (record, entities) = super::sketch::record(
@@ -334,29 +334,142 @@ fn document(ir: &CadIr) -> Result<Value, CodecError> {
                     item.id,
                     name,
                     item.suppressed,
-                    &lowered.lineage.parameters,
+                    &lowered.lineage,
                 )?;
+                let sketch_data = ir
+                    .design
+                    .sketches
+                    .iter()
+                    .find(|s| s.id == *sketch)
+                    .ok_or_else(|| refuse("sketch missing"))?;
+                if let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) =
+                    &sketch_data.plane
+                {
+                    if let Some(frame) = &plane.resolved {
+                        let o = frame.origin.get();
+                        let n = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+                        lowered
+                            .lineage
+                            .sketch_frames
+                            .insert(sketch.clone(), ([o.x, o.y, o.z], [n.x, n.y, n.z]));
+                    }
+                }
                 lowered.lineage.sketches.insert(sketch.clone(), entities);
                 return Ok(record);
             }
-            if let FeatureOperation::Extrude(extrude) = &item.feature.definition.operation {
-                let name = item.feature.name.as_deref().unwrap_or("Extrude");
-                return super::extrude::record(
-                    ir,
-                    &lowered.lineage,
-                    extrude,
-                    item.id,
-                    name,
-                    item.suppressed,
-                );
+            let record =
+                if let FeatureOperation::Extrude(extrude) = &item.feature.definition.operation {
+                    let name = item.feature.name.as_deref().unwrap_or("Extrude");
+                    super::extrude::record(
+                        ir,
+                        &lowered.lineage,
+                        extrude,
+                        item.id,
+                        name,
+                        item.suppressed,
+                    )?
+                } else {
+                    feature(
+                        &lowered.lineage.parameters,
+                        &item.feature,
+                        item.id,
+                        index,
+                        item.suppressed,
+                    )?
+                };
+            let body = if record["operation"] == "new_body" {
+                lowered.lineage.body_counter += 1;
+                let body = format!("Body{}", lowered.lineage.body_counter);
+                lowered.lineage.active_bodies.push(body.clone());
+                Some(body)
+            } else if let Some(targets) = record.get("targets").and_then(Value::as_array) {
+                if targets.len() == 1 {
+                    targets[0].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            } else if lowered.lineage.active_bodies.len() == 1 {
+                lowered.lineage.active_bodies.first().cloned()
+            } else {
+                None
+            };
+            if let Some(body) = body {
+                lowered
+                    .lineage
+                    .feature_bodies
+                    .insert(item.feature.id.clone(), body.clone());
+                let meta = match &item.feature.definition.operation {
+                    FeatureOperation::Extrude(_) => {
+                        let sketch = ir
+                            .design
+                            .sketches
+                            .iter()
+                            .find(|s| {
+                                lowered.lineage.features.get(&s.owner)
+                                    == record["sketch"].as_u64().as_ref()
+                            })
+                            .ok_or_else(|| refuse("extrude sketch missing"))?;
+                        let (plane_origin, plane_normal) = *lowered
+                            .lineage
+                            .sketch_frames
+                            .get(&sketch.id)
+                            .ok_or_else(|| refuse("extrude sketch frame missing"))?;
+                        let extent = &record["extent"];
+                        Some(super::lower::ProducerMeta::Extrude {
+                            target_id: item.id,
+                            sketch: sketch.id.clone(),
+                            body,
+                            plane_origin,
+                            plane_normal,
+                            reversed: extent["direction"] == "negative",
+                            symmetric: extent["direction"] == "symmetric",
+                            start_offset: extent.get("start_offset").is_some(),
+                            two_sided: extent.get("distance2").is_some(),
+                        })
+                    }
+                    FeatureOperation::Primitive(primitive) => match &primitive.shape {
+                        PrimitiveShape::Box { .. } => {
+                            Some(super::lower::ProducerMeta::PrimitiveBox {
+                                target_id: item.id,
+                                body,
+                            })
+                        }
+                        PrimitiveShape::Cylinder { .. } => {
+                            let vector = |key: &str| -> Result<[f64; 3], CodecError> {
+                                let a = record[key]
+                                    .as_array()
+                                    .ok_or_else(|| refuse("primitive frame missing"))?;
+                                Ok([
+                                    a.first()
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                    a.get(1)
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                    a.get(2)
+                                        .and_then(Value::as_f64)
+                                        .ok_or_else(|| refuse("primitive frame missing"))?,
+                                ])
+                            };
+                            Some(super::lower::ProducerMeta::PrimitiveCylinder {
+                                target_id: item.id,
+                                body,
+                                base: vector("base")?,
+                                axis: vector("axis")?,
+                            })
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(meta) = meta {
+                    lowered
+                        .lineage
+                        .producers
+                        .insert(item.feature.id.clone(), meta);
+                }
             }
-            feature(
-                &lowered.lineage.parameters,
-                &item.feature,
-                item.id,
-                index,
-                item.suppressed,
-            )
+            Ok(record)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let marker = lowered.features.iter().position(|item| item.rolled_back);

@@ -326,8 +326,9 @@ pub(super) fn record(
     feature_id: u64,
     name: &str,
     suppressed: bool,
-    names: &super::expr::Names,
+    lineage: &super::lower::Lineage,
 ) -> Result<(Value, SketchEntityMap), CodecError> {
+    let names = &lineage.parameters;
     let sketch = ir
         .design
         .sketches
@@ -341,6 +342,24 @@ pub(super) fn record(
         .resolved
         .as_ref()
         .ok_or_else(|| refuse("has an unresolved plane"))?;
+    let mut plane_ref = None;
+    for input in &plane.inputs {
+        if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
+            &input.reference
+        {
+            if let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks {
+                if let [pick] = picks.as_slice() {
+                    if matches!(
+                        pick.target,
+                        cadmpeg_ir::design::selection::PickTarget::Entity(_)
+                    ) {
+                        let face = super::references::resolve_face(ir, lineage, pick, Some(frame))?;
+                        plane_ref = Some(super::references::face_plane_ref(&face, frame)?);
+                    }
+                }
+            }
+        }
+    }
     let origin = frame.origin.get();
     let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
     let y = cadmpeg_ir::math::Vector3::from(frame.y_axis);
@@ -497,8 +516,9 @@ pub(super) fn record(
             }
         })
         .collect();
+    let plane_ref = plane_ref.unwrap_or_else(|| json!({"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}));
     Ok((
-        json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": {"type": "custom", "plane": {"origin": [origin.x, origin.y, origin.z], "x_dir": [x.x, x.y, x.z], "y_dir": [y.x, y.y, y.z]}}, "sketch": {"points": points, "curves": curves, "constraints": constraints}}),
+        json!({"id": feature_id, "name": name, "suppressed": suppressed, "type": "sketch", "plane": plane_ref, "sketch": {"points": points, "curves": curves, "constraints": constraints}}),
         entities,
     ))
 }

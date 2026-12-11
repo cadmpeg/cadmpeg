@@ -67,7 +67,7 @@ def check_report(result: dict, label: str) -> list[str]:
     return failures
 
 
-def cold_reopen(cli: Path, saved: Path, folder: Path, label: str, original: dict) -> list[str]:
+def cold_reopen(cli: Path, saved: Path, folder: Path, label: str, original: dict, *, exact: bool = False) -> list[str]:
     cold = folder / f"{label}-cold.sc"
     with zipfile.ZipFile(saved) as source, zipfile.ZipFile(cold, "w") as target:
         for entry in source.infolist():
@@ -85,14 +85,14 @@ def cold_reopen(cli: Path, saved: Path, folder: Path, label: str, original: dict
             a = left.get("bbox", {}).get(key, [])
             b = right.get("bbox", {}).get(key, [])
             if len(a) != 3 or len(b) != 3 or any(
-                not math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-6) for x, y in zip(a, b)
+                (x != y if exact else not math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-6)) for x, y in zip(a, b)
             ):
                 failures.append(f"{label} cold reopen: body {index} bbox {key} changed")
         a = left.get("volume_mm3")
         b = right.get("volume_mm3")
         if not isinstance(a, (int, float)) or not isinstance(b, (int, float)) or not math.isclose(
             a, b, rel_tol=1e-9, abs_tol=1e-6
-        ):
+        ) or (exact and a != b):
             failures.append(f"{label} cold reopen: body {index} volume changed")
     return failures
 
@@ -265,6 +265,30 @@ def check_scenario_b(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_scenario_c1(cli: Path, folder: Path) -> list[str]:
+    source = folder / "scenario-c1.sc"
+    failures = []
+    for label, width, depth, edit in (("cold", 20, 45, None), ("up", 30, 65, "w=30 mm"), ("down", 15, 35, "w=15 mm")):
+        saved = folder / f"scenario-c1-{label}.sc"
+        result = evaluate(cli, source, folder / f"scenario-c1-{label}.json", save=saved, edit=edit)
+        failures += check_report(result, f"scenario C1 {label}")
+        bodies = result.get("bodies", [])
+        if len(bodies) != 1:
+            failures.append(f"scenario C1 {label}: expected one body, got {len(bodies)}")
+            continue
+        box = bodies[0]["bbox"]
+        for actual, expected in zip(box["min"] + box["max"], [0, 0, 0, width, 10, depth]):
+            if abs(actual - expected) > 1e-6:
+                failures.append(f"scenario C1 {label}: bounding box {box}")
+                break
+        expected_volume = width * 10 * depth - math.pi * 9 * 10
+        if abs(volume(result) - expected_volume) > 1e-4:
+            failures.append(f"scenario C1 {label}: volume {volume(result)}, expected {expected_volume}")
+        failures += cold_reopen(cli, saved, folder, f"scenario-c1-{label}", result, exact=True)
+        print(f"scenario C1 {label}: bbox {box['min']} to {box['max']} mm, volume {volume(result):.6f} mm3")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path)
@@ -307,6 +331,7 @@ def main() -> int:
                 + check_formula(cli, folder)
                 + check_scenario_a(cli, folder)
                 + check_scenario_b(cli, folder)
+                + verify_scenario_c1(cli, folder)
             )
             for stem in ("source", "edited", "generated", "source.json", "edited.json", "generated.json"):
                 saved = folder / f"{stem}-saved.sc"
