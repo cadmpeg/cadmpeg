@@ -65,6 +65,55 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
             let axis = major.get();
             json!({"type": "ellipse", "c": points.add(c), "m": points.add([c[0] + axis[0] * radii[0].get(), c[1] + axis[1] * radii[0].get()]), "r": radii[1].get()})
         }
+        PlanarCurve::Nurbs(spline) => {
+            let degree = usize::try_from(spline.degree())
+                .map_err(|_| refuse("has an unsupported spline degree"))?;
+            let controls = spline.control_points();
+            let knots = spline.knots().as_slice();
+            let weights: Vec<f64> = spline
+                .weights()
+                .unwrap_or_default()
+                .iter()
+                .map(|w| w.get())
+                .collect();
+            if spline.periodic()
+                || !(1..=9).contains(&degree)
+                || controls.len() <= degree
+                || controls.len() > 500
+            {
+                return Err(refuse("has an unsupported spline"));
+            }
+            let n = controls.len();
+            let lo = knots[degree];
+            let hi = knots[n];
+            let mut run = 0;
+            for (index, knot) in knots.iter().enumerate().take(n).skip(degree + 1) {
+                run = if knots.get(index - 1) == Some(knot) {
+                    run + 1
+                } else {
+                    1
+                };
+                if *knot == lo || *knot == hi || run > degree {
+                    return Err(refuse("has unsupported spline knots"));
+                }
+            }
+            if !((hi - lo).is_finite() && hi > lo)
+                || knots.iter().take(degree + 1).any(|k| *k != lo)
+                || knots.iter().skip(n).any(|k| *k != hi)
+                || weights.iter().any(|w| *w <= 0.0)
+                || (!weights.is_empty()
+                    && weights.iter().copied().fold(0.0_f64, f64::max)
+                        / weights.iter().copied().fold(f64::INFINITY, f64::min)
+                        > 1e12)
+            {
+                return Err(refuse("has unsupported spline knots or weights"));
+            }
+            let pts: Vec<_> = controls
+                .into_iter()
+                .map(|p| points.add(position(p)))
+                .collect();
+            json!({"type": "spline", "pts": pts, "control": true, "degree": degree, "nurbs": {"knots": knots, "weights": weights}})
+        }
         _ => return Err(refuse("has unsupported geometry")),
     })
 }
@@ -140,5 +189,34 @@ mod tests {
         let second = curve(&PlanarCurve::Line { start: b, end: a }, &mut points).unwrap();
         assert_eq!(first["b"], second["a"]);
         assert_eq!(points.0.len(), 2);
+    }
+
+    #[test]
+    fn rational_spline_keeps_knots_and_weights() {
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::math::Point2;
+
+        let spline = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2 { u: 0.0, v: 0.0 },
+                Point2 { u: 1.0, v: 1.0 },
+                Point2 { u: 2.0, v: 0.0 },
+            ],
+            Some(vec![1.0, 0.5, 1.0]),
+            false,
+        )
+        .unwrap();
+        let mut points = Points::default();
+        let result = curve(&PlanarCurve::Nurbs(spline), &mut points).unwrap();
+        assert_eq!(result["type"], "spline");
+        assert_eq!(result["degree"], 2);
+        assert_eq!(result["pts"], json!([0, 1, 2]));
+        assert_eq!(
+            result["nurbs"]["knots"],
+            json!([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+        );
+        assert_eq!(result["nurbs"]["weights"], json!([1.0, 0.5, 1.0]));
     }
 }
