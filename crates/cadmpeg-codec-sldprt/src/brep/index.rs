@@ -47,14 +47,37 @@ struct TracedWrapper {
     ends: [cadmpeg_ir::math::Point3; 2],
 }
 
-/// The outcome of refining one chart with one nearest-point search.
-enum ChartAttempt {
-    Refined(super::chart_refine::RefinedChart),
-    /// The chart was not refined; `diverged` when the search went where the
-    /// full search would not, so that the full search might refine it.
-    Failed {
-        diverged: bool,
-    },
+/// A chart refined, or not, by one nearest-point search, and whether the
+/// search went where the full search would not.
+struct ChartAttempt {
+    refined: Option<super::chart_refine::RefinedChart>,
+    diverged: bool,
+}
+
+/// The chart to keep from an early search and, run when needed, the full
+/// search. An early chart within [`REFINED_CHORD_TOLERANCE_MM`] everywhere is
+/// as near as an edge records, and so is kept. Otherwise, after a divergence,
+/// the full search runs and the chart with the smaller chord error is kept,
+/// the full search's on a tie; without one, the early chart is the full
+/// search's. No chart is kept with a larger chord error than the full search
+/// alone keeps, and none is lost that it refines.
+///
+/// [`REFINED_CHORD_TOLERANCE_MM`]: super::chart_refine::REFINED_CHORD_TOLERANCE_MM
+fn kept_chart(
+    early: ChartAttempt,
+    full: impl FnOnce() -> Result<Option<super::chart_refine::RefinedChart>, cadmpeg_core::CodecError>,
+) -> Result<Option<super::chart_refine::RefinedChart>, cadmpeg_core::CodecError> {
+    let ChartAttempt { refined, diverged } = early;
+    match refined {
+        Some(chart) if chart.chord_error_mm <= super::chart_refine::REFINED_CHORD_TOLERANCE_MM => {
+            Ok(Some(chart))
+        }
+        early if diverged => Ok(match (early, full()?) {
+            (Some(early), Some(full)) if early.chord_error_mm < full.chord_error_mm => Some(early),
+            (early, full) => full.or(early),
+        }),
+        early => Ok(early),
+    }
 }
 
 /// Rolling balls already resolved for one face, keyed by blend attribute and
@@ -390,21 +413,14 @@ impl CarrierIndex {
                 })
                 .collect::<Vec<_>>();
             charts.sort_unstable_by_key(|(attr, _)| *attr);
-            // The early search is cheaper. A chart it does not refine after
-            // going where the full search would not is refined again with
-            // the full search, so that every chart the full search refines
-            // is refined.
+            // The early search is cheaper; `kept_chart` runs the full search
+            // where the early one may have refined less well.
             let refine = |ctx: &DecodeContext<'_>,
                           &(attr, intersection): &(u32, &intersection::IntersectionCarrier)| {
                 let attempt = |search| self.refined_chart(ctx, solves, intersection, search);
-                let refined = match attempt(NearestSearch::Early)? {
-                    ChartAttempt::Refined(refined) => Some(refined),
-                    ChartAttempt::Failed { diverged: false } => None,
-                    ChartAttempt::Failed { diverged: true } => match attempt(NearestSearch::Full)? {
-                        ChartAttempt::Refined(refined) => Some(refined),
-                        ChartAttempt::Failed { .. } => None,
-                    },
-                };
+                let refined = kept_chart(attempt(NearestSearch::Early)?, || {
+                    Ok(attempt(NearestSearch::Full)?.refined)
+                })?;
                 Ok::<_, cadmpeg_core::CodecError>(refined.map(|refined| (attr, refined)))
             };
             let workers = cadmpeg_core::parallelism().min(MAX_FIT_WORKERS);
@@ -416,8 +432,7 @@ impl CarrierIndex {
             }
             for traced in &self.traced {
                 let [first, second] = traced.supports;
-                let mut refined = None;
-                for search in [NearestSearch::Early, NearestSearch::Full] {
+                let attempt = |search| -> Result<ChartAttempt, cadmpeg_core::CodecError> {
                     let memo: BlendMemo<'_, '_> = RefCell::new(HashMap::new());
                     let blends = [
                         self.blend_geometry(ctx, first, &traced.ends, &memo)?,
@@ -428,14 +443,20 @@ impl CarrierIndex {
                         blend.set_search(search);
                     }
                     let Some(supports) = self.chart_supports(traced.supports, &blends) else {
-                        break;
+                        return Ok(ChartAttempt {
+                            refined: None,
+                            diverged: false,
+                        });
                     };
                     let fit = ReplaySolves::trace_chart(solves, ctx, traced.ends, supports)?;
-                    refined = fit.chart;
-                    if refined.is_some() || !fit.diverged {
-                        break;
-                    }
-                }
+                    Ok(ChartAttempt {
+                        refined: fit.chart,
+                        diverged: fit.diverged,
+                    })
+                };
+                let refined = kept_chart(attempt(NearestSearch::Early)?, || {
+                    Ok(attempt(NearestSearch::Full)?.refined)
+                })?;
                 if let Some(refined) = refined {
                     traced_curves.push((
                         traced.attr,
@@ -521,7 +542,10 @@ impl CarrierIndex {
             blend.reset_seed();
             blend.set_search(search);
         }
-        let failed = ChartAttempt::Failed { diverged: false };
+        let failed = ChartAttempt {
+            refined: None,
+            diverged: false,
+        };
         let Some(supports) = self.chart_supports(intersection.support_data.supports, &blends)
         else {
             return Ok(failed);
@@ -531,11 +555,12 @@ impl CarrierIndex {
         };
         let fit =
             ReplaySolves::refine_chart(solves, ctx, &intersection.carrier.geometry, supports)?;
-        let failed = ChartAttempt::Failed {
-            diverged: fit.diverged,
-        };
+        let diverged = fit.diverged;
         let Some(refined) = fit.chart else {
-            return Ok(failed);
+            return Ok(ChartAttempt {
+                refined: None,
+                diverged,
+            });
         };
         let reaches = match &intersection.carrier.geometry {
             cadmpeg_ir::geometry::CurveGeometry::Solved(
@@ -549,10 +574,9 @@ impl CarrierIndex {
             },
             _ => false,
         };
-        Ok(if reaches && refined.chord_error_mm <= tolerance {
-            ChartAttempt::Refined(refined)
-        } else {
-            failed
+        Ok(ChartAttempt {
+            refined: (reaches && refined.chord_error_mm <= tolerance).then_some(refined),
+            diverged,
         })
     }
 
