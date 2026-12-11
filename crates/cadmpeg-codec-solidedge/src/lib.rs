@@ -10,12 +10,16 @@
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solid-edge-par-psm-and-asm)).
 //! <!-- /generated: capability solidedge -->
 
+mod assembly;
 mod brep;
 mod chart;
 mod construction;
 mod container;
 mod decode;
 mod dialect;
+mod dimension;
+mod dressup;
+mod extents;
 mod features;
 mod geometry;
 mod intersection;
@@ -24,6 +28,7 @@ mod layout;
 mod loss;
 mod partition;
 mod parts_lite;
+mod patterns;
 mod psm;
 mod settings;
 mod sketches;

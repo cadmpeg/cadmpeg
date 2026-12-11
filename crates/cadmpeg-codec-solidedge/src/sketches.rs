@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketches (`docs/formats/solidedge.md` §5): the profile a feature consumes,
 //! stated as one planar design sketch on the stored frame with its lines,
-//! circles and arcs. Constraints and dimensions are not read.
+//! circles, arcs and hole positions. Constraints and dimensions are not read.
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
@@ -12,10 +12,13 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -23,8 +26,9 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::construction;
+use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, circle_2d, line_2d, profile, profile_2d};
+use crate::layout::{arc_2d, circle_2d, hole_2d, line_2d, profile, profile_2d};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -32,6 +36,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 const PART_CLASS: &str = "CLSID_JMPart";
 /// The class of a sketch profile.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
+/// The class of the profile of a pattern (§5.3).
+const PATTERN_PROFILE_CLASS: &str = "CLSID_JPatternProfile";
 /// The class of the member list of a profile.
 const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
 /// The member classes that are curves, and the class that joins curves.
@@ -39,12 +45,14 @@ const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 const KEYPOINT_CLASS: &str = "CLSID_JKeyPoint2d";
+/// The class of a hole position of a profile (§7.2), stated as a sketch point.
+pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
 
 /// Bytes from the end of a function name to the profile identifier of the
 /// functions that consume a profile of a sketch (§5.3).
 const PROFILE_AFTER_NAME: usize = 72;
 /// The same offset for a hole, a flange and a fast pattern.
-const PROFILE_AFTER_NAME_SHORT: usize = 68;
+pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = 68;
 
 /// Millimetres per metre.
 const MM_PER_M: f64 = 1000.0;
@@ -76,7 +84,7 @@ fn profile_offset(function: &str) -> Option<usize> {
     }
 }
 
-fn sketch_id(profile: u32) -> SketchId {
+pub(crate) fn sketch_id(profile: u32) -> SketchId {
     SketchId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
         profile,
@@ -146,6 +154,10 @@ fn circle(bytes: &[u8]) -> Option<PlanarCurve> {
     })
 }
 
+fn hole_position(bytes: &[u8]) -> Option<PlanarCurve> {
+    Some(PlanarCurve::Point(point(bytes, hole_2d::X)?))
+}
+
 fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Arc {
         center: point(bytes, arc_2d::CENTER_X)?,
@@ -179,6 +191,7 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
         LINE_CLASS => line(object.bytes),
         CIRCLE_CLASS => circle(object.bytes),
         ARC_CLASS => arc(object.bytes),
+        HOLE_2D_CLASS => hole_position(object.bytes),
         KEYPOINT_CLASS => return Member::Keypoint,
         _ => return Member::Other,
     };
@@ -255,6 +268,43 @@ fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
         ids.push(View::u32_le_at(bytes, at)?);
     }
     Some(ids)
+}
+
+/// The member identifiers of profile `id`, in stored order. `None` where the
+/// profile or its member list does not read.
+pub(crate) fn profile_members(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> Option<Vec<u32>> {
+    let object = cluster.object(id)?;
+    if !matches!(
+        types.class_name(object.form, object.flags),
+        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
+    ) {
+        return None;
+    }
+    let members_id = View::u32_le_at(object.bytes, profile::PROFILE_2D)?;
+    let list = cluster
+        .object(members_id)
+        .filter(|list| types.class_name(list.form, list.flags) == Some(PROFILE_2D_CLASS))?;
+    member_ids(&list)
+}
+
+/// The frame of profile `id`, which is a profile or a pattern profile.
+pub(crate) fn profile_frame(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+) -> Option<FrameValue> {
+    let object = cluster.object(id)?;
+    if !matches!(
+        types.class_name(object.form, object.flags),
+        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
+    ) {
+        return None;
+    }
+    frame(object.bytes)
 }
 
 /// The profile identifier a feature object stores. `None` where the object's
@@ -378,6 +428,66 @@ pub(crate) fn project(
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
     Ok(())
+}
+
+/// Name the sketches of each feature that no reader typed. A design sketch
+/// is owned by a feature that holds or names it, so a feature that stays
+/// `Unresolved` or `Native` states its sketches as whole-sketch selections in
+/// the native options `profile`, `profile_2`, and so on, and its function as
+/// the native kind. A native feature that already names its sketch is left.
+pub(crate) fn name_untyped_profiles(listed: &[Listed], ir: &mut CadIr) {
+    let design = &mut ir.design;
+    for entry in listed {
+        let Kind::Function(Some(function)) = &entry.kind else {
+            continue;
+        };
+        let id = feature_id(entry.object);
+        let sketches: Vec<SketchId> = design
+            .sketches
+            .iter()
+            .filter(|sketch| sketch.owner == id)
+            .map(|sketch| sketch.id.clone())
+            .collect();
+        if sketches.is_empty() {
+            continue;
+        }
+        let Some(feature) = design.features.iter_mut().find(|f| f.id == id) else {
+            continue;
+        };
+        let mut options = match &feature.definition.operation {
+            FeatureOperation::Unresolved { .. } => NativeOptions::new(),
+            FeatureOperation::Native { native_options, .. }
+                if !native_options
+                    .keys()
+                    .any(|key| key.as_str().ends_with(":profile")) =>
+            {
+                native_options.clone()
+            }
+            _ => continue,
+        };
+        for (index, sketch) in sketches.iter().enumerate() {
+            let name = if index == 0 {
+                "profile".to_owned()
+            } else {
+                format!("profile_{}", index + 1)
+            };
+            let (Some(key), Ok(selection)) = (
+                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), &name),
+                profile_selection(sketch),
+            ) else {
+                continue;
+            };
+            options.insert(key, NativeOption::OrderedSelection(selection));
+        }
+        let Some(kind) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), function) else {
+            continue;
+        };
+        feature.definition.operation = FeatureOperation::Native {
+            kind,
+            native_options: options,
+            source_settings: NativeOptions::new(),
+        };
+    }
 }
 
 #[cfg(test)]

@@ -26,6 +26,19 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    FeaturePatternSenseUnread,
+    AssemblyOccurrenceUnread,
+    AssemblyReferenceUnread,
+    AssemblyVisibilityUnread,
+    AssemblyRelationUnread,
+    AssemblyRatioUnread,
+    AssemblyRelationNotTyped,
+    AssemblyGroundDisagrees,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -98,6 +111,39 @@ impl SolidEdgeLossCode {
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeaturePatternSenseUnread => {
+                ("feature.pattern-sense-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::AssemblyOccurrenceUnread => {
+                ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyReferenceUnread => {
+                ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyVisibilityUnread => (
+                "assembly.visibility-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyRelationUnread => {
+                ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyRatioUnread => (
+                "assembly.ratio-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyRelationNotTyped => {
+                ("assembly.relation-not-typed", LossTaxonomy::RecordNotTyped)
+            }
+            Self::AssemblyGroundDisagrees => {
+                ("assembly.ground-disagrees", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
