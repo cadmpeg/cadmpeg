@@ -526,9 +526,12 @@ impl Reader<'_, '_> {
             end
         };
         let (names, solves) = (self.names, self.solves);
+        let projections = std::sync::Arc::new(
+            cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections::default(),
+        );
         let read =
             |ctx: &DecodeContext<'_>, transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
-                read_state(ctx, names, solves, site, transmit, mark, prefix)
+                projections.scope(|| read_state(ctx, names, solves, site, transmit, mark, prefix))
             };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)

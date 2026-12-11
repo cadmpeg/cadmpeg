@@ -4486,6 +4486,12 @@ reciprocal unique join have no owner. They remain section definitions and
 retain their complete bounded body. Replay order does not define feature
 identity.
 
+A section definition, labelled or replayed, that the joins above leave without
+an owner and whose placement record states a sketch-plane identifier is owned
+by the feature whose `dtm_id_tab` datum table lists that identifier. When no
+feature's table lists it, or the tables of more than one feature list it, the
+definition keeps no owner.
+
 An unowned instantiated saved section joins the unique unclaimed feature whose
 nonempty class-200 source-entity identifier set exactly equals the section's
 uniquely keyed `ent_tab.ext_id` set, provided that feature selects exactly one
@@ -5234,10 +5240,11 @@ complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
 section-location frame is absent or incomplete. A zero-length local
-z axis does not define a plane. Perpendicular nonzero local-x and local-z axes
-also define the section's in-plane reference equation through the stored
-origin. This complete local frame supplies section orientation when the
-section's referenced plane entities do not reduce to one orientation plane.
+z axis does not define a plane. Three stored right-handed orthonormal axes and
+a finite origin define the complete section-to-model frame. This frame takes
+precedence over plane-reference reconstruction and already includes placement
+flips. A rank-two local system supplies an in-plane reference equation through
+its origin when its local-x and local-z axes are nonzero and perpendicular.
 
 A class-923 feature with exactly one owned plane row defines that datum plane
 when the row's neutral carrier has a resolved model-space origin, normal, and
@@ -5997,6 +6004,19 @@ A positional reference-plane selection requires exactly one complete
 surface-reference row with the selected `plane_id`. Rows from another
 model-item namespace do not participate in that selection. A duplicate or
 missing eligible row leaves the reference-derived section placement unresolved.
+
+An owner-less positional section definition can instead begin its placement
+record `07 NONAME 00`; the flip, null prefix, sketch-plane, plane-flip, and
+reference-row fields that follow have the layout above. Such a definition
+stores its section-location frame without the `local_sys` label: an `f7` class
+reference, the compact rotation body of the labelled field, and `e1 e3 e1 e3`.
+The frame is read only when exactly one class reference followed by a body that
+decodes completely as a compact rotation with an origin lies between the
+`NONAME` header and the close, and it is read as the labelled section-location
+frame. A bounded positional definition beginning `e3 S2D<digits> 00` also admits
+this unique complete frame when the placement header is absent. The search
+then starts at the definition boundary. A labelled section-location frame
+supplies the section location in preference to the unlabelled form.
 
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional

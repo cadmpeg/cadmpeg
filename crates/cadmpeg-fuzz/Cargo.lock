@@ -290,6 +290,8 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "encoding_rs",
+ "hashbrown",
+ "itoa",
  "serde",
  "serde_json",
  "thiserror",
