@@ -247,6 +247,7 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
             pitch: NonZeroLength::new(-2.5).unwrap(),
             start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
             clockwise: true,
+            taper: None,
         },
     );
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -275,6 +276,80 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         .iter()
         .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
     assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
+}
+
+#[test]
+fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
+    use cadmpeg_ir::design::ops::swept::HelixTaper;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    for taper in [Some(0.25), Some(-0.25), None] {
+        let dimension = if taper.is_some() {
+            r#"<Dimension Name="D6">14.3239deg</Dimension>"#
+        } else {
+            ""
+        };
+        let ir = part_with_history(
+            format!(
+                r#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension>{dimension}<Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#
+            )
+            .as_bytes(),
+            &[("moHelix_c", "Coil", 9)],
+        );
+        let native = crate::test_support::native::load_under(
+            ir.native.namespace("sldprt").unwrap(),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            ir.tolerances.linear,
+        )
+        .unwrap();
+        let record = native.feature_histories[0]
+            .features
+            .iter()
+            .find(|feature| feature.name == "Coil")
+            .unwrap();
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.helix_fits.insert(
+            record.id.clone(),
+            crate::resolved_features::helix::Fit {
+                origin: Point3::new(1.0, 2.0, 3.0),
+                axis: Vector3::new(0.0, 0.0, 1.0),
+                first: Point3::new(5.0, 2.0, 3.0),
+                radius: PositiveLength::new(4.0).unwrap(),
+                pitch: NonZeroLength::new(2.0).unwrap(),
+                start_angle: Angle::new(0.0).unwrap(),
+                clockwise: false,
+                taper: taper.map(|value| Angle::new(value).unwrap()),
+            },
+        );
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Coil");
+        let Operation::Curve(curve) = &feature.definition.operation else {
+            panic!("curve")
+        };
+        let CurveDefinition::Helix(helix) = &curve.definition else {
+            panic!("helix")
+        };
+        let HelixShape::Helix { taper: stated, .. } = &helix.shape else {
+            panic!("helix shape")
+        };
+        let inferred = typed
+            .inferred
+            .iter()
+            .any(|(id, path)| id == &feature.id && path.ends_with("shape.value.taper"));
+        match taper {
+            Some(value) if value > 0.0 => assert!(
+                matches!(stated, Some(HelixTaper::Angle(Dimension::Parameter(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
+                "{stated:?}"
+            ),
+            Some(_) => assert!(
+                matches!(stated, Some(HelixTaper::Angle(Dimension::Negated(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
+                "{stated:?}"
+            ),
+            None => assert!(stated.is_none()),
+        }
+        assert_eq!(inferred, taper.is_some());
+    }
 }
 
 #[test]
