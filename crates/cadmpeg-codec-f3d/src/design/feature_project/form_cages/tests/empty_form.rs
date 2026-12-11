@@ -6,6 +6,7 @@ const SURFACE_TYPE: &str = "22709494-9149-4A70-A829-7D748A7B5DB1";
 const SELECTION_TYPE: &str = "E079B079-016A-43C2-ACC7-9627B32A8960";
 const CONTAINER_TYPE: &str = "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA";
 const SCENE_TYPE: &str = "702b9cd2-537c-429e-8cc4-22beeeb98c37";
+const RESULT_OWNER_TYPE: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const THIRD_CAGE_UUID: &str = "33333333-3333-4333-8333-333333333333";
 
 /// Form 220 with tracking group 226 beside Form 201, whose body records 300
@@ -24,6 +25,7 @@ struct EmptyForm {
     surfaces: Vec<u32>,
     extra_types: Vec<(&'static str, u32, Vec<u32>)>,
     second_body: Option<Vec<u8>>,
+    first_serializer: Option<Vec<u8>>,
 }
 
 impl Default for EmptyForm {
@@ -42,6 +44,7 @@ impl Default for EmptyForm {
             surfaces: vec![296, 496],
             extra_types: Vec::new(),
             second_body: None,
+            first_serializer: None,
         }
     }
 }
@@ -50,7 +53,9 @@ impl EmptyForm {
     fn read(&self) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
         let mut frames = vec![
             form_selection_group_frame(207, 201, 1),
-            form_serializer_frame(299, 296, FIRST_CAGE_UUID),
+            self.first_serializer
+                .clone()
+                .unwrap_or_else(|| form_serializer_frame(299, 296, FIRST_CAGE_UUID)),
             form_body_frame(300, 7, [201, 22, 296, 301], None),
             form_serializer_frame(499, 496, SECOND_CAGE_UUID),
             self.second_body
@@ -146,6 +151,22 @@ fn inline_surface_body_frame(guid: &str) -> Vec<u8> {
     frame
 }
 
+/// A Form serializer frame of class tag `315`, which the untyped serializer
+/// scan reads.
+fn class_315_serializer_frame(serializer: u32, surface: u32, uuid: &str) -> Vec<u8> {
+    let mut frame = form_serializer_frame(serializer, surface, uuid);
+    frame[4..7].copy_from_slice(b"315");
+    frame
+}
+
+/// A serializer frame of class tag `315` for unregistered record 600 whose
+/// surface reference is null, closed by a frame of record 598.
+fn unregistered_unbound_serializer_frame() -> Vec<u8> {
+    let mut frame = null_surface_serializer_frame(600, THIRD_CAGE_UUID);
+    frame[4..7].copy_from_slice(b"315");
+    frame
+}
+
 fn assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
     losses
         .iter()
@@ -158,7 +179,7 @@ fn assumed(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
 /// A Form that no body record names, whose one tracking selection names it
 /// and declares zero members, beside a Form that owns every archive cage,
 /// owns no cage and charges `feature.form-empty-membership-assumed`
-/// (f3d.md §1.1.1).
+/// (DR-325 Note).
 #[test]
 fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
     let (construction, losses) = EmptyForm::default().read();
@@ -171,6 +192,20 @@ fn a_form_that_no_body_names_and_that_tracks_nothing_owns_no_cage() {
             certainty: FormKnownOrder::Assumed,
         } if members.is_empty()
     ));
+    assert_eq!(assumed(&losses), 1);
+}
+
+/// A Form scope that also references its registered result owner keeps the
+/// empty-Form reading (DR-325 Note).
+#[test]
+fn a_form_that_also_references_its_result_owner_owns_no_cage() {
+    let (construction, losses) = EmptyForm {
+        references: vec![230, 226],
+        extra_types: vec![(RESULT_OWNER_TYPE, 3, vec![230])],
+        ..EmptyForm::default()
+    }
+    .read();
+    assert!(construction.membership_is_complete());
     assert_eq!(assumed(&losses), 1);
 }
 
@@ -202,9 +237,9 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             },
         ),
         (
-            "no Form selection group",
+            "a referenced record that is not a Form selection group",
             EmptyForm {
-                references: vec![224],
+                references: vec![226, 22],
                 ..base()
             },
         ),
@@ -313,7 +348,40 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
         (
             "an unregistered serializer record",
             EmptyForm {
+                first_serializer: Some(class_315_serializer_frame(299, 296, FIRST_CAGE_UUID)),
                 serializers: vec![499],
+                ..base()
+            },
+        ),
+        (
+            "a serializer record with no frame",
+            EmptyForm {
+                serializers: vec![299, 499, 599],
+                ..base()
+            },
+        ),
+        (
+            "a serializer record whose frame is not well formed",
+            EmptyForm {
+                extra: vec![
+                    {
+                        let mut frame = form_serializer_frame(599, 496, THIRD_CAGE_UUID);
+                        frame[11] = 1;
+                        frame
+                    },
+                    indexed_frame(b"258", 598, 15),
+                ],
+                serializers: vec![299, 499, 599],
+                ..base()
+            },
+        ),
+        (
+            "a serializer record with two frames",
+            EmptyForm {
+                extra: vec![
+                    form_serializer_frame(299, 296, FIRST_CAGE_UUID),
+                    indexed_frame(b"258", 598, 15),
+                ],
                 ..base()
             },
         ),
@@ -335,6 +403,32 @@ fn a_form_that_fails_any_empty_form_condition_keeps_an_open_membership() {
             "a scope with no Form selection group",
             EmptyForm {
                 references: Vec::new(),
+                ..base()
+            },
+        ),
+        (
+            "a scope that references only its result owner",
+            EmptyForm {
+                references: vec![230],
+                extra_types: vec![(RESULT_OWNER_TYPE, 3, vec![230])],
+                ..base()
+            },
+        ),
+        (
+            "a referenced result owner registered under two types",
+            EmptyForm {
+                references: vec![230, 226],
+                extra_types: vec![
+                    (RESULT_OWNER_TYPE, 3, vec![230]),
+                    (CONTAINER_TYPE, 4, vec![230]),
+                ],
+                ..base()
+            },
+        ),
+        (
+            "an unregistered serializer frame that names no surface",
+            EmptyForm {
+                extra: vec![unregistered_unbound_serializer_frame()],
                 ..base()
             },
         ),

@@ -2996,6 +2996,7 @@ fn body_membership(
         let foreign_cages = if ordinary.is_none()
             && closed
             && facts.observations.is_empty()
+            && serializers_have_one_frame(types, serializers)
             && declares_no_tracking_member(ctx, source, types)?
         {
             cage_entries_of_other_owners(scan, types, serializers, &foreign_surfaces)
@@ -3040,10 +3041,10 @@ fn body_membership(
     })
 }
 
-/// Whether each record that the scope references has a registration, the
-/// scope has a Form selection group, and each of its Form selection groups is
-/// a version-0 tracking group whose owner names the scope with a matching type
-/// and whose framed member run declares zero members.
+/// Whether the scope references one or more version-0 Form selection groups,
+/// each other referenced record is a registered Form result owner, and each
+/// group has an owner reference that names the scope with no contradicting
+/// inline type and a framed member run that declares zero members.
 fn declares_no_tracking_member(
     ctx: &DecodeContext<'_>,
     source: FormSource<'_>,
@@ -3052,11 +3053,11 @@ fn declares_no_tracking_member(
     let scope = u64::from(source.scope.record_index);
     let mut tracked = false;
     for &group in source.scope.reference_members().values() {
-        if !types.registered.contains_key(&u64::from(group)) {
-            return Ok(false);
-        }
         let Some(&version) = types.selection_groups.get(&group) else {
-            continue;
+            if types.is_registered_as(u64::from(group), FORM_RESULT_OWNER_TYPE_GUID) {
+                continue;
+            }
+            return Ok(false);
         };
         if version != 0
             || !types.reference_matches(
@@ -3083,6 +3084,20 @@ fn declares_no_tracking_member(
         tracked = true;
     }
     Ok(tracked)
+}
+
+/// Whether each registered Form serializer record has one well-formed frame
+/// that names a local record.
+fn serializers_have_one_frame(types: &FormRecordTypes, serializers: &FormCageSerializers) -> bool {
+    types.serializers.iter().all(|record| {
+        serializers
+            .entries
+            .values()
+            .flatten()
+            .filter(|serializer| serializer.record == *record)
+            .count()
+            == 1
+    })
 }
 
 /// The cage entries of the Design asset folder, when the container has one
@@ -3232,6 +3247,7 @@ const FORM_BODY_TYPE_VERSIONS: [u32; 3] = [9, 10, 11];
 const FORM_SERIALIZER_TYPE_GUID: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06571";
 const FORM_SURFACE_TYPE_GUID: &str = "22709494-9149-4A70-A829-7D748A7B5DB1";
 const FORM_SELECTION_GROUP_TYPE_GUID: &str = "E079B079-016A-43C2-ACC7-9627B32A8960";
+const FORM_RESULT_OWNER_TYPE_GUID: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const FORM_BODY_REFERENCE_COUNT: usize = 4;
 
 #[derive(Default)]
@@ -3321,6 +3337,11 @@ impl FormRecordTypes {
         types.serializers.dedup();
         types
     }
+    fn is_registered_as(&self, target: u64, guid: &str) -> bool {
+        matches!(self.registered.get(&target), Some(Some(_)))
+            && self.reference_matches(target, Some(guid), None)
+    }
+
     fn reference_matches(&self, target: u64, expected: Option<&str>, inline: Option<&str>) -> bool {
         match self.registered.get(&target) {
             Some(None) => false,
