@@ -26,6 +26,14 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSuppressionUnread,
     SketchUnread,
     SketchRelationsUnread,
+    FeatureExtentUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    AssemblyOccurrenceUnread,
+    AssemblyReferenceUnread,
+    AssemblyVisibilityUnread,
     PartitionIncomplete,
     PrimaryStateAssumed,
     SurfaceUnsupported,
@@ -55,6 +63,9 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
+    ScaleBodyUnread,
+    ScaleOriginUnread,
+    ScaleFactorInvalid,
 }
 }
 
@@ -97,6 +108,23 @@ impl SolidEdgeLossCode {
             Self::FeatureSuppressionUnread => (
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::AssemblyOccurrenceUnread => {
+                ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyReferenceUnread => {
+                ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyVisibilityUnread => (
+                "assembly.visibility-unread",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
@@ -197,6 +225,13 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
+            Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
+            Self::ScaleOriginUnread => {
+                ("feature.scale-origin-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::ScaleFactorInvalid => {
+                ("feature.scale-factor-invalid", LossTaxonomy::RecordNotTyped)
+            }
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };
         LossNote::new(

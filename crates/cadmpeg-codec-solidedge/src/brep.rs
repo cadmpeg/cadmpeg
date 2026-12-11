@@ -158,6 +158,21 @@ fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
         .collect()
 }
 
+/// Body role identifiers mapped to their partition-scoped IR identities.
+pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .filter_map(|node| {
+            Some((
+                body_identifier(&nodes, node.index())?,
+                body_id(stream, node.index()),
+            ))
+        })
+        .collect()
+}
+
 /// The role number that an attribute of the role definition on `body` states.
 fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)
@@ -167,7 +182,7 @@ fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
 }
 
 /// The body identifier: the first value of the `REAL_VALUES` node of the role
-/// attribute on `body` (`docs/formats/solidedge.md` §8.1).
+/// attribute on `body` (`docs/formats/solidedge.md` §12.1).
 fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)
         .into_iter()
@@ -539,7 +554,7 @@ struct FaceRead {
 
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its display state
-/// (§8.2); a body whose identifier it does not name has no stated display
+/// (§12.2); a body whose identifier it does not name has no stated display
 /// state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
