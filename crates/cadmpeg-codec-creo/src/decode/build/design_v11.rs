@@ -125,7 +125,7 @@ pub(super) fn project(
     for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
         losses.push(
             crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
-                "The only dimension row of each chamfer is read as its setback on both faces: {}",
+                "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished: {}",
                 ids.join(", ")
             )),
         );

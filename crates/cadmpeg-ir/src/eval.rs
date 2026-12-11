@@ -76,7 +76,7 @@ mod sweep_law;
 #[cfg(test)]
 mod test_support;
 use admission::EvaluationRefusal;
-use analytic_partials::analytic_surface_second_partials;
+use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use near_point::{
@@ -1369,7 +1369,17 @@ pub fn nurbs_surface_parameter_within_nonnegative_tolerance_with_budget(
 
 /// `base + Σ factorᵢ · directionᵢ` in model space.
 fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
-    let coordinate = |base: f64, component: fn(&Vector3) -> f64| match crate::math::sum::product_sum(
+    let [x, y, z] = plain_offset(base, terms);
+    Point3::new(
+        x.unwrap_or_else(|| summed_offset(base.x, terms, |v| v.x)),
+        y.unwrap_or_else(|| summed_offset(base.y, terms, |v| v.y)),
+        z.unwrap_or_else(|| summed_offset(base.z, terms, |v| v.z)),
+    )
+}
+
+/// One coordinate of [`offset`] through `product_sum`.
+fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) -> f64) -> f64 {
+    match crate::math::sum::product_sum(
         std::iter::once(Some([1.0, base])).chain(
             terms
                 .iter()
@@ -1381,12 +1391,43 @@ fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
         }
         crate::math::sum::ProductSum::Zero => 0.0,
         crate::math::sum::ProductSum::Undefined => f64::NAN,
+    }
+}
+
+/// Each coordinate of [`offset`] where the f64 pass of `product_sum` settles
+/// it, by the same products, partial sums and range tests; none where that
+/// pass replays the coordinate or a factor is not finite. A settled sum is
+/// the value its scaled form states, and an exact zero is positive.
+fn plain_offset(base: Point3, terms: &[(f64, Vector3)]) -> [Option<f64>; 3] {
+    let mut sum = [0.0_f64; 3];
+    let mut largest = [0.0_f64; 3];
+    let mut settled = [true; 3];
+    let mut add = |factor: f64, components: [f64; 3]| {
+        for axis in 0..3 {
+            let component = components[axis];
+            if !factor.is_finite() || !component.is_finite() {
+                settled[axis] = false;
+                continue;
+            }
+            if factor == 0.0 || component == 0.0 {
+                continue;
+            }
+            let product = factor * component;
+            settled[axis] &= factor.is_normal() && product.is_normal();
+            sum[axis] += product;
+            largest[axis] = largest[axis].max(product.abs());
+            settled[axis] &= sum[axis].is_finite();
+        }
     };
-    Point3::new(
-        coordinate(base.x, |v| v.x),
-        coordinate(base.y, |v| v.y),
-        coordinate(base.z, |v| v.z),
-    )
+    add(1.0, [base.x, base.y, base.z]);
+    for (factor, vector) in terms {
+        add(*factor, [vector.x, vector.y, vector.z]);
+    }
+    std::array::from_fn(|axis| {
+        let (sum, largest) = (sum[axis], largest[axis]);
+        let cancelled = largest != 0.0 && sum.abs() / largest < f64::EPSILON;
+        (settled[axis] && !cancelled).then_some(if sum == 0.0 { 0.0 } else { sum })
+    })
 }
 
 /// Evaluate a NURBS curve with a caller-owned basis buffer of `degree + 1`
@@ -3287,6 +3328,15 @@ impl SurfaceJet {
     }
 }
 
+/// The highest partial order a carrier walk evaluates. A walk of the first
+/// order leaves the second partials of a support no offset reads unevaluated,
+/// and they read as having no value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PartialOrder {
+    First,
+    Second,
+}
+
 /// A surface's finite point with its first partials, which state their own
 /// outcome.
 #[derive(Clone, Copy)]
@@ -3296,6 +3346,16 @@ struct SurfaceFirstOrder {
 }
 
 impl SurfaceFirstOrder {
+    /// The jet of a first-order evaluation, whose second partials were not
+    /// evaluated and read as having no value.
+    fn without_second(self) -> SurfaceJet {
+        SurfaceJet {
+            point: self.point,
+            first: self.first,
+            second: Err(EvaluationFailure::NoValue),
+        }
+    }
+
     /// The point and first partials, or the first partials' failure carrying
     /// the finite point.
     fn partials(
@@ -6451,7 +6511,7 @@ fn surface_first_order_solved(
             })
         }
         _ => {
-            let partials = analytic_surface_second_partials(geometry, u, v)
+            let partials = analytic_surface_partials(geometry, u, v, PartialOrder::First)
                 .ok_or(EvaluationFailure::NoValue)?;
             Ok(SurfaceFirstOrder {
                 point: admit_point(partials.point)?,
@@ -8268,8 +8328,10 @@ fn model_surface_first_order_by_id(
         }
         _ => None,
     };
-    let cached =
-        || model_surface_jet_by_id(admission, index, surface, u, v).map(SurfaceJet::first_order);
+    let cached = || {
+        model_surface_jet_by_id(admission, index, surface, u, v, PartialOrder::First)
+            .map(SurfaceJet::first_order)
+    };
     let complete = |order: &Result<SurfaceFirstOrder, EvaluationFailure<Point3>>| match order {
         Ok(order) => match &order.first {
             Ok(_) => Ok(true),
@@ -8314,13 +8376,13 @@ fn model_surface_second_partials_by_id(
     v: f64,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     admission.within_model(|admission| {
-        model_surface_jet_by_id(admission, index, surface, u, v)
+        model_surface_jet_by_id(admission, index, surface, u, v, PartialOrder::Second)
             .and_then(SurfaceJet::second_partials)
     })
 }
 
-/// The point with the first and second partials of an arena surface through
-/// its carrier walk, each order with its own outcome, or why the point has
+/// The point with the partials of an arena surface through its carrier walk
+/// up to `order`, each order with its own outcome, or why the point has
 /// none. An offset's point reads its support's first partials and its first
 /// partials read the support's second.
 fn model_surface_jet_by_id(
@@ -8329,8 +8391,9 @@ fn model_surface_jet_by_id(
     surface: &crate::ids::SurfaceId,
     u: f64,
     v: f64,
+    order: PartialOrder,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    let mapping = model_surface_mapping(admission, index, surface, u, v)?;
+    let mapping = model_surface_mapping(admission, index, surface, u, v, order)?;
     let jet = if mapping.offset_distance == 0.0 {
         mapping.base
     } else {
@@ -8372,13 +8435,15 @@ struct SurfaceMapping {
 }
 
 /// The carrier walk of an arena surface to its direct support at `(u, v)`,
-/// or why its point has none.
+/// with the support's partials up to `order` and one order more below an
+/// offset, or why its point has none.
 fn model_surface_mapping(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
     surface: &crate::ids::SurfaceId,
     u: f64,
     v: f64,
+    order: PartialOrder,
 ) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
     let depth_guard =
         ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
@@ -8443,10 +8508,10 @@ fn model_surface_mapping(
             model_sum_surface_jet(admission, index, definition_payload, u, v).map(direct)
         }
         Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) => {
-            model_surface_mapping(admission, index, support, u, v)
+            model_surface_mapping(admission, index, support, u, v, order)
         }
         Some(ProceduralSurfaceDefinition::Replica { source, transform }) => {
-            model_surface_mapping(admission, index, source, u, v).and_then(|source| {
+            model_surface_mapping(admission, index, source, u, v, order).and_then(|source| {
                 let base = if source.offset_distance == 0.0 {
                     source.base
                 } else {
@@ -8470,8 +8535,9 @@ fn model_surface_mapping(
             subset_support_parameters_with_derivatives(u, v, parameter_ranges, *u_sense, *v_sense)
                 .ok_or(no_value)
                 .and_then(|(support_u, support_v, u_derivative, v_derivative)| {
-                    let support =
-                        model_surface_mapping(admission, index, support, support_u, support_v)?;
+                    let support = model_surface_mapping(
+                        admission, index, support, support_u, support_v, order,
+                    )?;
                     let [u_reversed, v_reversed] = support.reversed;
                     Ok(SurfaceMapping {
                         base: support.base,
@@ -8484,25 +8550,38 @@ fn model_surface_mapping(
                     })
                 })
         }
-        Some(ProceduralSurfaceDefinition::ParallelOffset(payload)) => {
-            model_surface_mapping(admission, index, payload.support(), u, v).map(|support| {
-                SurfaceMapping {
-                    offset_distance: support.offset_distance
-                        + payload.distance().get() * support.orientation,
-                    ..support
-                }
-            })
+        Some(ProceduralSurfaceDefinition::ParallelOffset(payload)) => model_surface_mapping(
+            admission,
+            index,
+            payload.support(),
+            u,
+            v,
+            PartialOrder::Second,
+        )
+        .map(|support| SurfaceMapping {
+            offset_distance: support.offset_distance
+                + payload.distance().get() * support.orientation,
+            ..support
+        }),
+        Some(ProceduralSurfaceDefinition::Offset(payload)) => model_surface_mapping(
+            admission,
+            index,
+            payload.support(),
+            u,
+            v,
+            PartialOrder::Second,
+        )
+        .map(|support| SurfaceMapping {
+            offset_distance: support.offset_distance
+                + payload.distance().get() * support.orientation,
+            ..support
+        }),
+        _ => match order {
+            PartialOrder::First => surface_first_order(admission, &carrier.geometry, u, v)
+                .map(SurfaceFirstOrder::without_second),
+            PartialOrder::Second => surface_jet(admission, &carrier.geometry, u, v),
         }
-        Some(ProceduralSurfaceDefinition::Offset(payload)) => {
-            model_surface_mapping(admission, index, payload.support(), u, v).map(|support| {
-                SurfaceMapping {
-                    offset_distance: support.offset_distance
-                        + payload.distance().get() * support.orientation,
-                    ..support
-                }
-            })
-        }
-        _ => surface_jet(admission, &carrier.geometry, u, v).map(direct),
+        .map(direct),
     }
 }
 

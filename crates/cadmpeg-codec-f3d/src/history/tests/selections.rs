@@ -272,6 +272,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             offset: 0,
         }],
         face_selection: Some(face_selection),
+        plane_selection: None,
         locations: Vec::new(),
     };
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(

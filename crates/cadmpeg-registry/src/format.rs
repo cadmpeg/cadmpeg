@@ -39,6 +39,9 @@ pub enum Format {
     /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
     #[cfg(feature = "solidcraft")]
     Solidcraft,
+    /// Parasolid transmit file `.x_b`.
+    #[cfg(feature = "xt")]
+    Xt,
 }
 
 impl Format {
@@ -68,6 +71,8 @@ impl Format {
             Self::Usd,
             #[cfg(feature = "solidcraft")]
             Self::Solidcraft,
+            #[cfg(feature = "xt")]
+            Self::Xt,
         ]
         .into_iter()
     }
