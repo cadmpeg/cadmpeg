@@ -373,6 +373,15 @@ fn serialize_features(
             if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
                 return super::body_ops::remove(&mut lowered.lineage, delete, item.id, item.feature.name.as_deref().unwrap_or("Remove"), item.suppressed);
             }
+            if let FeatureOperation::Pattern(pattern) = &item.feature.definition.operation {
+                if !item.suppressed && index + 1 < lowered.features.len() {
+                    return Err(refuse("SolidCraft pattern result body lineage is unavailable for downstream features"));
+                }
+                return super::body_ops::pattern(&lowered.lineage, pattern, item.id, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
+            }
+            if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
+                return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
+            }
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
@@ -564,12 +573,7 @@ fn document(ir: &CadIr, encoding: Encoding) -> Result<GeneratedDocument, CodecEr
         .parameters
         .iter()
         .map(|parameter| {
-            let mut record =
-                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
-            if let Some(unit) = parameter.unit {
-                record["unit"] = Value::String(unit.to_owned());
-            }
-            record
+            json!({"name": parameter.name, "expr": parameter.expression, "unit": parameter.unit.unwrap_or(""), "model": false})
         })
         .collect();
     if lowered.features.is_empty() {

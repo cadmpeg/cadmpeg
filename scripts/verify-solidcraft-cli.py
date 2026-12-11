@@ -331,6 +331,21 @@ def verify_scenario_c(cli: Path, folder: Path) -> list[str]:
     return failures
 
 
+def verify_pattern_and_mirror(cli: Path, folder: Path) -> list[str]:
+    failures = []
+    for label, count, edit in (("cold", 2, None), ("edited", 3, "n=3")):
+        saved = folder / f"pattern-{label}-saved.sc"
+        result = evaluate(cli, folder / "pattern.sc", folder / f"pattern-{label}.json", save=saved, edit=edit)
+        failures += check_report(result, f"pattern {label}")
+        bodies = result.get("bodies", [])
+        total = sum(body.get("volume_mm3", 0) for body in bodies)
+        if len(bodies) != count or not math.isclose(total, count * 500, rel_tol=1e-9, abs_tol=1e-6):
+            failures.append(f"pattern {label}: expected {count} bodies and volume {count * 500}, got {bodies}")
+        failures += cold_reopen(cli, saved, folder, f"pattern-{label}", result, exact=True)
+        print(f"pattern {label}: {len(bodies)} bodies, volume {total:g} mm3")
+    return failures
+
+
 def verify_revolve(cli: Path, folder: Path) -> list[str]:
     failures = []
     for label, factor, edit in (("cold", 0.5, None), ("edited", 1.0, "a=360 deg")):
@@ -475,6 +490,7 @@ def main() -> int:
                 + verify_scenario_c(cli, folder)
                 + verify_chamfer(cli, folder)
                 + verify_revolve(cli, folder)
+                + verify_pattern_and_mirror(cli, folder)
                 + verify_public_f3d_vertical_slice(cli, args.cadmpeg, folder)
                 + verify_step_blob_import(cli, args.cadmpeg, folder)
                 + verify_dependency_cut_live_downstream(cli, folder)

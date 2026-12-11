@@ -2,6 +2,132 @@
 
 use super::*;
 
+pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::body::PatternSeeds;
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+    let source = json!({"format":"solidcraft/87", "name":"Operations", "units":"mm",
+        "params":[{"name":"n","expr":"2","model":false}],
+        "features":[{"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"10 mm","width":"10 mm","height":"5 mm","operation":"new_body"}, operation]});
+    let decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let selection = Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(vec![Picked {
+                target: PickTarget::FeatureResult(ir.design.features[0].id.clone()),
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            }])
+            .unwrap(),
+        ),
+        native: None,
+    };
+    match &mut ir.design.features[1].definition.operation {
+        FeatureOperation::Pattern(pattern) => {
+            let PatternSeeds::Bodies { bodies, .. } = &mut pattern.seeds else {
+                panic!()
+            };
+            *bodies = selection;
+        }
+        FeatureOperation::TransformBodies(transform) => transform.bodies = selection,
+        _ => panic!("operation was not decoded"),
+    }
+    ir
+}
+
+pub(super) fn rectangular_pattern_ir() -> CadIr {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
+    let mut ir = body_operation_ir(
+        &json!({"id":2,"name":"Pattern","type":"pattern","features":[],"bodies":["Body1"],"pattern":{"type":"rectangular","dir1":[1,0,0],"count1":"2","spacing1":"20 mm"}}),
+    );
+    let FeatureOperation::Pattern(pattern) = &mut ir.design.features[1].definition.operation else {
+        panic!()
+    };
+    let PatternLayout::Linear(layout) = &mut pattern.layout else {
+        panic!()
+    };
+    let Spacing::Pitch { count, .. } = &mut layout.first.run.spacing else {
+        panic!()
+    };
+    *count = Some(Dimension::Parameter(ir.design.parameters[0].id.clone()));
+    ir
+}
+
+#[test]
+fn generated_body_operations() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let cases = [
+        (
+            rectangular_pattern_ir(),
+            json!({"type":"rectangular","dir1":[1.0,0.0,0.0],"count1":"n","spacing1":"20 mm"}),
+        ),
+        (
+            body_operation_ir(
+                &json!({"id":2,"name":"Pattern","type":"pattern","features":[],"bodies":["Body1"],"pattern":{"type":"circular","origin":[0,0,0],"axis":[0,0,1],"count":"4","angle":"360 deg"}}),
+            ),
+            json!("circular"),
+        ),
+        (
+            body_operation_ir(
+                &json!({"id":2,"name":"Mirror","type":"mirror","features":[],"bodies":["Body1"],"plane":{"type":"origin","name":"YZ"}}),
+            ),
+            json!("mirror"),
+        ),
+        (
+            body_operation_ir(
+                &json!({"id":2,"name":"Scale","type":"scale","bodies":["Body1"],"origin":[0,0,0],"factor":"2"}),
+            ),
+            json!("scale"),
+        ),
+    ];
+    for (index, (ir, expected)) in cases.into_iter().enumerate() {
+        let plan = SolidcraftCodec
+            .plan(
+                EncodeInput::new(&ir, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let document: serde_json::Value =
+            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let feature = &document["features"][1];
+        if index == 0 {
+            assert_eq!(feature["pattern"], expected);
+        } else if index == 1 {
+            assert_eq!(feature["pattern"]["type"], expected);
+            assert_eq!(feature["pattern"]["angle"], "360 deg");
+            assert_eq!(feature["pattern"]["count"], "4");
+        } else {
+            assert_eq!(feature["type"], expected);
+            if index == 2 {
+                assert_eq!(feature["plane"]["type"], "custom");
+            } else {
+                assert_eq!(feature["factor"], "2");
+                assert_eq!(feature["origin"], json!([0.0, 0.0, 0.0]));
+            }
+        }
+        assert_eq!(feature["bodies"], json!(["Body1"]));
+    }
+}
+
 pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::regions::Arrangement;
