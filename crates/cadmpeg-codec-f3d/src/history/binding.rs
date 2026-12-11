@@ -1905,8 +1905,12 @@ impl<'a> Binder<'a> {
         self.live.valid_changes(changed).then_some(())
     }
 
+    /// The changed slots and every unchanged record whose subtype references
+    /// resolve differently after the change. History decodes resolve against
+    /// the fixed table of every archived record, where a definition change
+    /// moves no other record's resolution.
     fn resolution_changes(&self, changed: &Slots, versions: &FastMap<i64, i64>) -> Slots {
-        if !self.definitions_changed(changed, versions) {
+        if self.source_subtypes.is_some() || !self.definitions_changed(changed, versions) {
             return changed.clone();
         }
         let mut next: BTreeMap<_, _> = self

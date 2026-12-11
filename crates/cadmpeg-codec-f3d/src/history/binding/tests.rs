@@ -1033,6 +1033,55 @@ fn definition_reference_dependencies_propagate_between_records() {
 }
 
 #[test]
+fn source_definition_table_keeps_a_definition_change_local() {
+    let mut a = fixture();
+    append_subtype(&mut a, 11, "example", 0);
+    append_subtype(&mut a, 21, "ref", 0);
+    let mut b = a.clone();
+    std::sync::Arc::make_mut(&mut b.get_mut(&11).unwrap().tokens)[6] = Token::Long(1);
+    let changed = Slots::from([11]);
+    let mut archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
+    archive.insert(1011, b[&11].clone());
+    let versions_a: super::FastMap<i64, i64> = a.keys().map(|&s| (s, s)).collect();
+    let mut versions_b = versions_a.clone();
+    versions_b.insert(11, 1011);
+    let serialized: Vec<_> = archive.values().collect();
+    let table = cadmpeg_asm::nurbs::toks::SubtypeTable::from_record_refs(&serialized);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::desktop();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let mut binder = Binder::new(&archive, None, &work);
+    binder.source_subtypes = Some(&table);
+    binder
+        .update(&a.keys().copied().collect(), &versions_a)
+        .unwrap();
+    binder.rebuild_units();
+    // References resolve against the stream-wide table, so no unchanged
+    // record resolves differently after a definition changes.
+    assert_eq!(binder.resolution_changes(&changed, &versions_b), changed);
+    let mut stats = Statistics::default();
+    let mut previous =
+        super::IndexedTopology::from(binder.full(&ctx, &[], &mut stats).unwrap().unwrap());
+    binder
+        .incremental(&ctx, &mut previous, &changed, &versions_b, &[], &mut stats)
+        .unwrap()
+        .unwrap();
+    assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
+    let expected = decode_slots(
+        &ctx,
+        &binder.live,
+        &b.keys().copied().collect(),
+        &[],
+        &mut Statistics::default(),
+        &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
+        Some(&table),
+    )
+    .unwrap();
+    assert_eq!(Some(previous.materialize()), expected);
+}
+
+#[test]
 fn container_owner_insertion_updates_closure_without_a_forward_link() {
     let a = fixture();
     let mut b = a.clone();
