@@ -748,18 +748,15 @@ impl AffineColumn<'_, '_> {
         };
         let mut value = 0.0_f64;
         let mut error = 0.0_f64;
-        let mut covered = false;
+        let mut reached = low;
         for span in self.covering(low, high) {
             let (span, first, last) = span?;
+            reached = span.beyond(reached, high)?;
             let (part, estimate) = span.area(first, last)?;
             value += part;
             error += estimate;
-            covered = true;
         }
-        if !covered && low != high {
-            return None;
-        }
-        Some((sign * value, error))
+        (reached == high).then_some((sign * value, error))
     }
 
     /// `∫_from^to f ds` of a density that is polynomial in the fraction and
@@ -778,9 +775,10 @@ impl AffineColumn<'_, '_> {
         };
         let mut value = [0.0; K];
         let mut magnitude = [0.0; K];
-        let mut covered = false;
+        let mut reached = low;
         for span in self.covering(low, high) {
             let (span, first, last) = span?;
+            reached = span.beyond(reached, high)?;
             let (mid, half) = (0.5 * (first + last), 0.5 * (last - first));
             let factor = half * (span.high - span.low);
             for node in [-GAUSS2_NODE, GAUSS2_NODE] {
@@ -791,14 +789,23 @@ impl AffineColumn<'_, '_> {
                     magnitude[k] += term.abs();
                 }
             }
-            covered = true;
         }
-        if !covered && low != high {
+        if reached != high {
             return None;
         }
         let error =
             std::array::from_fn(|k| ANALYTIC_INNER_ROUNDING_UNITS * f64::EPSILON * magnitude[k]);
         Some((value.map(|entry| sign * entry), error))
+    }
+}
+
+impl AffineSpan {
+    /// `reached` extended over the span, or `None` when a gap before the
+    /// span leaves part of the interval outside the affine spans.
+    fn beyond(&self, reached: f64, high: f64) -> Option<f64> {
+        let start = reached.max(self.low);
+        let gap = DOMAIN_ROUNDOFF_RELATIVE * (self.high - self.low).abs().max(1.0);
+        ((start - reached).abs() <= gap).then(|| high.min(self.high))
     }
 }
 
